@@ -6505,7 +6505,15 @@ async fn automatic_offline_roundtrip(
         super::delivery_receipt::delivery_conversation_id(&b.identity.public(), &ap.public());
     let ack = b.log.lock().unwrap().events(&control).unwrap()[0].clone();
     if evict {
+        let receipt_mailbox =
+            crate::postoffice::opaque::RelayMailbox::new(&b.identity, &ap.public(), &pp.public())
+                .unwrap();
+        let receipt_outer_id = receipt_mailbox.wrap(&ack).unwrap().id;
         let mut po = relay.lock().unwrap();
+        assert!(
+            po.has(&receipt_outer_id),
+            "the relay must hold the exact opaque receipt before eviction"
+        );
         po.set_retention_cap(0, 0);
         po.accept(crate::eventlog::Event::new(
             &b.identity,
@@ -6518,7 +6526,9 @@ async fn automatic_offline_roundtrip(
             vec![1],
         ))
         .unwrap();
-        assert!(!po.has(&ack.id));
+        assert!(!po.has(&receipt_outer_id));
+        assert!(!po.has(&outer_id));
+        assert!(!po.has(&federated_outer_id));
         po.set_retention_cap(100_000, 100);
     }
     if evict {

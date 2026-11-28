@@ -156,13 +156,19 @@ recipient isolation, and signed inner-event validation. A production relay
 test rejects an old clear-header upload. The full backend suite includes
 delivery receipts, consent-gated files, restart, and private-mode cases.
 
-The current sync engine still exchanges the complete set of IDs for one
-mailbox. An in-memory seen-ID cache avoids downloading the same accepted blobs
-on every poll. After a recipient restart, it may download the mailbox once
-more before local duplicate detection; the cache never suppresses a retry
-for an event whose inner history has not been accepted. The relay's
-whole-conversation eviction and no-ACK retention model remain. A future
-cursor/ACK protocol can reduce bandwidth and storage, but
-must preserve durable recipient commit before deletion and handle replay and
-crash recovery. Do not claim sender/recipient anonymity or metadata forward
-secrecy from this implementation.
+Current indexed relays negotiate mailbox delta sync. Receivers use bounded
+cursor pages and fetch selected wrappers. Qualified receive checkpoints can
+resume after restart. A mailbox watch can wake a quiet receiver when the
+relay changes. Recipient delivery requires separate durable acceptance
+evidence.
+
+Peers that explicitly lack delta support use the legacy ID exchange and
+seen-ID hints. A failed exchange after successful negotiation stays on the
+indexed recovery path. Both paths preserve deduplication and retry events
+whose durable acceptance is unresolved.
+
+Relay retention remains independent of recipient receipts. Whole-mailbox
+eviction and age limits can remove a copy before a recipient reconnects.
+Recovery then depends on another retained, reachable, authorized source.
+Do not claim sender/recipient anonymity or metadata forward secrecy from this
+implementation.

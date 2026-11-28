@@ -640,6 +640,7 @@
             "immediate_delivery_retires_stalled_exchanges_within_one_network_budget",
             "immediate_delivery_budget_covers_the_entire_account_fanout",
             "automatic_receipt_recovery_is_independent_of_stalled_dm_history",
+            "automatic_receipt_reuses_exact_ack_after_relay_eviction",
             "receipt_relay_custody_retires_queue_while_old_recipient_route_stalls",
             "receipt_recovery_without_direct_or_relay_custody_keeps_durable_queue",
             "automatic_manifest_receipt_recovery_is_independent_of_stalled_dm_history",
