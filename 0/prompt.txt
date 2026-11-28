@@ -1,0 +1,33 @@
+重新看下全部30个需求，看看接下来做哪一个需求，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+先跳过这个，看看其他，continue；continue；continue；continue；
+
+---
+
+“REQ-030「代码验证与反馈体系」的收尾验收” 那就做这个，continue；continue；continue；continue；continue；continue；
+
+---
+
+重新看下全部30个需求，看看接下来做哪一个需求，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+之前说过纳入roadmap的都别提了，看看其他，比如之前说跳过的都可以重新看看，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那做一下REQ-013吧，continue；continue；continue；
+
+---
+
+那你仔细复核分析，看看是否需要优化修正，然后进行优化修正，optimize；optimize；optimize；optimize；optimize；optimize；
+
+---
+
+未通过的你要排查完修复啊，continue；continue；continue；continue；continue；
+
+---
+
+if all finish ,commit
