@@ -1,6 +1,10 @@
 # Product roadmap
 
-## REQ-012 — Desktop UI technology and native experience
+This roadmap tracks product work still to be developed or evaluated. Current
+features and their operating contracts are documented in the
+[documentation hub](README.md).
+
+## Desktop UI technology and native experience
 
 **Status:** Deferred. Resume with a baseline for the current desktop app.
 
@@ -21,12 +25,44 @@ existing Tauri UI, add another client backed by the shared core, or migrate.
   on equivalent workflows. Prototype only when it can resolve a specific
   decision. A second UI or migration needs a feature-parity and coexistence plan.
 
-## REQ-026 — Personal feed, profile and sharing
+## Cross-network forum sharing
+
+**Status:** Future product design. Define the audience, explicit sharing
+consent and eligible sources for cross-network exchange in Mesh Forum. Decide
+how retained copies expire and what happens when an author withdraws a post.
+Use two isolated LANs to verify sharing, deduplication, reconnect and withdrawal.
+
+## External Rust SDK acceptance
+
+**Status:** Deferred validation. Use a representative Mesh Forum workflow to
+verify the supported Mesh Foundation package configuration. Cover authenticated
+exchange, interrupted transfer and recovery. Record integration friction,
+latency and resource use. Cross-language bindings are a later decision.
+
+## Replaceable clients and community marketplace
+
+**Status:** Future product design. Identify a concrete second client and
+define the supported interface, permissions and compatibility expectations.
+Define the marketplace's contribution model, distribution and review rules
+before implementation.
+
+## Forum post and comment forwarding
+
+**Status:** Future work after the [cross-network sharing rules](#cross-network-forum-sharing).
+Define forwarding permission, provenance and withdrawal behavior. Set a
+bounded comment selection and retention policy before choosing an algorithm.
+
+## Contact trust endorsements
+
+**Status:** Future exploration. Define what an endorsement attests to, who can
+see it, and how revocation works without publishing a private contact graph.
+Any effect on contact admission requires an explicit product decision.
+
+## Personal feed, profile and sharing
 
 **Status:** Deferred. Revisit audience and delivery rules before implementation.
 
-The personal feed helps people share updates with selected contacts. The forum
-exploration in REQ-019 centers on topics and community discussion.
+The personal feed helps people share updates with selected contacts. The [forum](#cross-network-forum-sharing) centers on topics and community discussion.
 
 - **Per-post audience:** The publisher selects the contacts who can see each
   post. Posts are private by default.
@@ -39,7 +75,7 @@ exploration in REQ-019 centers on topics and community discussion.
   through the profile or synchronization paths, and that delivery and withdrawal
   states reflect what recipients can still access.
 
-## REQ-027 — Mobile PWA and paired communication nodes
+## Mobile PWA and paired communication nodes
 
 **Status:** Deferred. Resume with a feasibility check on physical phones.
 
@@ -64,7 +100,7 @@ selection of an available node. Evaluate same-LAN and remotely reachable setups.
   with a second desktop, change the gateway IP, and repeat without rescanning
   or losing the browser identity. Then verify failover and explicit revocation.
 
-## REQ-028 — Contribution incentives and resource priority
+## Contribution incentives and resource priority
 
 **Status:** Deferred. Revisit when there is measured contention for optional
 shared resources.

@@ -126,7 +126,7 @@ eligible holder after the owner exits.
 For a repeatable loopback sample, run the continuation test by itself:
 
 ```sh
-MESH_REQ018_MEASURE_CATCH_UP=1 RUST_TEST_NOCAPTURE=1 make test-focused \
+MESH_MEASURE_ACCOUNT_CATCH_UP=1 RUST_TEST_NOCAPTURE=1 make test-focused \
   TEST_PACKAGE=mesh-talk-core \
   TEST_FILTER=account_history_worker_drains_continuation_without_waiting_retry_interval
 ```

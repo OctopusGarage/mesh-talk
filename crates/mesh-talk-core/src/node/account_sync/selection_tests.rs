@@ -1938,7 +1938,7 @@ async fn account_history_worker_drains_continuation_without_waiting_retry_interv
     // the cold first page finishes just before the next ten-second tick.
     // Run the explicit sample alone because the app counters are process-wide.
     let observation =
-        std::env::var_os("MESH_REQ018_MEASURE_CATCH_UP").map(|_| diagnostics::begin());
+        std::env::var_os("MESH_MEASURE_ACCOUNT_CATCH_UP").map(|_| diagnostics::begin());
     let started = std::time::Instant::now();
     receiver.account_sync_notify.notify_one();
     let worker = tokio::spawn(receiver.clone().run_account_history_loop_with_tick(None));

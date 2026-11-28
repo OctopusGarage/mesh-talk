@@ -6,7 +6,7 @@ verification when they affect future work.
 ## Find or record a decision
 
 - Before reopening a question, scan the topic headings or search this file for
-  the feature, term or requirement ID. Follow links for current behavior and
+  the feature or domain term. Follow links for current behavior and
   supporting evidence.
 - Record a decision when it resolves a recurring question or changes what a
   later contributor should do. Use a descriptive heading and a short paragraph
@@ -18,7 +18,7 @@ verification when they affect future work.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
-## One shared decision log (REQ-022)
+## One shared decision log
 
 Use this file as the shared location for concise decisions from discussions,
 implementation and verification. Link it from the agent instructions and
@@ -27,15 +27,14 @@ point. A shared file keeps lookup and updates simple when the reader has little
 prior context. Revisit the organization if topic headings and search no longer
 make relevant decisions easy to find.
 
-## Share the Mesh Foundation libraries through a pinned source snapshot
+## Share the Mesh Foundation libraries through pinned dependencies
 
-Keep the reusable Rust libraries together in Mesh Foundation. Mesh Talk
-consumes a pinned source snapshot so its builds can run without credentials
-for the private SDK repository. Update the snapshot from a verified SDK
-revision and keep its provenance alongside the source. Keep Mesh Talk's
-product authorization and lifecycle in its adapters. Replication defines its
-own transport interface so a consumer can compose it with Mesh Connect or
-another suitable channel. See the [architecture reference](ARCHITECTURE.md#mesh-foundation-libraries).
+Keep the reusable Rust libraries together in Mesh Foundation. Pin the
+coordinated release so builds resolve reproducible dependencies. Keep Mesh
+Talk's product authorization and lifecycle in its adapters. Replication
+defines its own transport interface so consumers can compose it with Mesh
+Connect or another suitable channel. See [SDK ownership](sdk-business-boundary.md)
+for the current dependency and update procedure.
 
 Use the SDK range summary wire codec for every application range index. Keep
 authorization, prepared-view lifetime, and durable admission with the
