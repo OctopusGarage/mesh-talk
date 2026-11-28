@@ -1790,6 +1790,16 @@ async fn late_exact_receipt_releases_peer_lane_before_a_stalled_relay_finishes()
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         &sender.user_id(),
     );
+    // This fixture measures receipt-driven retirement on an already known
+    // relay route. Establish its authenticated provenance before admission so
+    // the real handshake does not create a new scheduling input mid-attempt.
+    sender
+        .remember_peer(
+            &relay_proof.public(),
+            Some(&relay_proof),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        )
+        .unwrap();
     let control = super::delivery_receipt::delivery_conversation_id(
         &sender.identity.public(),
         &recipient.identity.public(),
@@ -1890,6 +1900,13 @@ async fn late_exact_receipt_releases_peer_lane_before_a_stalled_relay_finishes()
             .unwrap()
             .retry_receipts(1)
             .is_empty()
+    );
+    assert!(
+        matches!(
+            relay_closed_rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ),
+        "the original stalled relay socket must still be open before the unrelated wake"
     );
     sender.delivery_status_notify.notify_waiters();
     assert!(
@@ -5868,7 +5885,7 @@ async fn sync_delivery_test_stage(
     timing.finish();
 }
 
-async fn observe_durable_delivery(node: &Node, id: EventId) {
+pub(super) async fn observe_durable_delivery(node: &Node, id: EventId) {
     loop {
         let notified = node.delivery_status_notify.notified();
         tokio::pin!(notified);

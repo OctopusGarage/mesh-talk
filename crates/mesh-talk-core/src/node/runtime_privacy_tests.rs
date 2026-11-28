@@ -1014,6 +1014,9 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
         text: &[u8],
         sticker: Option<&str>,
     ) {
+        // Wait on the sender's durable receipt before opening transcript bodies.
+        // Repeated history reads compete with the sync work this fixture measures.
+        super::super::delivery_runtime_tests::observe_durable_delivery(&source.node, id).await;
         loop {
             let present = match target.account_history(source.account_id(), 20) {
                 Ok(history) => {
@@ -1031,7 +1034,7 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
                 Err(NodeError::Log(LogError::StaleCursor)) => false,
                 Err(error) => panic!("bounded receiver history observation failed: {error}"),
             };
-            if present && source.node.delivery_status(id) == Some(DeliveryStatus::Delivered) {
+            if present {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;

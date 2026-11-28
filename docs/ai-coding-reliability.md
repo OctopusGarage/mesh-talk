@@ -934,6 +934,10 @@ not periodic polling that competes with protocol and persistence workers. Keep
 the exact message predicate and original deadline; the late exact-receipt
 regression rejects unrelated wakeups, and the oversized-message regression also
 retains pre-acceptance rejection and unchanged ratchet state.
+When a fixture isolates receipt-driven retirement, establish its route
+provenance before admitting work and verify the same held connection is live
+before sending the unrelated wake. First authentication can change the
+scheduler's route inputs and legitimately retire an earlier attempt.
 
 Keep independent reasons for continuing work separate. A worker can finish a
 history page and then fail an optional favorites exchange; reporting that error
