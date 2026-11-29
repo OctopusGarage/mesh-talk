@@ -1515,7 +1515,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Native reception observation waits for the existing change signal when idle and coalesces pending changes within the one-second observation limit.",
+            "name": "Native reception observation parks on the existing change signal when idle. Incomplete eight-receipt pages continue from their own cursor at the one-second limit without requiring new traffic.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
           },
           {

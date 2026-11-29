@@ -4978,48 +4978,64 @@ it("preserves overflow unread during automatic legacy focus clearing and clears 
   vi.unstubAllGlobals();
 });
 
-it("discovers messages accepted while locked from its persisted identity baseline", async () => {
-  const storage = new Map<string, string>();
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => storage.get(key) ?? null,
-    setItem: (key: string, value: string) => storage.set(key, value),
-  });
-  let imported = false;
-  invoke.mockImplementation((command: string) => {
-    if (command === "owner_node_identity")
-      return Promise.resolve({
-        owner: "host",
-        device_id: "me",
-        account_id: "myacct",
-        history_revision: 1,
-      });
-    if (command === "list_channels")
-      return Promise.resolve([
-        { channel_id: "team", name: "Team", owner: "me", member_count: 2 },
-      ]);
-    if (command === "channel_members")
-      return Promise.resolve({ owner: "me", members: [] });
-    if (command === "channel_history")
-      return Promise.resolve([
-        { id: "before-lock", from_me: false },
-        ...(imported ? [{ id: "while-locked", from_me: false }] : []),
-      ]);
-    return Promise.resolve([]);
-  });
-  useChat.setState({ unreadOwner: "host" });
-  await useChat.getState().open({ kind: "channel", id: "team", name: "Team" });
-  useChat.getState().resetForLock();
-  imported = true;
-  const stop = useChat.getState().start();
-  await vi.waitFor(() => expect(useChat.getState().ready).toBe(true));
-  await vi.waitFor(() =>
-    expect(useChat.getState().unreadIds["channel:team"]).toEqual([
-      "while-locked",
-    ]),
-  );
-  stop();
-  vi.unstubAllGlobals();
-});
+it.each([false, true])(
+  "discovers messages accepted while locked from its persisted identity baseline (durable: %s)",
+  async (durable) => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+    });
+    let imported = false;
+    invoke.mockImplementation((command: string) => {
+      if (command === "owner_node_identity")
+        return Promise.resolve({
+          owner: "host",
+          device_id: "me",
+          account_id: "myacct",
+          history_revision: 1,
+          ...(durable
+            ? { supports_bounded_delivery: true, runtime_id: "ready-runtime" }
+            : {}),
+        });
+      if (command === "list_channels")
+        return Promise.resolve([
+          { channel_id: "team", name: "Team", owner: "me", member_count: 2 },
+        ]);
+      if (command === "channel_members")
+        return Promise.resolve({ owner: "me", members: [] });
+      if (command === "channel_history")
+        return Promise.resolve([
+          { id: "before-lock", from_me: false },
+          ...(imported ? [{ id: "while-locked", from_me: false }] : []),
+        ]);
+      return Promise.resolve([]);
+    });
+    useChat.setState({ unreadOwner: "host" });
+    await useChat
+      .getState()
+      .open({ kind: "channel", id: "team", name: "Team" });
+    useChat.getState().resetForLock();
+    imported = true;
+    const stop = useChat.getState().start();
+    await vi.waitFor(() => expect(useChat.getState().ready).toBe(true));
+    await vi.waitFor(() =>
+      expect(useChat.getState().unreadIds["channel:team"]).toEqual([
+        "while-locked",
+      ]),
+    );
+    if (durable) {
+      const historyCalls = () =>
+        invoke.mock.calls.filter(([command]) => command === "channel_history")
+          .length;
+      const reconciledCalls = historyCalls();
+      await useChat.getState().refreshRoster();
+      expect(historyCalls()).toBe(reconciledCalls);
+    }
+    stop();
+    vi.unstubAllGlobals();
+  },
+);
 
 it("quietly establishes full history coverage after opening a partial presentation snapshot", async () => {
   const archive = Array.from({ length: 320 }, (_, i) => ({

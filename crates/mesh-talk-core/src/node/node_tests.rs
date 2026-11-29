@@ -5612,6 +5612,9 @@ async fn channel_member_recovers_missed_message_from_peer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "real TCP scale rehearsal; run with MESH_TALK_CHANNEL_MEMBERS=5/20/50"]
 async fn channel_real_tcp_scale_rehearsal() {
+    use futures_util::FutureExt;
+    use std::panic::AssertUnwindSafe;
+
     let count: usize = std::env::var("MESH_TALK_CHANNEL_MEMBERS")
         .unwrap_or_else(|_| "5".into())
         .parse()
@@ -5670,106 +5673,220 @@ async fn channel_real_tcp_scale_rehearsal() {
     let mut tasks: Vec<_> = listeners
         .into_iter()
         .enumerate()
-        .map(|(i, listener)| tokio::spawn(Arc::clone(&nodes[i]).run_accept_loop(listener)))
+        .map(|(i, listener)| {
+            Some(tokio::spawn(
+                Arc::clone(&nodes[i]).run_accept_loop(listener),
+            ))
+        })
         .collect();
-    let channel = tokio::time::timeout(
-        Duration::from_secs(90),
-        nodes[0].create_channel("scale", public[1..].to_vec()),
-    )
-    .await
-    .expect("channel creation deadline")
-    .unwrap();
-    assert!(nodes.iter().all(|node| {
-        node.list_channels()
-            .unwrap()
-            .iter()
-            .any(|item| item.id == channel)
+    let creation_rounds = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
+    let rounds = Arc::clone(&creation_rounds);
+    *nodes[0].account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, event| {
+        const ROUND_OUTCOMES: [&str; 5] = [
+            "control_fanout_round_ok",
+            "control_fanout_round_more",
+            "control_fanout_round_limited",
+            "control_fanout_round_stale",
+            "control_fanout_round_failed",
+        ];
+        if let Some(outcome) = ROUND_OUTCOMES
+            .into_iter()
+            .find(|prefix| event.starts_with(prefix))
+        {
+            *rounds.lock().unwrap().entry(outcome).or_insert(0usize) += 1;
+        }
     }));
-    // In a five-member channel everyone is a direct target, so take one
-    // listener down before the send to exercise actual missed-message recovery.
-    if count == 5 {
-        tasks[4].abort();
-        let _ = (&mut tasks[4]).await;
-    }
-    let send_started = std::time::Instant::now();
-    nodes[0]
-        .send_channel_message(channel, b"scale-check")
+    let outcome = AssertUnwindSafe(async {
+        let creation_started = std::time::Instant::now();
+        let creation_deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+        let channel = tokio::time::timeout_at(
+            creation_deadline,
+            nodes[0].create_channel("scale", public[1..].to_vec()),
+        )
         .await
+        .unwrap_or_else(|error| {
+            let projected = |node: &Node| {
+                node.channels.try_lock().ok().map(|book| {
+                    book.channel_ids()
+                        .into_iter()
+                        .any(|id| book.state(&id).is_some_and(|state| state.name() == "scale"))
+                })
+            };
+            let (ready, busy) = nodes[1..].iter().map(|node| projected(node)).fold(
+                (0, 0),
+                |(ready, busy), projection| {
+                    (ready + usize::from(projection == Some(true)), busy + usize::from(projection.is_none()))
+                },
+            );
+            panic!(
+                "channel creation deadline: {error}; creation_ms={} owner_projected={:?} peer_projections={ready}/{} busy_peer_projections={busy} owner_control_rounds={:?}",
+                creation_started.elapsed().as_millis(),
+                projected(&nodes[0]),
+                count - 1,
+                creation_rounds.lock().unwrap(),
+            )
+        })
         .unwrap();
-    let sender_ms = send_started.elapsed().as_millis();
-    let event_id = nodes[0].channel_history(channel, 10).unwrap()[0].id;
-    let (contacts, sender_frame_bytes) = nodes[0].channel_last_send.lock().unwrap().unwrap();
-    assert_eq!(contacts, if count <= 5 { count - 1 } else { 2 });
-    assert!(sender_frame_bytes > 0);
-    let initially_holding: Vec<_> = (1..count)
-        .filter(|&i| nodes[i].log.lock().unwrap().has(&event_id).unwrap())
-        .collect();
-    assert!(!initially_holding.is_empty());
-    let mut offline: Vec<_> = if count == 5 {
-        vec![4]
-    } else {
-        (1..count)
-            .filter(|i| i % 5 == 4 && !initially_holding.contains(i))
-            .collect()
-    };
-    if initially_holding.iter().all(|i| offline.contains(i)) {
-        offline.retain(|i| *i != initially_holding[0]);
-    }
-    for &i in &offline {
-        if count != 5 {
-            tasks[i].abort();
-        }
-    }
-    tasks[0].abort();
-    for &i in offline.iter().chain(std::iter::once(&0)) {
-        if i != 4 || count != 5 {
-            let _ = (&mut tasks[i]).await;
-        }
-    }
-    let converge_started = std::time::Instant::now();
-    tokio::time::timeout(Duration::from_secs(180), async {
-        loop {
-            if (1..count).filter(|i| !offline.contains(i)).all(|i| {
-                ready_history(nodes[i].channel_history(channel, 10))
-                    .is_some_and(|history| history.iter().any(|entry| entry.text == b"scale-check"))
-            }) {
-                break;
+        let creation_ms = creation_started.elapsed().as_millis();
+        let mut missing: Vec<_> = (0..count).collect();
+        let membership = tokio::time::timeout_at(creation_deadline, async {
+            loop {
+                missing.retain(|&index| {
+                    !nodes[index]
+                        .list_channels()
+                        .unwrap()
+                        .iter()
+                        .any(|item| item.id == channel)
+                });
+                if missing.is_empty() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        })
+        .await;
+        assert!(
+            membership.is_ok(),
+            "membership convergence deadline after creation returned; creation_ms={creation_ms} missing_members={missing:?} owner_control_rounds={:?}",
+            creation_rounds.lock().unwrap(),
+        );
+        *nodes[0].account_client_test_hook.lock().unwrap() = None;
+        // In a five-member channel everyone is a direct target, so take one
+        // listener down before the send to exercise actual missed-message recovery.
+        if count == 5 {
+            let listener = tasks[4].take().unwrap();
+            listener.abort();
+            assert!(listener.await.unwrap_err().is_cancelled());
         }
-    })
-    .await
-    .expect("online members converged without the sender");
-    let online_ms = converge_started.elapsed().as_millis();
-    let offline_started = std::time::Instant::now();
-    for &i in &offline {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, ports[i]))
+        let send_started = std::time::Instant::now();
+        nodes[0]
+            .send_channel_message(channel, b"scale-check")
             .await
             .unwrap();
-        tasks[i] = tokio::spawn(Arc::clone(&nodes[i]).run_accept_loop(listener));
-    }
-    tokio::time::timeout(Duration::from_secs(180), async {
-        loop {
-            if offline.iter().all(|&i| {
-                ready_history(nodes[i].channel_history(channel, 10))
-                    .is_some_and(|history| history.iter().any(|entry| entry.text == b"scale-check"))
-            }) {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+        let sender_ms = send_started.elapsed().as_millis();
+        let event_id = nodes[0].channel_history(channel, 10).unwrap()[0].id;
+        let (contacts, sender_frame_bytes) = nodes[0].channel_last_send.lock().unwrap().unwrap();
+        assert_eq!(contacts, if count <= 5 { count - 1 } else { 2 });
+        assert!(sender_frame_bytes > 0);
+        let initially_holding: Vec<_> = (1..count)
+            .filter(|&i| nodes[i].log.lock().unwrap().has(&event_id).unwrap())
+            .collect();
+        assert!(!initially_holding.is_empty());
+        let mut offline: Vec<_> = if count == 5 {
+            vec![4]
+        } else {
+            (1..count)
+                .filter(|i| i % 5 == 4 && !initially_holding.contains(i))
+                .collect()
+        };
+        if initially_holding.iter().all(|i| offline.contains(i)) {
+            offline.retain(|i| *i != initially_holding[0]);
         }
+        let disconnected: Vec<_> = offline
+            .iter()
+            .copied()
+            .chain(std::iter::once(0))
+            .filter_map(|index| tasks[index].take())
+            .collect();
+        for listener in &disconnected {
+            listener.abort();
+        }
+        for listener in disconnected {
+            assert!(listener.await.unwrap_err().is_cancelled());
+        }
+        let converge_started = std::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(180), async {
+            loop {
+                if (1..count).filter(|i| !offline.contains(i)).all(|i| {
+                    ready_history(nodes[i].channel_history(channel, 10))
+                        .is_some_and(|history| history.iter().any(|entry| entry.text == b"scale-check"))
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("online members converged without the sender");
+        let online_ms = converge_started.elapsed().as_millis();
+        let offline_started = std::time::Instant::now();
+        for &i in &offline {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, ports[i]))
+                .await
+                .unwrap();
+            tasks[i] = Some(tokio::spawn(Arc::clone(&nodes[i]).run_accept_loop(listener)));
+        }
+        tokio::time::timeout(Duration::from_secs(180), async {
+            loop {
+                if offline.iter().all(|&i| {
+                    ready_history(nodes[i].channel_history(channel, 10))
+                        .is_some_and(|history| history.iter().any(|entry| entry.text == b"scale-check"))
+                }) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("offline members recovered from replicas");
+        eprintln!(
+            "channel-tcp members={count} contacts={contacts} initial_holders={} offline={} sender_frame_bytes={sender_frame_bytes} send_ms={sender_ms} online_converge_ms={online_ms} offline_recovery_ms={} total_ms={}",
+            initially_holding.len(),
+            offline.len(),
+            offline_started.elapsed().as_millis(),
+            started.elapsed().as_millis(),
+        );
     })
-    .await
-    .expect("offline members recovered from replicas");
-    eprintln!(
-        "channel-tcp members={count} contacts={contacts} initial_holders={} offline={} sender_frame_bytes={sender_frame_bytes} send_ms={sender_ms} online_converge_ms={online_ms} offline_recovery_ms={} total_ms={}",
-        initially_holding.len(),
-        offline.len(),
-        offline_started.elapsed().as_millis(),
-        started.elapsed().as_millis(),
-    );
-    for task in tasks {
+    .catch_unwind()
+    .await;
+
+    // The fixture owns all servers and their captured work even if a stage fails.
+    for node in &nodes {
+        node.runtime_work.close();
+    }
+    for task in tasks.iter().flatten() {
         task.abort();
+    }
+    let mut listeners_joined = true;
+    for task in tasks.into_iter().flatten() {
+        listeners_joined &= match task.await {
+            Ok(()) => true,
+            Err(error) => error.is_cancelled(),
+        };
+    }
+    for node in &nodes {
+        node.sessions.clear();
+    }
+    let retirement = tokio::time::timeout(Duration::from_secs(30), async {
+        futures_util::future::join_all(nodes.iter().map(|node| node.runtime_work.drain())).await;
+    })
+    .await;
+    if retirement.is_err() {
+        let retained = dir.keep();
+        eprintln!(
+            "scale fixture retained after retirement timeout: {}",
+            retained.display()
+        );
+    }
+    for (index, node) in nodes.iter().enumerate() {
+        if let Some(observer) = &node.order_work_observation {
+            let [new, absent, stamp_miss, invalid, reused, retained] =
+                observer.lock().unwrap().range_query_counts();
+            eprintln!(
+                "scale-query node={index} new={new} absent={absent} stamp_miss={stamp_miss} invalid={invalid} reused={reused} retained={retained}"
+            );
+        }
+    }
+    if let Err(failure) = outcome {
+        std::panic::resume_unwind(failure);
+    }
+    assert!(
+        listeners_joined,
+        "scale fixture listener failed before retirement"
+    );
+    assert!(retirement.is_ok(), "scale fixture did not retire");
+    for node in nodes {
+        node.close_profile().unwrap();
     }
     drop(receivers);
 }

@@ -43,6 +43,10 @@ process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => input += chunk);
 process.stdin.on("end", () => {
   const caseId = (input.match(/Case ID: ([A-Z0-9-]+)/) || [])[1] || "UNKNOWN";
+  if (caseId === process.env.TEST_FAIL_CASE) {
+    console.error("private prompt echo");
+    process.exit(2);
+  }
   console.log(JSON.stringify({
     case_id: caseId,
     pass: true,
@@ -64,6 +68,17 @@ process.stdin.on("end", () => {
   assert.ok(report.cases.length >= 5);
   assert.equal(report.summary.failed, 0);
   assert.equal(report.summary.provider, "command");
+
+  const failed = runEval(["--report", reportPath], {
+    AI_EVAL_COMMAND: `"${process.execPath}" "${evaluatorPath}"`,
+    TEST_FAIL_CASE: report.cases[0].id,
+  });
+  assert.equal(failed.status, 1);
+  assert.doesNotMatch(failed.stderr, /private prompt echo/);
+  const failedReport = JSON.parse(readFileSync(reportPath, "utf8"));
+  assert.equal(failedReport.summary.total, report.summary.total);
+  assert.equal(failedReport.summary.failed, 1);
+  assert.deepEqual(failedReport.cases[0].errors, ["AI_EVAL_COMMAND exited with 2"]);
 });
 
 test("ai eval resolves its suite from checkout paths containing spaces", (t) => {
@@ -150,35 +165,42 @@ test("ai eval includes declared supporting sources and records their provenance"
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const primary = join(tmp, "primary.rs");
   const support = join(tmp, "validator.rs");
+  const translations = join(tmp, "translations.json");
   const prompt = join(tmp, "prompt.md");
   const suite = join(tmp, "suite.json");
   const report = join(tmp, "report.json");
   const provider = join(tmp, "provider.mjs");
   writeFileSync(primary, "PRIMARY_SOURCE");
   writeFileSync(support, "DELEGATED_VALIDATION");
+  writeFileSync(translations, JSON.stringify({ message: "STATUS_COPY", settings: "UNRELATED_COPY" }));
   writeFileSync(prompt, "Evaluate the supplied production sources.");
   writeFileSync(suite, JSON.stringify({ evaluator_prompt: prompt, cases: [{
     id: "MT-CONTEXT-001", name: "delegated validation", subject_file: primary,
-    context_files: [support], min_score: 0.85, scenario: "Check the validator.", rubric: ["Validation exists."],
+    context_files: [support, translations],
+    context_json_sections: { [translations]: ["message"] },
+    min_score: 0.85, scenario: "Check the validator.", rubric: ["Validation exists."],
   }] }));
   writeFileSync(provider, `let input=""; process.stdin.setEncoding("utf8");
 process.stdin.on("data", chunk => input += chunk);
 process.stdin.on("end", () => {
   if (!input.includes("PRIMARY_SOURCE") || !input.includes("DELEGATED_VALIDATION")) throw Error("Missing production context");
+  if (!input.includes("STATUS_COPY") || input.includes("UNRELATED_COPY")) throw Error("Incorrect translation context");
   console.log(JSON.stringify({case_id:"MT-CONTEXT-001",pass:true,score:1,findings:[],evidence:[],required_improvements:[]}));
 });`);
   const result = runEval(["--suite", suite, "--report", report], {
     AI_EVAL_COMMAND: `"${process.execPath}" "${provider}"`,
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.deepEqual(JSON.parse(readFileSync(report, "utf8")).cases[0].context_files, [support]);
+  const [entry] = JSON.parse(readFileSync(report, "utf8")).cases;
+  assert.deepEqual(entry.context_files, [support, translations]);
+  assert.deepEqual(entry.context_json_sections, { [translations]: ["message"] });
 });
 
 test("source rubric cases include the owners of delegated guarantees", () => {
   const contracts = [
     ["linked-device-sync", "MT-SYNC-AI-005", ["crates/mesh-talk-core/src/node/account_profile.rs", "crates/mesh-talk-core/src/node/profile_store.rs"]],
     ["group-reception", "MT-GROUP-UX-001", ["crates/mesh-talk-core/src/eventlog/order.rs"]],
-    ["group-reception", "MT-GROUP-UX-003", ["frontend/src/store/conversationHistory.ts"]],
+    ["group-reception", "MT-GROUP-UX-003", ["frontend/src/store/conversationHistory.ts", "frontend/src/lib/receptionSnapshot.ts", "frontend/src/store/receptionDelivery.ts"]],
     ["validation-velocity", "MT-VALIDATION-001", ["scripts/validation/frontend-graph.mjs"]],
   ];
   contracts.push(

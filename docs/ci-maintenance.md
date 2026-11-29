@@ -1181,6 +1181,10 @@ manifest-owned target inventory before running anything. Failed enumeration, an
 empty list, duplicates, omissions or unknown targets fail the job, as do individual
 target failures. Keep this assertion at the execution owner; shell loop command
 substitution alone does not propagate discovery failure under `set -e`.
+The same runner resolves the detached fuzz manifest with `--locked` before
+starting any target. When a Core dependency changes, review the detached lock
+alongside the workspace lock. Declare minimum versions for APIs used by Core
+so standalone consumers cannot resolve a version that omits those APIs.
 
 `scripts/ci/glib-migration.py` evaluates every resolved glib branch, rather than
 treating a newer parallel branch as proof that an older stack was removed. Its

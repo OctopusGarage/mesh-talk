@@ -80,6 +80,12 @@ they do not establish delivery or visual correctness by themselves.
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/group-reception-ai-eval-suite.json --report target/ai-eval/group-reception-report.json
 ```
 
+The recovery-presentation case supplies the relevant top-level sections of
+each locale through `context_json_sections`. The report records these sections
+alongside the supporting file paths. The runner treats missing sections as case
+failures. Provider failures and invalid replies also fail their cases while
+allowing the remaining cases to run and write a report.
+
 ## Core Smoke Examples
 
 | Case         | Stable example                                                 | Expected guard                                                                                            |

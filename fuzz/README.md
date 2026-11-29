@@ -4,6 +4,9 @@ The `fuzz/` crate is outside the main Cargo workspace because its libFuzzer runn
 nightly toolchain. Its targets call the same public decode entry points used for untrusted
 network frames and opened peer payloads. The weekly and manual [Fuzz workflow](../.github/workflows/fuzz.yml)
 iterates over every target; a crash artifact is uploaded for reproduction.
+The runner requires the detached `fuzz/Cargo.lock` to resolve without changes.
+When Core dependencies change, refresh and review that lockfile with Cargo and
+run the locked compile check before publishing the change.
 
 The current targets cover LAN announcements, message and reaction payloads, DM and recall
 envelopes, channel metadata and sender keys, ratchet state and headers, file manifests,
@@ -15,7 +18,7 @@ its Rust envelope decoder, not media or WebRTC behavior.
 
 ```bash
 # Fast compile check; stable Rust is sufficient for this check.
-cargo check --manifest-path fuzz/Cargo.toml --bins
+cargo check --locked --manifest-path fuzz/Cargo.toml --bins
 
 # Coverage-guided run (requires rustup nightly and cargo-fuzz).
 cd fuzz

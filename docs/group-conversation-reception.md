@@ -48,7 +48,10 @@ this classification does not prove that the author just composed it. Sender
 clock age is not used to guess network delay.
 
 Native catch-up alerts summarize unique external messages in each processing
-batch. Own-device/history replication is silent. Notification settings, focused
+batch. If the eight-receipt observation limit splits a batch, the alert worker
+continues from the last observed cursor after its one-second deadline, even
+without another incoming message. It parks again once the page is complete.
+Own-device/history replication is silent. Notification settings, focused
 conversation suppression, preview privacy and application lock rules still apply
 to summaries. Separate recovery passes can produce separate summaries; the app
 does not promise a single alert for an arbitrarily long disconnection.
@@ -147,12 +150,19 @@ estimates appear only for measured, incomplete progress.
 
 ## Local storage recovery
 
-A failed plaintext save pauses further group decryption instead of discarding a
-message whose receive key has already been consumed. Exact pending plaintext is
-retained with a 64-message, 8 MiB estimated-allocation budget, then retried
-with capped backoff even
+A failed plaintext save leaves the authoritative receiver checkpoint unchanged.
+The indexed path decrypts a bounded private candidate and installs the receiver
+checkpoint, transcript and reception evidence in the same transaction.
+Persisted ciphertext and the prior checkpoint remain available across process
+restart for work already durably admitted. Retry uses capped backoff even
 without a new peer connection. The uncommitted suffix stays ordered and recovery
 batch completion waits for persistence or an explicit suppression/expiry outcome.
+In-process retry covers recoverable failures with a usable database connection.
+A failed commit, failed rollback or fatal storage error invalidates that database
+owner. Recovery then requires reopening the profile after storage is restored.
+Local clear-history and retention identify retained channels through their
+membership evidence, independently of pending display projection, so they can
+suppress a durably admitted message before its plaintext becomes available.
 Successful rows are published in order; a separate metadata-only terminal
 completes the batch without retaining or republishing message plaintext. Desktop
 consumers handle this terminal before message deduplication or unread counting,
@@ -205,6 +215,9 @@ an exactly-once guarantee across arbitrary crashes or power loss.
   Initial presentation covers 200 rows; full snapshot coverage is tracked
   separately so expanding to 500 does not turn old history into fresh unread.
   Scoped coverage evidence survives lock/unlock without retaining message text.
+  The first durable-reception roster scan revisits retained baselines even
+  when the runtime revision is unchanged, so imports across a lock are visible.
+  Later rounds at that revision drain only the remaining queued work.
   Subsequent observed revisions discover newly imported external identities
   within retained snapshot coverage. This is not pagination over every retained
   historical row: imports outside that window do not receive exact unread

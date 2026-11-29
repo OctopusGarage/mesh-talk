@@ -205,12 +205,16 @@ fn require_scope(
 async fn wait_for_native_alert_change(
     changes: &mut tokio::sync::watch::Receiver<u64>,
     earliest: tokio::time::Instant,
+    pending_page: bool,
 ) -> bool {
-    if changes.changed().await.is_err() {
+    if !pending_page && changes.changed().await.is_err() {
         return false;
     }
     if earliest > tokio::time::Instant::now() {
         tokio::time::sleep_until(earliest).await;
+    }
+    if changes.has_changed().is_err() {
+        return false;
     }
     // Include changes during the delay in the bounded observation. A change
     // during the observation remains pending for the next turn.
@@ -230,9 +234,10 @@ pub(crate) async fn native_alerts<R: tauri::Runtime>(
 ) {
     let mut changes = node.subscribe_ui_changes();
     let mut earliest = None;
+    let mut pending_page = false;
     loop {
         if let Some(deadline) = earliest {
-            if !wait_for_native_alert_change(&mut changes, deadline).await {
+            if !wait_for_native_alert_change(&mut changes, deadline, pending_page).await {
                 return;
             }
         } else {
@@ -247,6 +252,7 @@ pub(crate) async fn native_alerts<R: tauri::Runtime>(
         let Ok(head) = node.reception_head() else {
             return;
         };
+        pending_page = false;
         if head == cursor {
             continue;
         }
@@ -258,10 +264,14 @@ pub(crate) async fn native_alerts<R: tauri::Runtime>(
                 ..Default::default()
             },
         );
-        cursor = head;
         let Ok(page) = page else {
+            cursor = head;
             continue;
         };
+        // A bounded read may end before the batch terminal. Continue at the
+        // rate limit even if no further publication wakes this consumer.
+        cursor = page.next;
+        pending_page = !page.complete;
         let own_account = node.account_id();
         let own_device = node.user_id();
         let receipts: Vec<_> = page.receipts.into_iter().filter(|receipt| {
@@ -454,13 +464,34 @@ mod tests {
         assert!(
             timeout(
                 Duration::from_secs(300),
-                wait_for_native_alert_change(&mut changes, Instant::now()),
+                wait_for_native_alert_change(&mut changes, Instant::now(), false),
             )
             .await
             .is_err()
         );
         drop(send);
-        assert!(!wait_for_native_alert_change(&mut changes, Instant::now()).await);
+        assert!(!wait_for_native_alert_change(&mut changes, Instant::now(), false).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn native_alert_pending_page_continues_without_a_new_event() {
+        use tokio::time::{Duration, Instant, timeout};
+
+        let (send, mut changes) = tokio::sync::watch::channel(0);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let wait = wait_for_native_alert_change(&mut changes, deadline, true);
+        {
+            tokio::pin!(wait);
+            assert!(
+                timeout(Duration::from_millis(900), &mut wait)
+                    .await
+                    .is_err()
+            );
+            assert!(wait.await);
+        }
+        assert_eq!(Instant::now(), deadline);
+        drop(send);
+        assert!(!wait_for_native_alert_change(&mut changes, deadline, true).await);
     }
 
     #[tokio::test(start_paused = true)]
@@ -471,7 +502,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(1);
         send.send(1).unwrap();
         {
-            let wait = wait_for_native_alert_change(&mut changes, deadline);
+            let wait = wait_for_native_alert_change(&mut changes, deadline, false);
             tokio::pin!(wait);
             assert!(
                 timeout(Duration::from_millis(900), &mut wait)
@@ -486,7 +517,7 @@ mod tests {
         assert!(!changes.has_changed().unwrap());
 
         send.send(3).unwrap();
-        assert!(wait_for_native_alert_change(&mut changes, deadline).await);
+        assert!(wait_for_native_alert_change(&mut changes, deadline, false).await);
         assert_eq!(*changes.borrow(), 3);
     }
 

@@ -476,6 +476,7 @@
         "scripts/diagnostics/playwright-artifacts.test.mjs",
         "scripts/ci/rust-profile.test.mjs",
         ".github/workflows/fuzz.yml",
+        "fuzz/",
         ".github/workflows/glib-0.20-watch.yml",
         "scripts/ci/fuzz-targets.py",
         "scripts/ci/glib-migration.py",
@@ -561,6 +562,7 @@
     {
       "id": "evaluation-context-integrity",
       "paths": [
+        "scripts/ai-eval.mjs",
         "docs/evals/README.md",
         "docs/evals/ai-eval-suite.json",
         "docs/evals/group-reception-ai-eval-suite.json",

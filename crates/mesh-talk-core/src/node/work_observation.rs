@@ -137,6 +137,19 @@ pub(super) struct OrderWorkObserver {
 
 impl OrderWorkObserver {
     #[cfg(test)]
+    pub(super) fn range_query_counts(&self) -> [u64; 6] {
+        [
+            reason::QUERY_VIEW_NEW,
+            reason::QUERY_VIEW_ABSENT,
+            reason::QUERY_STAMP_MISS,
+            reason::QUERY_VIEW_INVALID,
+            reason::QUERY_VIEW_REUSED,
+            reason::QUERY_VIEW_RETAINED,
+        ]
+        .map(|class| self.churn.queries[class - 32])
+    }
+
+    #[cfg(test)]
     pub(super) fn for_test() -> Mutex<Self> {
         Mutex::new(Self {
             started: Instant::now(),

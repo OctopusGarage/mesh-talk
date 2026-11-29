@@ -450,9 +450,18 @@ export async function scanConversationHistory(
   };
   if (!current() || get().historyScanBusy) return;
   const changed = get().historyRevision !== revision;
+  const reconcileAtStartup =
+    durableReception && !changed && get().historyScanRevision === null;
   // The durable cursor owns normal reception. A new account-history
-  // revision still requires legacy reconciliation for imported history.
-  if (durableReception && !changed && !get().historyScanQueue.length) return;
+  // revision still requires reconciliation for imported history. At startup
+  // the current runtime revision cannot account for imports across a lock.
+  if (
+    durableReception &&
+    !changed &&
+    !reconcileAtStartup &&
+    !get().historyScanQueue.length
+  )
+    return;
   let loaded = true;
   // Keep a bounded rotating work queue: later conversations receive a turn,
   // and an individual failure cannot force earlier snapshots to repeat.
@@ -466,9 +475,11 @@ export async function scanConversationHistory(
             !get().historyScanQueue.some(
               (pending) => convKey(pending) === convKey(c),
             ) &&
-            (get().historyScanRevision === null ||
-              changed ||
-              !get().historyBaselines.includes(convKey(c))),
+            (reconcileAtStartup
+              ? get().historyBaselines.includes(convKey(c))
+              : get().historyScanRevision === null ||
+                changed ||
+                !get().historyBaselines.includes(convKey(c))),
         ),
       ].slice(0, 4096),
     });

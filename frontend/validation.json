@@ -2643,6 +2643,10 @@
             "reference": "docs/group-conversation-reception.md#unread-review-and-badge-recovery"
           },
           {
+            "name": "Durable reception reconciles retained history baselines once on startup even when the observed runtime revision is unchanged. Later unchanged refreshes do not repeat completed reads.",
+            "reference": "docs/group-conversation-reception.md#unread-messages-and-notifications"
+          },
+          {
             "name": "The badge writer coalesces current counts, retries with bounded backoff and native admission, and retires with its exact desktop/account/runtime lifetime.",
             "reference": "docs/group-conversation-reception.md#unread-review-and-badge-recovery"
           },

@@ -234,6 +234,81 @@ mod tests {
         assert!(gate.pending.is_none());
         assert_eq!(gate.scope.runtime_id, "ticket");
     }
+
+    #[test]
+    fn bounded_sequences_only_acknowledge_observed_domain_changes() {
+        let domains = [
+            "state",
+            "roster",
+            "delivery",
+            "files",
+            "documents",
+            "sync_status",
+            "read_receipts",
+        ];
+        const ACTIONS: usize = 10;
+        const STEPS: u32 = 5;
+        for sequence in 0..ACTIONS.pow(STEPS) {
+            let mut gate = Gate::new(scope());
+            let mut dirty = 1_u8;
+            let mut reservation = None;
+            let mut actions = sequence;
+            for step in 0..STEPS {
+                let action = actions % ACTIONS;
+                actions /= ACTIONS;
+                match action {
+                    0..=6 => {
+                        gate.invalidate_kind(Some(domains[action]));
+                        let bit = 1 << action;
+                        dirty |= bit;
+                        if let Some(observed) = &mut reservation {
+                            *observed &= !bit;
+                        }
+                    }
+                    7 => {
+                        let result = gate.begin(false);
+                        assert_eq!(result.is_ok(), reservation.is_none(), "{sequence}:{step}");
+                        if result.is_ok() {
+                            let mut snapshot = pending(gate.generation);
+                            snapshot.domains = gate.domains;
+                            gate.pending = Some(snapshot);
+                            reservation = Some(dirty);
+                        }
+                    }
+                    8 => {
+                        if let Some(snapshot) = gate.pending.clone() {
+                            dirty &= !reservation.take().unwrap();
+                            assert_eq!(
+                                gate.acknowledge(snapshot, false),
+                                dirty != 0,
+                                "{sequence}:{step}"
+                            );
+                        }
+                    }
+                    9 => {
+                        gate.begin(true).unwrap();
+                        dirty |= 1;
+                        reservation = None;
+                    }
+                    _ => unreachable!(),
+                }
+                let actual = gate
+                    .domains
+                    .iter()
+                    .enumerate()
+                    .fold(0, |mask, (index, revision)| {
+                        mask | (u8::from(*revision != 0) << index)
+                    });
+                assert_eq!(actual, dirty, "{sequence}:{step}");
+                assert_eq!(
+                    gate.pending.is_some(),
+                    reservation.is_some(),
+                    "{sequence}:{step}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn profile_pages_advance_only_after_ack_and_restart_on_revision_or_renderer_change() {
         let mut gate = Gate::new(scope());
