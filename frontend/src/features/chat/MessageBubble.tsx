@@ -11,7 +11,6 @@ import {
 } from "@/lib/automaticDownloads";
 import { createAttachmentDecision } from "./attachments/attachmentDecision";
 import { useLayoutEffect, useMemo, useState } from "react";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   Star,
   Link2,
@@ -42,12 +41,12 @@ import {
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { chat } from "@/lib/api";
-import { saveAttachment } from "@/lib/attachmentSave";
+import { revealSavedAttachment, saveAttachment } from "@/lib/attachmentSave";
 import {
   attachmentLabel,
   isDirectoryAttachment,
 } from "@/lib/directoryAttachment";
-import { useSavedDownloads } from "@/lib/savedDownloads";
+import { useSavedDownloadPath } from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { formatTime, humanSize, shortId } from "@/lib/format";
@@ -108,7 +107,7 @@ function FileBubble({
 }) {
   const { t } = useTranslation();
   const setError = useChat((s) => s.setError);
-  const savedPath = useSavedDownloads()[file.fileConv];
+  const savedPath = useSavedDownloadPath(file.fileConv);
   const status = useFileStatus(
     savedPath ? undefined : file.fileConv || undefined,
   );
@@ -154,16 +153,10 @@ function FileBubble({
     }
   };
 
-  const reveal = async () => {
-    if (!savedPath) return;
-    const lease = captureChatOwnership();
-    try {
-      await revealItemInDir(savedPath);
-    } catch (e) {
-      if (lease.current())
-        setError(t("files.couldntOpen", { error: errorMessage(e) }));
-    }
-  };
+  const reveal = () =>
+    revealSavedAttachment(file.fileConv, captureChatOwnership(), (error) =>
+      setError(t("files.couldntOpen", { error: errorMessage(error) })),
+    );
 
   const decideAttachment = createAttachmentDecision({
     captureOwnership: captureChatOwnership,

@@ -1,5 +1,6 @@
 import {
   canParticipateChannel,
+  channelLifecycle,
   isChannelInvitation,
 } from "../channelPermissions";
 import type { TFunction } from "i18next";
@@ -81,13 +82,8 @@ export function conversationList(
   for (const c of channels) {
     const id = c.channel_id;
     const participant = canParticipateChannel(c);
-    const access = c.account_access;
-    const roleKnown = access !== undefined;
-    const accessPending = roleKnown && (!access || access.role === "unknown");
-    const referenceOnly = c.shared_reference && !roleKnown;
-    const dissolved = roleKnown ? access?.role === "dissolved" : c.dissolved;
-    const archived = !roleKnown && c.archived;
-    const left = roleKnown ? access?.role === "left" : c.left;
+    const { accessPending, archived, dissolved, left } = channelLifecycle(c);
+    const referenceOnly = c.shared_reference && c.account_access === undefined;
     const lifecycleCaption = c.previous_account
       ? t("conversation.previousAccountChannel")
       : participant

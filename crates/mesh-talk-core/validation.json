@@ -2085,7 +2085,7 @@
             "reference": "docs/network-design-reference.md#runtime-delivery-observations"
           },
           {
-            "name": "Slow destinations cannot monopolize receipt or file scheduling",
+            "name": "Slow destinations cannot monopolize receipt or file scheduling. An unreadable work snapshot preserves accepted outbox work, and a stale control completion cannot retire a replacement task or reuse its route snapshot.",
             "reference": "docs/ARCHITECTURE.md"
           },
           {
@@ -2848,6 +2848,9 @@
             "node::delivery_store::tests::",
             "node::delivery_retry::tests::",
             "node::delivery_runtime::diagnostic_tests::",
+            "node::delivery_runtime_tests::owned_read_failure_delivery_snapshot_keeps_accepted_work_without_sending",
+            "node::delivery_runtime_tests::busy_delivery_slots_preserve_the_next_queued_destination_turn",
+            "node::delivery_runtime_tests::automatic_first_send_rechecks_receipts_after_early_empty_control_round",
             "node::delivery_runtime_tests::empty_delivery_worker_parks_until_new_durable_demand",
             "node::delivery_runtime_tests::relay_held_",
             "private_file_restart_advances_twenty_four_pending_scopes_fairly",
@@ -2998,6 +3001,7 @@
     {
       "id": "core-indexed-current-profiles",
       "paths": [
+        "crates/mesh-talk-core/src/node/current_profile_page.rs",
         "crates/mesh-talk-core/src/node/profile_store/",
         "crates/mesh-talk-core/src/node/account_profile_data/",
         "crates/mesh-talk-core/src/node/trust_card/",

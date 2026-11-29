@@ -415,7 +415,8 @@ export function Composer({
   const send = () => {
     if (sendPendingRef.current || admissionPending) return;
     if (pendingFiles.length) {
-      if (sendingFiles || !onPasteFiles) return;
+      if (!onPasteFiles) return;
+      sendPendingRef.current = true;
       setSendingFiles(true);
       void onPasteFiles(pendingFiles)
         .then(
@@ -438,7 +439,10 @@ export function Composer({
             setSendRejected(true);
           },
         )
-        .finally(() => setSendingFiles(false));
+        .finally(() => {
+          sendPendingRef.current = false;
+          setSendingFiles(false);
+        });
       return;
     }
     const candidate = text.trim();

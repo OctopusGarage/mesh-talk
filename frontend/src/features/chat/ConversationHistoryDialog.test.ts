@@ -2,7 +2,8 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
+import type { ChatMessage } from "@/store/chat";
 
 const { historyApi, dialog } = vi.hoisted(() => ({
   historyApi: {
@@ -14,7 +15,7 @@ const { historyApi, dialog } = vi.hoisted(() => ({
         text: "private history from Alice",
         wallClock: 1,
         replyTo: null,
-        file: null,
+        file: null as ChatMessage["file"] | null,
         recalled: false,
         recalledText: null,
         sticker: null,
@@ -33,6 +34,8 @@ const { historyApi, dialog } = vi.hoisted(() => ({
   },
   dialog: {
     now: Date.now(),
+    saved: {} as Record<string, string>,
+    reveal: vi.fn(),
     onOpenChange: null as null | ((open: boolean) => void),
   },
 }));
@@ -56,8 +59,13 @@ vi.mock("@/store/fileAvailability", () => ({
   watchFileAvailability: () => () => {},
 }));
 vi.mock("@/lib/savedDownloads", () => ({
-  useSavedDownloads: () => ({}),
+  useSavedDownloads: () => dialog.saved,
+  savedDownloadPath: (key: string) => dialog.saved[key],
+  useSavedDownloadPath: () => undefined,
   rememberSavedDownload: () => {},
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  revealItemInDir: dialog.reveal,
 }));
 vi.mock("./ClearHistoryButton", () => ({ ClearHistoryButton: () => null }));
 vi.mock("./MediaPreview", () => ({ MediaPreview: () => null }));
@@ -277,5 +285,47 @@ it("offers a fresh recent retry after navigating beyond a blocked gap", async ()
     expect(container.textContent).not.toContain("Retry recent messages");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("reveals a saved history attachment and reports a file manager failure in the dialog", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const [item] = await historyApi.ownerHistory();
+  historyApi.ownerHistory.mockResolvedValueOnce([
+    {
+      ...item,
+      file: {
+        fileConv: "history-file",
+        name: "document.txt",
+        size: 10,
+        media: false,
+        mime: "text/plain",
+      },
+    },
+  ]);
+  dialog.saved = { "history-file": "/Downloads/document.txt" };
+  dialog.reveal.mockRejectedValueOnce(new Error("File manager unavailable"));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationHistoryDialog, {
+          conversation: { kind: "account", id: "alice", name: "Alice" },
+        }),
+      ),
+    );
+    await act(async () => dialog.onOpenChange?.(true));
+    const button = [...container.querySelectorAll("button")].find(
+      (item) => item.textContent === i18n.t("files.reveal"),
+    )!;
+    await act(async () => button.click());
+    expect(dialog.reveal).toHaveBeenCalledExactlyOnceWith(
+      "/Downloads/document.txt",
+    );
+    expect(container.textContent).toContain("File manager unavailable");
+  } finally {
+    await act(async () => root.unmount());
+    dialog.saved = {};
+    dialog.reveal.mockReset();
   }
 });

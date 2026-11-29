@@ -36,10 +36,11 @@ import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { useCopyFeedback } from "./useCopyFeedback";
 import { useDiagnosticsController } from "./diagnostics/useDiagnosticsController";
 import { HostResourceMonitor } from "./diagnostics/HostResourceMonitor";
-import type { DiagNetworkInfo, DiagPeerInfo } from "@/lib/types";
+import type { DiagNetworkInfo, DiagPeerInfo, PresenceMap } from "@/lib/types";
 
 /** A peer seen within this window reads as "online" (breathing teal). */
 const ONLINE_SECS = 30;
+const EMPTY_PRESENCE: PresenceMap = {};
 
 /** A monospace value that copies itself to the clipboard when clicked. */
 function CopyValue({ value, label }: { value: string; label?: string }) {
@@ -150,7 +151,7 @@ export function DiagnosticsDialog({
       solo.push(p);
     }
   }
-  const presenceMap = usePresence((s) => s.map);
+  const presenceMap = usePresence((s) => (open ? s.map : EMPTY_PRESENCE));
   const onlineAccounts = new Set(
     peers
       .filter(

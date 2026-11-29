@@ -1558,6 +1558,52 @@ it("coalesces roster invalidations and preserves readiness after an older failur
   expect(useChat.getState().ready).toBe(true);
 });
 
+it.each(["generation", "pending"] as const)(
+  "rejects a held roster snapshot after %s invalidation",
+  async (kind) => {
+    let entered!: () => void;
+    const firstRead = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release!: (rows: unknown[]) => void;
+    const held = new Promise<unknown[]>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    controlCommands((command) => {
+      if (command !== "list_peers") return undefined;
+      if (++reads === 1) {
+        entered();
+        return held;
+      }
+      return [{ user_id: "peer", name: "Fresh" }];
+    });
+    const observed: string[] = [];
+    const stop = useChat.subscribe((state) => {
+      observed.push(...state.peers.map((peer) => peer.name));
+    });
+    try {
+      const first = useChat.getState().refreshRoster();
+      await firstRead;
+      if (kind === "generation") {
+        useChat.setState((state) => ({
+          rosterRequest: state.rosterRequest + 1,
+        }));
+      } else {
+        void useChat.getState().refreshRoster();
+      }
+      release([{ user_id: "peer", name: "Stale" }]);
+      await first;
+      expect(observed).not.toContain("Stale");
+      expect(reads).toBe(kind === "pending" ? 2 : 1);
+      if (kind === "pending")
+        expect(useChat.getState().peers[0].name).toBe("Fresh");
+    } finally {
+      stop();
+    }
+  },
+);
+
 it("refreshes imported history when the runtime projection changes", async () => {
   let revision = 1;
   invoke.mockImplementation((command: string) => {

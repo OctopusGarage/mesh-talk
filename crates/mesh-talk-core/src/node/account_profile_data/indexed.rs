@@ -2,14 +2,13 @@
 //! domain; the shared publisher only owns encrypted source retirement.
 use super::{AccountProfile, MAGIC, MAX_ACCOUNTS, MAX_STORE_BYTES};
 use crate::eventlog::LogError;
+use crate::node::current_profile_page::select_current_profile_page;
 use crate::node::transcript_repository::{ACCOUNT_PROFILES, publication::PublishedHistorySource};
 use crate::storage::{profile::context::ProfileStorage, record_log::EncryptedRecordLog};
 use bincode::Options;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
 
-const PAGE_ROWS: usize = 16;
-const PAGE_BYTES: usize = 1024 * 1024;
 const SCHEMA: &str = "
 CREATE TABLE current_account_profile_state(singleton INTEGER PRIMARY KEY CHECK(singleton=1),revision INTEGER NOT NULL DEFAULT 0 CHECK(typeof(revision)='integer' AND revision>=0),records INTEGER NOT NULL DEFAULT 0 CHECK(records>=0),wire_bytes INTEGER NOT NULL DEFAULT 0 CHECK(wire_bytes>=0));
 CREATE TABLE current_account_profile_headers(account TEXT PRIMARY KEY CHECK(length(account)=32),version BLOB NOT NULL CHECK(length(version)=8),created BLOB CHECK(created IS NULL OR length(created)=8),encoded_bytes INTEGER NOT NULL CHECK(encoded_bytes>=0),change_revision INTEGER NOT NULL CHECK(change_revision>0),projection_pending INTEGER NOT NULL CHECK(projection_pending IN (0,1)),name TEXT NOT NULL CHECK(length(CAST(name AS BLOB))<=256)) WITHOUT ROWID;
@@ -304,24 +303,26 @@ impl IndexedAccountProfileStore {
     }
     pub(crate) fn page(&self, after: Option<&str>) -> Result<AccountProfilePage, LogError> {
         self.source.profile().database().read(|c| {
-            let mut statement=c.prepare_cached("SELECT account,encoded_bytes FROM current_account_profile_headers WHERE (?1 IS NULL OR account>?1) ORDER BY account LIMIT 17")?;
-            let mut rows=statement.query([after])?;
-            let mut selected=Vec::with_capacity(PAGE_ROWS);
-            let mut charged=0usize;
-            let mut complete=true;
-            while let Some(row)=rows.next()? {
-                let account=row.get_ref(0)?.as_str().map_err(|_|invalid("invalid current profile account"))?;
-                let size=usize::try_from(row.get::<_,i64>(1)?).map_err(|_|invalid("invalid current profile size"))?.checked_add(account.len()).ok_or(LogError::RepositoryCounterExhausted)?;
-                if selected.len()==PAGE_ROWS || charged.saturating_add(size)>PAGE_BYTES {
-                    if selected.is_empty() { return Err(LogError::PageBudgetTooSmall {required:size}); }
-                    complete=false; break;
-                }
-                charged+=size; selected.push(account.to_owned());
+            let (selected, complete) = select_current_profile_page(
+                c,
+                "SELECT account,encoded_bytes FROM current_account_profile_headers
+                 WHERE (?1 IS NULL OR account>?1) ORDER BY account LIMIT ?2",
+                after,
+                "invalid current profile account",
+                "invalid current profile size",
+            )?;
+            let mut values = Vec::with_capacity(selected.len());
+            for account in &selected {
+                values.push(
+                    Self::read_on(c, account)?
+                        .ok_or_else(|| invalid("selected profile disappeared"))?,
+                );
             }
-            drop(rows); drop(statement);
-            let mut values=Vec::with_capacity(selected.len());
-            for account in &selected { values.push(Self::read_on(c,account)?.ok_or_else(||invalid("selected profile disappeared"))?); }
-            Ok(AccountProfilePage {rows:values,after:selected.last().cloned(),complete})
+            Ok(AccountProfilePage {
+                rows: values,
+                after: selected.last().cloned(),
+                complete,
+            })
         })
     }
     #[cfg(test)]

@@ -174,33 +174,38 @@ struct ControlRoutes {
     demand_generation: u64,
 }
 
+struct ActiveControl {
+    task: tokio::task::AbortHandle,
+    routes: ControlRoutes,
+}
+
 /// Task IDs distinguish an aborted route owner from its same-key replacement.
 #[derive(Default)]
 struct ControlTaskOwners {
-    current: std::collections::HashMap<ControlWork, tokio::task::AbortHandle>,
+    current: std::collections::HashMap<ControlWork, ActiveControl>,
     owners: std::collections::HashMap<tokio::task::Id, ControlWork>,
 }
 impl ControlTaskOwners {
-    fn insert(&mut self, key: ControlWork, task: tokio::task::AbortHandle) {
+    fn insert(&mut self, key: ControlWork, routes: ControlRoutes, task: tokio::task::AbortHandle) {
         self.owners.insert(task.id(), key.clone());
-        self.current.insert(key, task);
+        self.current.insert(key, ActiveControl { task, routes });
     }
-    fn finished(&mut self, task: tokio::task::Id) -> Option<ControlWork> {
+    fn finished(&mut self, task: tokio::task::Id) -> Option<(ControlWork, ControlRoutes)> {
         let key = self.owners.remove(&task)?;
         if self
             .current
             .get(&key)
-            .is_some_and(|current| current.id() == task)
+            .is_some_and(|current| current.task.id() == task)
         {
-            self.current.remove(&key);
-            Some(key)
+            let current = self.current.remove(&key)?;
+            Some((key, current.routes))
         } else {
             None
         }
     }
     fn cancel(&mut self, key: &ControlWork) {
-        if let Some(task) = self.current.remove(key) {
-            task.abort();
+        if let Some(current) = self.current.remove(key) {
+            current.task.abort();
         }
     }
     fn clear(&mut self) {
@@ -222,7 +227,88 @@ impl ControlWork {
     }
 }
 
+type DestinationRetryKey = (EventId, [u8; 32], [u8; 32]);
+
+struct ControlCompletion {
+    key: ControlWork,
+    persistence_failed: bool,
+    progress: Reconciliation,
+    observation: Option<(
+        super::delivery_observation::AttemptToken,
+        Option<DeliveryRecoveryReason>,
+    )>,
+    fresh_hold: bool,
+}
+
+impl ControlCompletion {
+    fn exchange(key: ControlWork, progress: Reconciliation) -> Self {
+        Self {
+            key,
+            persistence_failed: false,
+            progress,
+            observation: None,
+            fresh_hold: false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ControlRetries {
+    peers: super::delivery_retry::RetrySchedule<(u8, String), ControlRouteInput>,
+    custody: super::delivery_retry::RetrySchedule<DestinationRetryKey, ControlRouteInput>,
+    receipts: super::delivery_retry::RetrySchedule<DestinationRetryKey, ControlRouteInput>,
+}
+
+impl ControlRetries {
+    fn clear(&mut self) {
+        self.peers.clear();
+        self.custody.clear();
+        self.receipts.clear();
+    }
+
+    fn record_completion(
+        &mut self,
+        key: &ControlWork,
+        routes: &ControlRoutes,
+        current: &ControlRoutes,
+        progress: Reconciliation,
+        fresh_hold: bool,
+        now: std::time::Instant,
+    ) {
+        // Presence expiry and unrelated demand do not invalidate a fresh Have.
+        // Endpoint, relay and policy changes do.
+        let qualified_hold = fresh_hold
+            && routes.same_endpoints(current)
+            && routes.policy_generation == current.policy_generation;
+        let input = if qualified_hold { current } else { routes }.retry_routes();
+        let peer_key = key.retry_key(&routes.peer);
+        if let ControlWork::Destination(event) = key {
+            let hint = (*event, routes.peer.ed25519_pub, routes.peer.x25519_pub);
+            if qualified_hold {
+                self.receipts.forget(&hint);
+                self.custody
+                    .settled(hint, input.clone(), QUIET_REPAIR_INTERVAL, now);
+            }
+            if progress == Reconciliation::Quiet {
+                let delay = self
+                    .custody
+                    .remaining(&hint, &input, now)
+                    .unwrap_or(std::time::Duration::from_millis(500));
+                self.receipts.settled(hint, input.clone(), delay, now);
+            }
+            // Exact-event custody and receipt timing cannot block another event.
+            progress.schedule_destination_peer(&mut self.peers, peer_key, input, now);
+        } else {
+            progress.schedule(&mut self.peers, peer_key, input, now);
+        }
+    }
+}
+
 impl ControlRoutes {
+    fn same_endpoints(&self, other: &Self) -> bool {
+        self.endpoints == other.endpoints && self.relays == other.relays
+    }
+
     fn retry_routes(&self) -> ControlRouteInput {
         ControlRouteInput {
             endpoints: self.endpoints.clone(),
@@ -533,6 +619,13 @@ struct FileScan {
     slots: usize,
 }
 
+struct DeliverySnapshot {
+    destination: Option<(EventId, super::delivery_store::DeliveryReference)>,
+    receipt: Option<ReceiptDelivery>,
+    files: Vec<FileWork>,
+    file_cursor: Option<FileKey>,
+}
+
 impl FileScan {
     fn read(self, store: &DeliveryStore) -> (Vec<FileWork>, Option<FileKey>) {
         let mut files = Vec::with_capacity(self.slots);
@@ -555,6 +648,15 @@ impl FileScan {
 }
 
 impl FileDeliveryScheduler {
+    async fn reset_network(&mut self) {
+        self.workers.shutdown().await;
+        self.running_sockets.clear();
+        self.transfers.clear();
+        self.relay_cooldowns.clear();
+        self.retries.clear();
+        self.parked.clear();
+    }
+
     fn scan(&mut self, node: &Node) -> FileScan {
         self.scan_at(node, std::time::Instant::now())
     }
@@ -2845,22 +2947,19 @@ impl Node {
         }
     }
 
-    fn cancel_changed_delivery_routes(
-        &self,
-        active: &mut std::collections::HashMap<ControlWork, ControlRoutes>,
-        owners: &mut ControlTaskOwners,
-    ) {
-        let changed: Vec<_> = active
+    fn cancel_changed_delivery_routes(&self, owners: &mut ControlTaskOwners) {
+        let changed: Vec<_> = owners
+            .current
             .iter()
-            .filter(|(_, routes)| {
+            .filter(|(_, current)| {
+                let routes = &current.routes;
                 let current = self.control_routes(&routes.peer);
-                current.endpoints != routes.endpoints || current.relays != routes.relays
+                !routes.same_endpoints(&current)
             })
             .map(|(key, _)| key.clone())
             .collect();
         for key in changed {
             owners.cancel(&key);
-            active.remove(&key);
             // A completed-but-unjoined old task may have moved its observation
             // token out of its Drop guard. Remove only that exact destination.
             if let ControlWork::Destination(event) = key {
@@ -2874,6 +2973,102 @@ impl Node {
                 self.delivery_status_notify.notify_waiters();
             }
         }
+    }
+
+    async fn finish_delivery_control(
+        &self,
+        result: Option<Result<(tokio::task::Id, ControlCompletion), tokio::task::JoinError>>,
+        owners: &mut ControlTaskOwners,
+        retries: &mut ControlRetries,
+        diagnostic: &mut DeliveryDiagnosticThrottle,
+    ) -> bool {
+        match result {
+            Some(Ok((task, completion))) => {
+                let ControlCompletion {
+                    key,
+                    persistence_failed,
+                    progress,
+                    observation,
+                    fresh_hold,
+                } = completion;
+                if let Some((owner, routes)) = owners.finished(task)
+                    && owner == key
+                {
+                    if matches!(key, ControlWork::Pull(_)) {
+                        use super::work_observation::reason;
+                        let reason = match progress {
+                            Reconciliation::Advanced => reason::PULL_ADVANCED,
+                            Reconciliation::Quiet => reason::PULL_QUIET,
+                            Reconciliation::Limited
+                            | Reconciliation::More
+                            | Reconciliation::Deferred => reason::PULL_DEFERRED,
+                        };
+                        self.observe_mailbox_work(reason, None);
+                    }
+                    let now = std::time::Instant::now();
+                    let current_routes = self.control_routes(&routes.peer);
+                    retries.record_completion(
+                        &key,
+                        &routes,
+                        &current_routes,
+                        progress,
+                        fresh_hold,
+                        now,
+                    );
+                    if let Some((token, reason)) = observation {
+                        self.finish_delivery_observation_with_reason(token, reason);
+                    }
+                    if progress == Reconciliation::More {
+                        // Return retained work through normal cursor and capacity admission.
+                        tokio::task::yield_now().await;
+                        self.delivery_notify.notify_one();
+                    }
+                }
+                if persistence_failed {
+                    diagnostic.warn_if_due();
+                }
+            }
+            Some(Err(error)) => {
+                owners.finished(error.id());
+                // A panicked child retires the worker and its remaining lanes.
+                if !error.is_cancelled() {
+                    log::error!("automatic delivery control task failed: {error}");
+                    return false;
+                }
+            }
+            None => {}
+        }
+        true
+    }
+
+    fn read_delivery_snapshot(
+        &self,
+        destination_cursor: Option<Option<EventId>>,
+        receipt_cursor: Option<Option<EventId>>,
+        file_scan: FileScan,
+    ) -> Result<DeliverySnapshot, LogError> {
+        #[cfg(test)]
+        if let Some(hook) = self.delivery_snapshot_hook.lock().unwrap().take() {
+            hook();
+        }
+        let mut store = self.delivery.lock().expect("delivery lock not poisoned");
+        self.recover_delivery(&mut store)?;
+        // Parked destinations need only a durable reference until retry admission.
+        let destination = destination_cursor.and_then(|cursor| store.next_destination(cursor));
+        let receipt = receipt_cursor.and_then(|cursor| {
+            store
+                .retry_receipts_after(cursor, 1)
+                .into_iter()
+                .next()
+                .or_else(|| store.retry_receipts_after(None, 1).into_iter().next())
+        });
+        let (files, file_cursor) = file_scan.read(&store);
+        Ok(DeliverySnapshot {
+            destination,
+            receipt,
+            files,
+            file_cursor,
+        })
     }
 
     /// Shared by desktop, CLI and SDK accept-loop hosts. The future owns all
@@ -2893,14 +3088,7 @@ impl Node {
         // every control dial/exchange. Never detach work from this lifetime.
         let mut controls = tokio::task::JoinSet::new();
         let mut control_owners = ControlTaskOwners::default();
-        let mut active: std::collections::HashMap<ControlWork, ControlRoutes> =
-            std::collections::HashMap::new();
-        let mut retries = super::delivery_retry::RetrySchedule::default();
-        // Custody qualifies one exact destination, whereas failures pace the
-        // peer lane. One held event must not park another queued event.
-        let mut quiet_destinations = super::delivery_retry::RetrySchedule::default();
-        // Exact-event receipt polls cannot park another message on the peer lane.
-        let mut receipt_polls = super::delivery_retry::RetrySchedule::default();
+        let mut retries = ControlRetries::default();
         let mut network = self.network_changes.subscribe();
         let mut roster_changes = self.subscribe_roster_changes();
         let mut roster_open = true;
@@ -2931,20 +3119,12 @@ impl Node {
                 _ = network.changed() => {
                     self.clear_delivery_observations();
                     self.sessions.network_changed();
-                    file_scheduler.workers.shutdown().await;
-                    file_scheduler.running_sockets.clear();
-                    file_scheduler.transfers.clear();
-                    file_scheduler.relay_cooldowns.clear();
-                    file_scheduler.retries.clear();
-                    file_scheduler.parked.clear();
+                    file_scheduler.reset_network().await;
                     self.relay_retry_after.lock().expect("relay retry lock not poisoned").clear();
                     controls.shutdown().await;
                     self.clear_delivery_observations();
                     control_owners.clear();
-                    active.clear();
                     retries.clear();
-                    quiet_destinations.clear();
-                    receipt_polls.clear();
                     self.channel_recovery_notify.notify_one();
                     self.account_sync_notify.notify_one();
                     self.bridge_notify.notify_one();
@@ -2953,72 +3133,11 @@ impl Node {
                     }
                 },
                 result = controls.join_next_with_id(), if !controls.is_empty() => {
-                    match result {
-                        Some(Ok((task, (key, persistence_failed, progress, observation, fresh_hold)))) => {
-                            if control_owners.finished(task).as_ref() == Some(&key)
-                                && let Some(routes) = active.remove(&key) {
-                                if matches!(key, ControlWork::Pull(_)) {
-                                    let reason = match progress {
-                                        Reconciliation::Advanced => super::work_observation::reason::PULL_ADVANCED,
-                                        Reconciliation::Quiet => super::work_observation::reason::PULL_QUIET,
-                                        Reconciliation::Limited => super::work_observation::reason::PULL_DEFERRED,
-                                        Reconciliation::More => super::work_observation::reason::PULL_DEFERRED,
-                                        Reconciliation::Deferred => super::work_observation::reason::PULL_DEFERRED,
-                                    };
-                                    self.observe_mailbox_work(reason, None);
-                                }
-                                let now = std::time::Instant::now();
-                                // A fresh authenticated Have can finish after discovery
-                                // presence expires or unrelated demand is queued. Capture
-                                // those scheduling inputs at completion, while rejecting
-                                // any changed endpoint, relay or authorization generation.
-                                let current_routes = self.control_routes(&routes.peer);
-                                let same_route = current_routes.endpoints == routes.endpoints
-                                    && current_routes.relays == routes.relays
-                                    && current_routes.policy_generation == routes.policy_generation;
-                                let input = if fresh_hold && same_route {
-                                    current_routes.retry_routes()
-                                } else { routes.retry_routes() };
-                                if let ControlWork::Destination(event) = &key {
-                                    let hint = (*event, routes.peer.ed25519_pub, routes.peer.x25519_pub);
-                                    if fresh_hold && same_route {
-                                        receipt_polls.forget(&hint);
-                                        quiet_destinations.settled(hint, input.clone(), QUIET_REPAIR_INTERVAL, now);
-                                    }
-                                    if progress == Reconciliation::Quiet {
-                                        let delay = quiet_destinations.remaining(&hint, &input, now)
-                                            .unwrap_or(Duration::from_millis(500));
-                                        receipt_polls.settled(hint, input.clone(), delay, now);
-                                        progress.schedule_destination_peer(&mut retries, key.retry_key(&routes.peer), input, now);
-                                    } else {
-                                        progress.schedule(&mut retries, key.retry_key(&routes.peer), input, now);
-                                    }
-                                } else {
-                                    progress.schedule(&mut retries, key.retry_key(&routes.peer), input, now);
-                                }
-                                if let Some((token, reason)) = observation { self.finish_delivery_observation_with_reason(token, reason); }
-                                if progress == Reconciliation::More {
-                                    // A completed bounded exchange retained work. Return
-                                    // through normal cursor/capacity admission promptly;
-                                    // failures and sparse polls keep their own pacing.
-                                    tokio::task::yield_now().await;
-                                    self.delivery_notify.notify_one();
-                                }
-                            }
-                            if persistence_failed {
-                                diagnostic.warn_if_due();
-                            }
-                        }
-                        // A panicked child cannot leave a permanently occupied
-                        // lane. Retire this worker and cancel its remaining work.
-                        Some(Err(error)) => {
-                            if let Some(key) = control_owners.finished(error.id()) { active.remove(&key); }
-                            if !error.is_cancelled() {
-                                log::error!("automatic delivery control task failed: {error}");
-                                return;
-                            }
-                        }
-                        None => {}
+                    if !self
+                        .finish_delivery_control(result, &mut control_owners, &mut retries, &mut diagnostic)
+                        .await
+                    {
+                        return;
                     }
                     continue;
                 },
@@ -3029,21 +3148,22 @@ impl Node {
             // A new route for an active peer/eligible relay must not wait behind
             // an exchange still blocked on its old endpoint. Refresh timestamps
             // and unrelated peers do not invalidate the bounded control batch.
-            self.cancel_changed_delivery_routes(&mut active, &mut control_owners);
+            self.cancel_changed_delivery_routes(&mut control_owners);
             self.prune_delivery_observations();
             // Reading next_destination advances its per-message cursor. Only
             // select work when its lane can admit it, so busy lanes preserve
             // the next queued turn instead of repeatedly skipping it.
-            let destination_capacity = active
+            let destination_capacity = control_owners
+                .current
                 .keys()
                 .filter(|key| matches!(key, ControlWork::Destination(_)))
                 .count()
                 < 2;
-            let receipt_capacity = !active
+            let receipt_capacity = !control_owners
+                .current
                 .keys()
                 .any(|key| matches!(key, ControlWork::Receipt(_)));
             let file_scan = file_scheduler.scan(&self);
-            let node = self.clone();
             let Some(work) = self.runtime_work.admit() else {
                 return;
             };
@@ -3051,37 +3171,24 @@ impl Node {
             self.trace_account_client(&self.identity.public(), || {
                 "file_delivery_snapshot_started".into()
             });
+            let node = self.clone();
             let snapshot = work
                 .spawn_blocking(move || {
-                    #[cfg(test)]
-                    if let Some(hook) = node.delivery_snapshot_hook.lock().unwrap().take() {
-                        hook();
-                    }
-                    let mut store = node.delivery.lock().expect("delivery lock not poisoned");
-                    node.recover_delivery(&mut store)?;
-                    let next = destination_capacity
-                        .then(|| store.next_destination(destination_cursor))
-                        .flatten();
-                    // Scheduling needs only the durable reference. Loading its
-                    // ciphertext here would hydrate every parked destination on
-                    // each scan before the owner checks its retry deadline.
-                    let destination = next;
-                    let receipt = if receipt_capacity {
-                        store
-                            .retry_receipts_after(receipt_cursor, 1)
-                            .into_iter()
-                            .next()
-                            .or_else(|| store.retry_receipts_after(None, 1).into_iter().next())
-                    } else {
-                        None
-                    };
-                    let (files, cursor) = file_scan.read(&store);
-                    Ok::<_, crate::eventlog::LogError>(Some((destination, receipt, files, cursor)))
+                    node.read_delivery_snapshot(
+                        destination_capacity.then_some(destination_cursor),
+                        receipt_capacity.then_some(receipt_cursor),
+                        file_scan,
+                    )
                 })
                 .await
-                .map(|value| value.into_inner());
-            let (destination, receipt, files, cursor) = match snapshot {
-                Ok(Ok(Some(snapshot))) => snapshot,
+                .map(|result| result.into_inner());
+            let DeliverySnapshot {
+                destination,
+                receipt,
+                files,
+                file_cursor: cursor,
+            } = match snapshot {
+                Ok(Ok(snapshot)) => snapshot,
                 Ok(Err(error)) => {
                     log::warn!("delivery snapshot deferred: {error}");
                     diagnostic.warn_if_due();
@@ -3092,10 +3199,6 @@ impl Node {
                     diagnostic.warn_if_due();
                     continue;
                 }
-                Ok(Ok(None)) => {
-                    diagnostic.warn_if_due();
-                    continue;
-                }
             };
             let has_durable_work = destination.is_some() || receipt.is_some() || !files.is_empty();
             if let Some((id, destination)) = destination {
@@ -3103,17 +3206,18 @@ impl Node {
                 let key = ControlWork::Destination(destination.event_id);
                 let routes = self.control_routes(&destination.device);
                 let input = routes.retry_routes();
-                if active
+                if control_owners
+                    .current
                     .keys()
                     .filter(|key| matches!(key, ControlWork::Destination(_)))
                     .count()
                     < 2
-                    && !active.contains_key(&key)
-                    && !active.iter().any(|(key, routes)| {
+                    && !control_owners.current.contains_key(&key)
+                    && !control_owners.current.iter().any(|(key, current)| {
                         matches!(key, ControlWork::Destination(_))
-                            && routes.peer == destination.device
+                            && current.routes.peer == destination.device
                     })
-                    && retries.ready(
+                    && retries.peers.ready(
                         &key.retry_key(&destination.device),
                         &input,
                         std::time::Instant::now(),
@@ -3124,24 +3228,26 @@ impl Node {
                         destination.device.ed25519_pub,
                         destination.device.x25519_pub,
                     );
-                    let held = quiet_destinations
+                    let held = retries
+                        .custody
                         .remaining(&hint, &input, std::time::Instant::now())
                         .is_some();
                     if held
                         && destination.receipt_eligible
-                        && receipt_polls.ready(&hint, &input, std::time::Instant::now())
+                        && retries
+                            .receipts
+                            .ready(&hint, &input, std::time::Instant::now())
                     {
                         let Some(work) = self.runtime_work.admit() else {
                             return;
                         };
                         let node = self.clone();
-                        active.insert(key.clone(), routes);
                         let owner = key.clone();
                         let task = controls.spawn(work.track(async move {
                             let progress = node.collect_destination_receipt(id, &destination).await;
-                            (key, false, progress, None, false)
+                            ControlCompletion::exchange(key, progress)
                         }));
-                        control_owners.insert(owner, task);
+                        control_owners.insert(owner, routes, task);
                     } else if !held {
                         let Some(work) = self.runtime_work.admit() else {
                             return;
@@ -3186,7 +3292,7 @@ impl Node {
                         // This attempt supersedes any earlier quiet observation,
                         // including when it later fails or is cancelled. Returning
                         // to an older route input must not revive the old hint.
-                        quiet_destinations.forget(&(
+                        retries.custody.forget(&(
                             destination.event.id,
                             destination.device.ed25519_pub,
                             destination.device.x25519_pub,
@@ -3199,7 +3305,6 @@ impl Node {
                             node: node.clone(),
                             token: node.begin_delivery_observation(id, &destination),
                         };
-                        active.insert(key.clone(), routes);
                         let owner = key.clone();
                         let task = controls.spawn(work.track(async move {
                             // Move the entire Drop owner into the future. Capturing
@@ -3251,9 +3356,15 @@ impl Node {
                                 Reconciliation::Deferred
                             };
                             let observation = attempt.token.take().map(|token| (token, reason));
-                            (key, failed, reconciliation, observation, progress)
+                            ControlCompletion {
+                                key,
+                                persistence_failed: failed,
+                                progress: reconciliation,
+                                observation,
+                                fresh_hold: progress,
+                            }
                         }));
-                        control_owners.insert(owner, task);
+                        control_owners.insert(owner, routes, task);
                     }
                 }
             }
@@ -3261,11 +3372,12 @@ impl Node {
                 receipt_cursor = Some(receipt.destination.event.id);
                 let key = ControlWork::Receipt(receipt.destination.event.id);
                 let routes = self.control_routes(&receipt.destination.device);
-                if !active
+                if !control_owners
+                    .current
                     .keys()
                     .any(|key| matches!(key, ControlWork::Receipt(_)))
-                    && !active.contains_key(&key)
-                    && retries.ready(
+                    && !control_owners.current.contains_key(&key)
+                    && retries.peers.ready(
                         &key.retry_key(&receipt.destination.device),
                         &routes.retry_routes(),
                         std::time::Instant::now(),
@@ -3275,7 +3387,6 @@ impl Node {
                         return;
                     };
                     let node = self.clone();
-                    active.insert(key.clone(), routes);
                     let owner = key.clone();
                     let task = controls.spawn(work.track(async move {
                         let (progress, _, continuation) = node
@@ -3291,15 +3402,19 @@ impl Node {
                                 .expect("delivery lock not poisoned")
                                 .finish_receipt(receipt.conversation, receipt.original_event_id)
                                 .is_err();
-                        (
+                        ControlCompletion {
                             key,
-                            failed,
-                            Reconciliation::receipt_result(progress, failed, continuation),
-                            None,
-                            false,
-                        )
+                            persistence_failed: failed,
+                            progress: Reconciliation::receipt_result(
+                                progress,
+                                failed,
+                                continuation,
+                            ),
+                            observation: None,
+                            fresh_hold: false,
+                        }
                     }));
-                    control_owners.insert(owner, task);
+                    control_owners.insert(owner, routes, task);
                 }
             }
             file_scheduler.admit(&self, files, cursor);
@@ -3319,7 +3434,10 @@ impl Node {
                         .expect("bridge peers mutex not poisoned")
                         .is_empty());
             let peer = if !has_pull_demand
-                || active.keys().any(|key| matches!(key, ControlWork::Pull(_)))
+                || control_owners
+                    .current
+                    .keys()
+                    .any(|key| matches!(key, ControlWork::Pull(_)))
             {
                 None
             } else {
@@ -3362,9 +3480,12 @@ impl Node {
                 }
                 let key = ControlWork::Pull(peer.user_id.clone());
                 let routes = self.control_routes(&peer.public());
-                if !active.keys().any(|key| matches!(key, ControlWork::Pull(_)))
-                    && !active.contains_key(&key)
-                    && retries.ready(
+                if !control_owners
+                    .current
+                    .keys()
+                    .any(|key| matches!(key, ControlWork::Pull(_)))
+                    && !control_owners.current.contains_key(&key)
+                    && retries.peers.ready(
                         &key.retry_key(&peer.public()),
                         &routes.retry_routes(),
                         std::time::Instant::now(),
@@ -3374,13 +3495,12 @@ impl Node {
                         return;
                     };
                     let node = self.clone();
-                    active.insert(key.clone(), routes);
                     let owner = key.clone();
                     let task = controls.spawn(work.track(async move {
                         let progress = node.reconcile_delivery_peer(&peer).await;
-                        (key, false, progress, None, false)
+                        ControlCompletion::exchange(key, progress)
                     }));
-                    control_owners.insert(owner, task);
+                    control_owners.insert(owner, routes, task);
                 }
             }
         }
@@ -5277,8 +5397,7 @@ mod diagnostic_tests {
         let task = tasks.spawn(std::future::pending::<()>());
         let id = task.id();
         let mut owners = super::ControlTaskOwners::default();
-        owners.insert(key.clone(), task);
-        let mut active = std::collections::HashMap::from([(key.clone(), initial)]);
+        owners.insert(key.clone(), initial, task);
         let baseline = node
             .roster
             .lock()
@@ -5307,13 +5426,13 @@ mod diagnostic_tests {
                 assert_ne!(record.addr, preferred);
                 preferred = record.addr;
             }
-            node.cancel_changed_delivery_routes(&mut active, &mut owners);
+            node.cancel_changed_delivery_routes(&mut owners);
             assert!(
-                active.contains_key(&key),
+                owners.current.contains_key(&key),
                 "known route preference must not cancel current control owner"
             );
-            assert_eq!(owners.current[&key].id(), id);
-            assert!(!owners.current[&key].is_finished());
+            assert_eq!(owners.current[&key].task.id(), id);
+            assert!(!owners.current[&key].task.is_finished());
             let refreshed = node.control_routes(&peer.public()).retry_routes();
             assert_eq!(refreshed, input);
             assert!(
@@ -5330,12 +5449,11 @@ mod diagnostic_tests {
             &node.control_routes(&peer.public()).retry_routes(),
             now
         ));
-        node.cancel_changed_delivery_routes(&mut active, &mut owners);
+        node.cancel_changed_delivery_routes(&mut owners);
         assert!(
-            !active.contains_key(&key),
+            !owners.current.contains_key(&key),
             "new eligible endpoint must retire old control owner"
         );
-        assert!(!owners.current.contains_key(&key));
         let before_policy = node.control_routes(&peer.public()).retry_routes();
         node.privacy
             .generation
@@ -5499,19 +5617,87 @@ mod diagnostic_tests {
         let key = super::ControlWork::Pull("fixture".into());
         let mut tasks = tokio::task::JoinSet::new();
         let mut owners = super::ControlTaskOwners::default();
+        let routes = |policy_generation| super::ControlRoutes {
+            peer: crate::identity::device::DeviceIdentity::generate().public(),
+            relays: Default::default(),
+            endpoints: Default::default(),
+            publicly_observed: false,
+            policy_generation,
+            demand_generation: 0,
+        };
         let old = tasks.spawn(std::future::pending::<()>());
         let old_id = old.id();
-        owners.insert(key.clone(), old);
+        owners.insert(key.clone(), routes(1), old);
         owners.cancel(&key);
         let replacement = tasks.spawn(std::future::pending::<()>());
         let replacement_id = replacement.id();
-        owners.insert(key.clone(), replacement);
+        owners.insert(key.clone(), routes(2), replacement);
         let error = tasks.join_next_with_id().await.unwrap().unwrap_err();
         assert!(error.is_cancelled());
         assert_eq!(error.id(), old_id);
         assert!(owners.finished(error.id()).is_none());
-        assert_eq!(owners.current[&key].id(), replacement_id);
+        assert_eq!(owners.current[&key].task.id(), replacement_id);
+        assert_eq!(owners.current[&key].routes.policy_generation, 2);
         tasks.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn stale_control_completion_cannot_retire_replacement_or_wake_delivery() {
+        use super::super::test_support::node_with_files;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let key = super::ControlWork::Pull(peer.user_id());
+        let mut owners = super::ControlTaskOwners::default();
+        let mut jobs = tokio::task::JoinSet::new();
+        let mut retries = super::ControlRetries::default();
+        let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
+
+        let old_key = key.clone();
+        let old = jobs.spawn(async move {
+            super::ControlCompletion::exchange(old_key, super::Reconciliation::More)
+        });
+        owners.insert(key.clone(), node.control_routes(&peer.public()), old);
+        let stale = jobs.join_next_with_id().await;
+        let replacement_key = key.clone();
+        let replacement = jobs.spawn(async move {
+            super::ControlCompletion::exchange(replacement_key, super::Reconciliation::More)
+        });
+        owners.insert(
+            key.clone(),
+            node.control_routes(&peer.public()),
+            replacement,
+        );
+
+        assert!(
+            node.finish_delivery_control(stale, &mut owners, &mut retries, &mut diagnostic)
+                .await
+        );
+        assert!(owners.current.contains_key(&key));
+        assert!(
+            tokio::time::timeout(std::time::Duration::ZERO, node.delivery_notify.notified())
+                .await
+                .is_err()
+        );
+
+        let current = jobs.join_next_with_id().await;
+        assert!(
+            node.finish_delivery_control(current, &mut owners, &mut retries, &mut diagnostic)
+                .await
+        );
+        assert!(owners.current.is_empty());
+        tokio::time::timeout(std::time::Duration::ZERO, node.delivery_notify.notified())
+            .await
+            .expect("retained work wakes admission once the current owner completes");
     }
 
     #[tokio::test]
@@ -5585,10 +5771,8 @@ mod diagnostic_tests {
                 }
             }
         });
-        let mut active = std::collections::HashMap::new();
         let mut owners = super::ControlTaskOwners::default();
         let mut controls = tokio::task::JoinSet::new();
-        active.insert(healthy.clone(), sender.control_routes(&bp.public()));
         let attempt = super::ObservationAttempt {
             node: sender.clone(),
             token: sender.begin_delivery_observation(logical, &destination),
@@ -5629,15 +5813,18 @@ mod diagnostic_tests {
             held || sending.delivery_status(logical) == Some(super::DeliveryStatus::Delivered)
         });
         let healthy_task = task.id();
-        owners.insert(healthy.clone(), task);
+        owners.insert(healthy.clone(), sender.control_routes(&bp.public()), task);
         tokio::time::timeout(Duration::from_secs(3), accepted_rx)
             .await
             .unwrap()
             .unwrap();
         for port in 10..13 {
-            active.insert(changing.clone(), sender.control_routes(&unrelated.public()));
             let pull = controls.spawn(std::future::pending::<bool>());
-            owners.insert(changing.clone(), pull);
+            owners.insert(
+                changing.clone(),
+                sender.control_routes(&unrelated.public()),
+                pull,
+            );
             let relocated = Announce::new_with_account(
                 &unrelated_identity,
                 &unrelated_account,
@@ -5649,13 +5836,13 @@ mod diagnostic_tests {
                 "127.0.0.1".parse().unwrap(),
                 &sender.user_id(),
             );
-            sender.cancel_changed_delivery_routes(&mut active, &mut owners);
+            sender.cancel_changed_delivery_routes(&mut owners);
             assert!(
-                active.contains_key(&healthy),
+                owners.current.contains_key(&healthy),
                 "an unrelated Pull route must not cancel the healthy destination"
             );
-            assert_eq!(owners.current[&healthy].id(), healthy_task);
-            assert!(!owners.current[&healthy].is_finished());
+            assert_eq!(owners.current[&healthy].task.id(), healthy_task);
+            assert!(!owners.current[&healthy].task.is_finished());
             assert!(
                 sender.account_delivery_observations(&recipient.account_id(), &[logical])[0]
                     .2
@@ -5668,7 +5855,10 @@ mod diagnostic_tests {
             loop {
                 match controls.join_next_with_id().await.unwrap() {
                     Ok((task, progress)) => {
-                        assert_eq!(owners.finished(task), Some(healthy.clone()));
+                        assert_eq!(
+                            owners.finished(task).map(|(key, _)| key),
+                            Some(healthy.clone())
+                        );
                         assert!(progress);
                         break;
                     }
@@ -6207,6 +6397,44 @@ mod diagnostic_tests {
             assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
             assert!(scheduler.transfers.is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn file_scheduler_network_reset_joins_workers_and_keeps_scan_positions() {
+        use crate::eventlog::EventId;
+
+        let key = (EventId::new([1; 32]), EventId::new([2; 32]));
+        let mut scheduler = super::FileDeliveryScheduler {
+            pending_cursor: Some(key),
+            active_cursor: Some(key),
+            ..Default::default()
+        };
+        scheduler.running_sockets.insert(key);
+        scheduler.relay_cooldowns.push_back(super::FileHold {
+            key,
+            until: std::time::Instant::now(),
+            kind: super::FileHoldKind::ConsentWait,
+        });
+        let (started, entered) = tokio::sync::oneshot::channel();
+        let (owner, mut released) = tokio::sync::oneshot::channel::<()>();
+        scheduler.workers.spawn(async move {
+            let _owner = owner;
+            started.send(()).unwrap();
+            std::future::pending().await
+        });
+        entered.await.unwrap();
+
+        scheduler.reset_network().await;
+
+        assert!(scheduler.workers.is_empty());
+        assert!(scheduler.running_sockets.is_empty());
+        assert!(scheduler.relay_cooldowns.is_empty());
+        assert!(matches!(
+            released.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert_eq!(scheduler.pending_cursor, Some(key));
+        assert_eq!(scheduler.active_cursor, Some(key));
     }
 
     #[tokio::test]

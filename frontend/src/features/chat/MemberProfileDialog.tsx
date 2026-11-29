@@ -114,7 +114,10 @@ function MemberProfileContent({
         </div>
 
         {accountId && (
-          <AccountProfilePanel key={accountId} accountId={accountId} />
+          <AccountProfilePanel
+            key={`profile:${accountId}`}
+            accountId={accountId}
+          />
         )}
 
         <section
@@ -302,7 +305,7 @@ function MemberProfileContent({
         )}
         {accountId && !target.isSelf && (
           <AccountBindingRecovery
-            key={accountId}
+            key={`binding:${accountId}`}
             accountId={accountId}
             onOpenAccount={
               onMessage

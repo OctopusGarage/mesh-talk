@@ -7,7 +7,12 @@ import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { asRingtoneId, previewRingtone, RINGTONE_IDS } from "@/lib/ringtones";
+import {
+  asRingtoneId,
+  previewRingtone,
+  RINGTONE_IDS,
+  type RingtoneId,
+} from "@/lib/ringtones";
 import { SettingsRow, SettingsSection, SELECT_CLASS } from "./primitives";
 import type { SettingsController } from "./useSettingsController";
 export function NotificationSettings({
@@ -25,6 +30,21 @@ export function NotificationSettings({
       lifetime.active = false;
     };
   }, [c.identity]);
+  const ringtoneView = useRef<{ stop?: () => void } | null>(null);
+  useLayoutEffect(() => {
+    if (!s?.calls_enabled) return;
+    const lifetime: { stop?: () => void } = {};
+    ringtoneView.current = lifetime;
+    return () => {
+      ringtoneView.current = null;
+      lifetime.stop?.();
+    };
+  }, [c.identity, s?.calls_enabled]);
+  const playPreview = (id: RingtoneId, lifetime = ringtoneView.current) => {
+    if (!lifetime || lifetime !== ringtoneView.current) return;
+    lifetime.stop?.();
+    lifetime.stop = previewRingtone(id);
+  };
   const requesting = useNotificationPermission((state) => state.requesting);
   useEffect(() => {
     if (s?.notifications) void useNotificationPermission.getState().refresh();
@@ -116,7 +136,7 @@ export function NotificationSettings({
                     variant="ghost"
                     size="icon"
                     aria-label={t("settings.ringtonePreview")}
-                    onClick={() => previewRingtone(asRingtoneId(s.ringtone))}
+                    onClick={() => playPreview(asRingtoneId(s.ringtone))}
                   >
                     <Play className="h-3.5 w-3.5" />
                   </Button>
@@ -128,8 +148,9 @@ export function NotificationSettings({
                     disabled={c.saving}
                     onChange={async (event) => {
                       const id = asRingtoneId(event.target.value);
+                      const lifetime = ringtoneView.current;
                       if (await c.update({ ringtone: id }, "notifications"))
-                        previewRingtone(id);
+                        playPreview(id, lifetime);
                     }}
                     className={SELECT_CLASS}
                   >

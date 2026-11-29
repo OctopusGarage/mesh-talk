@@ -3506,142 +3506,7 @@ impl DeliveryStore {
             return Err(invalid("group file requires original operation binding"));
         }
         if let Some(operation) = tx.group_operation() {
-            let Some(certificate) = operation.origin.account_cert.as_ref() else {
-                return Err(invalid("group operation has no account binding"));
-            };
-            let DeliveryTransaction::GroupRequested { transaction, .. } = tx else {
-                return Err(invalid("invalid group operation wrapper"));
-            };
-            let DeliveryTransaction::Requested {
-                request,
-                transaction,
-            } = transaction.as_ref()
-            else {
-                return Err(invalid("invalid group operation request wrapper"));
-            };
-            let event = match transaction.as_ref() {
-                DeliveryTransaction::ChannelControl { events } => {
-                    if operation.executor.role != super::AccountGroupRole::Owner {
-                        return Err(invalid("invalid group control source role"));
-                    }
-                    match events.as_slice() {
-                        [event] => event,
-                        _ => return Err(invalid("invalid group control effect count")),
-                    }
-                }
-                DeliveryTransaction::ChannelOutgoing { events, sent, .. } => {
-                    group_message::validate(operation, request, transaction)?;
-                    if sent.plaintext.len() > self.limits.payload_bytes {
-                        return Err(invalid("group message payload exceeds limit"));
-                    }
-                    events
-                        .last()
-                        .ok_or_else(|| invalid("missing group message effect"))?
-                }
-                DeliveryTransaction::AccountGroupFile {
-                    witness,
-                    transaction,
-                } => {
-                    group_file::validate_bound(operation, request, witness, transaction)?;
-                    let DeliveryTransaction::ChannelOutgoing { events, sent, .. } =
-                        transaction.as_ref()
-                    else {
-                        return Err(invalid("invalid group file effect kind"));
-                    };
-                    if sent.plaintext.len() > self.limits.payload_bytes {
-                        return Err(invalid("group file payload exceeds limit"));
-                    }
-                    events
-                        .last()
-                        .ok_or_else(|| invalid("missing group file effect"))?
-                }
-                DeliveryTransaction::AccountInvitation {
-                    input,
-                    witness,
-                    transaction,
-                } => {
-                    group_invitation::validate_bound(
-                        operation,
-                        request,
-                        input,
-                        witness,
-                        transaction,
-                    )?;
-                    let DeliveryTransaction::ChannelOutgoing { events, .. } = transaction.as_ref()
-                    else {
-                        return Err(invalid("invalid invitation effect kind"));
-                    };
-                    events
-                        .first()
-                        .ok_or_else(|| invalid("missing invitation effect"))?
-                }
-                DeliveryTransaction::LegacyMemberLeave { witness, events } => {
-                    let [event] = events.as_slice() else {
-                        return Err(invalid("invalid legacy leave effect count"));
-                    };
-                    group_legacy_leave::validate_common(Some(operation), witness, event)?;
-                    event
-                }
-                DeliveryTransaction::AccountSelfControl {
-                    input,
-                    witness,
-                    events,
-                } => {
-                    let [event] = events.as_slice() else {
-                        return Err(invalid("invalid self-control effect count"));
-                    };
-                    group_self_control::validate_bound(operation, *input, witness, event)?;
-                    event
-                }
-                DeliveryTransaction::AccountOwnerControl {
-                    input,
-                    witness,
-                    events,
-                } => {
-                    let [event] = events.as_slice() else {
-                        return Err(invalid("invalid owner control effect count"));
-                    };
-                    group_owner_control::validate_bound(operation, input, witness, event)?;
-                    event
-                }
-                DeliveryTransaction::ChannelMessageAction {
-                    input,
-                    witness,
-                    events,
-                    recall,
-                } => {
-                    let [event] = events.as_slice() else {
-                        return Err(invalid("invalid message action effect count"));
-                    };
-                    group_message_action::validate_bound(
-                        operation,
-                        request,
-                        input,
-                        witness,
-                        event,
-                        recall.as_ref(),
-                    )?;
-                    event
-                }
-                _ => return Err(invalid("invalid group operation effect kind")),
-            };
-            if !operation.valid(&certificate.account_ed25519_pub)
-                || self.profile.as_ref().is_some_and(|(_, owner)| {
-                    owner.device != operation.executor.device
-                        || owner.account
-                            != crate::identity::account::AccountPublic {
-                                ed25519_pub: certificate.account_ed25519_pub,
-                            }
-                            .account_id()
-                })
-                || request.request_id != *operation.id.as_bytes()
-                || request.digest != operation.digest
-                || request.message_id != event.id
-                || request.destination
-                    != super::outgoing_message::MessageDestination::Channel(operation.group)
-            {
-                return Err(invalid("invalid group operation transaction binding"));
-            }
+            self.validate_group_operation(tx, operation)?;
         }
 
         match tx.body() {
@@ -3747,249 +3612,435 @@ impl DeliveryStore {
                 events,
                 sent,
                 senders,
-            } => {
-                if events.is_empty()
-                    || (events.len() > 2
-                        && !super::join_history::valid_invitation_transaction(events))
-                    || (senders.is_empty()
-                        && !super::join_history::valid_invitation_transaction(events))
-                    || events.last().is_none_or(|e| {
-                        !matches!(
-                            e.kind,
-                            EventKind::Message | EventKind::FileManifest | EventKind::KeyRotation
-                        ) && !super::join_history::valid_invitation_transaction(events)
-                            || e.conversation_id != sent.conversation
-                            || e.seq != sent.seq
-                            || (e.kind == EventKind::FileManifest
-                                && super::files::validated_manifest(&sent.plaintext).is_none())
-                    })
-                    || events.iter().any(|e| {
-                        !e.verify_signature()
-                            || !e.verify_integrity()
-                            || !super::session::event_fits_frame(e)
-                    })
-                    || senders.iter().any(|(_, bytes)| {
-                        crate::channel::sender_key::SenderKey::deserialize(bytes).is_none()
-                    })
-                {
-                    return Err(invalid("invalid channel transaction"));
-                }
-                Ok(())
-            }
+            } => self.validate_channel_outgoing(events, sent, senders),
             DeliveryTransaction::OutgoingManifest {
                 message,
                 received,
                 file,
-            } => {
-                self.validate_message(message)?;
-                self.validate_record(&OutboxRecord::FileCard(file.clone()))?;
-                let manifest = super::files::validated_manifest(&received.plaintext)
-                    .ok_or_else(|| invalid("invalid file manifest"))?;
-                // On disk, pending transactions are decoded before profile binding.
-                // Admission and replay require the bound owner; validate_owner also
-                // checks this plaintext author before any projection on startup.
-                let expected_from = if let Some(first) = message.destinations.first() {
-                    first.event.author.user_id()
-                } else if self.profile.is_some() {
-                    self.outgoing_manifest_author(message)?.user_id()
-                } else {
-                    received.from.clone()
-                };
-                if message
-                    .destinations
-                    .first()
-                    .is_some_and(|first| message.logical_id != first.event.id)
-                    || file.completion_binding.is_some()
-                    || file.id != message.logical_id
-                    || file.conversation != message.conversation
-                    || file.wall_clock != message.wall_clock
-                    || file.file_conversation != manifest.file_conv()
-                    || file.chunk_count != manifest.chunk_count()
-                    || file.destinations.len() != message.destinations.len()
-                    || file
-                        .destinations
-                        .iter()
-                        .zip(&message.destinations)
-                        .any(|(f, d)| {
-                            !f.active
-                                || f.binding.event_id != d.event.id
-                                || f.binding.device != d.device
-                                || f.binding.account != d.account
-                                || f.binding.receipt_eligible != d.receipt_eligible
-                        })
-                    || received.event_id != message.logical_id
-                    || received.conversation != message.conversation
-                    || received.wall_clock != message.wall_clock
-                    || received.from != expected_from
-                    || message.destinations.iter().any(|d| {
-                        d.event.kind != EventKind::FileManifest
-                            || !super::session::event_fits_frame(&d.event)
-                    })
-                    || received.plaintext.len() > self.limits.payload_bytes
-                    || super::files::validated_manifest(&received.plaintext).is_none()
-                {
-                    return Err(invalid("invalid outgoing manifest transaction"));
-                }
-                Ok(())
-            }
+            } => self.validate_outgoing_manifest(message, received, file),
             DeliveryTransaction::IncomingManifest {
                 sender,
                 original,
                 received,
                 receipt,
                 file,
-            } => {
-                self.validate_record(&OutboxRecord::FileCard(file.clone()))?;
-                let manifest = super::files::validated_manifest(&received.plaintext)
-                    .ok_or_else(|| invalid("invalid file manifest"))?;
-                if original.kind != EventKind::FileManifest
-                    || file.completion_binding.as_ref().is_none_or(|binding| {
-                        binding.source != *sender
-                            || self
-                                .profile
-                                .as_ref()
-                                .is_some_and(|(_, owner)| binding.owner_account != owner.account)
-                    })
-                    || file.id != original.id
-                    || file.conversation != received.conversation
-                    || file.wall_clock != received.wall_clock
-                    || file.file_conversation != manifest.file_conv()
-                    || file.chunk_count != manifest.chunk_count()
-                    || !file.destinations.is_empty()
-                    || file.final_chunk.is_some()
-                    || !original.verify_integrity()
-                    || !original.verify_signature()
-                    || original.author.ed25519_pub() != &sender.ed25519_pub
-                    || !super::session::event_fits_frame(original)
-                    || received.event_id != original.id
-                    || received.wall_clock != original.wall_clock
-                    || received.from != sender.user_id()
-                    || received.plaintext.len() > self.limits.payload_bytes
-                    || super::files::validated_manifest(&received.plaintext).is_none()
-                {
-                    return Err(invalid("invalid incoming manifest transaction"));
-                }
-                if let Some(receipt) = receipt {
-                    self.validate_destination(&receipt.destination)?;
-                    if receipt.destination.event.kind != EventKind::Message
-                        || receipt.original_event_id != original.id
-                        || receipt.logical_id != original.id
-                        || receipt.destination.device != *sender
-                        || receipt.destination.receipt_eligible
-                        || receipt.destination.account.is_none()
-                        || receipt.conversation != received.conversation
-                        || receipt.wall_clock != received.wall_clock
-                    {
-                        return Err(invalid("invalid manifest receipt binding"));
-                    }
-                }
-                Ok(())
-            }
+            } => self.validate_incoming_manifest(
+                sender,
+                original,
+                received,
+                receipt.as_deref(),
+                file,
+            ),
             DeliveryTransaction::Outgoing {
                 message,
                 sent,
                 ratchets,
-            } => {
-                self.validate_message(message)?;
-                if message
-                    .destinations
-                    .iter()
-                    .any(|d| d.event.kind != EventKind::Message)
-                {
-                    return Err(invalid("invalid message transaction kind"));
-                }
-                if sent.conversation != message.conversation
-                    || sent.wall_clock != message.wall_clock
-                    || sent.plaintext.len() > self.limits.payload_bytes
-                    || ratchets.len() != message.destinations.len()
-                {
-                    return Err(invalid("invalid outgoing transaction"));
-                }
-                if let Some(envelope) = DmEnvelope::decode(&sent.plaintext) {
-                    if envelope.msg_id != *message.logical_id.as_bytes()
-                        || envelope.route.sender_account != message.sender_account
-                        || Some(envelope.route.recipient_account.as_str())
-                            != message.recipient_account.as_deref()
-                        || message.conversation
-                            != super::conversation::account_conversation_id(
-                                &envelope.route.sender_account,
-                                &envelope.route.recipient_account,
-                            )
-                    {
-                        return Err(invalid("invalid outgoing logical binding"));
-                    }
-                } else if message.destinations.len() != 1
-                    || message.logical_id != message.destinations[0].event.id
-                    || message.conversation != message.destinations[0].event.conversation_id
-                    || sent.seq != message.destinations[0].event.seq
-                {
-                    return Err(invalid("invalid legacy delivery binding"));
-                }
-                for (prepared, destination) in ratchets.iter().zip(&message.destinations) {
-                    validate_prepared(prepared, &destination.device, self.limits.payload_bytes)?;
-                }
-                Ok(())
-            }
+            } => self.validate_outgoing_message(message, sent, ratchets),
             DeliveryTransaction::Incoming {
                 sender,
                 original,
                 ratchet,
                 received,
                 receipt,
+            } => self.validate_incoming_message(
+                sender,
+                original,
+                ratchet,
+                received,
+                receipt.as_deref(),
+            ),
+        }
+    }
+
+    fn validate_group_operation(
+        &self,
+        tx: &DeliveryTransaction,
+        operation: &OperationReference,
+    ) -> Result<(), LogError> {
+        let Some(certificate) = operation.origin.account_cert.as_ref() else {
+            return Err(invalid("group operation has no account binding"));
+        };
+        let DeliveryTransaction::GroupRequested { transaction, .. } = tx else {
+            return Err(invalid("invalid group operation wrapper"));
+        };
+        let DeliveryTransaction::Requested {
+            request,
+            transaction,
+        } = transaction.as_ref()
+        else {
+            return Err(invalid("invalid group operation request wrapper"));
+        };
+        let event = match transaction.as_ref() {
+            DeliveryTransaction::ChannelControl { events } => {
+                if operation.executor.role != super::AccountGroupRole::Owner {
+                    return Err(invalid("invalid group control source role"));
+                }
+                match events.as_slice() {
+                    [event] => event,
+                    _ => return Err(invalid("invalid group control effect count")),
+                }
+            }
+            DeliveryTransaction::ChannelOutgoing { events, sent, .. } => {
+                group_message::validate(operation, request, transaction)?;
+                if sent.plaintext.len() > self.limits.payload_bytes {
+                    return Err(invalid("group message payload exceeds limit"));
+                }
+                events
+                    .last()
+                    .ok_or_else(|| invalid("missing group message effect"))?
+            }
+            DeliveryTransaction::AccountGroupFile {
+                witness,
+                transaction,
             } => {
-                if original.kind != EventKind::Message
-                    || !original.verify_integrity()
-                    || !original.verify_signature()
-                    || original.author.ed25519_pub() != &sender.ed25519_pub
-                    || original.ciphertext.len() > self.limits.payload_bytes
-                    || original.parents.len() > 1024
-                    || received.event_id != original.id
-                    || received.wall_clock != original.wall_clock
-                    || received.plaintext.len() > self.limits.payload_bytes
-                    || received.from.len() > 64
-                {
-                    return Err(invalid("invalid incoming transaction"));
-                }
-                validate_prepared(ratchet, sender, self.limits.payload_bytes)?;
-                let logical_id = match DmEnvelope::decode(&received.plaintext) {
-                    Some(envelope) => {
-                        if received.from != envelope.route.sender_account
-                            || received.conversation
-                                != super::conversation::account_conversation_id(
-                                    &envelope.route.sender_account,
-                                    &envelope.route.recipient_account,
-                                )
-                        {
-                            return Err(invalid("invalid incoming account history binding"));
-                        }
-                        EventId::new(envelope.msg_id)
-                    }
-                    None => {
-                        if received.from != original.author.user_id()
-                            || received.conversation != original.conversation_id
-                        {
-                            return Err(invalid("invalid incoming legacy history binding"));
-                        }
-                        original.id
-                    }
+                group_file::validate_bound(operation, request, witness, transaction)?;
+                let DeliveryTransaction::ChannelOutgoing { events, sent, .. } =
+                    transaction.as_ref()
+                else {
+                    return Err(invalid("invalid group file effect kind"));
                 };
-                if let Some(receipt) = receipt {
-                    self.validate_destination(&receipt.destination)?;
-                    if receipt.original_event_id != original.id
-                        || receipt.logical_id != logical_id
-                        || receipt.destination.device != *sender
-                        || receipt.destination.receipt_eligible
-                        || receipt.destination.account.is_none()
-                        || receipt.destination.event.conversation_id == original.conversation_id
-                        || receipt.conversation != received.conversation
-                        || receipt.wall_clock != received.wall_clock
-                    {
-                        return Err(invalid("invalid receipt transaction binding"));
-                    }
+                if sent.plaintext.len() > self.limits.payload_bytes {
+                    return Err(invalid("group file payload exceeds limit"));
                 }
-                Ok(())
+                events
+                    .last()
+                    .ok_or_else(|| invalid("missing group file effect"))?
+            }
+            DeliveryTransaction::AccountInvitation {
+                input,
+                witness,
+                transaction,
+            } => {
+                group_invitation::validate_bound(operation, request, input, witness, transaction)?;
+                let DeliveryTransaction::ChannelOutgoing { events, .. } = transaction.as_ref()
+                else {
+                    return Err(invalid("invalid invitation effect kind"));
+                };
+                events
+                    .first()
+                    .ok_or_else(|| invalid("missing invitation effect"))?
+            }
+            DeliveryTransaction::LegacyMemberLeave { witness, events } => {
+                let [event] = events.as_slice() else {
+                    return Err(invalid("invalid legacy leave effect count"));
+                };
+                group_legacy_leave::validate_common(Some(operation), witness, event)?;
+                event
+            }
+            DeliveryTransaction::AccountSelfControl {
+                input,
+                witness,
+                events,
+            } => {
+                let [event] = events.as_slice() else {
+                    return Err(invalid("invalid self-control effect count"));
+                };
+                group_self_control::validate_bound(operation, *input, witness, event)?;
+                event
+            }
+            DeliveryTransaction::AccountOwnerControl {
+                input,
+                witness,
+                events,
+            } => {
+                let [event] = events.as_slice() else {
+                    return Err(invalid("invalid owner control effect count"));
+                };
+                group_owner_control::validate_bound(operation, input, witness, event)?;
+                event
+            }
+            DeliveryTransaction::ChannelMessageAction {
+                input,
+                witness,
+                events,
+                recall,
+            } => {
+                let [event] = events.as_slice() else {
+                    return Err(invalid("invalid message action effect count"));
+                };
+                group_message_action::validate_bound(
+                    operation,
+                    request,
+                    input,
+                    witness,
+                    event,
+                    recall.as_ref(),
+                )?;
+                event
+            }
+            _ => return Err(invalid("invalid group operation effect kind")),
+        };
+        if !operation.valid(&certificate.account_ed25519_pub)
+            || self.profile.as_ref().is_some_and(|(_, owner)| {
+                owner.device != operation.executor.device
+                    || owner.account
+                        != crate::identity::account::AccountPublic {
+                            ed25519_pub: certificate.account_ed25519_pub,
+                        }
+                        .account_id()
+            })
+            || request.request_id != *operation.id.as_bytes()
+            || request.digest != operation.digest
+            || request.message_id != event.id
+            || request.destination
+                != super::outgoing_message::MessageDestination::Channel(operation.group)
+        {
+            return Err(invalid("invalid group operation transaction binding"));
+        }
+        Ok(())
+    }
+
+    fn validate_channel_outgoing(
+        &self,
+        events: &[Event],
+        sent: &SentEntry,
+        senders: &[(u64, Vec<u8>)],
+    ) -> Result<(), LogError> {
+        let Some(last) = events.last() else {
+            return Err(invalid("invalid channel transaction"));
+        };
+        let requires_invitation = events.len() > 2
+            || senders.is_empty()
+            || !matches!(
+                last.kind,
+                EventKind::Message | EventKind::FileManifest | EventKind::KeyRotation
+            );
+        if (requires_invitation && !super::join_history::valid_invitation_transaction(events))
+            || last.conversation_id != sent.conversation
+            || last.seq != sent.seq
+            || (last.kind == EventKind::FileManifest
+                && super::files::validated_manifest(&sent.plaintext).is_none())
+            || events.iter().any(|e| {
+                !e.verify_signature()
+                    || !e.verify_integrity()
+                    || !super::session::event_fits_frame(e)
+            })
+            || senders.iter().any(|(_, bytes)| {
+                crate::channel::sender_key::SenderKey::deserialize(bytes).is_none()
+            })
+        {
+            return Err(invalid("invalid channel transaction"));
+        }
+        Ok(())
+    }
+
+    fn validate_outgoing_manifest(
+        &self,
+        message: &OutgoingDelivery,
+        received: &ReceivedEntry,
+        file: &FileCard,
+    ) -> Result<(), LogError> {
+        self.validate_message(message)?;
+        self.validate_record(&OutboxRecord::FileCard(file.clone()))?;
+        let manifest = super::files::validated_manifest(&received.plaintext)
+            .ok_or_else(|| invalid("invalid file manifest"))?;
+        // On disk, pending transactions are decoded before profile binding.
+        // Admission and replay require the bound owner; validate_owner also
+        // checks this plaintext author before any projection on startup.
+        let expected_from = if let Some(first) = message.destinations.first() {
+            first.event.author.user_id()
+        } else if self.profile.is_some() {
+            self.outgoing_manifest_author(message)?.user_id()
+        } else {
+            received.from.clone()
+        };
+        if message
+            .destinations
+            .first()
+            .is_some_and(|first| message.logical_id != first.event.id)
+            || file.completion_binding.is_some()
+            || file.id != message.logical_id
+            || file.conversation != message.conversation
+            || file.wall_clock != message.wall_clock
+            || file.file_conversation != manifest.file_conv()
+            || file.chunk_count != manifest.chunk_count()
+            || file.destinations.len() != message.destinations.len()
+            || file
+                .destinations
+                .iter()
+                .zip(&message.destinations)
+                .any(|(f, d)| {
+                    !f.active
+                        || f.binding.event_id != d.event.id
+                        || f.binding.device != d.device
+                        || f.binding.account != d.account
+                        || f.binding.receipt_eligible != d.receipt_eligible
+                })
+            || received.event_id != message.logical_id
+            || received.conversation != message.conversation
+            || received.wall_clock != message.wall_clock
+            || received.from != expected_from
+            || message.destinations.iter().any(|d| {
+                d.event.kind != EventKind::FileManifest
+                    || !super::session::event_fits_frame(&d.event)
+            })
+            || received.plaintext.len() > self.limits.payload_bytes
+        {
+            return Err(invalid("invalid outgoing manifest transaction"));
+        }
+        Ok(())
+    }
+
+    fn validate_incoming_manifest(
+        &self,
+        sender: &PublicIdentity,
+        original: &Event,
+        received: &ReceivedEntry,
+        receipt: Option<&ReceiptDelivery>,
+        file: &FileCard,
+    ) -> Result<(), LogError> {
+        self.validate_record(&OutboxRecord::FileCard(file.clone()))?;
+        let manifest = super::files::validated_manifest(&received.plaintext)
+            .ok_or_else(|| invalid("invalid file manifest"))?;
+        if original.kind != EventKind::FileManifest
+            || file.completion_binding.as_ref().is_none_or(|binding| {
+                binding.source != *sender
+                    || self
+                        .profile
+                        .as_ref()
+                        .is_some_and(|(_, owner)| binding.owner_account != owner.account)
+            })
+            || file.id != original.id
+            || file.conversation != received.conversation
+            || file.wall_clock != received.wall_clock
+            || file.file_conversation != manifest.file_conv()
+            || file.chunk_count != manifest.chunk_count()
+            || !file.destinations.is_empty()
+            || file.final_chunk.is_some()
+            || !original.verify_integrity()
+            || !original.verify_signature()
+            || original.author.ed25519_pub() != &sender.ed25519_pub
+            || !super::session::event_fits_frame(original)
+            || received.event_id != original.id
+            || received.wall_clock != original.wall_clock
+            || received.from != sender.user_id()
+            || received.plaintext.len() > self.limits.payload_bytes
+        {
+            return Err(invalid("invalid incoming manifest transaction"));
+        }
+        if let Some(receipt) = receipt {
+            self.validate_destination(&receipt.destination)?;
+            if receipt.destination.event.kind != EventKind::Message
+                || receipt.original_event_id != original.id
+                || receipt.logical_id != original.id
+                || receipt.destination.device != *sender
+                || receipt.destination.receipt_eligible
+                || receipt.destination.account.is_none()
+                || receipt.conversation != received.conversation
+                || receipt.wall_clock != received.wall_clock
+            {
+                return Err(invalid("invalid manifest receipt binding"));
             }
         }
+        Ok(())
+    }
+
+    fn validate_outgoing_message(
+        &self,
+        message: &OutgoingDelivery,
+        sent: &SentEntry,
+        ratchets: &[PreparedRatchet],
+    ) -> Result<(), LogError> {
+        self.validate_message(message)?;
+        if message
+            .destinations
+            .iter()
+            .any(|d| d.event.kind != EventKind::Message)
+        {
+            return Err(invalid("invalid message transaction kind"));
+        }
+        if sent.conversation != message.conversation
+            || sent.wall_clock != message.wall_clock
+            || sent.plaintext.len() > self.limits.payload_bytes
+            || ratchets.len() != message.destinations.len()
+        {
+            return Err(invalid("invalid outgoing transaction"));
+        }
+        if let Some(envelope) = DmEnvelope::decode(&sent.plaintext) {
+            if envelope.msg_id != *message.logical_id.as_bytes()
+                || envelope.route.sender_account != message.sender_account
+                || Some(envelope.route.recipient_account.as_str())
+                    != message.recipient_account.as_deref()
+                || message.conversation
+                    != super::conversation::account_conversation_id(
+                        &envelope.route.sender_account,
+                        &envelope.route.recipient_account,
+                    )
+            {
+                return Err(invalid("invalid outgoing logical binding"));
+            }
+        } else if message.destinations.len() != 1
+            || message.logical_id != message.destinations[0].event.id
+            || message.conversation != message.destinations[0].event.conversation_id
+            || sent.seq != message.destinations[0].event.seq
+        {
+            return Err(invalid("invalid legacy delivery binding"));
+        }
+        for (prepared, destination) in ratchets.iter().zip(&message.destinations) {
+            validate_prepared(prepared, &destination.device, self.limits.payload_bytes)?;
+        }
+        Ok(())
+    }
+
+    fn validate_incoming_message(
+        &self,
+        sender: &PublicIdentity,
+        original: &Event,
+        ratchet: &PreparedRatchet,
+        received: &ReceivedEntry,
+        receipt: Option<&ReceiptDelivery>,
+    ) -> Result<(), LogError> {
+        if original.kind != EventKind::Message
+            || !original.verify_integrity()
+            || !original.verify_signature()
+            || original.author.ed25519_pub() != &sender.ed25519_pub
+            || original.ciphertext.len() > self.limits.payload_bytes
+            || original.parents.len() > 1024
+            || received.event_id != original.id
+            || received.wall_clock != original.wall_clock
+            || received.plaintext.len() > self.limits.payload_bytes
+            || received.from.len() > 64
+        {
+            return Err(invalid("invalid incoming transaction"));
+        }
+        validate_prepared(ratchet, sender, self.limits.payload_bytes)?;
+        let logical_id = match DmEnvelope::decode(&received.plaintext) {
+            Some(envelope) => {
+                if received.from != envelope.route.sender_account
+                    || received.conversation
+                        != super::conversation::account_conversation_id(
+                            &envelope.route.sender_account,
+                            &envelope.route.recipient_account,
+                        )
+                {
+                    return Err(invalid("invalid incoming account history binding"));
+                }
+                EventId::new(envelope.msg_id)
+            }
+            None => {
+                if received.from != original.author.user_id()
+                    || received.conversation != original.conversation_id
+                {
+                    return Err(invalid("invalid incoming legacy history binding"));
+                }
+                original.id
+            }
+        };
+        if let Some(receipt) = receipt {
+            self.validate_destination(&receipt.destination)?;
+            if receipt.original_event_id != original.id
+                || receipt.logical_id != logical_id
+                || receipt.destination.device != *sender
+                || receipt.destination.receipt_eligible
+                || receipt.destination.account.is_none()
+                || receipt.destination.event.conversation_id == original.conversation_id
+                || receipt.conversation != received.conversation
+                || receipt.wall_clock != received.wall_clock
+            {
+                return Err(invalid("invalid receipt transaction binding"));
+            }
+        }
+        Ok(())
     }
 }
 

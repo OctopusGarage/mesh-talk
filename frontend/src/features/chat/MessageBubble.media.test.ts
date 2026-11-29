@@ -12,7 +12,7 @@ const download = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/savedDownloads", async (original) => ({
   ...(await original<typeof import("@/lib/savedDownloads")>()),
-  useSavedDownloads: () => download.saved,
+  useSavedDownloadPath: (fileConv: string) => download.saved[fileConv],
 }));
 vi.mock("@/lib/automaticDownloads", async (original) => ({
   ...(await original<typeof import("@/lib/automaticDownloads")>()),

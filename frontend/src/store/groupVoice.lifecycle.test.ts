@@ -170,18 +170,19 @@ describe("group voice lifecycle", () => {
     muteGroupVoice();
     expect(track.enabled).toBe(true);
     const late = pc.ontrack;
-    stopGroupVoice(true);
+    muteGroupVoice();
+    vi.mocked(invoke).mockClear();
+    stopGroupVoice(true, true);
+    expect(useGroupVoice.getState().muted).toBe(false);
     late?.({ track: { kind: "audio" } });
     expect(useGroupVoice.getState().audio).toEqual({});
     expect(pc.close).toHaveBeenCalledOnce();
     expect(pc.ontrack).toBeNull();
     expect(pc.onconnectionstatechange).toBeNull();
     expect(track.stop).toHaveBeenCalledOnce();
-    expect(
-      sent().some(
-        (item) => item.to === "host" && item.packet?.kind === "leave",
-      ),
-    ).toBe(true);
+    expect(sent().map(({ to, packet }) => [to, packet?.kind])).toEqual([
+      ["host", "leave"],
+    ]);
   });
   it("clears establishment deadlines and bounds disconnected recovery", async () => {
     await joined();
@@ -282,6 +283,43 @@ describe("group voice lifecycle", () => {
     expect(Peer.all[0].close).toHaveBeenCalledOnce();
     expect(useGroupVoice.getState().active?.host).toBe(true);
   });
+  it("does not send a roster update when a fifth device tries to join", async () => {
+    await startGroupVoice("g", "local", "owner", ["a", "b", "c", "d"]);
+    const meeting = sent()[0]?.packet?.meeting;
+    expect(meeting).toBeDefined();
+
+    const members = ["local"];
+    for (const participant of ["a", "b", "c"]) {
+      signal(participant, "join", {}, meeting);
+      await flush();
+      const revision = members.length;
+      for (const existing of members.slice(1)) {
+        signal(existing, "ready", { revision }, meeting);
+      }
+      await flush();
+      members.push(participant);
+      expect(sent()).toContainEqual({
+        to: participant,
+        packet: {
+          group: "g",
+          meeting,
+          kind: "roster",
+          revision,
+          devices: [...members],
+        },
+      });
+    }
+
+    vi.mocked(invoke).mockClear();
+    signal("d", "join", {}, meeting);
+    await flush();
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.some(([command]) => command === "send_call_signal"),
+    ).toBe(false);
+  });
+
   it("rolls back an unacknowledged admission without admitting the new device", async () => {
     await startGroupVoice("g", "local", "owner", ["a", "b"]);
     const meeting = sent()[0]?.packet?.meeting;
@@ -412,6 +450,41 @@ describe("group voice lifecycle", () => {
     await flush();
     expect(Peer.all).toHaveLength(2);
   });
+
+  it.each([
+    {
+      name: "a replay of the applied revision",
+      devices: ["host", "local"],
+      revision: 1,
+    },
+    {
+      name: "a newer roster missing the local participant",
+      devices: ["host", "peer"],
+      revision: 2,
+    },
+    {
+      name: "a newer roster missing its host",
+      devices: ["local", "peer"],
+      revision: 2,
+    },
+  ])("preserves live media on $name", async ({ devices, revision }) => {
+    await joinGroupVoice(invite(), "local", "owner");
+    signal("host", "roster", {
+      devices: ["host", "local", "peer"],
+      revision: 1,
+    });
+    await flush();
+    expect(Peer.all).toHaveLength(2);
+
+    signal("host", "roster", { devices, revision });
+    await flush();
+
+    expect(useGroupVoice.getState().active?.joining).toBe(false);
+    expect(Peer.all).toHaveLength(2);
+    for (const pc of Peer.all) expect(pc.close).not.toHaveBeenCalled();
+    expect(sent().some(({ packet }) => packet?.kind === "ready")).toBe(false);
+  });
+
   it("bounds and expires authenticated announcements without opening media", async () => {
     for (let index = 0; index < 18; index++) {
       handleGroupVoiceSignal(
@@ -452,11 +525,27 @@ describe("group voice lifecycle", () => {
       revision: 1,
     });
     await flush();
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledExactlyOnceWith(
+      {
+        audio: true,
+      },
+    );
+    const hostAudio = { kind: "audio" };
+    const peerAudio = { kind: "audio" };
+    Peer.all[0].ontrack?.({ track: hostAudio });
+    Peer.all[1].ontrack?.({ track: peerAudio });
+    expect(useGroupVoice.getState().audio).toEqual({
+      host: { tracks: [hostAudio] },
+      peer: { tracks: [peerAudio] },
+    });
     membership.set("peer", null);
     notifySyncInvalidation({ owner: "owner", kind: "state" });
     await flush();
     expect(Peer.all[1].close).toHaveBeenCalledOnce();
     expect(Peer.all[0].close).not.toHaveBeenCalled();
+    expect(useGroupVoice.getState().audio).toEqual({
+      host: { tracks: [hostAudio] },
+    });
     expect(useGroupVoice.getState().active).not.toBeNull();
     membership.set("host", null);
     notifySyncInvalidation({ owner: "owner", kind: "state" });

@@ -226,6 +226,7 @@ mod account_profile_data;
 pub use account_profile_data::AccountProfile;
 
 mod account_profile_io;
+mod current_profile_page;
 
 pub use favorites::{
     FavoriteFile, FavoriteInspection, FavoriteMessage, FavoriteMetadata, FavoriteSource,

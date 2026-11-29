@@ -269,10 +269,6 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
   const statusFor = (accountId: string | null | undefined) =>
     presenceStatus((accountId ? presenceMap[accountId] : undefined) ?? OFFLINE);
 
-  const memberIds = useMemo(
-    () => new Set(members.map((m) => m.user_id)),
-    [members],
-  );
   const memberAccounts = useMemo(
     () =>
       channelMemberAccounts(members, roster, {
@@ -283,28 +279,32 @@ export function MembersDialog({ dissolved = false }: { dissolved?: boolean }) {
     [members, roster, myId, myAccountId, channelOwner],
   );
   const animateMembers = motionOK && memberAccounts.length <= MAX_STAGGER_ITEMS;
-  const addableDevices = useMemo(
-    () =>
-      policyLoaded
-        ? visiblePeers(peers, hiddenContacts).filter(
-            (peer) => !memberIds.has(peer.user_id),
-          )
-        : [],
-    [policyLoaded, peers, hiddenContacts, memberIds],
-  );
-  const memberAccountIds = new Set(
-    memberAccounts.flatMap((group) =>
-      group.accountId ? [group.accountId] : [],
-    ),
-  );
-  const addable = channelInviteAccounts(
-    addableDevices.filter(
-      (peer) => !!peer.account_id && !memberAccountIds.has(peer.account_id),
-    ),
-  );
   // The native channel authority includes certified devices of the owner account.
   // Roster bindings and display names never grant management rights.
   const isOwner = !dissolved && canManageChannel(authority, myId);
+  const addable = useMemo(() => {
+    if (!policyLoaded || !isOwner || settingsOpen) return [];
+    const memberIds = new Set(members.map((member) => member.user_id));
+    const memberAccountIds = new Set(
+      memberAccounts.map((group) => group.accountId),
+    );
+    return channelInviteAccounts(
+      visiblePeers(peers, hiddenContacts).filter(
+        (peer) =>
+          peer.account_id &&
+          !memberIds.has(peer.user_id) &&
+          !memberAccountIds.has(peer.account_id),
+      ),
+    );
+  }, [
+    policyLoaded,
+    isOwner,
+    settingsOpen,
+    members,
+    memberAccounts,
+    peers,
+    hiddenContacts,
+  ]);
 
   if (confirming && confirming === channelId && isOwner) {
     return (

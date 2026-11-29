@@ -17,11 +17,16 @@ const state = vi.hoisted(() => ({
   } as FileStatus,
   sources: vi.fn(),
   failPreview: false,
+  videoPoster: null as string | null,
+  videoFailed: false,
   previewError: null as null | (() => void),
+  originalError: null as null | ((error: unknown) => void),
   setError: vi.fn(),
   openChat: vi.fn(),
   openUrl: vi.fn().mockResolvedValue(undefined),
   writeText: vi.fn(async (_text: string) => {}),
+  savedPath: undefined as string | undefined,
+  reveal: vi.fn(),
   writeSelection: vi.fn((_type: string, _value: string) => {}),
 }));
 vi.mock("react-i18next", async (importOriginal) => ({
@@ -52,11 +57,17 @@ vi.mock("@/lib/motion", () => ({
   ease: [0, 0, 1, 1],
   useMotionOK: () => false,
 }));
-vi.mock("@/lib/attachmentSave", () => ({ saveAttachment: vi.fn() }));
-vi.mock("@/lib/savedDownloads", () => ({ useSavedDownloads: () => ({}) }));
+vi.mock("@/lib/attachmentSave", async (original) => ({
+  ...(await original<typeof import("@/lib/attachmentSave")>()),
+  saveAttachment: vi.fn(),
+}));
+vi.mock("@/lib/savedDownloads", () => ({
+  useSavedDownloadPath: () => state.savedPath,
+  savedDownloadPath: () => state.savedPath,
+}));
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: state.openUrl,
-  revealItemInDir: vi.fn(),
+  revealItemInDir: state.reveal,
 }));
 vi.mock("@/store/chat", () => {
   const chat = {
@@ -97,17 +108,23 @@ vi.mock("./mediaFile", () => ({
     _mime: string,
     options?: {
       preview?: boolean;
-      onReadError?: () => void;
+      onReadError?: (error: unknown) => void;
       retryKey?: number;
     },
   ) => {
     state.sources(enabled, options?.preview === true, options?.retryKey);
-    if (options?.preview) state.previewError = options.onReadError ?? null;
+    if (options?.preview)
+      state.previewError = () =>
+        options.onReadError?.(new Error("Preview failed"));
+    else state.originalError = enabled ? (options?.onReadError ?? null) : null;
     return enabled && !(options?.preview && state.failPreview)
       ? state.url
       : null;
   },
-  useVideoPoster: () => ({ poster: null, failed: false }),
+  useVideoPoster: () => ({
+    poster: state.videoPoster,
+    failed: state.videoFailed,
+  }),
   withinInlineCap: () => true,
 }));
 import { MediaPreview } from "./MediaPreview";
@@ -128,6 +145,10 @@ beforeEach(() => {
   ancestorMenu.mockClear();
   document.body.addEventListener("contextmenu", ancestorMenu);
   state.failPreview = false;
+  state.videoPoster = null;
+  state.videoFailed = false;
+  state.savedPath = undefined;
+  state.reveal.mockReset().mockResolvedValue(undefined);
   state.mac = true;
   state.current = true;
   state.confirm = false;
@@ -290,6 +311,17 @@ it("keeps the preparing state until the received image can actually display", as
   expect(host.textContent).not.toContain("transfer.imagePreparing");
 });
 
+it("shows preparation for a saved photo without waiting for network bytes", async () => {
+  state.savedPath = "/Downloads/photo.png";
+  state.status = { ...state.status, ready: false, done: 0, total: 0 };
+  state.url = null;
+  await renderImage();
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    "transfer.imagePreparing",
+  );
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+});
+
 it("reuses decoded geometry without replaying preparation on remount", async () => {
   await renderImage();
   const image = host.querySelector<HTMLImageElement>(
@@ -447,6 +479,55 @@ it("does not dismiss when image selection ends on the backdrop; a backdrop click
   expect(host.querySelector('[data-testid="file-image-lightbox"]')).toBeNull();
 });
 
+it.each(["image", "video"])(
+  "wraps Tab at both ends of an open %s preview",
+  async (kind) => {
+    if (kind === "image") await openImage();
+    else {
+      await act(async () =>
+        root.render(
+          createElement(MediaPreview, {
+            fileConv: "video",
+            name: "clip.mp4",
+            size: 100,
+          }),
+        ),
+      );
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="files.playVideo"]',
+          )!
+          .click(),
+      );
+    }
+    const dialog = host.querySelector(`[data-testid="file-${kind}-lightbox"]`)!;
+    const selector =
+      kind === "image"
+        ? "button:not(:disabled), [tabindex='0']"
+        : "button:not(:disabled), video[controls], a[href], input:not(:disabled)";
+    const buttons = Array.from(dialog.querySelectorAll<HTMLElement>(selector));
+    const [first] = buttons;
+    const last = buttons[buttons.length - 1];
+    expect(buttons.length).toBeGreaterThan(1);
+    expect(document.activeElement).toBe(first);
+    const press = (target: HTMLElement, shiftKey: boolean) =>
+      target.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Tab",
+          bubbles: true,
+          cancelable: true,
+          shiftKey,
+        }),
+      );
+    expect(press(first, true)).toBe(false);
+    expect(document.activeElement).toBe(last);
+    expect(press(last, false)).toBe(false);
+    expect(document.activeElement).toBe(first);
+    expect(press(first, false)).toBe(true);
+  },
+);
+
 it("zooms, resets and restores focus when the preview closes", async () => {
   const image = await openImage();
   const trigger = host.querySelector<HTMLButtonElement>(
@@ -480,13 +561,25 @@ it("zooms, resets and restores focus when the preview closes", async () => {
 });
 
 it("anchors wheel zoom, clamps dragging and resets on double click", async () => {
+  let resize!: ResizeObserverCallback;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback;
+      }
+      observe() {}
+      disconnect = disconnect;
+    },
+  );
   const image = await openImage();
   const transform = image.closest<HTMLElement>(
     '[data-testid="image-transform"]',
   )!;
   const stage = transform.parentElement!;
   Object.defineProperties(stage, {
-    clientWidth: { value: 400 },
+    clientWidth: { configurable: true, value: 400 },
     clientHeight: { value: 300 },
   });
   Object.defineProperties(image, {
@@ -512,9 +605,10 @@ it("anchors wheel zoom, clamps dragging and resets on double click", async () =>
   stage.setPointerCapture = vi.fn();
   stage.hasPointerCapture = vi.fn(() => true);
   stage.releasePointerCapture = vi.fn();
-  const pointer = (type: string, x: number) => {
+  const pointer = (type: string, x: number, altKey = false) => {
     const event = new Event(type, { bubbles: true, cancelable: true });
     Object.assign(event, {
+      altKey,
       pointerId: 1,
       clientX: x,
       clientY: 150,
@@ -526,10 +620,37 @@ it("anchors wheel zoom, clamps dragging and resets on double click", async () =>
   await act(async () => stage.dispatchEvent(pointer("pointerdown", 300)));
   await act(async () => stage.dispatchEvent(pointer("pointermove", 10000)));
   expect(transform.style.transform).toMatch(/translate\(44\.280/);
-  await act(async () => stage.dispatchEvent(pointer("pointercancel", 10000)));
+  const readsAtEdge = state.sources.mock.calls.length;
+  await act(async () => stage.dispatchEvent(pointer("pointermove", 10100)));
+  expect(transform.style.transform).toMatch(/translate\(44\.280/);
+  expect(state.sources).toHaveBeenCalledTimes(readsAtEdge);
+  await act(async () => stage.dispatchEvent(pointer("pointercancel", 10100)));
   const stopped = transform.style.transform;
   await act(async () => stage.dispatchEvent(pointer("pointermove", 0)));
   expect(transform.style.transform).toBe(stopped);
+  await act(async () => stage.dispatchEvent(pointer("pointerdown", 0, true)));
+  expect(stage.setPointerCapture).toHaveBeenCalledTimes(1);
+  await act(async () => stage.dispatchEvent(pointer("pointerdown", 0)));
+  await act(async () => stage.dispatchEvent(pointer("pointerup", 0)));
+  expect(stage.releasePointerCapture).toHaveBeenCalledWith(1);
+  await act(async () => stage.dispatchEvent(pointer("pointermove", 20)));
+  expect(transform.style.transform).toBe(stopped);
+
+  await act(async () => stage.dispatchEvent(pointer("pointerdown", 0)));
+  await act(async () => stage.dispatchEvent(pointer("lostpointercapture", 0)));
+  await act(async () => stage.dispatchEvent(pointer("pointermove", 20)));
+  expect(transform.style.transform).toBe(stopped);
+
+  const zoomedClick = new MouseEvent("click", { bubbles: true });
+  await act(async () => stage.dispatchEvent(zoomedClick));
+  expect(
+    host.querySelector('[data-testid="file-image-lightbox"]'),
+  ).not.toBeNull();
+
+  Object.defineProperty(stage, "clientWidth", { value: 600 });
+  await act(async () => resize([], {} as ResizeObserver));
+  expect(transform.style.transform).not.toBe(stopped);
+
   expect(
     host.querySelector('[data-testid="file-image-lightbox"]'),
   ).not.toBeNull();
@@ -539,6 +660,43 @@ it("anchors wheel zoom, clamps dragging and resets on double click", async () =>
   expect(transform.style.transform).toMatch(
     /^translate\(0px(?:, 0px)?\) scale\(1\)$/,
   );
+  await act(async () => stage.dispatchEvent(pointer("pointerdown", 0)));
+  await act(async () =>
+    stage.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+  );
+  expect(host.querySelector('[data-testid="file-image-lightbox"]')).toBeNull();
+  expect(disconnect).toHaveBeenCalledOnce();
+});
+
+it("releases wheel scrolling on close and resets zoom when reopened", async () => {
+  const image = await openImage();
+  const transform = image.closest<HTMLElement>(
+    '[data-testid="image-transform"]',
+  )!;
+  const stage = transform.parentElement!;
+  const scroll = () =>
+    new WheelEvent("wheel", { deltaY: -100, cancelable: true, bubbles: true });
+
+  const openScroll = scroll();
+  await act(async () => stage.dispatchEvent(openScroll));
+  expect(openScroll.defaultPrevented).toBe(true);
+  expect(transform.style.transform).not.toContain("scale(1)");
+
+  await act(async () =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(host.querySelector('[data-testid="file-image-lightbox"]')).toBeNull();
+  const closedScroll = scroll();
+  await act(async () => stage.dispatchEvent(closedScroll));
+  expect(closedScroll.defaultPrevented).toBe(false);
+
+  const reopened = await openImage();
+  expect(
+    reopened.closest<HTMLElement>('[data-testid="image-transform"]')!.style
+      .transform,
+  ).toContain("scale(1)");
 });
 
 it("uses a thumbnail inline and admits the original only after opening the lightbox", async () => {
@@ -555,6 +713,53 @@ it("uses a thumbnail inline and admits the original only after opening the light
     state.sources.mock.calls.some(([enabled, preview]) => enabled && !preview),
   ).toBe(true);
 });
+
+it.each(["closes", "replaces the image"])(
+  "cancels the share read when the preview %s",
+  async (change) => {
+    const canShare = vi.fn(() => true);
+    vi.stubGlobal("navigator", { canShare, share: vi.fn() });
+    const pending: ((response: Response) => void)[] = [];
+    const fetchShare = vi.fn(
+      (_url: string, _options?: RequestInit) =>
+        new Promise<Response>((resolve) => pending.push(resolve)),
+    );
+    vi.stubGlobal("fetch", fetchShare);
+    await renderImage();
+    expect(fetchShare).not.toHaveBeenCalled();
+
+    await openImage();
+    expect(fetchShare).toHaveBeenCalledOnce();
+    const signal = fetchShare.mock.calls[0][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+
+    if (change === "closes") {
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="common.close"]',
+          )!
+          .click(),
+      );
+      expect(fetchShare).toHaveBeenCalledOnce();
+    } else {
+      state.url = "blob:replacement";
+      await renderImage();
+      expect(fetchShare).toHaveBeenCalledTimes(2);
+      expect(fetchShare.mock.calls[1][1]?.signal?.aborted).toBe(false);
+    }
+    expect(signal?.aborted).toBe(true);
+
+    const response = () =>
+      new Response(new Blob(["image"], { type: "image/png" }));
+    await act(async () => pending[0](response()));
+    expect(canShare).not.toHaveBeenCalled();
+    if (change === "replaces the image") {
+      await act(async () => pending[1](response()));
+      expect(canShare).toHaveBeenCalledOnce();
+    }
+  },
+);
 
 it("offers explicit full-size access after a thumbnail failure without an eager original read", async () => {
   state.sources.mockClear();
@@ -590,6 +795,31 @@ it("offers explicit full-size access after a thumbnail failure without an eager 
   ).toBe(false);
   expect(
     host.querySelector('[data-testid="file-image-unsupported"]'),
+  ).not.toBeNull();
+});
+
+it("releases a failed explicit original read so the user can retry", async () => {
+  await renderImage();
+  await act(async () => {
+    state.failPreview = true;
+    state.previewError?.();
+  });
+  const openOriginal = () =>
+    Array.from(host.querySelectorAll("button"))
+      .find((button) => button.textContent === "files.viewFullSize")!
+      .click();
+  state.url = null;
+  await act(async () => openOriginal());
+  await act(async () =>
+    state.originalError?.(new Error("Original unavailable")),
+  );
+  expect(state.setError).toHaveBeenCalledWith("files.couldntOpen");
+  expect(state.originalError).toBeNull();
+
+  state.url = "blob:recovered-original";
+  await act(async () => openOriginal());
+  expect(
+    host.querySelector('[data-testid="file-image-lightbox"]'),
   ).not.toBeNull();
 });
 
@@ -860,6 +1090,51 @@ it("keeps admitted outgoing photos quiet until a preview becomes available", asy
   expect(host.querySelector('[data-testid="file-image"]')).not.toBeNull();
 });
 
+it("shows waiting, loading, and poster states for a received video", async () => {
+  const props = { fileConv: "ordinary-image", name: "clip.mp4", size: 100 };
+  const renderVideo = (readOnly = false) =>
+    act(async () =>
+      root.render(createElement(MediaPreview, { ...props, readOnly })),
+    );
+  state.status = { ...state.status, ready: false, done: 0, total: 4 };
+  state.url = null;
+  await renderVideo();
+  expect(host.textContent).toContain("transfer.waiting");
+  expect(host.querySelector('[role="progressbar"]')).not.toBeNull();
+
+  state.status = { ...state.status, ready: true, done: 4 };
+  await renderVideo();
+  expect(host.textContent).toContain("common.loading");
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+
+  state.url = "blob:video";
+  state.videoPoster = "data:image/jpeg;base64,YQ==";
+  await renderVideo(true);
+  expect(
+    host.querySelector('[data-testid="file-video"]')?.getAttribute("src"),
+  ).toBe(state.videoPoster);
+  expect(host.querySelector('button[aria-label="files.playVideo"]')).toBeNull();
+});
+
+it("offers a save action after an unsupported video decode", async () => {
+  state.videoFailed = true;
+  await act(async () =>
+    root.render(
+      createElement(MediaPreview, {
+        fileConv: "ordinary-image",
+        name: "clip.mp4",
+        size: 100,
+      }),
+    ),
+  );
+  const fallback = host.querySelector('[data-testid="file-video-unsupported"]');
+  expect(fallback?.textContent).toContain("files.videoUnsupported");
+  expect(
+    fallback?.querySelector('button[aria-label="common.save"]'),
+  ).not.toBeNull();
+  expect(host.querySelector('button[aria-label="files.playVideo"]')).toBeNull();
+});
+
 it("does not label a locally preparing video as waiting for incoming bytes", async () => {
   state.status = { ...state.status, ready: false, done: 0, total: 0 };
   await act(async () =>
@@ -889,4 +1164,17 @@ it("keeps a neutral media stage after outgoing admission fails", async () => {
   );
   expect(host.textContent).not.toContain("transfer.imageWaiting");
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
+});
+
+it("reveals the saved full-size image and reports native errors", async () => {
+  state.savedPath = "/Downloads/photo.jpg";
+  await openImage();
+  const reveal = host.querySelector<HTMLButtonElement>(
+    '[data-testid="media-detail-save"]',
+  )!;
+  await act(async () => reveal.click());
+  expect(state.reveal).toHaveBeenCalledExactlyOnceWith(state.savedPath);
+  state.reveal.mockRejectedValueOnce(new Error("File manager unavailable"));
+  await act(async () => reveal.click());
+  expect(state.setError).toHaveBeenCalledWith("files.couldntOpen");
 });

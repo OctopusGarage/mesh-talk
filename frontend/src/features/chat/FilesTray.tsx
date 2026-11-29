@@ -1,7 +1,6 @@
 import { createAttachmentDecision } from "./attachments/attachmentDecision";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, ExternalLink, FolderOpen, Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -21,7 +20,7 @@ import {
   retryAutomaticDownload,
   useAutomaticDownloads,
 } from "@/lib/automaticDownloads";
-import { saveAttachment } from "@/lib/attachmentSave";
+import { revealSavedAttachment, saveAttachment } from "@/lib/attachmentSave";
 import { attachmentLabel } from "@/lib/directoryAttachment";
 import { useSavedDownloads } from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
@@ -37,6 +36,12 @@ import { TransferBar } from "./TransferBar";
 import { ReceiveProgress } from "./ReceiveProgress";
 import { fileGlyph } from "./mediaFile";
 
+const NO_FAILURES: ReturnType<
+  typeof useAutomaticDownloads.getState
+>["failures"] = {};
+const NO_STATUSES: ReturnType<typeof useFileAvailability.getState>["statuses"] =
+  {};
+
 export function FilesTray({
   navigation = false,
   compact = false,
@@ -49,25 +54,36 @@ export function FilesTray({
   // Images sent as media appear inline automatically. Files, folders and videos
   // can require approval, so keep them discoverable in the Received files tray.
   const incoming = useChat((s) => s.incomingFiles);
-  const files = incoming.filter(
-    (f) => !f.media || !f.mime.startsWith("image/"),
+  const files = useMemo(
+    () => incoming.filter((f) => !f.media || !f.mime.startsWith("image/")),
+    [incoming],
   );
   const [query, setQuery] = useState("");
-  const automaticSaving = useAutomaticDownloads((s) => s.saving);
-  const downloadFailures = useAutomaticDownloads((s) => s.failures);
-  const [savingFile, setSavingFile] = useState<string | null>(null);
-  const visibleFiles = files.filter((f) =>
-    `${f.name} ${f.fromName}`
-      .toLocaleLowerCase()
-      .includes(query.trim().toLocaleLowerCase()),
+  const automaticSaving = useAutomaticDownloads((s) =>
+    open ? s.saving : null,
   );
+  const downloadFailures = useAutomaticDownloads((s) =>
+    open ? s.failures : NO_FAILURES,
+  );
+  const [savingFile, setSavingFile] = useState<string | null>(null);
+  const visibleFiles = useMemo(() => {
+    if (!open) return [];
+    const search = query.trim().toLocaleLowerCase();
+    return search
+      ? files.filter((f) =>
+          `${f.name} ${f.fromName}`.toLocaleLowerCase().includes(search),
+        )
+      : files;
+  }, [open, files, query]);
   // Saved destinations survive restart, so rows reveal the local copy after chunks are pruned.
-  const savedPaths = useSavedDownloads();
+  const savedPaths = useSavedDownloads(open);
   const visibleFileKeys = visibleFiles
     .filter((file) => !savedPaths[file.fileConv])
     .map((file) => file.fileConv)
     .join("|");
-  const statuses = useFileAvailability((s) => s.statuses);
+  const statuses = useFileAvailability((s) =>
+    open ? s.statuses : NO_STATUSES,
+  );
   useEffect(() => {
     if (!open) return;
     const stop = visibleFileKeys
@@ -95,21 +111,28 @@ export function FilesTray({
   const [openingDir, setOpeningDir] = useState(false);
   const folderRequest = useRef(0);
   const loadDir = useCallback(async () => {
+    const lease = captureChatOwnership();
+    if (!lease.current()) return;
     const request = ++folderRequest.current;
+    const current = () => request === folderRequest.current && lease.current();
     setFolderLoaded(false);
     setFolderError(null);
     setFolderOpenError(null);
     try {
       const settings = await settingsApi.get();
-      if (request !== folderRequest.current) return;
+      if (!current()) return;
       setDownloadDir(settings.download_dir);
       setFolderLoaded(true);
     } catch (e) {
-      if (request === folderRequest.current) setFolderError(errorMessage(e));
+      if (current()) setFolderError(errorMessage(e));
     }
   }, []);
   useEffect(() => {
-    if (open) void loadDir();
+    if (!open) return;
+    void loadDir();
+    return () => {
+      folderRequest.current = folderRequest.current + 1;
+    };
   }, [open, loadDir]);
 
   // Pick (and persist) the remembered default download folder.
@@ -199,16 +222,10 @@ export function FilesTray({
     );
   };
 
-  const reveal = async (path: string) => {
-    const lease = captureChatOwnership();
-    if (!lease.current()) return;
-    try {
-      await revealItemInDir(path);
-    } catch (e) {
-      if (lease.current())
-        setError(t("files.couldntOpen", { error: errorMessage(e) }));
-    }
-  };
+  const reveal = (fileConv: string) =>
+    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
+      setError(t("files.couldntOpen", { error: errorMessage(error) })),
+    );
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -376,7 +393,7 @@ export function FilesTray({
                       title={t("files.savedTo", {
                         path: savedPaths[f.fileConv],
                       })}
-                      onClick={() => void reveal(savedPaths[f.fileConv])}
+                      onClick={() => void reveal(f.fileConv)}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       {t("files.reveal")}

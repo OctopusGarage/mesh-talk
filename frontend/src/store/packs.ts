@@ -99,6 +99,17 @@ function catalogRow(row: StoredPack): PackCatalogRow {
     version: row.version,
   };
 }
+function catalogContentToken(
+  id: string,
+  row: PackCatalogRow | undefined,
+  publicVersion: string | undefined,
+): string {
+  return JSON.stringify(
+    row
+      ? [id, row.sequence, row.version, Boolean(row.pack)]
+      : [id, "public", publicVersion],
+  );
+}
 export interface PackStorage {
   setScope?(scope: PackScope | null): void;
   getCatalog?(
@@ -521,7 +532,7 @@ export function createPacksStore(
       };
       return { scope, current, requireCurrent };
     };
-    let rowsSnapshot: PackCatalogRow[] = [];
+    let rowsSnapshot = new Map<string, PackCatalogRow>();
     let themeRequest = 0;
     let desiredThemeId: string | undefined;
     let themeLoading: { key: string; task: Promise<boolean> } | undefined;
@@ -550,20 +561,31 @@ export function createPacksStore(
       const previous = new Map(
         get().packs.map((pack) => [
           pack.id,
-          { pack, token: get().contentToken(pack.id) },
+          {
+            pack,
+            token: catalogContentToken(
+              pack.id,
+              rowsSnapshot.get(pack.id),
+              pack.version,
+            ),
+          },
         ]),
       );
       publicSnapshot = bundled;
-      rowsSnapshot = rows;
-      const overrides = new Set(rows.map((row) => row.id));
+      rowsSnapshot = new Map(rows.map((row) => [row.id, row]));
       set({
         packs: ordered(
           [
-            ...publicSnapshot.filter((pack) => !overrides.has(pack.id)),
+            ...publicSnapshot.filter((pack) => !rowsSnapshot.has(pack.id)),
             ...rows.flatMap((row) => (row.pack ? [row.pack] : [])),
           ].map((pack) => {
             const old = previous.get(pack.id);
-            return old?.token === get().contentToken(pack.id) ? old.pack : pack;
+            const token = catalogContentToken(
+              pack.id,
+              rowsSnapshot.get(pack.id),
+              pack.version,
+            );
+            return old?.token === token ? old.pack : pack;
           }),
         ),
         loaded: true,
@@ -592,7 +614,7 @@ export function createPacksStore(
         io.setScope?.(owner && account ? { owner, account, session } : null);
         loading = undefined;
         busy.clear();
-        rowsSnapshot = [];
+        rowsSnapshot.clear();
         revisions.clear();
         desiredThemeId = undefined;
         themeLoading = undefined;
@@ -621,19 +643,15 @@ export function createPacksStore(
         }
       },
       contentToken(id) {
-        const row = rowsSnapshot.find((row) => row.id === id);
-        return JSON.stringify(
-          row
-            ? [id, row.sequence, row.version, Boolean(row.pack)]
-            : [
-                id,
-                "public",
-                get().packs.find((pack) => pack.id === id)?.version,
-              ],
+        const row = rowsSnapshot.get(id);
+        return catalogContentToken(
+          id,
+          row,
+          row ? undefined : get().packs.find((pack) => pack.id === id)?.version,
         );
       },
       linkedVersion(id) {
-        const row = rowsSnapshot.find((row) => row.id === id);
+        const row = rowsSnapshot.get(id);
         return row && !row.pending ? row.version : null;
       },
       async readPack(id, current) {
@@ -855,10 +873,8 @@ export function createPacksStore(
             return undefined;
           return { ...previous, pending: false, version };
         });
-        if (result && lease.current())
-          rowsSnapshot = rowsSnapshot.map((row) =>
-            row.id === id ? catalogRow(result) : row,
-          );
+        if (result && lease.current() && rowsSnapshot.has(id))
+          rowsSnapshot.set(id, catalogRow(result));
       },
       async applyLinked(id, bytes, version, current) {
         const lease = capture();

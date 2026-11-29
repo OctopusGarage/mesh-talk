@@ -296,9 +296,10 @@ export async function executePlan(
     log(result.output);
   }
   const prepared = await prepareRust(plan.rust, { cwd, run, log });
-  async function execute(program, args, directory) {
+  async function execute(program, args, directory, logPath) {
     const started = Date.now();
-    const result = await checked(run, program, args, { cwd: directory });
+    if (logPath) log(`Live test output: ${logPath}`);
+    const result = await checked(run, program, args, { cwd: directory, ...(logPath ? { logPath } : {}) });
     log(result.output);
     log(`Test execution: ${((Date.now() - started) / 1000).toFixed(1)}s`);
     return result;
@@ -323,12 +324,12 @@ export async function executePlan(
     if (!passed || !/^# pass [1-9][0-9]*$/mu.test(output))
       throw Error(`Selected diagnostic ran zero passing Node tests: ${file}`);
   }
-  for (const selection of prepared) {
+  for (const [index, selection] of prepared.entries()) {
     // Cargo applies repository configuration (including RUST_TEST_THREADS).
     // Executing the inventoried binary directly bypasses that environment.
     const result = await execute("cargo", [
       "test", "--locked", "-p", selection.package, "--lib", "--", ...selection.filters,
-    ], cwd);
+    ], cwd, resultPrefix ? `${resultPrefix}.rust-${index}.log` : undefined);
     if (rustTestCount(requireCommandStdout(result)) < selection.count)
       throw Error(
         `Expected ${selection.count} nonignored ${selection.package} tests; fewer executed`,
@@ -547,7 +548,10 @@ async function main(args) {
   }
   await writeFeedback(reportFile, report);
   // One owner bounds queueing and cleans up the complete managed process group.
-  const deadline = setTimeout(() => controller.abort(), 1_800_000);
+  const timeoutSeconds = Number(process.env.MESH_VALIDATION_AFFECTED_TIMEOUT_SECONDS ?? 1800);
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 7200)
+    throw Error("MESH_VALIDATION_AFFECTED_TIMEOUT_SECONDS must be an integer from 1 to 7200");
+  const deadline = setTimeout(() => controller.abort(), timeoutSeconds * 1000);
   const stop = () => controller.abort();
   process.on("SIGINT", stop); process.on("SIGTERM", stop);
   try {

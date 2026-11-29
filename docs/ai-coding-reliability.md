@@ -1212,11 +1212,21 @@ check readable inventory while preserving grants and the legacy owner field.
 **Failure pattern:** work authorized before an await or queue delay commits after
 logout, same-user relogin, account replacement or a policy off/on transition.
 Comparing only the username or current Boolean value misses changed authority.
+A conversation key can also survive runtime replacement. Bind a deferred
+viewport jump and its result to the active runtime and conversation, and clear
+the old pending jump when the user selects a new target. The [unread navigation
+regressions](../frontend/src/features/chat/ConversationViewIdle.test.ts) cover
+both replacement cases.
 
 Capture the owner's exact session/runtime installation and relevant revision at
 entry. Revalidate through the existing atomic commit seam before side effects
 and before publishing private results. Treat frontend generation guards as UI
 ownership, not host authorization. Read commands can expose stale private data too.
+For library imports, capture the owner before reading the selected file or
+starting the download. Recheck it before handing bytes to the installer, which
+captures its own commit authority. The [pack manager regression](../frontend/src/components/PackManager.test.ts)
+holds a file read across an account change and verifies both retirement and a
+fresh import.
 When consolidating repeated database reads, keep reuse inside the current
 synchronous connection owner. Preserve identity/generation error precedence and
 retirement-job integrity before reading capability metadata, and repeat live
@@ -1299,6 +1309,11 @@ remain unknown; reconcile or retry according to the owning idempotency contract.
 Process a late definite refusal without fabricating a protocol terminal state.
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
+Claim local submission ownership synchronously before starting asynchronous
+work. A React state update can render the busy indicator after a second input
+has already arrived. The [composer screenshot regression](../frontend/src/features/chat/ComposerScreenshot.test.ts)
+dispatches two Enter events in one turn, verifies a single attachment admission,
+and verifies that a rejected admission releases ownership for retry.
 Preserve independent successful observations in presentation. Member custody and
 post-office custody can both exist; a fallback expression must not hide one when
 the other becomes positive. The [delivery footer regressions](../frontend/src/features/chat/deliveryFooter.test.ts)
@@ -1381,6 +1396,11 @@ as separate evidence from signature validity and notification authorization.
 success precedes durable acceptance; retries duplicate writes; a failed/corrupt
 read is silently treated as empty state; cleanup after a partial failure destroys
 recoverable user data.
+
+Validate the shape of parsed local data before caching or using it as an IPC
+argument. In a recoverable lookup cache, preserve well-formed sibling entries
+when one value is invalid. The [saved download regression](../frontend/src/lib/savedDownloads.test.ts)
+checks that a valid path remains available while malformed entries are ignored.
 
 Identify the commit point, serialization owner and restart/replay behavior.
 A fallible range-reader turn must commit overlap counts together with its

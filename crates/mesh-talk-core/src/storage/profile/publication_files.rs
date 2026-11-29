@@ -111,41 +111,35 @@ pub(super) fn private_file(path: &Path) -> Result<File, LogError> {
 
 pub(crate) fn stream_identity(path: &Path) -> Result<(u64, Vec<u8>), LogError> {
     observe("hash");
-    let mut file = reader(path)?;
-    let mut hash = Sha256::new();
-    let mut size = 0u64;
-    let mut buffer = [0; 65536];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        size = size
-            .checked_add(n as u64)
-            .ok_or_else(|| invalid("source too large"))?;
-        hash.update(&buffer[..n]);
-    }
-    Ok((size, hash.finalize().to_vec()))
+    stream_identity_to(reader(path)?, std::io::sink())
 }
 
 pub(crate) fn copy(source: &Path, target: &Path) -> Result<(u64, Vec<u8>), LogError> {
-    let mut source = reader(source)?;
+    let source = reader(source)?;
     let mut target = private_file(target)?;
-    let mut buffer = [0; 65536];
+    let identity = stream_identity_to(source, &mut target)?;
+    target.sync_all()?;
+    Ok(identity)
+}
+
+fn stream_identity_to(
+    mut source: File,
+    mut target: impl Write,
+) -> Result<(u64, Vec<u8>), LogError> {
     let mut hash = Sha256::new();
     let mut size = 0u64;
+    let mut buffer = [0; 65536];
     loop {
         let n = source.read(&mut buffer)?;
         if n == 0 {
             break;
         }
         target.write_all(&buffer[..n])?;
-        hash.update(&buffer[..n]);
         size = size
             .checked_add(n as u64)
             .ok_or_else(|| invalid("source too large"))?;
+        hash.update(&buffer[..n]);
     }
-    target.sync_all()?;
     Ok((size, hash.finalize().to_vec()))
 }
 

@@ -803,6 +803,8 @@ async function refreshRosterSnapshot(
   // Presence observations must not cancel a full state refresh in flight.
   const request = get().rosterRequest + (presenceOnly ? 0 : 1);
   if (!presenceOnly) set({ rosterRequest: request });
+  const requestCurrent = () =>
+    lease.current() && get().rosterRequest === request && !hasPending();
   try {
     // A qualified roster event already carries an exact-runtime identity with
     // its peer snapshot. If it fails, distinguish lost runtime authority from
@@ -813,13 +815,11 @@ async function refreshRosterSnapshot(
       // Give synchronous event consumers a chance to retire this lease before
       // requesting the shared snapshot.
       await Promise.resolve();
-      if (!lease.current() || get().rosterRequest !== request || hasPending())
-        return;
+      if (!requestCurrent()) return;
       try {
         observed = (await ticket.read(lease.owner!)).value;
       } catch {
-        if (!lease.current() || get().rosterRequest !== request || hasPending())
-          return;
+        if (!requestCurrent()) return;
       }
     }
     let identity;
@@ -832,8 +832,7 @@ async function refreshRosterSnapshot(
         set({ ready: false });
       return;
     }
-    if (!lease.current() || get().rosterRequest !== request || hasPending())
-      return;
+    if (!requestCurrent()) return;
     if (
       identity.device_id !== get().myId ||
       identity.account_id !== get().myAccountId ||
@@ -877,8 +876,7 @@ async function refreshRosterSnapshot(
     const observedPeers = presenceOnly
       ? (observed?.peers ?? (await readWithDeadline(() => chat.listPeers())))
       : null;
-    if (!lease.current() || get().rosterRequest !== request || hasPending())
-      return;
+    if (!requestCurrent()) return;
     const reuseAccounts =
       presenceOnly &&
       publishedAccountRoster?.current() &&
@@ -897,8 +895,7 @@ async function refreshRosterSnapshot(
             chat.personalConversationStates(lease.owner!, identity.account_id),
           ).catch(() => null),
     ]);
-    if (!lease.current() || get().rosterRequest !== request || hasPending())
-      return;
+    if (!requestCurrent()) return;
     const personalEffects = applyPersonalConversationStates(
       rawSet,
       get,
@@ -962,13 +959,11 @@ async function refreshRosterSnapshot(
     }
     if (presenceOnly) return;
     await channelWork;
-    if (!lease.current() || get().rosterRequest !== request || hasPending())
-      return;
+    if (!requestCurrent()) return;
     const channels = get().channels;
     refreshChannelRecovery(rawSet, get);
     if (personalEffects.reloadActive && get().active) await get().reload();
-    if (!lease.current() || get().rosterRequest !== request || hasPending())
-      return;
+    if (!requestCurrent()) return;
     if (identity.history_revision !== undefined) {
       await scanConversationHistory(
         rawSet,
@@ -996,8 +991,7 @@ async function refreshRosterSnapshot(
         () => lease.current() && get().rosterRequest === request,
         get().deliveryRuntime !== null,
       );
-      if (!lease.current() || get().rosterRequest !== request || hasPending())
-        return;
+      if (!requestCurrent()) return;
     }
   } catch {
     // node may still be starting; ignore

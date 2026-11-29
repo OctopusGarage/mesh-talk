@@ -1,6 +1,5 @@
 import { HighlightedText } from "./HighlightedText";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   FileX,
   History,
@@ -24,7 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { IdentityGlyph } from "@/components/identity";
 import { chat } from "@/lib/api";
-import { saveAttachment } from "@/lib/attachmentSave";
+import { revealSavedAttachment, saveAttachment } from "@/lib/attachmentSave";
 import {
   attachmentLabel,
   isDirectoryAttachment,
@@ -274,7 +273,7 @@ export function ConversationHistoryDialog({
     };
   }, [items]);
   const statuses = useFileAvailability((s) => s.statuses);
-  const savedPaths = useSavedDownloads();
+  const savedPaths = useSavedDownloads(open);
   const historyFileKeys = files
     .map((m) => m.file?.fileConv)
     .filter((fileConv) => fileConv && !savedPaths[fileConv])
@@ -317,20 +316,14 @@ export function ConversationHistoryDialog({
     }
   };
 
-  const revealFile = async (path: string) => {
-    const lease = captureChatOwnership();
-    if (!lease.current()) return;
-    try {
-      await revealItemInDir(path);
-    } catch (e) {
-      if (lease.current())
-        setHistory((previous) =>
-          previous?.key === key
-            ? { ...previous, error: errorMessage(e) }
-            : previous,
-        );
-    }
-  };
+  const revealFile = (fileConv: string) =>
+    revealSavedAttachment(fileConv, captureChatOwnership(), (error) =>
+      setHistory((previous) =>
+        previous?.key === key
+          ? { ...previous, error: errorMessage(error) }
+          : previous,
+      ),
+    );
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -581,7 +574,7 @@ export function ConversationHistoryDialog({
                             }
                             onClick={() =>
                               void (savedPaths[m.file!.fileConv]
-                                ? revealFile(savedPaths[m.file!.fileConv])
+                                ? revealFile(m.file!.fileConv)
                                 : saveFile(m.file!))
                             }
                           >

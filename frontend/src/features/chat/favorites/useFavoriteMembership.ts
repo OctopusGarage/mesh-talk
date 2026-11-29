@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { messageFavorites } from "@/lib/api/messageFavorites";
@@ -22,14 +22,19 @@ export function useFavoriteMembership(
   const published = useRef(state);
   const kind = conversation?.kind,
     target = conversation?.id;
-  const requested = messages
-    .flatMap((message) => (message.id ? [message.id] : []))
-    .sort()
-    .join(",");
-  const expiries = messages
-    .flatMap((message) => (message.expiresAtMs ? [message.expiresAtMs] : []))
-    .sort((a, b) => a - b)
-    .join(",");
+  const { requested, expiries } = useMemo(() => {
+    const ids: string[] = [];
+    const deadlines: number[] = [];
+    for (const message of messages) {
+      if (message.announcement) continue;
+      if (message.id) ids.push(message.id);
+      if (message.expiresAtMs) deadlines.push(message.expiresAtMs);
+    }
+    return {
+      requested: ids.sort().join(","),
+      expiries: deadlines.sort((a, b) => a - b).join(","),
+    };
+  }, [messages]);
   useEffect(() => {
     const lease = captureRuntimeOwner();
     if (!kind || !target || !lease.owner || !lease.current()) return;

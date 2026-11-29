@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QRCodeSVG } from "qrcode.react";
 import {
+  BOB,
   enterChat,
   openBobDm,
   revealComposerAttachments,
@@ -78,6 +79,70 @@ test("recognizes a chat image QR code and opens its link only on request", async
   expect(await opened()).toEqual([url]);
   await page.keyboard.press("Escape");
   await expect(result).toBeHidden();
+});
+
+test("retries the original image after a failed thumbnail and original read", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate((account) => {
+    const win = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (
+          cmd: string,
+          args: Record<string, unknown>,
+        ) => Promise<unknown>;
+      };
+    };
+    const original = win.__TAURI_INTERNALS__.invoke;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 32;
+    canvas.getContext("2d")!.fillRect(0, 0, 32, 32);
+    const png = Array.from(atob(canvas.toDataURL().split(",")[1]), (c) =>
+      c.charCodeAt(0),
+    );
+    const fileConv = "original-retry-photo";
+    let originals = 0;
+    win.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "owner_account_history" && args.account === account)
+        return [
+          {
+            id: "original-retry-message",
+            from_me: false,
+            who: "device_bob_2222",
+            text: "",
+            wall_clock: 1700000000000,
+            file: {
+              file_conv: fileConv,
+              name: "retry-photo.png",
+              size: png.length,
+              mime: "image/png",
+              media: true,
+            },
+          },
+        ];
+      if (args?.fileConv === fileConv) {
+        if (cmd === "read_media_preview")
+          throw new Error("Thumbnail unavailable");
+        if (cmd === "read_media") {
+          if (++originals > 1) return png;
+          throw new Error("Original temporarily unavailable");
+        }
+        if (cmd === "read_file")
+          throw new Error("Original temporarily unavailable");
+      }
+      return original(cmd, args);
+    };
+  }, BOB.account);
+  await page.getByTestId(`conversation-row-${BOB.account}`).click();
+  const fallback = page.getByTestId("file-image-unsupported");
+  const original = fallback.getByRole("button", { name: "View full size" });
+  await original.click();
+  await expect(
+    page.getByText(/Original temporarily unavailable/),
+  ).toBeVisible();
+  await original.click();
+  await expect(page.getByTestId("file-image-lightbox")).toBeVisible();
 });
 
 for (const scene of [
@@ -184,7 +249,14 @@ for (const scene of [
       path: info.outputPath(`photo-${scene.theme}-ready.png`),
     });
     await photo.click();
-    await expect(page.getByTestId("file-image-lightbox")).toBeVisible();
+    const preview = page.getByTestId("file-image-lightbox");
+    await expect(preview).toBeVisible();
+    const close = preview.getByRole("button", { name: "Close" });
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(preview.getByRole("button").last()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
     await expect
       .poll(() =>
         page.evaluate(

@@ -10,6 +10,11 @@ const fixture = vi.hoisted(() => ({
   decide: vi.fn(),
   refresh: vi.fn(),
   setError: vi.fn(),
+  readSettings: vi.fn(),
+  readStatuses: vi.fn(),
+  reveal: vi.fn(),
+  saved: {} as Record<string, string>,
+  changeTrayOpen: undefined as ((open: boolean) => void) | undefined,
   statuses: { attachment: { consent: "pending", ready: false } },
   file: {
     fileConv: "attachment",
@@ -22,7 +27,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", () => ({
   chat: { decideAttachment: fixture.decide },
-  settings: {},
+  settings: { get: fixture.readSettings },
 }));
 vi.mock("@/store/chat", () => ({
   captureChatOwnership: () => ({ current: () => fixture.current }),
@@ -43,17 +48,39 @@ vi.mock("@/store/fileAvailability", () => ({
   useFileStatus: () => fixture.statuses.attachment,
   useFileAvailability: (
     selector: (state: { statuses: typeof fixture.statuses }) => unknown,
-  ) => selector({ statuses: fixture.statuses }),
+  ) =>
+    selector({
+      get statuses() {
+        fixture.readStatuses();
+        return fixture.statuses;
+      },
+    }),
   refreshFileAvailability: fixture.refresh,
   watchFileAvailability: () => () => {},
 }));
-vi.mock("@/lib/savedDownloads", () => ({ useSavedDownloads: () => ({}) }));
+vi.mock("@/lib/savedDownloads", () => ({
+  useSavedDownloadPath: (key: string) => fixture.saved[key],
+  useSavedDownloads: () => fixture.saved,
+  savedDownloadPath: (key: string) => fixture.saved[key],
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({
+  revealItemInDir: fixture.reveal,
+}));
 vi.mock("../TransferBar", () => ({ TransferBar: () => null }));
 vi.mock("@/components/ui/dialog", () => {
   const Wrap = ({ children }: { children: ReactNode }) =>
     createElement("div", null, children);
   return {
-    Dialog: Wrap,
+    Dialog: ({
+      children,
+      onOpenChange,
+    }: {
+      children: ReactNode;
+      onOpenChange?: (open: boolean) => void;
+    }) => {
+      if (onOpenChange) fixture.changeTrayOpen = onOpenChange;
+      return createElement(Wrap, null, children);
+    },
     DialogContent: Wrap,
     DialogHeader: Wrap,
     DialogTitle: Wrap,
@@ -70,9 +97,14 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await i18n.changeLanguage("en");
   fixture.current = true;
+  fixture.saved = {};
+  fixture.reveal.mockReset().mockResolvedValue(undefined);
   fixture.decide.mockReset().mockResolvedValue(undefined);
   fixture.refresh.mockReset().mockResolvedValue(undefined);
   fixture.setError.mockReset();
+  fixture.readSettings.mockReset().mockResolvedValue({ download_dir: "" });
+  fixture.readStatuses.mockClear();
+  fixture.changeTrayOpen = undefined;
   host = document.createElement("div");
   root = createRoot(host);
 });
@@ -80,7 +112,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
 });
-async function render(consumer: string) {
+async function render(consumer: string, open = true) {
   await act(async () =>
     root.render(
       consumer === "tray"
@@ -110,7 +142,71 @@ async function render(consumer: string) {
           }),
     ),
   );
+  if (consumer === "tray" && open)
+    await act(async () => fixture.changeTrayOpen!(true));
 }
+
+it.each(["close", "retire"] as const)(
+  "ignores a pending folder read after %s and loads the current folder on reopen",
+  async (action) => {
+    let finish!: (settings: { download_dir: string }) => void;
+    fixture.readSettings
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ download_dir: "/current/downloads" });
+    await render("tray", false);
+    await act(async () => fixture.changeTrayOpen!(true));
+    expect(fixture.readSettings).toHaveBeenCalledOnce();
+    if (action === "close") {
+      await act(async () => fixture.changeTrayOpen!(false));
+    } else {
+      fixture.current = false;
+    }
+    await act(async () => finish({ download_dir: "/retired/downloads" }));
+    expect(host.textContent).not.toContain("/retired/downloads");
+
+    if (action === "retire") {
+      await act(async () => fixture.changeTrayOpen!(false));
+      fixture.current = true;
+    }
+    await act(async () => fixture.changeTrayOpen!(true));
+    expect(host.textContent).toContain("/current/downloads");
+  },
+);
+
+it("reads progress only while the file tray is open", async () => {
+  await render("tray", false);
+  expect(fixture.readStatuses).not.toHaveBeenCalled();
+  await act(async () => fixture.changeTrayOpen!(true));
+  expect(fixture.readStatuses).toHaveBeenCalled();
+  fixture.readStatuses.mockClear();
+  await act(async () => fixture.changeTrayOpen!(false));
+  expect(fixture.readStatuses).not.toHaveBeenCalled();
+});
+it("filters received files by sender while the tray is open", async () => {
+  await render("tray");
+  const search = host.querySelector<HTMLInputElement>(
+    '[data-testid="files-search"]',
+  )!;
+  const enter = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(search, value);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+  expect(host.textContent).toContain("document.txt");
+  await enter("bob");
+  expect(host.textContent).not.toContain("document.txt");
+  await enter(" ALICE ");
+  expect(host.textContent).toContain("document.txt");
+});
 async function click(accept: boolean) {
   const label = i18n.t(accept ? "files.approve" : "files.decline");
   const button = [...host.querySelectorAll("button")].find(
@@ -163,5 +259,27 @@ it.each(["bubble", "tray"])(
     await act(async () => finish());
     expect(fixture.refresh).not.toHaveBeenCalled();
     expect(fixture.setError).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["bubble", "tray"])(
+  "%s reveals a saved attachment and reports native errors",
+  async (consumer) => {
+    fixture.saved.attachment = "/Downloads/document.txt";
+    await render(consumer);
+    const button = [...host.querySelectorAll("button")].find(
+      (item) =>
+        item.getAttribute("aria-label") === i18n.t("files.reveal") ||
+        item.textContent === i18n.t("files.reveal"),
+    )!;
+    await act(async () => button.click());
+    expect(fixture.reveal).toHaveBeenCalledExactlyOnceWith(
+      "/Downloads/document.txt",
+    );
+    fixture.reveal.mockRejectedValueOnce(new Error("File manager unavailable"));
+    await act(async () => button.click());
+    expect(fixture.setError).toHaveBeenCalledWith(
+      i18n.t("files.couldntOpen", { error: "File manager unavailable" }),
+    );
   },
 );

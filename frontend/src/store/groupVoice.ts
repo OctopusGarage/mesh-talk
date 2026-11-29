@@ -450,42 +450,197 @@ async function negotiate(
   }
 }
 
+async function admitParticipant(room: Session, from: string, account: string) {
+  const { self } = room;
+  if (
+    room.roster.size + room.pending.size >= CAPACITY ||
+    room.pending.size ||
+    room.roster.has(from) ||
+    [...room.roster.values()].includes(account)
+  )
+    return;
+  room.pending.add(from);
+  const existing = [...room.roster.keys()];
+  const devices = [...existing, from];
+  const revision = ++room.revision;
+  try {
+    const awaiting = new Set(existing.filter((device) => device !== self));
+    if (awaiting.size) {
+      const ready = new Promise<boolean>((resolve) => {
+        const complete = (ok: boolean) => {
+          clearTimeout(timer);
+          room.confirm = undefined;
+          room.cancelConfirm = undefined;
+          resolve(ok);
+        };
+        const timer = setTimeout(() => complete(false), TIMEOUT / 2);
+        room.cancelConfirm = () => complete(false);
+        room.confirm = (sender, receivedRevision) => {
+          if (receivedRevision !== revision) return;
+          awaiting.delete(sender);
+          if (!awaiting.size) complete(true);
+        };
+      });
+      try {
+        await Promise.all(
+          [...awaiting].map((device) =>
+            send(device, room.invite, "roster", { devices, revision }),
+          ),
+        );
+        if (!(await ready)) throw new Error("Roster confirmation timed out");
+      } finally {
+        room.cancelConfirm?.();
+      }
+    }
+    if (
+      session !== room ||
+      (await member(room.invite.group, from)) !== account ||
+      session !== room
+    )
+      throw new Error("Participant no longer authorized");
+    if (
+      room.canceledJoin === from ||
+      existing.some((id) => !room.roster.has(id))
+    )
+      throw new Error("Meeting roster changed");
+    room.roster.set(from, account);
+    expectOffer(room, from, revision);
+    await send(from, room.invite, "roster", { devices, revision });
+  } catch {
+    room.roster.delete(from);
+    closeLeg(room, from);
+    if (session === room) {
+      const rollbackRevision = ++room.revision;
+      for (const device of room.roster.keys())
+        if (device !== self)
+          void send(device, room.invite, "roster", {
+            devices: [...room.roster.keys()],
+            revision: rollbackRevision,
+          }).catch(() => {});
+    }
+  } finally {
+    room.pending.delete(from);
+    room.canceledJoin = undefined;
+  }
+}
+
+async function applyHostRoster(
+  room: Session,
+  packet: Extract<Packet, { kind: "roster" }>,
+) {
+  const {
+    self,
+    invite: { host },
+  } = room;
+  if (
+    packet.revision <= room.revision ||
+    !packet.devices.includes(self) ||
+    !packet.devices.includes(host)
+  )
+    return;
+  const entries = await Promise.all(
+    packet.devices.map(
+      async (device) => [device, await member(packet.group, device)] as const,
+    ),
+  );
+  if (
+    session !== room ||
+    packet.revision <= room.revision ||
+    entries.some(([, id]) => id === null) ||
+    new Set(entries.map(([, id]) => id)).size !== entries.length
+  )
+    return;
+  const initial = useGroupVoice.getState().active?.joining;
+  if (!initial && !room.roster.has(host)) return;
+  room.revision = packet.revision;
+  for (const device of room.roster.keys()) {
+    if (!packet.devices.includes(device)) {
+      room.roster.delete(device);
+      closeLeg(room, device);
+    }
+  }
+  for (const [device, id] of entries) {
+    if (!initial && !room.roster.has(device))
+      expectOffer(room, device, packet.revision);
+    if (id) room.roster.set(device, id);
+  }
+  if (!initial)
+    void send(host, room.invite, "ready", {
+      revision: packet.revision,
+    }).catch(() => {});
+  clearTimeout(room.timer);
+  useGroupVoice.setState({
+    active: { group: packet.group, host: false, joining: false },
+  });
+  // The joining device alone offers to existing members.
+  if (initial)
+    for (const device of packet.devices)
+      if (device !== self) void negotiate(room, device, packet.revision);
+}
+
+async function receiveAnnouncement(
+  packet: Pick<Packet, "group" | "meeting">,
+  from: string,
+  self: string,
+  turn: number,
+) {
+  if (
+    (await member(packet.group, from)) &&
+    (await member(packet.group, self)) &&
+    !session &&
+    turn === generation &&
+    useSettings.getState().callsEnabled
+  ) {
+    useGroupVoice.setState(({ invites }) => {
+      const now = Date.now();
+      const retained = Object.entries(invites)
+        .filter(([key, invite]) => key !== packet.group && invite.expires > now)
+        .slice(-15);
+      return {
+        invites: Object.fromEntries([
+          ...retained,
+          [
+            packet.group,
+            {
+              group: packet.group,
+              meeting: packet.meeting,
+              host: from,
+              expires: now + 120_000,
+            },
+          ],
+        ]),
+      };
+    });
+  }
+}
+
+async function applyAnswer(
+  room: Session,
+  from: string,
+  packet: Pick<
+    Extract<Packet, { sdp: string }>,
+    "connection" | "revision" | "sdp"
+  >,
+) {
+  const leg = room.legs.get(from);
+  if (
+    leg?.connection !== packet.connection ||
+    leg.revision !== packet.revision ||
+    leg.pc.signalingState !== "have-local-offer"
+  )
+    return;
+  try {
+    await leg.pc.setRemoteDescription({ type: "answer", sdp: packet.sdp });
+  } catch {
+    legFailed(room, from);
+  }
+}
+
 async function applyPacket(packet: Packet, from: string, self: string) {
   if (!self || from === self || !useSettings.getState().callsEnabled) return;
   const room = session;
-  const turn = generation;
   if (packet.kind === "announce") {
-    if (
-      !room &&
-      (await member(packet.group, from)) &&
-      (await member(packet.group, self)) &&
-      !session &&
-      turn === generation &&
-      useSettings.getState().callsEnabled
-    ) {
-      useGroupVoice.setState(({ invites }) => {
-        const now = Date.now();
-        const retained = Object.entries(invites)
-          .filter(
-            ([key, invite]) => key !== packet.group && invite.expires > now,
-          )
-          .slice(-15);
-        return {
-          invites: Object.fromEntries([
-            ...retained,
-            [
-              packet.group,
-              {
-                group: packet.group,
-                meeting: packet.meeting,
-                host: from,
-                expires: now + 120_000,
-              },
-            ],
-          ]),
-        };
-      });
-    }
+    if (!room) await receiveAnnouncement(packet, from, self, generation);
     return;
   }
   if (
@@ -509,142 +664,28 @@ async function applyPacket(packet: Packet, from: string, self: string) {
   const account = await member(packet.group, from);
   if (!account || session !== room) return;
   const host = room.invite.host;
-  if (packet.kind === "end" && from === host && room.roster.has(from)) {
-    stopGroupVoice();
-  } else if (packet.kind === "ready" && self === host) {
-    room.confirm?.(from, packet.revision);
-  } else if (packet.kind === "join" && self === host) {
-    if (
-      room.roster.size + room.pending.size >= CAPACITY ||
-      room.pending.size ||
-      room.roster.has(from) ||
-      [...room.roster.values()].includes(account)
-    )
+  switch (packet.kind) {
+    case "end":
+      if (from === host && room.roster.has(from)) stopGroupVoice();
       return;
-    room.pending.add(from);
-    const existing = [...room.roster.keys()];
-    const devices = [...existing, from];
-    const revision = ++room.revision;
-    try {
-      const awaiting = new Set(existing.filter((device) => device !== self));
-      if (awaiting.size) {
-        const ready = new Promise<boolean>((resolve) => {
-          const complete = (ok: boolean) => {
-            clearTimeout(timer);
-            room.confirm = undefined;
-            room.cancelConfirm = undefined;
-            resolve(ok);
-          };
-          const timer = setTimeout(() => complete(false), TIMEOUT / 2);
-          room.cancelConfirm = () => complete(false);
-          room.confirm = (sender, receivedRevision) => {
-            if (receivedRevision !== revision) return;
-            awaiting.delete(sender);
-            if (!awaiting.size) complete(true);
-          };
-        });
-        try {
-          await Promise.all(
-            [...awaiting].map((device) =>
-              send(device, room.invite, "roster", { devices, revision }),
-            ),
-          );
-          if (!(await ready)) throw new Error("Roster confirmation timed out");
-        } finally {
-          room.cancelConfirm?.();
-        }
-      }
-      if (
-        session !== room ||
-        (await member(packet.group, from)) !== account ||
-        session !== room
-      )
-        throw new Error("Participant no longer authorized");
-      if (
-        room.canceledJoin === from ||
-        existing.some((id) => !room.roster.has(id))
-      )
-        throw new Error("Meeting roster changed");
-      room.roster.set(from, account);
-      expectOffer(room, from, revision);
-      await send(from, room.invite, "roster", { devices, revision });
-    } catch {
-      room.roster.delete(from);
-      closeLeg(room, from);
-      if (session === room) {
-        const rollbackRevision = ++room.revision;
-        for (const device of room.roster.keys())
-          if (device !== self)
-            void send(device, room.invite, "roster", {
-              devices: [...room.roster.keys()],
-              revision: rollbackRevision,
-            }).catch(() => {});
-      }
-    } finally {
-      room.pending.delete(from);
-      room.canceledJoin = undefined;
-    }
-  } else if (
-    packet.kind === "roster" &&
-    from === host &&
-    packet.revision > room.revision &&
-    packet.devices.includes(self) &&
-    packet.devices.includes(host)
-  ) {
-    const entries = await Promise.all(
-      packet.devices.map(
-        async (device) => [device, await member(packet.group, device)] as const,
-      ),
-    );
-    if (
-      session !== room ||
-      packet.revision <= room.revision ||
-      entries.some(([, id]) => id === null) ||
-      new Set(entries.map(([, id]) => id)).size !== entries.length
-    )
+    case "ready":
+      if (self === host) room.confirm?.(from, packet.revision);
       return;
-    const initial = useGroupVoice.getState().active?.joining;
-    if (!initial && !room.roster.has(host)) return;
-    room.revision = packet.revision;
-    for (const device of room.roster.keys()) {
-      if (!packet.devices.includes(device)) {
-        room.roster.delete(device);
-        closeLeg(room, device);
+    case "join":
+      if (self === host) await admitParticipant(room, from, account);
+      return;
+    case "roster":
+      if (from === host) await applyHostRoster(room, packet);
+      return;
+    case "offer":
+    case "answer":
+      if (room.roster.get(from) !== account) return;
+      if (packet.kind === "offer") {
+        if (room.expected.get(from)?.revision === packet.revision)
+          await negotiate(room, from, packet.revision, packet);
+      } else {
+        await applyAnswer(room, from, packet);
       }
-    }
-    for (const [device, id] of entries) {
-      if (!initial && !room.roster.has(device))
-        expectOffer(room, device, packet.revision);
-      if (id) room.roster.set(device, id);
-    }
-    if (!initial)
-      void send(host, room.invite, "ready", {
-        revision: packet.revision,
-      }).catch(() => {});
-    clearTimeout(room.timer);
-    useGroupVoice.setState({
-      active: { group: packet.group, host: false, joining: false },
-    });
-    // The joining device alone offers to existing members.
-    if (initial)
-      for (const device of packet.devices)
-        if (device !== self) void negotiate(room, device, packet.revision);
-  } else if (room.roster.get(from) === account && packet.kind === "offer") {
-    if (room.expected.get(from)?.revision === packet.revision)
-      await negotiate(room, from, packet.revision, packet);
-  } else if (room.roster.get(from) === account && packet.kind === "answer") {
-    const leg = room.legs.get(from);
-    if (
-      leg?.connection === packet.connection &&
-      leg.revision === packet.revision &&
-      leg.pc.signalingState === "have-local-offer"
-    ) {
-      try {
-        await leg.pc.setRemoteDescription({ type: "answer", sdp: packet.sdp });
-      } catch {
-        legFailed(room, from);
-      }
-    }
   }
 }
 

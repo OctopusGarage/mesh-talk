@@ -62,6 +62,7 @@ export function requiredBrowserPaths(tier) {
     ["media-scroll.spec.ts", "unsupported image retains its loading geometry"],
     ["media-scroll.spec.ts", "unsupported video retains its loading geometry"],
     ["screenshot-portable.spec.ts", "Enter sends a staged screenshot after capture loses input focus"],
+    ["screenshot-portable.spec.ts", "two Enter events in one turn stage one attachment"],
     ["screenshot-portable.spec.ts", "screenshot selection annotation and explicit send produce cropped PNG"],
     ["screenshot-portable.spec.ts", "hidden screenshot capture cancels without sending"],
     ["screenshot-portable.spec.ts", "clipboard denial retains the edited screenshot for retry without staging"],

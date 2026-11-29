@@ -470,6 +470,37 @@ it("waits for bundled preparation before declaring a selected public theme missi
   expect(use.getState().selectedTheme).toEqual(pack);
 });
 
+it("reuses unchanged catalog entries and publishes updated public versions", async () => {
+  const { parsePack } = await import("@/lib/pack");
+  const changed = parsePack(archive("public.changed", "Original"));
+  const stable = parsePack(archive("public.stable", "Stable"));
+  const { io } = memory();
+  io.publicCatalog = vi
+    .fn()
+    .mockResolvedValueOnce([changed, stable])
+    .mockResolvedValue([
+      { ...changed, version: "2.0.0", name: "Updated" },
+      { ...stable },
+    ]);
+  const use = createPacksStore(io);
+  use.getState().setScope("owner", "account");
+  await use.getState().load();
+  const initialStable = use
+    .getState()
+    .packs.find((pack) => pack.id === stable.id);
+
+  await use.getState().install(archive());
+  expect(
+    use.getState().packs.find((pack) => pack.id === changed.id),
+  ).toMatchObject({
+    version: "2.0.0",
+    name: "Updated",
+  });
+  expect(use.getState().packs.find((pack) => pack.id === stable.id)).toBe(
+    initialStable,
+  );
+});
+
 it("shares simultaneous reads and keeps the active theme on storage failure", async () => {
   const { parsePack } = await import("@/lib/pack");
   const pack = parsePack(archive());

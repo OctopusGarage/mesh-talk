@@ -210,3 +210,46 @@ it("renders no controls until account settings are known", async () => {
   expect(host.textContent).toBe("");
   expect(mocks.check).not.toHaveBeenCalled();
 });
+
+it("stops a previous ringtone preview on replay and retires it on account change", async () => {
+  controller.settings!.calls_enabled = true;
+  const stopFirst = vi.fn();
+  const stopSecond = vi.fn();
+  mocks.preview.mockReturnValueOnce(stopFirst).mockReturnValueOnce(stopSecond);
+  await render();
+  const preview = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="Preview"]',
+  )!;
+  await act(async () => preview.click());
+  expect(stopFirst).not.toHaveBeenCalled();
+  await act(async () => preview.click());
+  expect(stopFirst).toHaveBeenCalledOnce();
+  expect(stopSecond).not.toHaveBeenCalled();
+
+  controller = { ...controller, identity: "bob:2" };
+  await render();
+  expect(stopSecond).toHaveBeenCalledOnce();
+});
+
+it("does not play a saved ringtone after calls are disabled while saving", async () => {
+  controller.settings!.calls_enabled = true;
+  const write = defer<boolean>();
+  mocks.update.mockReturnValue(write.promise);
+  await render();
+  const select = host.querySelector<HTMLSelectElement>("#setting-ringtone")!;
+  await act(async () => {
+    select.value = "digital";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenCalledWith(
+    { ringtone: "digital" },
+    "notifications",
+  );
+  controller = {
+    ...controller,
+    settings: { ...controller.settings!, calls_enabled: false },
+  };
+  await render();
+  await act(async () => write.resolve(true));
+  expect(mocks.preview).not.toHaveBeenCalled();
+});

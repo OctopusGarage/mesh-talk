@@ -763,15 +763,21 @@ test("delivery recovery survives its receipt and returns focus safely, then reti
         invoke(
           command: string,
           args: Record<string, unknown>,
-        ): Promise<{ id: string }[]>;
+        ): Promise<unknown>;
       };
+      __mockEmit(event: string, payload: unknown): void;
       __mockSetDelivery(account: string, id: string, status: string): void;
     };
-    const rows = await scope.__TAURI_INTERNALS__.invoke(
+    const rows = (await scope.__TAURI_INTERNALS__.invoke(
       "owner_account_history",
       { owner: "u_self", account, limit: 500 },
-    );
+    )) as { id: string }[];
+    const identity = (await scope.__TAURI_INTERNALS__.invoke(
+      "owner_node_identity",
+      { owner: "u_self" },
+    )) as Record<string, string>;
     scope.__mockSetDelivery(account, rows[rows.length - 1].id, "delivered");
+    scope.__mockEmit("node-state-changed", { ...identity, kind: "delivery" });
   }, BOB.account);
   await expect(trigger).toHaveCount(0);
   await expect(settings).toBeVisible();

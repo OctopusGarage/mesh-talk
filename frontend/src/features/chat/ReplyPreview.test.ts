@@ -11,7 +11,9 @@ vi.mock("@/store/packs", () => ({ usePacks: () => [] }));
 vi.mock("@/store/fileAvailability", () => ({
   useFileStatus: () => ({ ready: state.ready }),
 }));
-vi.mock("@/lib/savedDownloads", () => ({ useSavedDownloads: () => ({}) }));
+vi.mock("@/lib/savedDownloads", () => ({
+  useSavedDownloadPath: () => undefined,
+}));
 vi.mock("./mediaFile", async (original) => ({
   ...(await original<typeof import("./mediaFile")>()),
   useFileObjectUrl: (id: string, enabled: boolean) => {

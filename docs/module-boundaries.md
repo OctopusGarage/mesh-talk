@@ -662,8 +662,9 @@ The `account_profile_data/indexed.rs`, `profile_store/indexed.rs` and
 `trust_card/indexed.rs` owners keep their distinct current-value admission rules
 and store payloads on the shared encrypted participant connection. Each source
 uses the independent history publisher and legacy-writer barrier. Warm owner
-construction reads metadata only; current pages admit at most 16 keys and 1 MiB
-before loading bodies, and selected lookups propagate storage errors. Signed
+construction reads metadata only. The shared `current_profile_page.rs` selector
+admits at most 16 keys and 1 MiB before each owner hydrates selected bodies on the
+same connection. Selected lookups propagate storage errors. Signed
 account profiles preserve clear-avatar tie ordering and immutable creation dates;
 frozen trust cards keep the first accepted equal revision. Existing signed-owner
 account and wire-byte quotas remain unchanged. Node authenticates cold sources before publication and opens these indexes after
@@ -994,6 +995,10 @@ call negotiation and termination. See [device checks](settings.md#microphone-and
   post-dialog owner/readiness checks and remembered paths for bubbles, previews,
   history, the files tray and store saves. Native writes already admitted may
   finish; stale continuations do not record paths into a replacement session.
+  These surfaces also resolve the active account's saved path when Reveal is
+  activated, and report native errors only while the initiating lease is current.
+  The files tray and history subscribe to the saved-path collection only while
+  open. Individual messages observe the path for their own attachment.
 - The call store owns local terminal signaling before resource disposal and an
   independent incoming-ring deadline. Disposing local media alone is not a
   distributed call termination. Window sharing belongs to the same live peer

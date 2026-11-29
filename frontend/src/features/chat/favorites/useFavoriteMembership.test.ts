@@ -71,6 +71,45 @@ it("keeps quiet membership idle for five minutes and does not republish identica
   expect(mock.inspect).toHaveBeenCalledTimes(2);
   expect(renders).toBe(baseline);
 });
+it("skips announcement rows and reuses the request for unchanged messages", async () => {
+  const readId = vi.fn(() => "one");
+  const messages = [
+    {
+      ...message,
+      get id() {
+        return readId();
+      },
+    },
+    {
+      ...message,
+      id: "announcement:revision",
+      announcement: {
+        revision: "revision",
+        content: "Notice",
+        author: "peer",
+        authored_at: Date.now(),
+      },
+    },
+  ];
+  await mount("first", messages);
+  expect(mock.inspect).toHaveBeenCalledExactlyOnceWith("alice", {
+    kind: "account",
+    target: "peer",
+    message_ids: ["one"],
+  });
+  const initialReads = readId.mock.calls.length;
+  await mount("first", messages);
+  expect(readId).toHaveBeenCalledTimes(initialReads);
+  expect(mock.inspect).toHaveBeenCalledTimes(1);
+
+  await mount("first", [...messages, { ...message, id: "two" }]);
+  expect(mock.inspect).toHaveBeenLastCalledWith("alice", {
+    kind: "account",
+    target: "peer",
+    message_ids: ["one", "two"],
+  });
+});
+
 it("refreshes owner state and foreground activation, ignoring other owners and roster", async () => {
   await mount();
   await act(async () => {

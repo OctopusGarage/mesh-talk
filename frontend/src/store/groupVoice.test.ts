@@ -24,6 +24,37 @@ describe("group voice signaling", () => {
       parseGroupVoice(JSON.stringify({ kind: "offer", sdp: "sdp" })),
     ).toBeNull();
   });
+  it("accepts exact packet and identity limits while rejecting oversized values", () => {
+    const announce = { ...packet, kind: "announce" };
+    const raw = JSON.stringify(announce);
+    expect(parseGroupVoice(raw.padEnd(32_768))).toEqual({
+      group: "g",
+      meeting: "m",
+      kind: "announce",
+    });
+    expect(parseGroupVoice(raw.padEnd(32_769))).toBeNull();
+
+    const maximumMeeting = "m".repeat(128);
+    expect(
+      parseGroupVoice(JSON.stringify({ ...announce, meeting: maximumMeeting })),
+    ).toMatchObject({ meeting: maximumMeeting });
+    expect(
+      parseGroupVoice(
+        JSON.stringify({ ...announce, meeting: maximumMeeting + "m" }),
+      ),
+    ).toBeNull();
+  });
+
+  it("requires a positive revision on readiness acknowledgments", () => {
+    const ready = { ...packet, kind: "ready" };
+    expect(
+      parseGroupVoice(JSON.stringify({ ...ready, revision: 0 })),
+    ).toBeNull();
+    expect(
+      parseGroupVoice(JSON.stringify({ ...ready, revision: 1 })),
+    ).toMatchObject({ kind: "ready", revision: 1 });
+  });
+
   it("does not contact the backend or acquire capture while disabled", async () => {
     const capture = vi.fn();
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: capture } });

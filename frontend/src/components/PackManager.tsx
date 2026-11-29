@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { PackIdConflictError, usePacks } from "@/store/packs";
 import { useTheme } from "@/lib/theme";
 import { MAX_PACK_ZIP_BYTES } from "@/lib/pack";
+import { captureRuntimeOwner } from "@/store/ownership";
 
 const MARKET_BASE = "https://octopusgarage.github.io/marketplace/";
 const MARKET_ORIGIN = new URL(MARKET_BASE).origin;
@@ -149,7 +150,12 @@ export function PackManager({
     return () => controller.abort();
   }, [catalogRetry]);
 
-  const installBytes = async (bytes: Uint8Array, listing?: CatalogEntry) => {
+  const installBytes = async (
+    bytes: Uint8Array,
+    current: () => boolean,
+    listing?: CatalogEntry,
+  ) => {
+    if (!current()) return;
     await install(bytes, (pack) => {
       if (
         listing &&
@@ -168,19 +174,21 @@ export function PackManager({
         throw new Error(t("packs.wrongType"));
       }
     });
+    if (!current()) return;
     useTheme.getState().refresh();
     setError("");
   };
 
   const localInstall = async (file?: File) => {
     if (!file) return;
+    const { current } = captureRuntimeOwner();
     setBusy("local");
     try {
       if (file.size > MAX_PACK_ZIP_BYTES)
         throw new Error("Pack ZIP is too large");
-      await installBytes(new Uint8Array(await file.arrayBuffer()));
+      await installBytes(new Uint8Array(await file.arrayBuffer()), current);
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (current()) setError(errorMessage(cause));
     } finally {
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";
@@ -188,19 +196,21 @@ export function PackManager({
   };
 
   const marketInstall = async (item: CatalogEntry) => {
+    const { current } = captureRuntimeOwner();
     setBusy(item.id);
     try {
       const response = await fetch(new URL(item.file, MARKET_BASE));
       if (!response.ok || new URL(response.url).origin !== MARKET_ORIGIN)
         throw new Error(t("packs.downloadFailed"));
       const bytes = await readDownload(response);
+      if (!current()) return;
       if (bytes.byteLength !== item.bytes)
         throw new Error(t("packs.checksumFailed"));
       if ((await digest(bytes)) !== item.sha256)
         throw new Error(t("packs.checksumFailed"));
-      await installBytes(bytes, item);
+      await installBytes(bytes, current, item);
     } catch (cause) {
-      setError(errorMessage(cause));
+      if (current()) setError(errorMessage(cause));
     } finally {
       setBusy(null);
     }

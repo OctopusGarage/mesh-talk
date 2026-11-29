@@ -28,26 +28,32 @@ function quarantineLegacy(): void {
 
 function load(owner: string): Record<string, string> {
   try {
-    return JSON.parse(localStorage.getItem(key(owner)) || "{}");
+    const stored: unknown = JSON.parse(
+      localStorage.getItem(key(owner)) || "{}",
+    );
+    if (!stored || typeof stored !== "object" || Array.isArray(stored))
+      return {};
+    return Object.fromEntries(
+      Object.entries(stored).filter(
+        ([, path]) => typeof path === "string" && path.length > 0,
+      ),
+    );
   } catch {
     return {};
   }
 }
 
-let paths: Record<string, string> | null = null;
-let cachedOwner: string | null = null;
+let cached: { owner: string; paths: Record<string, string> } | null = null;
 const snapshot = (owner: string | null) => {
   if (!owner) {
-    cachedOwner = null;
-    paths = null;
+    cached = null;
     return EMPTY;
   }
-  if (cachedOwner !== owner) {
+  if (cached?.owner !== owner) {
     quarantineLegacy();
-    cachedOwner = owner;
-    paths = load(owner);
+    cached = { owner, paths: load(owner) };
   }
-  return paths ?? EMPTY;
+  return cached.paths;
 };
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -58,11 +64,22 @@ export function savedDownloadPath(fileConv: string): string | undefined {
   return snapshot(useAuth.getState().user?.id ?? null)[fileConv];
 }
 
-export function useSavedDownloads(): Record<string, string> {
+export function useSavedDownloadPath(fileConv: string): string | undefined {
   const owner = useAuth((s) => s.user?.id ?? null);
   return useSyncExternalStore(
     subscribe,
-    () => snapshot(owner),
+    () => snapshot(owner)[fileConv],
+    () => undefined,
+  );
+}
+
+const subscribeNothing = () => () => {};
+
+export function useSavedDownloads(open: boolean): Record<string, string> {
+  const owner = useAuth((s) => (open ? (s.user?.id ?? null) : null));
+  return useSyncExternalStore(
+    open ? subscribe : subscribeNothing,
+    () => (open ? snapshot(owner) : EMPTY),
     () => EMPTY,
   );
 }
@@ -88,9 +105,11 @@ export function rememberSavedDownloadForOwner(
   const evicted = keys.slice(0, Math.max(0, keys.length - CAP));
   for (const key of evicted) delete next[key];
   if (active && evicted.length) invalidateFileAvailability(evicted);
-  if (active) paths = next;
+  if (active) cached = { owner, paths: next };
   try {
     localStorage.setItem(key(owner), JSON.stringify(next));
+    // A closed surface may not observe logout before the same account returns.
+    if (!active && cached?.owner === owner) cached = null;
   } catch {
     // The in-memory location remains available for this session.
   }

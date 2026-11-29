@@ -112,18 +112,18 @@ mod tests {
         ));
     }
     #[test]
-    fn rejected_ordinals_leave_the_scan_unchanged() {
-        let DeltaSelection::Scan(mut scan) = DeltaSelection::open(&cursor(20, 4), None, 2).unwrap()
-        else {
-            panic!("scan")
-        };
-        assert!(scan.push(-1, EventId::new([1; 32])).is_err());
-        assert_eq!(scan.lower(), 0);
-        assert!(scan.push(20, EventId::new([1; 32])).is_err());
-        assert_eq!(scan.lower(), 0);
-        scan.push(3, EventId::new([1; 32])).unwrap();
-        assert!(scan.push(2, EventId::new([2; 32])).is_err());
-        assert_eq!(scan.lower(), 4);
+    fn historical_page_limit_is_applied_before_opening_a_scan() {
+        let current = cursor(20, 4);
+        for invalid_limit in [0, 1501] {
+            assert!(matches!(
+                DeltaSelection::open(&current, Some(&current), invalid_limit),
+                Err(DeltaError::InvalidLimit)
+            ));
+        }
+        assert!(matches!(
+            DeltaSelection::open(&current, None, 1500),
+            Ok(DeltaSelection::Scan(_))
+        ));
     }
 }
 

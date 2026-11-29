@@ -115,6 +115,13 @@ access and updates the bootstrap to its new endpoint. See the
 [local API guide](bot-integrations.md#desktop-local-agent-access) for discovery,
 authority, credential handling and transport limits.
 
+## Ringtone preview
+
+**Notifications & calls** plays one ringtone preview per view. Starting another
+preview stops the previous one. Closing Settings, switching accounts or disabling
+calls stops playback and discards any preview queued by an unfinished preference
+save.
+
 ## Microphone and camera check
 
 The **Notifications & calls** page contains inline device checks when calling is

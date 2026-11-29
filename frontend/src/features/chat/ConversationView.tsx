@@ -6,6 +6,7 @@ import { ReactionSummaryDialog } from "./ReactionSummaryDialog";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import {
   canParticipateChannel,
+  channelLifecycle,
   isChannelInvitation,
 } from "./channelPermissions";
 import { PendingGroupControls } from "./GroupControlStatus";
@@ -69,7 +70,7 @@ import {
   messageRowKey,
   useConversationViewport,
 } from "./useConversationViewport";
-import { openReplySource } from "./replyNavigation";
+import { useConversationNavigation } from "./useConversationNavigation";
 import { MessageBubble } from "./MessageBubble";
 import { MembersDialog } from "./MembersDialog";
 import { PendingChannelInvite } from "./PendingChannelInvite";
@@ -97,7 +98,7 @@ import { ease, useMotionOK } from "@/lib/motion";
 import { useAuth } from "@/store/auth";
 import { convKey, displayName, useChat, type ChatMessage } from "@/store/chat";
 import { useAttachmentIntake } from "./attachments/useAttachmentIntake";
-import type { ReactionInfo } from "@/lib/types";
+import type { ChannelMemberInfo, ReactionInfo } from "@/lib/types";
 
 /** Virtual rows claim arrival motion when their first mounted render commits. */
 function ArrivalBubble({
@@ -131,6 +132,29 @@ const NO_MESSAGES: ChatMessage[] = [];
 const NO_IDS: string[] = [];
 const NO_REACTIONS: ReactionInfo[] = [];
 
+function reachableGroupVoiceDevices(members: readonly ChannelMemberInfo[]) {
+  const devices = new Set<string>();
+  const accounts = new Set<string>();
+  for (const member of members) {
+    if (member.pending) continue;
+    devices.add(member.user_id);
+    if (member.account_id) accounts.add(member.account_id);
+  }
+
+  // Read the latest roster when a call starts, rather than capturing routes
+  // from the render that created the button.
+  return useChat
+    .getState()
+    .peers.filter(
+      (peer) =>
+        !peer.post_office &&
+        peer.directly_reachable !== false &&
+        (devices.has(peer.user_id) ||
+          (peer.account_id && accounts.has(peer.account_id))),
+    )
+    .map((peer) => peer.user_id);
+}
+
 export function ConversationView() {
   const { t } = useTranslation();
   const [deletingChat, setDeletingChat] = useState<{
@@ -148,7 +172,12 @@ export function ConversationView() {
   const receptionScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
   const myAccountId = useChat((s) => s.myAccountId);
   const isPersonal = active?.kind === "account" && active.id === myAccountId;
-  const channels = useChat((s) => s.channels);
+  const isChannel = active?.kind === "channel";
+  const activeChannel = useChat((s) =>
+    isChannel
+      ? s.channels.find((channel) => channel.channel_id === active.id)
+      : undefined,
+  );
   const favorites = useChat((s) => s.favorites);
   const admitText = useChat((s) => s.admitText);
   const admitProtectedText = useChat((s) => s.admitTextAndWait);
@@ -212,17 +241,17 @@ export function ConversationView() {
     return map;
   }, [members]);
   const key = active ? convKey(active) : "";
-  const forwardingScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
+  const conversationScope = `${owner}:${authGeneration}:${receptionScope}:${key}`;
   const [forwardingState, setForwardingState] = useState<{
     scope: string;
     source: ForwardSource | null;
-  }>({ scope: forwardingScope, source: null });
+  }>({ scope: conversationScope, source: null });
   const forwarding =
-    forwardingState.scope === forwardingScope ? forwardingState.source : null;
+    forwardingState.scope === conversationScope ? forwardingState.source : null;
   const setForwarding = (source: ForwardSource | null) =>
-    setForwardingState({ scope: forwardingScope, source });
-  if (forwardingState.scope !== forwardingScope)
-    setForwardingState({ scope: forwardingScope, source: null });
+    setForwardingState({ scope: conversationScope, source });
+  if (forwardingState.scope !== conversationScope)
+    setForwardingState({ scope: conversationScope, source: null });
   const reviewScope = `${owner}:${authGeneration}:${receptionScope}`;
   const [review, setReview] = useState<{
     scope: string;
@@ -284,13 +313,16 @@ export function ConversationView() {
   const markMessagesViewed = useChat((s) => s.markMessagesViewed);
   const loading = useChat((s) => s.loading);
   const historyError = useChat((s) => s.historyError === key);
-  const searchTarget = useChat((s) => s.searchTarget);
+  const searchTarget = useChat((s) =>
+    s.searchTarget?.key === key ? s.searchTarget : null,
+  );
   const exactContext =
-    searchTarget?.key === key && "reference" in searchTarget
-      ? searchTarget.context
-      : null;
-  const expiryNow = useChat((s) => s.expiryNow);
-  const deletedContextIds = useChat((s) => s.deleted[key] ?? NO_IDS);
+    searchTarget && "reference" in searchTarget ? searchTarget.context : null;
+  const expiryNow = useChat((s) => (exactContext ? s.expiryNow : 0));
+  const deletedContextIds = useChat((s) =>
+    exactContext ? (s.deleted[key] ?? NO_IDS) : NO_IDS,
+  );
+  const publications = activeChannel?.metadata?.announcement_history;
   const messages = useMemo(
     () =>
       exactContext
@@ -299,11 +331,10 @@ export function ConversationView() {
               (!message.id || !deletedContextIds.includes(message.id)) &&
               (message.expiresAtMs == null || message.expiresAtMs > expiryNow),
           )
-        : active?.kind === "channel"
+        : publications?.length
           ? withAnnouncementPublications(
               historyMessages,
-              channels.find((c) => c.channel_id === active.id)?.metadata
-                ?.announcement_history ?? [],
+              publications,
               myAccountId,
             )
           : historyMessages,
@@ -312,15 +343,13 @@ export function ConversationView() {
       historyMessages,
       deletedContextIds,
       expiryNow,
-      active?.kind,
-      active?.id,
-      channels,
+      publications,
       myAccountId,
     ],
   );
   const savedMessageIds = useFavoriteMembership(
     active,
-    messages.filter((message) => !message.announcement),
+    messages,
     `${owner}:${authGeneration}:${receptionScope}:${key}`,
   );
   const closeSearchContext = () => {
@@ -341,69 +370,13 @@ export function ConversationView() {
     exactContext ? undefined : markMessagesViewed,
   );
 
-  const replyNavigationRequest = useRef(0);
-  const [replyNavigation, setReplyNavigation] = useState<{
-    key: string;
-    id: string | null;
-    unavailable: boolean;
-  } | null>(null);
-  useEffect(() => {
-    replyNavigationRequest.current++;
-    setReplyNavigation(null);
-  }, [key, owner, authGeneration, receptionScope]);
-  const navigateReply = async (id: string) => {
-    const request = ++replyNavigationRequest.current;
-    setReplyNavigation({ key, id, unavailable: false });
-    const result = await openReplySource(
-      id,
-      viewport.jumpToMessage,
-      () => replyNavigationRequest.current === request,
-    );
-    if (replyNavigationRequest.current !== request) return;
-    setReplyNavigation({
-      key,
-      id: null,
-      unavailable: result === "unavailable",
-    });
-  };
-
-  const unreadNavigationRequest = useRef(0);
-  const [unreadNavigation, setUnreadNavigation] = useState<{
-    key: string;
-    id: string;
-  } | null>(null);
-  const [unavailableUnread, setUnavailableUnread] = useState<string | null>(
-    null,
-  );
-  useEffect(() => {
-    unreadNavigationRequest.current++;
-    setUnavailableUnread(null);
-    setUnreadNavigation(null);
-  }, [key]);
-  useEffect(() => {
-    if (
-      unreadNavigation?.key === key &&
-      viewport.jumpToMessage(unreadNavigation.id)
-    )
-      setUnreadNavigation(null);
-  }, [key, messages, unreadNavigation, viewport]);
-  const navigateUnread = async (id: string) => {
-    const request = ++unreadNavigationRequest.current;
-    const generation = useAuth.getState().generation;
-    setUnavailableUnread(null);
-    if (viewport.jumpToMessage(id)) return;
-    const found = await useChat.getState().revealUnread(key, id);
-    const current = useChat.getState().active;
-    if (
-      !current ||
-      convKey(current) !== key ||
-      useAuth.getState().generation !== generation ||
-      unreadNavigationRequest.current !== request
-    )
-      return;
-    if (found) setUnreadNavigation({ key, id });
-    else setUnavailableUnread(id);
-  };
+  const {
+    navigateReply,
+    navigateUnread,
+    replyNavigation,
+    unavailableUnread,
+    clearUnavailableUnread,
+  } = useConversationNavigation(key, conversationScope, messages, viewport);
 
   const [reply, setReply] = useState<{
     key: string;
@@ -424,7 +397,7 @@ export function ConversationView() {
   }, [key]);
 
   const isFresh = useMessageArrivalMotion(
-    forwardingScope,
+    conversationScope,
     messages,
     exactContext !== null || viewport.showJump,
   );
@@ -503,26 +476,21 @@ export function ConversationView() {
     );
   }
 
-  const isChannel = active.kind === "channel";
-  const activeChannel = isChannel
-    ? channels.find((channel) => channel.channel_id === active.id)
-    : undefined;
   const accountAccess = activeChannel?.account_access;
-  const accountRoleKnown = accountAccess !== undefined;
   const sharedReference =
     activeChannel?.shared_reference === true &&
     (!accountAccess || accountAccess.role === "unknown");
   const previousAccount = activeChannel?.previous_account;
-  const archived = !accountRoleKnown && activeChannel?.archived === true;
-  const dissolved = accountRoleKnown
-    ? accountAccess?.role === "dissolved"
-    : activeChannel?.dissolved === true;
-  const left = accountRoleKnown
-    ? accountAccess?.role === "left"
-    : activeChannel?.left === true;
+  const { accessPending, archived, dissolved, left } =
+    channelLifecycle(activeChannel);
   const pendingInvite = isChannel && isChannelInvitation(activeChannel);
-  const accessPending =
-    accountRoleKnown && (!accountAccess || accountAccess.role === "unknown");
+  const currentGroup =
+    isChannel &&
+    !previousAccount &&
+    !sharedReference &&
+    !archived &&
+    !dissolved &&
+    !left;
   const readOnly = isChannel && !canParticipateChannel(activeChannel);
   // Reaction `who` is keyed by account id for account conversations, device user-id for channels.
   const selfReactionId = isChannel ? myId : myAccountId;
@@ -618,39 +586,14 @@ export function ConversationView() {
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
-        {isChannel &&
-          owner &&
-          !previousAccount &&
-          !sharedReference &&
-          !archived &&
-          !pendingInvite &&
-          !left &&
-          !dissolved && (
-            <GroupVoiceEntry
-              group={active.id}
-              self={myId}
-              owner={owner}
-              memberDevices={() => {
-                const accepted = members.filter((member) => !member.pending);
-                const devices = new Set(
-                  accepted.map((member) => member.user_id),
-                );
-                const accounts = new Set(
-                  accepted.map((member) => member.account_id).filter(Boolean),
-                );
-                return useChat
-                  .getState()
-                  .peers.filter(
-                    (peer) =>
-                      !peer.post_office &&
-                      peer.directly_reachable !== false &&
-                      (devices.has(peer.user_id) ||
-                        (peer.account_id && accounts.has(peer.account_id))),
-                  )
-                  .map((peer) => peer.user_id);
-              }}
-            />
-          )}
+        {currentGroup && owner && !pendingInvite && (
+          <GroupVoiceEntry
+            group={active.id}
+            self={myId}
+            owner={owner}
+            memberDevices={() => reachableGroupVoiceDevices(members)}
+          />
+        )}
         {isChannel &&
         !previousAccount &&
         (sharedReference || (!archived && !pendingInvite)) ? (
@@ -712,7 +655,7 @@ export function ConversationView() {
       )}
       {forwarding && (
         <ForwardDialog
-          key={forwardingScope}
+          key={conversationScope}
           source={forwarding}
           onClose={() => setForwarding(null)}
           onAccepted={(result) => {
@@ -745,7 +688,7 @@ export function ConversationView() {
         unavailable={!!unavailableUnread && unread.includes(unavailableUnread)}
         onMarkRead={() => {
           useChat.getState().markActiveRead();
-          setUnavailableUnread(null);
+          clearUnavailableUnread();
         }}
       />
 
@@ -1096,12 +1039,7 @@ export function ConversationView() {
         </DialogContent>
       </Dialog>
 
-      {pendingInvite &&
-      !previousAccount &&
-      !sharedReference &&
-      !archived &&
-      !dissolved &&
-      !left ? (
+      {currentGroup && pendingInvite ? (
         <PendingChannelInvite key={key} channelId={active.id} />
       ) : readOnly ? (
         <div

@@ -596,6 +596,10 @@
           {
             "name": "Background Enter sends only staged screenshots and preserves IME confirmation, Shift+Enter, focused controls and modal ownership",
             "reference": "docs/help/topics/screenshots.md"
+          },
+          {
+            "name": "Repeated send input in one turn admits staged attachments once; rejection retains the draft and releases admission for retry",
+            "reference": "docs/ai-coding-reliability.md#r07-observation-is-not-mutation-ownership"
           }
         ]
       },
@@ -1375,10 +1379,12 @@
       "paths": [
         "frontend/e2e/tray-navigation.spec.ts",
         "frontend/src/features/chat/DiagnosticsDialog.tsx",
+        "frontend/src/features/chat/DiagnosticsDialogIdle.test.ts",
         "frontend/src/features/chat/diagnostics/HostResourceMonitor.tsx",
         "frontend/src/features/chat/diagnostics/HostResourceMonitor.test.ts"
       ],
       "frontend": [
+        "src/features/chat/DiagnosticsDialogIdle.test.ts",
         "src/features/chat/diagnostics/HostResourceMonitor.test.ts",
         "src/features/chat/useSerialPoll.test.ts"
       ],
@@ -2267,6 +2273,10 @@
     {
       "id": "frontend-call-media",
       "paths": [
+        "frontend/src/lib/ringtones.ts",
+        "frontend/src/lib/ringtones.test.ts",
+        "frontend/src/features/chat/settings/NotificationSettings.tsx",
+        "frontend/src/features/chat/settings/NotificationSettings.test.ts",
         "frontend/src/features/chat/WebRtcTestDialog.tsx",
         "frontend/src/features/chat/WebRtcTestDialog.test.ts",
         "frontend/src/lib/mediaDeviceCheck.ts",
@@ -2292,6 +2302,8 @@
         "docs/help/topics/calls.md"
       ],
       "frontend": [
+        "src/lib/ringtones.test.ts",
+        "src/features/chat/settings/NotificationSettings.test.ts",
         "src/store/groupVoice.test.ts",
         "src/store/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
@@ -2306,6 +2318,10 @@
         "summary": "Play remote voice and video through the shipped call dialog, preserve audio-only fallback, and release playback and capture on termination.",
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
+          {
+            "name": "Ringtone preview plays one local cycle and stops on replacement, view retirement, account change or calls being disabled.",
+            "reference": "docs/settings.md#ringtone-preview"
+          },
           {
             "name": "Local device checks live inside enabled call settings, acquire microphone/camera independently only on explicit action, release resources across view/session/call retirement, and use advancing media statistics for advanced local-only diagnostics.",
             "reference": "docs/help/topics/calls.md#check-microphone-and-camera"
@@ -2384,6 +2400,8 @@
     {
       "id": "frontend-inline-media",
       "paths": [
+        "frontend/src/lib/savedDownloads.ts",
+        "frontend/src/lib/savedDownloads.test.ts",
         "frontend/e2e/download-remembered.spec.ts",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/MediaPreview.tsx",
@@ -2416,6 +2434,7 @@
         "frontend/src/features/chat/ImageTextResult.test.ts"
       ],
       "frontend": [
+        "src/lib/savedDownloads.test.ts",
         "src/features/chat/MediaPreview.test.ts",
         "src/features/chat/ImageQrResult.test.ts",
         "src/features/chat/mediaObjectUrlCache.test.ts",
@@ -2512,6 +2531,7 @@
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/e2e/reply-preview.spec.ts",
         "frontend/src/features/chat/replyNavigation.ts",
+        "frontend/src/features/chat/useConversationNavigation.ts",
         "frontend/src/features/chat/replyNavigation.test.ts",
         "frontend/e2e/helpers/message-highlight.ts"
       ],
@@ -3172,6 +3192,8 @@
       "id": "frontend-pack-acceptance",
       "paths": [
         "frontend/e2e/packs.spec.ts",
+        "frontend/src/components/PackManager.tsx",
+        "frontend/src/components/PackManager.test.ts",
         "frontend/src/store/packs.ts",
         "frontend/e2e/customization-pending-storage.spec.ts",
         "frontend/e2e/pack-storage.spec.ts",
@@ -3686,6 +3708,7 @@
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/e2e/reply-preview.spec.ts",
         "frontend/src/features/chat/replyNavigation.ts",
+        "frontend/src/features/chat/useConversationNavigation.ts",
         "frontend/src/features/chat/replyNavigation.test.ts",
         "frontend/e2e/helpers/message-highlight.ts"
       ],

@@ -1029,7 +1029,10 @@ entry remains useful during edits; the composed entry is the task-completion
 check. Both remain development commands, not publication certification.
 
 Execution uses existing cross-worktree stage locks and keeps child processes
-within its cancellation group, with a 30-minute overall queue/run deadline. Rust
+within its cancellation group, with a 30-minute overall queue/run deadline by default.
+For a measured broad plan, set `MESH_VALIDATION_AFFECTED_TIMEOUT_SECONDS` to an
+integer from 1 to 7200. Managed Rust test batches print a live log path before
+execution. Rust
 compilation uses the shared heavy lock; focused frontend and Node checks use
 separate locks so they do not queue behind a full browser gate. If edits change
 the required resource class while queued, execution fails and requires a new plan.

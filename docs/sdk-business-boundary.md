@@ -3,7 +3,7 @@
 Mesh Foundation supplies generic authenticated byte sessions, opaque replication,
 cryptographic state machines, encrypted records, mailbox quota mechanisms and
 verified blob transfer. It does not own chat events, group permissions or App
-lifecycle. The consumer pins the coordinated SDK packages to `=0.1.0-alpha.2` on crates.io;
+lifecycle. The consumer pins the coordinated SDK packages to `=0.1.0-alpha.3` on crates.io;
 Cargo.lock records their registry checksums.
 
 `mesh-talk-protocol` is application-owned and not published. It preserves the
@@ -17,7 +17,7 @@ construction, signing and strict verification. Historical certificate input is
 constructed here and signed with the SDK primitive; neutral SDK certificate/ID
 profiles must never reinterpret existing application bytes.
 No existing identity, encrypted record or wire frame is silently reinterpreted
-under the SDK's neutral alpha.2 profiles.
+under the SDK's neutral profiles.
 
 Protocol regression tests retain old behavior and independent golden vectors.
 The new crate participates in the actual Rust package inventory and validation
