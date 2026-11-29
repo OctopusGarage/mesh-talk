@@ -1,0 +1,65 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8K8EVPMADM7YYGGWBG2V3RV",
+  "session_id": "01a1feaf-24d9-7612-a284-664abd64a2c4",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-29T08:59:24.995705Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 11,
+  "save_step_count": 9,
+  "files_touched": [
+    "crates/mesh-talk-core/src/node/account_group/tests/owner_targets.rs",
+    "crates/mesh-talk-core/src/node/channel_account_controls.rs",
+    "crates/mesh-talk-core/src/node/channels.rs",
+    "crates/mesh-talk-core/src/node/channels/owner_control.rs",
+    "crates/mesh-talk-core/src/node/delivery_replay.rs",
+    "crates/mesh-talk-core/src/node/delivery_runtime.rs",
+    "crates/mesh-talk-core/src/node/mod.rs",
+    "crates/mesh-talk-core/src/node/node.rs",
+    "crates/mesh-talk-core/src/postoffice/federation/indexed.rs",
+    "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional.rs",
+    "crates/mesh-talk-core/validation.json",
+    "docs/ai-coding-reliability.md",
+    "docs/module-boundaries.md",
+    "frontend/src/features/chat/MediaPreview.tsx",
+    "frontend/src/features/chat/useImageViewport.ts",
+    "frontend/src/features/chat/useMediaPreviewSource.ts",
+    "frontend/validation.json",
+    "src-tauri/src/chat_commands/mod.rs",
+    "src-tauri/src/chat_commands/state.rs",
+    "src-tauri/src/runtime_bootstrap.rs",
+    "src-tauri/src/runtime_bootstrap/publication.rs",
+    "src-tauri/validation.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "fb552c177830",
+  "checkpoint_transcript_start": 83036,
+  "transcript_lines_at_start": 83036,
+  "compact_transcript_start": 13746,
+  "token_usage": {
+    "input_tokens": 311799,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 65548544,
+    "output_tokens": 50180,
+    "api_call_count": 282,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 46135,
+    "layers": {
+      "betterleaks": 211,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 45946,
+      "key_context": 0,
+      "provider_token": 1,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 890
+  }
+}
