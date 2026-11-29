@@ -1238,28 +1238,11 @@ impl Node {
         // Restored historical channels are not added to this recovery allowance.
         let mut recovered_control_channels = std::collections::BTreeSet::new();
         loop {
-            if let Some(tx) = delivery.pending_transactions().first() {
-                delivery.validate_message_action_transaction(tx, &log, &identity)?;
-                use super::delivery_store::DeliveryTransaction;
-                if let DeliveryTransaction::ChannelControl { events }
-                | DeliveryTransaction::AccountSelfControl { events, .. }
-                | DeliveryTransaction::LegacyMemberLeave { events, .. }
-                | DeliveryTransaction::AccountOwnerControl { events, .. } = tx.body()
-                    && let Some(event) = events.first()
-                {
-                    recovered_control_channels.insert(*event.conversation_id.as_bytes());
-                }
+            let replay =
+                super::delivery_replay::PendingDeliveryReplay::prepare(&delivery, &log, &identity)?;
+            if let Some(channel) = replay.control_channel {
+                recovered_control_channels.insert(*channel.as_bytes());
             }
-            let recall = delivery
-                .pending_transactions()
-                .first()
-                .and_then(|tx| match tx.body() {
-                    super::delivery_store::DeliveryTransaction::ChannelMessageAction {
-                        recall,
-                        ..
-                    } => recall.clone(),
-                    _ => None,
-                });
             if delivery
                 .recover_next_with_group_operations(
                     &mut dm_ratchet,
@@ -1269,12 +1252,12 @@ impl Node {
                     Some(&mut received_files),
                     Some(&mut channel_senders),
                     Some(&mut |reference, events| {
-                        super::account_group::operations::persist_action_recall_completion(
+                        replay.complete_group_operation(
                             reference,
-                            recall.as_ref(),
+                            events,
                             &mut recalls,
-                        )?;
-                        group_operations.complete(reference, events)
+                            |reference, events| group_operations.complete(reference, events),
+                        )
                     }),
                 )?
                 .is_none()

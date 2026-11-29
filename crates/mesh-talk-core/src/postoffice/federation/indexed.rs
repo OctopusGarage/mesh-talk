@@ -17,6 +17,29 @@ use crate::{
 };
 use conditional::{ConditionalState, ProofContext, REQUEST_V5};
 
+async fn connect_outbound(
+    addr: SocketAddr,
+    identity: &DeviceIdentity,
+    expected: &PublicIdentity,
+    network: Option<&super::super::network::RelayNetwork>,
+) -> Result<SecureChannel<TcpStream>, IndexedRelayError> {
+    let stream = TcpStream::connect(addr).await?;
+    stream.set_nodelay(true)?;
+    let mut channel = SecureChannel::connect(stream, identity, Some(expected)).await?;
+    if let Some(network) = network {
+        network.connect(&mut channel).await?;
+    }
+    Ok(channel)
+}
+
+fn inventory_presence_profile(request: &[u8]) -> (usize, bool, bool) {
+    (
+        presence_limit(request),
+        request == REQUEST_V3 || request == REQUEST_V4,
+        request == REQUEST_V4,
+    )
+}
+
 /// Typed local failures survive negotiation and reach the runtime supervisor.
 #[derive(Debug)]
 pub enum IndexedRelayError {
@@ -236,27 +259,22 @@ impl IndexedRelayEndpoint {
                 .sync_conditional(addr, identity, expected, network, started)
                 .await;
         }
-        let owner = SessionOwner::begin(
+        let owner = self.begin_outbound(started)?;
+        let mut channel = connect_outbound(addr, identity, expected, network).await?;
+        send_frame(&mut channel, request).await?;
+        self.sync_inventory_on(&mut channel, expected, request, owner, None)
+            .await
+    }
+    fn begin_outbound(&self, started: Instant) -> Result<SessionOwner, IndexedRelayError> {
+        SessionOwner::begin(
             self.office.state.profile().clone(),
             Direction::Outbound,
             unix_now(),
             started,
         )
-        .map_err(IndexedRelayError::from)?;
-        let stream = TcpStream::connect(addr)
-            .await
-            .map_err(IndexedRelayError::from)?;
-        stream.set_nodelay(true).map_err(IndexedRelayError::from)?;
-        let mut channel = SecureChannel::connect(stream, identity, Some(expected))
-            .await
-            .map_err(IndexedRelayError::from)?;
-        if let Some(network) = network {
-            network.connect(&mut channel).await?;
-        }
-        send_frame(&mut channel, request).await?;
-        self.sync_inventory_on(&mut channel, expected, request, owner, None)
-            .await
+        .map_err(IndexedRelayError::from)
     }
+
     async fn sync_inventory_on<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
@@ -266,9 +284,7 @@ impl IndexedRelayEndpoint {
         conditional: Option<&ProofContext>,
     ) -> Result<usize, IndexedRelayError> {
         let lease = owner.lease();
-        let limit = presence_limit(request);
-        let routed = request == REQUEST_V3 || request == REQUEST_V4;
-        let origins = request == REQUEST_V4;
+        let (limit, routed, origins) = inventory_presence_profile(request);
         send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         let view = self
             .office
@@ -543,9 +559,7 @@ impl IndexedRelayEndpoint {
         )
         .map_err(IndexedRelayError::from)?;
         let lease = owner.lease();
-        let limit = presence_limit(request);
-        let routed = request == REQUEST_V3 || request == REQUEST_V4;
-        let origins = request == REQUEST_V4;
+        let (limit, routed, origins) = inventory_presence_profile(request);
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         receive_inventory(channel, &lease).await?;
         self.correct_origins(&lease).await?;

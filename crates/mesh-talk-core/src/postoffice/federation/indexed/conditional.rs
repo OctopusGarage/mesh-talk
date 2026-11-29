@@ -201,19 +201,9 @@ impl IndexedRelayEndpoint {
         {
             None
         } else {
-            Some(SessionOwner::begin(
-                self.office.state.profile().clone(),
-                Direction::Outbound,
-                unix_now(),
-                started,
-            )?)
+            Some(self.begin_outbound(started)?)
         };
-        let stream = TcpStream::connect(addr).await?;
-        stream.set_nodelay(true)?;
-        let mut channel = SecureChannel::connect(stream, identity, Some(expected)).await?;
-        if let Some(network) = network {
-            network.connect(&mut channel).await?;
-        }
+        let mut channel = connect_outbound(addr, identity, expected, network).await?;
         send_frame(&mut channel, REQUEST_V5).await?;
         receive_supported(&mut channel).await?;
         let local = self.conditional_stamp()?;
@@ -237,12 +227,7 @@ impl IndexedRelayEndpoint {
             _ => {
                 let owner = match owner {
                     Some(owner) => owner,
-                    None => SessionOwner::begin(
-                        self.office.state.profile().clone(),
-                        Direction::Outbound,
-                        unix_now(),
-                        started,
-                    )?,
+                    None => self.begin_outbound(started)?,
                 };
                 self.sync_inventory_on(&mut channel, expected, REQUEST_V4, owner, Some(&proof))
                     .await
@@ -291,10 +276,10 @@ impl IndexedRelayEndpoint {
         proof: &ProofContext,
         requester: bool,
     ) -> Result<(), IndexedRelayError> {
-        let limit = presence_limit(REQUEST_V4);
+        let (limit, routed, origins) = inventory_presence_profile(REQUEST_V4);
         if requester {
-            send_presence_pages(channel, self.directory(), limit, true, true).await?;
-            receive_presence_pages(channel, self.directory(), limit, true, true).await?;
+            send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
+            receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
             let unchanged = self.stamp_matches(proof.local)?;
             send_frame(channel, &encode_flag(FINISH, unchanged)).await?;
             let agreed = decode_flag(&channel.recv().await?, ACK)?;
@@ -302,8 +287,8 @@ impl IndexedRelayEndpoint {
                 return Err(LogError::StaleCursor.into());
             }
         } else {
-            receive_presence_pages(channel, self.directory(), limit, true, true).await?;
-            send_presence_pages(channel, self.directory(), limit, true, true).await?;
+            receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
+            send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
             let unchanged =
                 decode_flag(&channel.recv().await?, FINISH)? && self.stamp_matches(proof.local)?;
             send_frame(channel, &encode_flag(ACK, unchanged)).await?;

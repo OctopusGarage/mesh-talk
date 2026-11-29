@@ -7,6 +7,7 @@ mod simple_control;
 pub(in crate::node) use simple_control::{SimpleControl, normalize_simple_name};
 
 use super::channel::{ChannelBook, ChannelMembershipProjection};
+use super::channel_account_controls::{AccountChannelMutation, ChannelControlPublication};
 use super::node::now_millis;
 use super::*;
 use crate::channel::{ChannelMeta, ChannelState};
@@ -2470,7 +2471,6 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        let mut owner_control = None;
         authorize(&mut || {
             let _membership = self
                 .channel_membership_commit
@@ -2488,22 +2488,13 @@ impl Node {
                     )
                 })?;
                 match self.try_account_channel_invite(channel, &new_member, proof)? {
-                    super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                        event,
-                        recipients,
-                    } => {
-                        owner_control = Some(event);
-                        distribution = Some(recipients);
+                    AccountChannelMutation::Applied(publication) => {
+                        if let Some(publication) = publication {
+                            distribution = Some(publication);
+                        }
                         return Ok(());
                     }
-                    super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                        distribution = Some(members);
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Unchanged => {
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Legacy => {
+                    AccountChannelMutation::Legacy => {
                         return Err(NodeError::Channel(
                             "group authority changed; retry the account invitation".into(),
                         ));
@@ -2561,17 +2552,15 @@ impl Node {
             let selected = self.select_join_history(channel, policy, now_millis())?;
             self.append_invitation_with_history(channel, &meta, &new_member, selected, policy)?;
             self.process_channel(channel);
-            distribution = Some(new_members.clone());
+            distribution = Some(ChannelControlPublication::recipients(new_members.clone()));
             Ok(())
         })?;
         drop(policy);
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        let Some(new_members) = distribution else {
+        let Some(publication) = distribution else {
             return Ok(false);
         };
-        self.distribute_channel(channel, &new_members).await;
+        let recipients = publication.admitted_recipients(self, channel).await?;
+        self.distribute_channel(channel, &recipients).await;
         Ok(true)
     }
 
@@ -2600,7 +2589,6 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        let mut owner_control = None;
         authorize(&mut || {
             let _membership = self
                 .channel_membership_commit
@@ -2614,22 +2602,13 @@ impl Node {
                     .and_then(|state| state.member_account_id(member_user_id))
                     .unwrap_or("");
                 match self.try_account_channel_remove(channel, account)? {
-                    super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                        event,
-                        recipients,
-                    } => {
-                        owner_control = Some(event);
-                        distribution = Some(recipients);
+                    AccountChannelMutation::Applied(publication) => {
+                        if let Some(publication) = publication {
+                            distribution = Some(publication);
+                        }
                         return Ok(());
                     }
-                    super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                        distribution = Some(members);
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Unchanged => {
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Legacy => {
+                    AccountChannelMutation::Legacy => {
                         return Err(NodeError::Channel(
                             "group authority changed; retry account removal".into(),
                         ));
@@ -2677,17 +2656,15 @@ impl Node {
             };
             self.append_event(channel, EventKind::MembershipChange, meta.encode())?;
             self.process_channel(channel);
-            distribution = Some(new_members.clone());
+            distribution = Some(ChannelControlPublication::recipients(new_members.clone()));
             Ok(())
         })?;
         drop(policy);
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        let Some(new_members) = distribution else {
+        let Some(publication) = distribution else {
             return Ok(());
         };
-        self.distribute_channel(channel, &new_members).await;
+        let recipients = publication.admitted_recipients(self, channel).await?;
+        self.distribute_channel(channel, &recipients).await;
         Ok(())
     }
 
@@ -2704,27 +2681,19 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        let mut owner_control = None;
         authorize(&mut || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
                 .expect("channel membership commit lock");
             match self.try_account_channel_remove(channel, account_id)? {
-                super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                    event,
-                    recipients,
-                } => {
-                    owner_control = Some(event);
-                    distribution = Some(recipients);
+                AccountChannelMutation::Applied(publication) => {
+                    if let Some(publication) = publication {
+                        distribution = Some(publication);
+                    }
                     return Ok(());
                 }
-                super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                    distribution = Some(members);
-                    return Ok(());
-                }
-                super::channel_account_controls::AccountChannelMutation::Unchanged => return Ok(()),
-                super::channel_account_controls::AccountChannelMutation::Legacy => {}
+                AccountChannelMutation::Legacy => {}
             }
             let (name, members, epoch, owner) = {
                 let state = self.channel_control_state(channel)?;
@@ -2781,15 +2750,13 @@ impl Node {
             };
             self.append_event(channel, EventKind::MembershipChange, meta.encode())?;
             self.process_channel(channel);
-            distribution = Some(remaining);
+            distribution = Some(ChannelControlPublication::recipients(remaining));
             Ok(())
         })?;
         drop(policy);
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        if let Some(members) = distribution {
-            self.distribute_channel(channel, &members).await;
+        if let Some(publication) = distribution {
+            let recipients = publication.admitted_recipients(self, channel).await?;
+            self.distribute_channel(channel, &recipients).await;
         }
         Ok(())
     }
@@ -2876,7 +2843,6 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        let mut owner_control = None;
         let mut transfer = None;
         authorize(&mut || {
             let _membership = self
@@ -2884,20 +2850,13 @@ impl Node {
                 .lock()
                 .expect("channel membership commit lock");
             match self.try_account_channel_transfer(channel, new_owner)? {
-                super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                    event,
-                    recipients,
-                } => {
-                    owner_control = Some(event);
-                    distribution = Some(recipients);
+                AccountChannelMutation::Applied(publication) => {
+                    if let Some(publication) = publication {
+                        distribution = Some(publication);
+                    }
                     return Ok(());
                 }
-                super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                    distribution = Some(members);
-                    return Ok(());
-                }
-                super::channel_account_controls::AccountChannelMutation::Unchanged => return Ok(()),
-                super::channel_account_controls::AccountChannelMutation::Legacy => {}
+                AccountChannelMutation::Legacy => {}
             }
             let (owner, accepted, members) = {
                 let book = self.channels.lock().expect("channels mutex not poisoned");
@@ -2930,15 +2889,13 @@ impl Node {
                 None,
             )?;
             transfer = Some(event);
-            distribution = Some(members);
+            distribution = Some(ChannelControlPublication::recipients(members));
             Ok(())
         })?;
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        let Some(members) = distribution else {
+        let Some(publication) = distribution else {
             return Ok(());
         };
+        let recipients = publication.admitted_recipients(self, channel).await?;
         self.await_channel_metadata(channel).await?;
         if let Some(event) = transfer {
             let projection = self.account_group_projection(channel)?;
@@ -2953,7 +2910,7 @@ impl Node {
                 ));
             }
         }
-        self.distribute_channel(channel, &members).await;
+        self.distribute_channel(channel, &recipients).await;
         Ok(())
     }
 

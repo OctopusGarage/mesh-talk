@@ -309,6 +309,13 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+When retirement joins graceful producers, their startup wait must also observe
+the shutdown signal. A rejected installation can start retirement while its
+caller still owns the readiness sender. The
+[`rejected_installation_preserves_reception_scope_and_joins_waiting_producers` regression](../src-tauri/src/runtime_bootstrap.rs)
+exercises that rejection through the desktop publication owner and checks that
+the earlier reception scope survives.
+
 Keep concurrency capacity with the same actual owner as retirement admission.
 Cancelling a scheduler must not release a serial maintenance slot while its
 blocking worker or captures remain alive. Acquire only at top-level local-work

@@ -141,6 +141,7 @@
       "id": "desktop-group-file-network-cost",
       "paths": [
         "src-tauri/src/network_cost/",
+        "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/chat_commands/channels.rs",
         "src-tauri/src/chat_commands/models.rs"
@@ -226,6 +227,7 @@
     {
       "id": "desktop-private-device-hostnames",
       "paths": [
+        "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/chat_commands/sync.rs",
         "src-tauri/src/account_documents.rs",
@@ -418,6 +420,7 @@
       "id": "desktop-startup-identity",
       "paths": [
         "src-tauri/src/chat_commands/state.rs",
+        "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/owner_commands.rs"
       ],
@@ -646,6 +649,7 @@
         "src-tauri/src/desktop_session.rs",
         "src-tauri/src/state.rs",
         "src-tauri/src/runtime_admission.rs",
+        "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/commands.rs",
         "src-tauri/src/owner_commands.rs",
@@ -1483,6 +1487,7 @@
         "src-tauri/src/reception_host/",
         "src-tauri/src/events.rs",
         "src-tauri/src/events/",
+        "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs"
       ],
       "rust": [
@@ -1700,6 +1705,7 @@
       "paths": [
         "src-tauri/src/desktop_session.rs",
         "src-tauri/src/state.rs",
+        "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/events.rs",
         "src-tauri/src/events/",

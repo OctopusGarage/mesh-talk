@@ -426,7 +426,18 @@ impl StartupPermit {
             drop(serialization);
         });
     }
+    #[cfg(test)]
     pub(crate) async fn install(self, runtime: NodeRuntime) -> bool {
+        self.install_with(runtime, || {}).await
+    }
+
+    /// Publish synchronous host metadata under the same authority as runtime
+    /// installation. The callback must not emit events or re-enter admission.
+    pub(crate) async fn install_with(
+        self,
+        runtime: NodeRuntime,
+        publish_metadata: impl FnOnce(),
+    ) -> bool {
         let mut guard = self.authority.node.0.write().await;
         let mut runtime = Some(runtime);
         let installed = self
@@ -447,6 +458,7 @@ impl StartupPermit {
                     rt.set_display_name(&info.user.display_name);
                 }
                 *guard = runtime.take();
+                publish_metadata();
                 self.authority
                     .node
                     .record_installation(self.authority.lease.clone(), self.authority.ticket);

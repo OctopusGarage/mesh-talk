@@ -8,15 +8,43 @@ use crate::{
 
 pub(super) enum AccountChannelMutation {
     Legacy,
-    Unchanged,
-    Changed(Vec<PublicIdentity>),
-    /// Durable owner effect whose exact indexed admission must complete after
-    /// the caller releases its authorization and membership guards.
-    CommittedControl {
-        event: EventId,
-        recipients: Vec<PublicIdentity>,
-    },
+    Applied(Option<ChannelControlPublication>),
 }
+
+/// Delivery work produced during the authorized mutation and consumed after
+/// the caller has released the authorization, policy and membership guards.
+pub(super) struct ChannelControlPublication {
+    pub(super) event: Option<EventId>,
+    recipients: Vec<PublicIdentity>,
+}
+
+impl ChannelControlPublication {
+    pub(super) fn recipients(recipients: Vec<PublicIdentity>) -> Self {
+        Self {
+            event: None,
+            recipients,
+        }
+    }
+
+    pub(super) fn committed(event: EventId, recipients: Vec<PublicIdentity>) -> Self {
+        Self {
+            event: Some(event),
+            recipients,
+        }
+    }
+
+    pub(super) async fn admitted_recipients(
+        self,
+        node: &Node,
+        channel: ConversationId,
+    ) -> Result<Vec<PublicIdentity>, NodeError> {
+        if let Some(event) = self.event {
+            node.await_account_owner_control(channel, event).await?;
+        }
+        Ok(self.recipients)
+    }
+}
+
 impl Node {
     pub(super) fn try_account_channel_remove(
         &self,
@@ -120,7 +148,7 @@ impl Node {
                 history,
             })?
             else {
-                return Ok(AccountChannelMutation::Unchanged);
+                return Ok(AccountChannelMutation::Applied(None));
             };
             let transaction = super::delivery_store::DeliveryTransaction::AccountInvitation {
                 input,
@@ -138,7 +166,9 @@ impl Node {
             .map_err(NodeError::Log)?;
         drop(delivery);
         self.process_channel(channel);
-        Ok(AccountChannelMutation::Changed(recipients))
+        Ok(AccountChannelMutation::Applied(Some(
+            ChannelControlPublication::recipients(recipients),
+        )))
     }
 }
 

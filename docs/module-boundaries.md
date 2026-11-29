@@ -79,14 +79,14 @@ Paths below are relative to the repository root. `core/` abbreviates
 | Channels and authority                         | `core/node/channel.rs`, `channels.rs`, `channel_account_authority.rs`, `channel_account_bootstrap.rs`, `channel_account_maintenance.rs`, `channel_senders.rs`                     | Signed account grants and full device bindings are authoritative; account inheritance, legacy migration and bounded reconciliation stay in their core owners. Do not derive membership or permissions from a filtered contact list.                                                                 |
 | Mailbox receive cadence                        | `core/node/serving.rs`, `participant_runtime.rs`                                                                                                                                  | Reuse the participant-owned two-exchange receive worker, independent relay due times and the existing authorized one-office exchange. The primary slot and rotating alternative preserve healthy cadence and slow-source progress.                                                                  |
 | Group recovery/custody                         | `core/node/channel_custody.rs`, `channel_projection_cache.rs`, `session.rs`                                                                                                       | Reuse accepted membership and retained-event reconciliation; availability is not an unconditional delivery guarantee.                                                                                                                                                                               |
-| Durable outgoing delivery                      | `core/node/delivery_store.rs`, `delivery_runtime.rs`, `delivery_receipt.rs`, `delivery_observation.rs`                                                                            | Storage owns persisted transitions; runtime owns bounded direct/relay progress and scheduling; receipts own exact completion evidence. Runtime observations describe exact attempts under the [delivery observation contract](network-design-reference.md#runtime-delivery-observations).           |
+| Durable outgoing delivery                      | `core/node/delivery_store.rs`, `delivery_runtime.rs`, `delivery_receipt.rs`, `delivery_observation.rs`                                                                            | Storage owns persisted transitions. Startup and active runtime share journal-head preparation and recall completion in `delivery_replay.rs`. The runtime owns bounded direct/relay progress and scheduling. Receipts own exact completion evidence. Runtime observations describe exact attempts under the [delivery observation contract](network-design-reference.md#runtime-delivery-observations).           |
 | Post-office routing/federation                 | `core/postoffice/` (including signed network membership in `network.rs`), `core/node/postbox.rs`, `opaque_relay.rs`, `bridge_directory.rs`, `bridge_client.rs`, `relay_policy.rs` | Reuse relay eligibility, opaque projection and incremental mailbox admission; directory participation does not grant relay or conversation authority.                                                                                                                                               |
 | Transport/session reuse                        | `core/transport/`, `core/node/transport.rs`, `session_pool.rs`, `session.rs`, `account_session.rs`                                                                                | Reuse authenticated bounded sessions; `session_pool.rs` also owns exact-endpoint authentication admission before TCP permits. Feature modules do not open ad hoc sockets or create their own retry loops.                                                                                           |
 | Files/folders                                  | `core/file/`, `core/node/files.rs`, `sticker_media.rs`, `filebook.rs`, `file_consent.rs`, `file_completion.rs`, `file_message_identity.rs`, `group_file_delivery.rs`              | Consent, chunk integrity and recipient completion remain distinct transitions. Presentation intake belongs to `ui/features/chat/attachments/useAttachmentIntake.ts`; the store retains intent acceptance/retry.                                                                                     |
 | History/search/recall/reactions                | `core/node/queries.rs`, `search.rs`, `recall.rs`, `reactions.rs`                                                                                                                  | Query through core; [recent-search references](ARCHITECTURE.md#recent-search-references) reuse canonical history identity and coverage. Frontend uses verified account bindings and centralized contact visibility.                                                                                 |
 | Linking and sibling replay                     | `core/node/pairing.rs`, `linking.rs`, `enrollment.rs`, `account_sync*.rs`, `account_preferences.rs`, `account_access.rs`                                                          | Pairing authority and replay policy stay separate from the dialog. Host adoption belongs to `src-tauri/src/linked_account.rs`; signed-out enrollment belongs to `device_enrollment.rs` and reuses the recovery publication journal; private login application belongs to `shared_account_login.rs`. |
 | Calls                                          | `core/node/call.rs`, `ui/store/calls.ts`, `ui/lib/mediaDeviceCheck.ts`, `ui/features/chat/settings/MediaDeviceCheck.tsx`                                                          | Core owns authenticated signaling; the call store owns call lifecycle and WebRTC media; the settings device-check runner owns local media diagnostics. Do not reuse mailbox custody as live signaling.                                                                                              |
-| Auth/runtime ownership                         | `src-tauri/src/state.rs`, `chat_commands/state.rs`, `runtime_bootstrap.rs`, `runtime_admission.rs`, `linked_account.rs`, `owner_commands.rs`, `owner_commands/search.rs`          | Reuse session leases and runtime installation checks; commands adapt inputs and errors. Frontend work uses `ui/store/ownership.ts`.                                                                                                                                                                 |
+| Auth/runtime ownership                         | `src-tauri/src/state.rs`, `chat_commands/state.rs`, `runtime_bootstrap.rs`, `runtime_admission.rs`, `linked_account.rs`, `owner_commands.rs`, `owner_commands/search.rs`          | Reuse session leases and runtime installation checks. `runtime_bootstrap/publication.rs` owns producer registration before installation and releases producers after installation succeeds. Commands adapt inputs and errors. Frontend work uses `ui/store/ownership.ts`.                                                                                                                                                                 |
 | Message UI transitions                         | `ui/store/chat.ts`, `outgoingIntent.ts`, `conversationState.ts`, `chatRuntimeEffects.ts`                                                                                          | Intents own acceptance, conversation state owns cache transitions, effects bridge feature stores. Do not settle messages independently in components.                                                                                                                                               |
 | Settings/privacy                               | `src-tauri/src/settings.rs`, `privacy_commands.rs`, `ui/store/settings.ts`, `privacy.ts`                                                                                          | `ui/lib/privacySettings.ts` owns presentation defaults/projection; `settingsDialogSession.ts` owns load/save generations. Network admission remains in core.                                                                                                                                        |
 | Contact presentation                           | `src-tauri/src/contact_policy.rs`, `src-tauri/src/contact_policy/expiry.rs`, `ui/store/contactPolicy.ts`, `ui/store/rosterRefresh.ts`, `ui/lib/contactVisibility.ts`              | Hiding and [never-chatted expiry](privacy-controls.md#discovered-contacts-without-chat-history) filter presentation, not communication. Each observed disconnect starts a persisted 24-hour grace period; Online cancels it. Expiry reclaims never-chatted contact metadata without tombstones, preserving attributable history, routing, shared groups, delivery and explicit personal controls. Reuse existing roster and deadline owners.         |
@@ -104,6 +104,10 @@ their distinct authorization contracts.
 ### Inline media presentation
 
 `ui/features/chat/MediaPreview.tsx` owns ordinary inline image/video presentation.
+`useImageViewport.ts` owns the image lightbox's zoom, pan, backdrop gestures and
+active resize/wheel listeners. The view uses relative zoom and reset controls.
+`useMediaPreviewSource.ts` owns thumbnail and original read admission, explicit retry,
+and activation fallback. It reuses the object URL lease from `mediaFile.tsx`.
 Static PNG/JPEG inline views request ephemeral `read_media_preview` binary bytes;
 core derives a PNG within 768 pixels without upscaling and preserves orientation
 and alpha. Encoded input is at most 16 MiB, static dimensions at most 16,777,216
@@ -380,6 +384,9 @@ retirement closes admission, cancels queued owners and drains actual work.
 The desktop startup permit retains replacement serialization, and backup consumes
 the retired owner only after matching its host local-user label and physical
 profile root. Core does not derive desktop authority from account keys or paths.
+Desktop publication registers reception scope under that permit's successful
+installation check and emits the initial wake after releasing its guards.
+Graceful host producers can retire while still waiting for installation.
 
 `core/node/transcript_repository/` owns indexed transcript headers, bodies,
 metadata counters and independent source publication on the shared profile
@@ -850,6 +857,11 @@ the frontend ages this lifetime independently during failed refreshes. The exist
 account settings owner persists the default-off device choice. See
 [registration-origin disclosure](network-design-reference.md#optional-registration-origin-disclosure).
 
+Indexed federation owns outbound session admission and authenticated connection
+setup for both full and conditional exchange. The conditional exchange owns proof
+and deferral decisions. Both exchange roles use the same request-version rules
+for presence pages.
+
 ## 4. Parallel development contract
 
 1. **Find the owner first.** Consult the table, inspect its public interface and
@@ -1289,6 +1301,8 @@ synchronous commit. Its asynchronous caller releases authorization, privacy and
 membership guards before resuming bounded metadata preparation, then checks that
 exact event's admission before distribution or successful completion. A committed
 WAL effect does not imply that its derived current-authority view is ready.
+For invitation, removal and transfer, `ChannelControlPublication` carries the
+event receipt together with its recipients and owns the admission check.
 
 Each witness row binds its physical membership lifetime, acceptance state and
 corresponding certified identity together. A valid proof or accepted role from a

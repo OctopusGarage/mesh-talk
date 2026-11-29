@@ -1,6 +1,8 @@
 //! Starts the account-scoped node runtime and publishes its inbound events.
 //! Session authority and runtime installation stay together at this boundary.
 
+mod publication;
+
 use crate::chat_commands::RuntimeAuthority;
 use tauri::{Emitter, Manager};
 
@@ -112,7 +114,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
         )
         .await
         {
-            Ok(mut runtime) => {
+            Ok(runtime) => {
                 let _ = authority.current(|_| {
                     if runtime
                         .handle()
@@ -135,148 +137,19 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                         log::warn!("Account profile binding failed: {error}");
                     }
                 });
-                let Ok(runtime_id) = authority.runtime_id() else {
-                    return;
-                };
-                let reception_scope = crate::reception_host::Scope {
-                    owner: account_id.clone(),
-                    account_id: runtime.account_id().to_owned(),
-                    device_id: runtime.user_id().to_owned(),
-                    runtime_id,
-                };
-                let receipt_head = runtime.handle().reception_head();
-                app_handle
-                    .state::<crate::reception_host::ReceptionHostState>()
-                    .install(reception_scope.clone());
-                // Subscribe before installing/launching the host producer so no
-                // invalidation can fall between capturing the receiver and spawn.
-                let (installed, installation) = tokio::sync::watch::channel(false);
-                if let Ok(cursor) = receipt_head {
-                    runtime.register_host_task(tokio::spawn(after_install(
-                        installation.clone(),
-                        crate::reception_host::native_alerts(
-                            app_handle.clone(),
-                            authority.clone(),
-                            runtime.handle(),
-                            cursor,
-                        ),
-                    )));
-                }
-                let cost_node = runtime.handle();
-                runtime.register_host_task(tokio::spawn(after_install(
-                    installation.clone(),
-                    crate::network_cost::observe(cost_node),
-                )));
-                let changes = runtime.handle().subscribe_channel_changes();
-                let crypto_account_id = runtime.account_id().to_owned();
-                let device_id = runtime.user_id().to_owned();
-                runtime.register_host_task(tokio::spawn(after_install(
-                    installation.clone(),
-                    forward_channel_changes(
-                        app_handle.clone(),
-                        authority.clone(),
-                        crypto_account_id,
-                        device_id,
-                        changes,
-                    ),
-                )));
-                let (profile_shutdown, profile_stopping) = tokio::sync::oneshot::channel();
-                let (login_shutdown, login_stopping) = tokio::sync::oneshot::channel();
-                runtime.register_graceful_host_task(
-                    login_shutdown,
-                    tokio::spawn(after_install(
-                        installation.clone(),
-                        crate::shared_account_login::reconcile(
-                            app_handle.clone(),
-                            base_dir.clone(),
-                            authority.clone(),
-                            integration_state.clone(),
-                            node_handle.clone(),
-                            login_stopping,
-                        ),
-                    )),
-                );
-                let profile_changes = runtime.handle().subscribe_own_account_profile_changes();
-                runtime.register_graceful_host_task(
-                    profile_shutdown,
-                    tokio::spawn(after_install(
-                        installation.clone(),
-                        reconcile_account_profile(
-                            app_handle.clone(),
-                            authority.clone(),
-                            integration_state.clone(),
-                            node_handle.clone(),
-                            profile_changes,
-                            profile_stopping,
-                        ),
-                    )),
-                );
-                let handle = runtime.handle();
-                let mut ui_changes = handle.subscribe_desktop_ui_changes();
-                // Capture at subscription, before installation can delay this worker.
-                // Later arrivals remain unobserved until the admitted forwarding turn.
-                let observed = *ui_changes.borrow_and_update();
-                runtime.register_host_task(tokio::spawn(after_install(
-                    installation.clone(),
-                    forward_ui_changes(
-                        app_handle.clone(),
-                        authority.clone(),
-                        runtime.account_id().to_owned(),
-                        runtime.user_id().to_owned(),
-                        handle.bounded_delivery().then(|| reception_scope.clone()),
-                        observed,
-                        ui_changes,
-                    ),
-                )));
-                for (kind, changes) in [
-                    ("files", handle.subscribe_file_changes()),
-                    ("roster", handle.subscribe_roster_changes()),
-                ] {
-                    runtime.register_host_task(tokio::spawn(after_install(
-                        installation.clone(),
-                        forward_state_changes(
-                            app_handle.clone(),
-                            authority.clone(),
-                            runtime.account_id().to_owned(),
-                            runtime.user_id().to_owned(),
-                            kind,
-                            (kind == "roster" && handle.bounded_delivery())
-                                .then(|| reception_scope.clone()),
-                            changes,
-                        ),
-                    )));
-                }
-                let app = app_handle.clone();
-                let status_authority = authority.clone();
-                let account = runtime.account_id().to_owned();
-                let device = runtime.user_id().to_owned();
-                runtime.register_host_task(tokio::spawn(after_install(installation, async move {
-                    loop {
-                        handle.delivery_status_notified().await;
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                        if status_authority
-                            .current(|_| {
-                                crate::events::emit_node_state_changed(
-                                    &app,
-                                    crate::events::NodeStateChangedEvent {
-                                        owner: status_authority.lease.owner().to_owned(),
-                                        account_id: account.clone(),
-                                        device_id: device.clone(),
-                                        kind: "delivery",
-                                    },
-                                )
-                            })
-                            .is_err()
-                        {
-                            return;
-                        }
-                    }
-                })));
-                if !permit.install(runtime).await {
+                if !publication::install(
+                    &app_handle,
+                    &authority,
+                    permit,
+                    runtime,
+                    &base_dir,
+                    &integration_state,
+                    &node_handle,
+                )
+                .await
+                {
                     return;
                 }
-                installed.send_replace(true);
-                crate::reception_host::invalidate(&app_handle, &reception_scope);
                 // Keep startup's exact session and installation authority through
                 // trust publication and every relay-policy commit after a wait.
                 let Ok(admission) = crate::runtime_admission::RuntimeAdmission::capture_lease(
@@ -937,7 +810,37 @@ mod tests {
                 device_id: runtime.user_id().to_owned(),
             })
             .unwrap();
-        assert!(permit.install(runtime).await);
+        let (app, state) = publication_test_app(root.path());
+        let expected = crate::reception_host::Scope {
+            owner: "host-owner".into(),
+            account_id: runtime.account_id().to_owned(),
+            device_id: runtime.user_id().to_owned(),
+            runtime_id: authority.runtime_id().unwrap(),
+        };
+        let (wake_tx, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+        app.listen("node-reception-wake", move |event| {
+            let scope: crate::reception_host::Scope =
+                serde_json::from_str(event.payload()).unwrap();
+            let _ = wake_tx.send(scope);
+        });
+        assert!(
+            publication::install(
+                app.handle(),
+                &authority,
+                permit,
+                runtime,
+                root.path(),
+                &state,
+                &node,
+            )
+            .await
+        );
+        assert_eq!(
+            app.state::<crate::reception_host::ReceptionHostState>()
+                .scope(),
+            Some(expected.clone())
+        );
+        assert_eq!(wakes.try_recv().unwrap(), expected);
         drop(lifetime);
         let installed = startup_projection(&session, &node, &authority);
         let admitted = node.node_for_owner(&session, "host-owner").await.unwrap();
@@ -953,6 +856,76 @@ mod tests {
         assert!(node.node_for_owner(&session, "host-owner").await.is_none());
         drop(admitted);
         node.0.write().await.take().unwrap().stop().await;
+    }
+
+    fn publication_test_app(
+        root: &std::path::Path,
+    ) -> (tauri::App<tauri::test::MockRuntime>, crate::state::AppState) {
+        let auth = crate::services::auth_service::AuthService::new(std::sync::Arc::new(
+            mesh_talk_core::identity::manager::IdentityManager::new(
+                mesh_talk_core::storage::file_manager::FileManager::new(root.to_owned()),
+            ),
+        ));
+        let state = crate::state::AppState::new(auth);
+        let app = tauri::test::mock_builder()
+            .manage(crate::reception_host::ReceptionHostState::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        (app, state)
+    }
+
+    #[tokio::test]
+    async fn rejected_installation_preserves_reception_scope_and_joins_waiting_producers() {
+        let root = tempfile::tempdir().unwrap();
+        let (session, node, authority) = authority();
+        let permit = authority.begin().await.unwrap();
+        let runtime = mesh_talk_core::node::NodeRuntime::start(
+            root.path(),
+            "host-owner",
+            "Owner",
+            "pw",
+            0,
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let (app, state) = publication_test_app(root.path());
+        let reception = app.state::<crate::reception_host::ReceptionHostState>();
+        let existing = crate::reception_host::Scope {
+            owner: "previous".into(),
+            account_id: "previous-account".into(),
+            device_id: "previous-device".into(),
+            runtime_id: "previous-startup".into(),
+        };
+        reception.install(existing.clone());
+        let (wake_tx, mut wakes) = tokio::sync::mpsc::unbounded_channel();
+        app.listen("node-reception-wake", move |_| {
+            let _ = wake_tx.send(());
+        });
+        session.clear();
+        assert!(authority.runtime_id().is_ok());
+        let installed = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            publication::install(
+                app.handle(),
+                &authority,
+                permit,
+                runtime,
+                root.path(),
+                &state,
+                &node,
+            ),
+        )
+        .await
+        .expect("rejected installation must join waiting producers");
+        assert!(!installed);
+        assert!(node.0.read().await.is_none());
+        assert_eq!(reception.scope(), Some(existing));
+        assert!(wakes.try_recv().is_err());
     }
 
     #[tokio::test]

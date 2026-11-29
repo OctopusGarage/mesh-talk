@@ -33,8 +33,8 @@ pub use messaging::*;
 pub use models::*;
 pub use platform::*;
 pub use presence::*;
-pub(crate) use state::RuntimeAuthority;
 pub use state::{NodeState, StartupIdentity};
+pub(crate) use state::{RuntimeAuthority, StartupPermit};
 pub use sync::*;
 
 pub(crate) fn parse_channel_id(hex_id: &str) -> Result<ConversationId, CommandError> {

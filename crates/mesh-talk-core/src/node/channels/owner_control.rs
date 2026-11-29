@@ -363,7 +363,7 @@ impl Node {
             prepared
         };
         let Some(prepared) = prepared else {
-            return Ok(AccountChannelMutation::Unchanged);
+            return Ok(AccountChannelMutation::Applied(None));
         };
         let id = prepared.event.id;
         delivery
@@ -377,10 +377,9 @@ impl Node {
             .map_err(NodeError::Log)?;
         drop(delivery);
         self.process_channel(channel);
-        Ok(AccountChannelMutation::CommittedControl {
-            event: id,
-            recipients: prepared.recipients,
-        })
+        Ok(AccountChannelMutation::Applied(Some(
+            ChannelControlPublication::committed(id, prepared.recipients),
+        )))
     }
 
     /// Finish the exact committed event through bounded preparation, after the

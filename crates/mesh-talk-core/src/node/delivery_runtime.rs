@@ -1888,27 +1888,16 @@ impl Node {
                         }
                         _ => None,
                     });
-            let control_channel =
-                store
-                    .pending_transactions()
-                    .first()
-                    .and_then(|tx| match tx.body() {
-                        DeliveryTransaction::ChannelControl { events }
-                        | DeliveryTransaction::AccountSelfControl { events, .. }
-                        | DeliveryTransaction::LegacyMemberLeave { events, .. }
-                        | DeliveryTransaction::AccountOwnerControl { events, .. } => {
-                            events.first().map(|event| event.conversation_id)
-                        }
-                        _ => None,
-                    });
             #[cfg(test)]
             recovery_phase("guards_begin");
-            let installed = {
+            let (installed, control_channel) = {
                 let mut ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
                 let mut log = self.log.lock().expect("log lock not poisoned");
-                if let Some(tx) = store.pending_transactions().first() {
-                    store.validate_message_action_transaction(tx, &log, &self.identity)?;
-                }
+                let replay = super::delivery_replay::PendingDeliveryReplay::prepare(
+                    store,
+                    &log,
+                    &self.identity,
+                )?;
                 #[cfg(test)]
                 {
                     let hook = self.before_recovery_sent_hook.lock().unwrap().take();
@@ -1919,13 +1908,6 @@ impl Node {
                 let mut sent = self.sentlog.lock().expect("sent lock not poisoned");
                 let mut received = self.received.lock().expect("received lock not poisoned");
                 let mut files = self.received_files.lock().expect("files lock not poisoned");
-                let recall = store
-                    .pending_transactions()
-                    .first()
-                    .and_then(|tx| match tx.body() {
-                        DeliveryTransaction::ChannelMessageAction { recall, .. } => recall.clone(),
-                        _ => None,
-                    });
                 let mut complete =
                     |operation: &super::account_group::operations::journal::OperationReference,
                      events: &[Event]| {
@@ -1933,19 +1915,22 @@ impl Node {
                         // durable sidecar rule before completing the original ID.
                         #[cfg(test)]
                         recovery_phase("completion_begin");
-                        super::account_group::operations::persist_action_recall_completion(
+                        replay.complete_group_operation(
                             operation,
-                            recall.as_ref(),
-                            &mut self.recalls.lock().expect("recalls lock"),
-                        )?;
-                        let result = self.complete_account_group_operation(operation, events);
-                        #[cfg(test)]
-                        recovery_phase("completion_returned");
-                        result
+                            events,
+                            self.recalls.lock().expect("recalls lock"),
+                            |operation, events| {
+                                let result =
+                                    self.complete_account_group_operation(operation, events);
+                                #[cfg(test)]
+                                recovery_phase("completion_returned");
+                                result
+                            },
+                        )
                     };
                 #[cfg(test)]
                 recovery_phase("replay_begin");
-                store.recover_next_with_group_operations(
+                let installed = store.recover_next_with_group_operations(
                     &mut ratchet,
                     &mut log,
                     &mut *sent,
@@ -1953,7 +1938,8 @@ impl Node {
                     Some(&mut *files),
                     Some(&mut self.channel_senders.lock().expect("sender store lock")),
                     Some(&mut complete),
-                )
+                );
+                (installed, replay.control_channel)
             };
             #[cfg(test)]
             recovery_phase("replay_returned");

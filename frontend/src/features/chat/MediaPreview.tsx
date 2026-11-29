@@ -5,9 +5,6 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  type RefObject,
   type SyntheticEvent,
 } from "react";
 import { AnimatePresence, motion } from "framer-motion";
@@ -29,15 +26,11 @@ import { useTranslation } from "react-i18next";
 import type { OutgoingMediaPreview } from "@/store/outgoingMediaPreviews";
 import { attachmentLabel } from "@/lib/directoryAttachment";
 import { revealSavedAttachment, saveAttachment } from "@/lib/attachmentSave";
-import { useSavedDownloadPath } from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
 import { humanSize } from "@/lib/format";
 import { ease, useMotionOK } from "@/lib/motion";
 import { useChat, captureChatOwnership } from "@/store/chat";
-import {
-  useFileStatus,
-  markUnavailableFileError,
-} from "@/store/fileAvailability";
+import { markUnavailableFileError } from "@/store/fileAvailability";
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -51,12 +44,9 @@ import { isMacOverlay } from "@/lib/platform";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { ImageTextResult } from "./ImageTextResult";
 import { ImageQrResult } from "./ImageQrResult";
-import {
-  blobMime,
-  useFileObjectUrl,
-  useVideoPoster,
-  withinInlineCap,
-} from "./mediaFile";
+import { useVideoPoster } from "./mediaFile";
+import { useMediaPreviewSource } from "./useMediaPreviewSource";
+import { useImageViewport } from "./useImageViewport";
 
 // Geometry follows the live Blob URL, so retirement cannot reuse another file's size.
 // Bound numeric metadata just like ordinary media reuse; no plaintext bytes are retained.
@@ -197,161 +187,6 @@ function useImageShareFile(url: string | null, displayName: string) {
     : null;
 }
 
-function useImageViewport(
-  active: boolean,
-  stageRef: RefObject<HTMLDivElement | null>,
-  imageRef: RefObject<HTMLImageElement | null>,
-  closeRef: RefObject<HTMLButtonElement | null>,
-  backdropPointerDown: RefObject<boolean>,
-  closeLightbox: () => void,
-) {
-  const viewRef = useRef({ scale: 1, x: 0, y: 0 });
-  const [view, setView] = useState(viewRef.current);
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const updateView = useCallback(
-    (scale: number, x = 0, y = 0) => {
-      const stage = stageRef.current;
-      const image = imageRef.current;
-      scale = Math.max(1, Math.min(8, scale));
-      const limitX = Math.max(
-        0,
-        ((image?.offsetWidth ?? 0) * scale - (stage?.clientWidth ?? 0)) / 2,
-      );
-      const limitY = Math.max(
-        0,
-        ((image?.offsetHeight ?? 0) * scale - (stage?.clientHeight ?? 0)) / 2,
-      );
-      const nextX = Math.max(-limitX, Math.min(limitX, x));
-      const nextY = Math.max(-limitY, Math.min(limitY, y));
-      const current = viewRef.current;
-      if (current.scale === scale && current.x === nextX && current.y === nextY)
-        return;
-      const next = { scale, x: nextX, y: nextY };
-      viewRef.current = next;
-      setView(next);
-    },
-    [stageRef, imageRef],
-  );
-  const zoom = useCallback(
-    (scale: number, clientX?: number, clientY?: number) => {
-      const bounds = stageRef.current?.getBoundingClientRect();
-      const current = viewRef.current;
-      const next = Math.max(1, Math.min(8, scale));
-      const ratio = next / current.scale;
-      const x =
-        bounds && clientX !== undefined
-          ? clientX - bounds.left - bounds.width / 2
-          : 0;
-      const y =
-        bounds && clientY !== undefined
-          ? clientY - bounds.top - bounds.height / 2
-          : 0;
-      updateView(
-        next,
-        x - (x - current.x) * ratio,
-        y - (y - current.y) * ratio,
-      );
-    },
-    [stageRef, updateView],
-  );
-  useEffect(() => {
-    if (!active) return;
-    drag.current = null;
-    setDragging(false);
-    updateView(1);
-    closeRef.current?.focus();
-    const stage = stageRef.current;
-    if (!stage) return;
-    const wheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const delta =
-        event.deltaY *
-        (event.deltaMode === 1
-          ? 16
-          : event.deltaMode === 2
-            ? stage.clientHeight
-            : 1);
-      zoom(
-        viewRef.current.scale *
-          Math.exp(-Math.max(-100, Math.min(100, delta)) * 0.002),
-        event.clientX,
-        event.clientY,
-      );
-    };
-    const resize = new ResizeObserver(() => {
-      const current = viewRef.current;
-      updateView(current.scale, current.x, current.y);
-    });
-    resize.observe(stage);
-    stage.addEventListener("wheel", wheel, { passive: false });
-    return () => {
-      resize.disconnect();
-      stage.removeEventListener("wheel", wheel);
-    };
-  }, [active, closeRef, stageRef, zoom, updateView]);
-  const stageInput = {
-    onDoubleClick: (event: ReactMouseEvent<HTMLDivElement>) => {
-      event.stopPropagation();
-      zoom(viewRef.current.scale > 1 ? 1 : 2, event.clientX, event.clientY);
-    },
-    onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
-      // Portalled action-menu events also bubble through the React stage.
-      if (!event.currentTarget.contains(event.target as Node)) return;
-      // This surface owns its backdrop gesture; the dialog owns its outer backdrop.
-      event.stopPropagation();
-      backdropPointerDown.current = event.target === event.currentTarget;
-      if (event.button !== 0 || viewRef.current.scale <= 1 || !event.isPrimary)
-        return;
-      // Native text selection remains available with Option/Alt held.
-      if (event.altKey) return;
-      event.preventDefault();
-      event.currentTarget.setPointerCapture(event.pointerId);
-      drag.current = {
-        id: event.pointerId,
-        x: event.clientX,
-        y: event.clientY,
-      };
-      setDragging(true);
-    },
-    onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => {
-      const start = drag.current;
-      if (!start || start.id !== event.pointerId) return;
-      const current = viewRef.current;
-      updateView(
-        current.scale,
-        current.x + event.clientX - start.x,
-        current.y + event.clientY - start.y,
-      );
-      drag.current = {
-        id: start.id,
-        x: event.clientX,
-        y: event.clientY,
-      };
-    },
-    onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => {
-      drag.current = null;
-      setDragging(false);
-      if (event.currentTarget.hasPointerCapture(event.pointerId))
-        event.currentTarget.releasePointerCapture(event.pointerId);
-    },
-    onPointerCancel: () => {
-      drag.current = null;
-      setDragging(false);
-    },
-    onLostPointerCapture: () => {
-      drag.current = null;
-      setDragging(false);
-    },
-    onClick: (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (event.target !== event.currentTarget || viewRef.current.scale > 1)
-        event.stopPropagation();
-      else if (backdropPointerDown.current) closeLightbox();
-    },
-  };
-  return { view, viewRef, dragging, updateView, zoom, stageInput };
-}
-
 function wrapPreviewTab(
   event: Pick<KeyboardEvent, "shiftKey" | "preventDefault">,
   controls: NodeListOf<HTMLElement>,
@@ -432,57 +267,26 @@ export function MediaPreview({
   );
   const motionOK = useMotionOK();
   const setError = useChat((s) => s.setError);
-  const savedPath = useSavedDownloadPath(fileConv);
-  const status = useFileStatus(savedPath ? undefined : fileConv);
-  const available = !!fileConv && (!!savedPath || !!status?.ready);
   const video = isVideo(name);
-  const withinCap = withinInlineCap(name, size);
-  const [explicitOriginal, setExplicitOriginal] = useState<string | null>(null);
-  const boundedPreview = /\.(png|jpe?g)$/i.test(name);
-  const [lightbox, setLightbox] = useState(false);
   const [qrImage, setQrImage] = useState<string | null>(null);
-  const [originalReadFailure, setOriginalReadFailure] = useState<string | null>(
-    null,
+  const {
+    savedPath,
+    status,
+    available,
+    withinCap,
+    boundedPreview,
+    lightbox,
+    url,
+    fullUrl,
+    qrUrl,
+    previewFailed,
+    retryPreview,
+    open,
+    openOriginal,
+    close,
+  } = useMediaPreviewSource(fileConv, name, size, mime, (error) =>
+    setError(t("files.couldntOpen", { error: errorMessage(error) })),
   );
-  const [previewRetry, setPreviewRetry] = useState(0);
-  const [previewFailure, setPreviewFailure] = useState<string | null>(null);
-  const previewUrl = useFileObjectUrl(
-    fileConv,
-    available && withinCap,
-    blobMime(name, mime),
-    {
-      reuse: true,
-      preview: boundedPreview,
-      retryKey: previewRetry,
-      onReadError: () => setPreviewFailure(fileConv),
-    },
-  );
-  const originalUrl = useFileObjectUrl(
-    fileConv,
-    lightbox && available && boundedPreview,
-    blobMime(name, mime),
-    {
-      reuse: true,
-      onReadError: (error) => {
-        setOriginalReadFailure(fileConv);
-        if (explicitOriginal !== fileConv) return;
-        setExplicitOriginal(null);
-        setLightbox(false);
-        setError(t("files.couldntOpen", { error: errorMessage(error) }));
-      },
-    },
-  );
-  const url =
-    boundedPreview && explicitOriginal === fileConv && lightbox
-      ? originalUrl
-      : previewUrl;
-  const fullUrl = boundedPreview ? originalUrl : url;
-  useEffect(() => {
-    if (!boundedPreview || previewFailure !== fileConv || previewUrl) return;
-    const retry = () => setPreviewRetry((value) => value + 1);
-    window.addEventListener("focus", retry);
-    return () => window.removeEventListener("focus", retry);
-  }, [boundedPreview, previewFailure, previewUrl, fileConv]);
   const {
     geometry,
     frameGeometry,
@@ -504,7 +308,6 @@ export function MediaPreview({
   const imageFrameClass =
     "relative block max-w-full overflow-hidden rounded-lg";
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const [selectedText, setSelectedText] = useState("");
@@ -548,20 +351,18 @@ export function MediaPreview({
       setError(t("files.textRecognitionFailed"));
     }
   };
-  const backdropPointerDown = useRef(false);
   const playerRef = useRef<HTMLVideoElement>(null);
   const closeLightbox = useCallback(() => {
     playerRef.current?.pause();
     setQrImage(null);
     setTextPng(null);
-    setExplicitOriginal(null);
-    setLightbox(false);
+    close();
     triggerRef.current?.focus();
-  }, []);
+  }, [close]);
   const recognizeQr = () => {
     if (!captureChatOwnership().current()) return;
     setQrImage(fileConv);
-    setLightbox(true);
+    open();
   };
   useLayoutEffect(() => {
     if (!lightbox) return;
@@ -591,15 +392,9 @@ export function MediaPreview({
       window.getSelection()?.removeAllRanges();
     };
   }, [lightbox, closeLightbox, video]);
-  const { view, viewRef, dragging, updateView, zoom, stageInput } =
-    useImageViewport(
-      lightbox && !video,
-      stageRef,
-      imageRef,
-      closeRef,
-      backdropPointerDown,
-      closeLightbox,
-    );
+  const { stageRef, view, dragging, reset, zoomBy, stageInput, backdropInput } =
+    useImageViewport(lightbox && !video, imageRef, closeRef, closeLightbox);
+
   const copyFullImage = async () => {
     const lease = captureChatOwnership();
     if (!imageRef.current || copying || !lease.current()) return;
@@ -728,13 +523,7 @@ export function MediaPreview({
         {t(msgKey)}
       </p>
       {!readOnly && boundedPreview && (
-        <button
-          type="button"
-          onClick={() => {
-            setExplicitOriginal(fileConv);
-            setLightbox(true);
-          }}
-        >
+        <button type="button" onClick={openOriginal}>
           {t("files.viewFullSize")}
         </button>
       )}
@@ -786,7 +575,7 @@ export function MediaPreview({
     );
   }
   // An image the webview couldn't decode (e.g. HEIC outside Safari).
-  if (!video && (imgFailed || (previewFailure === fileConv && !url))) {
+  if (!video && (imgFailed || (previewFailed && !url))) {
     if (selectedArtwork)
       return (
         <div>
@@ -805,8 +594,7 @@ export function MediaPreview({
               className="rounded px-1 underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onClick={() => {
                 clearFailedImage();
-                setPreviewFailure(null);
-                setPreviewRetry((value) => value + 1);
+                retryPreview();
               }}
             >
               {t("common.retry")}
@@ -918,7 +706,7 @@ export function MediaPreview({
             same interaction as an image's lightbox. */}
         <button
           type="button"
-          onClick={() => setLightbox(true)}
+          onClick={open}
           ref={triggerRef}
           title={t("files.playVideo")}
           aria-label={t("files.playVideo")}
@@ -1061,7 +849,7 @@ export function MediaPreview({
         <button
           type="button"
           ref={triggerRef}
-          onClick={() => setLightbox(true)}
+          onClick={open}
           title={t("files.viewFullSize")}
           aria-label={t("files.viewFullSize")}
           disabled={!geometry}
@@ -1090,18 +878,7 @@ export function MediaPreview({
             aria-modal="true"
             aria-label={displayName}
             data-testid="file-image-lightbox"
-            onPointerDown={(event) => {
-              backdropPointerDown.current =
-                event.target === event.currentTarget;
-            }}
-            onClick={(event) => {
-              // A selection drag that ends outside the image must not dismiss it.
-              if (
-                event.target === event.currentTarget &&
-                backdropPointerDown.current
-              )
-                closeLightbox();
-            }}
+            {...backdropInput}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0, pointerEvents: "none" }}
@@ -1109,11 +886,8 @@ export function MediaPreview({
             onKeyDown={(event) => {
               if (!textPng && ["+", "=", "-", "0"].includes(event.key)) {
                 event.preventDefault();
-                if (event.key === "0") updateView(1);
-                else
-                  zoom(
-                    viewRef.current.scale * (event.key === "-" ? 0.8 : 1.25),
-                  );
+                if (event.key === "0") reset();
+                else zoomBy(event.key === "-" ? 0.8 : 1.25);
               }
               if (event.key === "Tab")
                 wrapPreviewTab(
@@ -1155,14 +929,8 @@ export function MediaPreview({
             )}
             {qrImage === fileConv && (
               <ImageQrResult
-                key={
-                  fullUrl ??
-                  (originalReadFailure === fileConv ? previewUrl : null)
-                }
-                url={
-                  fullUrl ??
-                  (originalReadFailure === fileConv ? previewUrl : null)
-                }
+                key={qrUrl}
+                url={qrUrl}
                 onClose={() => {
                   setQrImage(null);
                   closeRef.current?.focus();
@@ -1202,7 +970,7 @@ export function MediaPreview({
                     <motion.img
                       ref={imageRef}
                       draggable={false}
-                      onLoad={() => updateView(1)}
+                      onLoad={reset}
                       src={fullUrl ?? undefined}
                       alt={displayName}
                       layoutId={layoutId}
@@ -1313,19 +1081,9 @@ export function MediaPreview({
             >
               {(
                 [
-                  [
-                    "zoomOut",
-                    ZoomOut,
-                    () => zoom(viewRef.current.scale / 1.25),
-                    view.scale <= 1,
-                  ],
-                  ["fitToWindow", Maximize, () => updateView(1), false],
-                  [
-                    "zoomIn",
-                    ZoomIn,
-                    () => zoom(viewRef.current.scale * 1.25),
-                    view.scale >= 8,
-                  ],
+                  ["zoomOut", ZoomOut, () => zoomBy(0.8), view.scale <= 1],
+                  ["fitToWindow", Maximize, reset, false],
+                  ["zoomIn", ZoomIn, () => zoomBy(1.25), view.scale >= 8],
                   ["recognizeQr", ScanLine, recognizeQr, qrImage === fileConv],
                 ] as const
               ).map(([label, Icon, action, disabled]) => (

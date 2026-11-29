@@ -58,6 +58,7 @@ pub(crate) mod channels;
 pub(crate) mod conversation;
 mod delivery_observation;
 pub(crate) mod delivery_receipt;
+mod delivery_replay;
 mod delivery_retry;
 mod delivery_runtime;
 #[cfg(test)]

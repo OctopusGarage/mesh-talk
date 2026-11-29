@@ -126,10 +126,12 @@ async fn account_invitation_runs_in_existing_data_workers_and_reuses_its_origina
         .unwrap();
     let event = {
         let _membership = owner.channel_membership_commit.lock().unwrap();
-        let crate::node::channel_account_controls::AccountChannelMutation::CommittedControl {
-            event,
-            ..
-        } = owner
+        let crate::node::channel_account_controls::AccountChannelMutation::Applied(Some(
+            crate::node::channel_account_controls::ChannelControlPublication {
+                event: Some(event),
+                ..
+            },
+        )) = owner
             .try_account_channel_remove(group, &target.account_id())
             .unwrap()
         else {
@@ -741,10 +743,12 @@ async fn private_ahead_owner_fixture() -> Fixture {
         .current_event();
     let event = {
         let _membership = b.channel_membership_commit.lock().unwrap();
-        let crate::node::channel_account_controls::AccountChannelMutation::CommittedControl {
-            event,
-            ..
-        } = b
+        let crate::node::channel_account_controls::AccountChannelMutation::Applied(Some(
+            crate::node::channel_account_controls::ChannelControlPublication {
+                event: Some(event),
+                ..
+            },
+        )) = b
             .try_account_channel_remove(group, &fixture.nodes[3].account_id())
             .unwrap()
         else {
