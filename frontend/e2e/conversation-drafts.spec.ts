@@ -56,9 +56,11 @@ test("draft previews and exact composer text survive switching and reload", asyn
 test("idle saves the active conversation without switching away", async ({
   page,
 }) => {
+  await page.clock.install();
   await enterChat(page);
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
   await page.getByTestId("composer-input").fill("Save after I pause typing");
+  await page.clock.fastForward(10_000);
   await expect
     .poll(
       () =>
