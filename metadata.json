@@ -1,0 +1,68 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8M9C36PAG944WBAPZMDDQ4V",
+  "strategy": "manual-commit",
+  "branch": "requirements-work",
+  "checkpoints_count": 172,
+  "files_touched": [
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates/mesh-talk-core/Cargo.toml",
+    "crates/mesh-talk-core/src/node/lifecycle.rs",
+    "crates/mesh-talk-core/src/node/node_tests.rs",
+    "crates/mesh-talk-core/src/node/work_observation.rs",
+    "crates/mesh-talk-core/tests/decoder_smoke.rs",
+    "crates/mesh-talk-protocol/Cargo.toml",
+    "docs/ci-maintenance.md",
+    "docs/evals/README.md",
+    "docs/evals/group-reception-ai-eval-suite.json",
+    "docs/group-conversation-reception.md",
+    "docs/sdk-business-boundary.md",
+    "frontend/src/features/chat/replyNavigation.test.ts",
+    "frontend/src/store/chat.test.ts",
+    "frontend/src/store/conversationHistory.ts",
+    "frontend/validation.json",
+    "fuzz/Cargo.lock",
+    "fuzz/README.md",
+    "scripts/ai-eval.mjs",
+    "scripts/ci/fuzz-targets.py",
+    "scripts/ci/test_inventory_probes.py",
+    "scripts/diagnostics/affected-plan.test.mjs",
+    "scripts/test-ai-eval.mjs",
+    "scripts/validation/validation.json",
+    "src-tauri/src/reception_host.rs",
+    "src-tauri/src/reception_host/gate.rs",
+    "src-tauri/validation.json"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1693028,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 480408064,
+    "output_tokens": 256793,
+    "api_call_count": 1845,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 53406,
+    "layers": {
+      "betterleaks": 229,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 0,
+      "entropy": 53199,
+      "key_context": 0,
+      "provider_token": 1,
+      "shell_stdin": 0
+    }
+  }
+}
