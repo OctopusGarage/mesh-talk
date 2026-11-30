@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8NJ8Q8F4GV363AT5CGBKZCD",
+  "strategy": "manual-commit",
+  "branch": "requirements-work",
+  "checkpoints_count": 24,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/post-office-windows-service.md",
+    "docs/testing-feedback-loop.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 334831,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 101990784,
+    "output_tokens": 47099,
+    "api_call_count": 394,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 55875,
+    "layers": {
+      "betterleaks": 252,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 15,
+      "credentialed_uri": 0,
+      "entropy": 55633,
+      "key_context": 0,
+      "provider_token": 1,
+      "shell_stdin": 0
+    }
+  }
+}
