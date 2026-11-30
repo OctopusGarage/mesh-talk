@@ -165,6 +165,8 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   comprehensive health gate on explicit request, for optional full local preparation,
   or in CI.
 - See `docs/testing-feedback-loop.md` for selection examples and escalation triggers.
+- Follow the [verification evidence rules](docs/testing-feedback-loop.md#reuse-verification-evidence)
+  when extending tests or recording what a run verified.
 - Document executed validation commands in every PR; ensure `make test` passes
   locally or through its matching CI workspace suite before merge.
 

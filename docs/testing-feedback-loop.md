@@ -443,6 +443,26 @@ and the affected capability contract together. Record the method, boundary,
 purpose, scenario and source-bound result in the existing feedback or PR
 evidence. Record gaps with the owning guide and trigger for additional evidence.
 
+### Reuse verification evidence
+
+State the behavior or failure mode before choosing a test method. Start with
+`make verify-plan` and the owning `validation.json` contract. Reuse the existing
+fixture, selector or eval suite. When a regression needs a new assertion, check
+that the assertion fails on the old behavior or with a deliberate incorrect
+mutation, then add it to the owning selection.
+
+Record the source revision or diff, command and selectors, platform, toolchain,
+and observed outcome in the existing feedback or PR evidence. For a gate that
+builds and runs a test, record both phases. A resource-limited build leaves the
+test unexecuted. A passing runner self-test, model eval, or isolated platform
+sample only supports the boundary it exercised.
+
+Choose additional runs from the changed behavior, a diagnosed risk, or an
+existing acceptance gate. Record the missing evidence and the condition for
+rerunning it when it needs a different host, a maintenance window, or more
+resources. Keep one-off run logs in ignored evidence or CI artifacts and place
+reusable assertions and commands with their existing owners.
+
 ## Maintaining standards across requirements
 
 For every new requirement, the implementation owner follows this sequence:

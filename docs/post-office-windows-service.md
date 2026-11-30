@@ -159,6 +159,13 @@ MESH_TALK_E2E_WINDOWS10_RELAY_ID=<relay-id> cargo test -p mesh-talk-core --lib w
 ```
 
 Each command targets the installed Windows relay by its signed device ID.
+Run commands that restart the installed relay during an agreed service-maintenance
+window. The Rust acceptance case stops and starts the `MeshTalk-PostOffice`
+scheduled task after verifying encrypted chunk custody and taking both peers
+offline. It then brings back only the recipient and verifies the saved file's
+SHA-256 and durable completion record. Record the installed relay version and
+the actual result when using this as acceptance evidence.
+
 The disposable recipient verifies the sender's full device fingerprint before
 going offline, as required for automatic relay recovery.
 The first command separately asserts receipt of the offline DM and the private
