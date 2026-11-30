@@ -370,3 +370,22 @@ On macOS the choice applies to the Dock and is restored on launch. On Windows,
 choose **Apply to desktop shortcut** to create or update the Mesh Talk custom
 shortcut, including after restoring the default. Open that shortcut to launch
 Mesh Talk. Application bundles and the system tray keep their bundled icons.
+
+## Desktop app icon libraries
+
+Open **Settings → Appearance → App icon → Browse icon packs** on macOS or
+Windows. Open a pack to preview its icons and select one to apply it. macOS
+updates the Dock icon. On Windows, use **Apply to desktop shortcut** to create
+or refresh the custom shortcut. **Import PNG** also accepts an icon extracted
+from a downloaded ZIP. **Restore default** clears the selected custom icon.
+
+The official Marketplace publishes icon libraries in the optional
+`appIconPacks` field of its schema-1 catalog. The existing `packs` array
+continues to serve avatar, theme, and sticker clients. Icon previews are fetched
+on demand and released on close. The selected icon is stored by the native
+app-icon settings and remains available offline. Opening or downloading a
+library does not apply any icon or change linked-account customization.
+
+The client checks exact archive size, hash, and manifest identity before
+previewing up to 24 square 512-pixel PNGs of up to 512 KiB each. The existing ZIP
+and image limits also apply. An invalid pack leaves the current icon untouched.

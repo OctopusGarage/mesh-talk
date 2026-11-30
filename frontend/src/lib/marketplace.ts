@@ -3,11 +3,11 @@ import { MAX_PACK_ZIP_BYTES } from "@/lib/pack";
 
 export const MARKET_BASE = "https://octopusgarage.github.io/marketplace/";
 
-export interface CatalogEntry {
+export interface CatalogEntry<Kind = "avatar" | "theme" | "sticker"> {
   id: string;
   name: string;
   version: string;
-  kind: "avatar" | "theme" | "sticker";
+  kind: Kind;
   category?: "personal" | "group";
   description: string;
   file: string;
@@ -17,7 +17,15 @@ export interface CatalogEntry {
   rightsStatus: "pending" | "documented";
 }
 
-export function catalogEntries(value: unknown): CatalogEntry[] {
+export function catalogEntries(value: unknown): CatalogEntry[];
+export function catalogEntries(
+  value: unknown,
+  kind: "app-icon",
+): CatalogEntry<"app-icon">[];
+export function catalogEntries(
+  value: unknown,
+  kind?: "app-icon",
+): CatalogEntry<unknown>[] {
   if (!value || typeof value !== "object")
     throw new Error("Invalid marketplace catalog");
   const document = value as Record<string, unknown>;
@@ -27,8 +35,11 @@ export function catalogEntries(value: unknown): CatalogEntry[] {
     document.packs.length > 500
   )
     throw new Error("Invalid marketplace catalog");
+  const entries = kind ? (document.appIconPacks ?? []) : document.packs;
+  if (!Array.isArray(entries) || entries.length > 500)
+    throw new Error("Invalid marketplace catalog");
   const ids = new Set<string>();
-  return document.packs
+  return entries
     .map((item) => {
       if (!item || typeof item !== "object")
         throw new Error("Invalid marketplace entry");
@@ -43,9 +54,11 @@ export function catalogEntries(value: unknown): CatalogEntry[] {
         !/^\d+\.\d+\.\d+$/.test(entry.version) ||
         typeof entry.description !== "string" ||
         entry.description.length > 2048 ||
-        (entry.kind !== "avatar" &&
-          entry.kind !== "theme" &&
-          entry.kind !== "sticker") ||
+        (kind
+          ? entry.kind !== kind
+          : entry.kind !== "avatar" &&
+            entry.kind !== "theme" &&
+            entry.kind !== "sticker") ||
         (entry.kind === "avatar"
           ? entry.category !== "personal" && entry.category !== "group"
           : entry.category !== undefined) ||
@@ -67,7 +80,7 @@ export function catalogEntries(value: unknown): CatalogEntry[] {
         throw new Error("Invalid marketplace entry");
       }
       ids.add(entry.id as string);
-      return entry as unknown as CatalogEntry;
+      return entry as unknown as CatalogEntry<unknown>;
     })
     .filter((entry) => entry.apps.includes("mesh-talk"));
 }
@@ -186,6 +199,14 @@ async function resource(
     clearTimeout(timeout);
     signal.removeEventListener("abort", cancel);
   }
+}
+
+export async function fetchAppIconMarketplace(signal: AbortSignal) {
+  const bytes = await resource(officialMarketplace, undefined, signal);
+  return catalogEntries(
+    JSON.parse(new TextDecoder().decode(bytes)),
+    "app-icon",
+  );
 }
 
 export async function fetchMarketplace(

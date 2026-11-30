@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 
+import { AppIconMarketplace } from "./AppIconMarketplace";
+
 const MAX_BYTES = 4 * 1024 * 1024;
 const buttonClass =
   "rounded-md border border-border px-2.5 py-1.5 hover:bg-accent disabled:opacity-50";
@@ -32,6 +34,7 @@ function pngBase64(file: File): Promise<string> {
 export function AppIconSettings() {
   const { t } = useTranslation();
   const surface = appIconSurface(isTauri(), navigator.userAgent);
+  const [marketOpen, setMarketOpen] = useState(false);
   const [icon, setIcon] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const [feedback, setFeedback] = useState<{
@@ -60,9 +63,9 @@ export function AppIconSettings() {
 
   if (!surface) return null;
 
-  const change = async (file?: File) => {
+  const change = async (file?: File | string) => {
     setFeedback(undefined);
-    if (file && file.size > MAX_BYTES) {
+    if (file instanceof File && file.size > MAX_BYTES) {
       setFeedback({ message: "settings.appIconInvalid", failed: true });
       return;
     }
@@ -70,7 +73,7 @@ export function AppIconSettings() {
     try {
       setIcon(
         await invoke<string | null>("set_custom_app_icon", {
-          png: file ? await pngBase64(file) : null,
+          png: file instanceof File ? await pngBase64(file) : (file ?? null),
         }),
       );
     } catch {
@@ -117,6 +120,18 @@ export function AppIconSettings() {
             alt={t("settings.appIconPreview")}
           />
         )}
+        <button
+          type="button"
+          className={buttonClass}
+          aria-expanded={marketOpen}
+          onClick={() => setMarketOpen(!marketOpen)}
+        >
+          {t(
+            marketOpen
+              ? "settings.appIconMarketplaceClose"
+              : "settings.appIconMarketplaceOpen",
+          )}
+        </button>
         <label className={buttonClass}>
           {t("settings.appIconImport")}
           <input
@@ -151,6 +166,7 @@ export function AppIconSettings() {
           </button>
         )}
       </div>
+      {marketOpen && <AppIconMarketplace busy={busy} onApply={change} />}
       {feedback && (
         <p
           role={feedback.failed ? "alert" : "status"}
