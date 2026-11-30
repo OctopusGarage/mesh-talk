@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8NTGWDERG0YC7A0A1XEYGCJ",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "docs/decisions.md",
     "frontend/src/App.tsx",
@@ -33,6 +33,13 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
@@ -44,9 +51,9 @@
     "subagent_tokens_complete": false
   },
   "redaction": {
-    "replacements": 58591,
+    "replacements": 58601,
     "layers": {
-      "betterleaks": 254,
+      "betterleaks": 264,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 15,
