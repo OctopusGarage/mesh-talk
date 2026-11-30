@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8P5VSPQ0JQD0YNG64G372T6",
+  "session_id": "01a22b85-ab00-7691-ac03-11d9c99e04bb",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-30T12:11:56.040725Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 22,
+  "save_step_count": 23,
+  "files_touched": [
+    "docs/CUSTOMIZATION_PACKS.md",
+    "docs/decisions.md",
+    "frontend/src/features/chat/Sidebar.tsx",
+    "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+    "frontend/src/features/chat/settings/AppIconSettings.test.ts",
+    "frontend/src/lib/appIconTheme.ts",
+    "frontend/src/lib/pack.test.ts",
+    "frontend/src/lib/pack.ts",
+    "src-tauri/src/app_icon.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "71b3d52dec05",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 379372,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 40491008,
+    "output_tokens": 49848,
+    "api_call_count": 188,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 204944,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 205079,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 40
+  }
+}
