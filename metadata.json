@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8NXGCSQ36F51YNJERZDF32J",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 2,
+  "checkpoints_count": 14,
   "files_touched": [
     "frontend/e2e/composer-layout.spec.ts",
     "frontend/src/features/chat/Composer.tsx",
@@ -25,25 +25,32 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 189357,
+    "input_tokens": 397110,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 51013632,
-    "output_tokens": 33828,
-    "api_call_count": 183,
+    "cache_read_tokens": 101982336,
+    "output_tokens": 75663,
+    "api_call_count": 344,
     "subagent_tokens_complete": false
   },
   "redaction": {
-    "replacements": 58606,
+    "replacements": 83297,
     "layers": {
-      "betterleaks": 254,
+      "betterleaks": 256,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 15,
+      "credential_value": 16,
       "credentialed_uri": 0,
-      "entropy": 58362,
+      "entropy": 83060,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0
