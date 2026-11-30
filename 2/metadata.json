@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8NSAV5Q72KAST74PC64SNDD",
+  "session_id": "01a22b85-ab00-7691-ac03-11d9c99e04bb",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-30T08:32:50.567236Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 4,
+  "save_step_count": 4,
+  "files_touched": [
+    "docs/CUSTOMIZATION_PACKS.md",
+    "docs/decisions.md",
+    "docs/help/topics/customization-packs.md",
+    "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+    "frontend/src/features/chat/settings/AppIconSettings.test.ts",
+    "frontend/src/features/chat/settings/AppIconSettings.tsx",
+    "frontend/src/lib/marketplace.test.ts",
+    "frontend/src/lib/marketplace.ts",
+    "frontend/src/lib/pack.test.ts",
+    "frontend/src/lib/pack.ts",
+    "frontend/src/locales/en.json",
+    "frontend/src/locales/es.json",
+    "frontend/src/locales/ja.json",
+    "frontend/src/locales/ko.json",
+    "frontend/src/locales/pt-BR.json",
+    "frontend/src/locales/yue.json",
+    "frontend/src/locales/zh-Hans.json",
+    "frontend/src/locales/zh-Hant.json",
+    "frontend/validation.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "99c0fabd1a30",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 158109,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7184512,
+    "output_tokens": 20902,
+    "api_call_count": 68,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 20914,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 20913,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}

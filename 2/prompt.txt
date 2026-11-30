@@ -1,0 +1,20 @@
+基于本地requirements-work分支看看，是否可以将app icon也接入marketplace, 并在~/programming/OctopusGarage/marketplace 制作icon库，可以基于原本的足球俱乐部群头像icon，重新生成合适的icon，做成icon库，并发布到marketplace， analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+可以，继续做完，continue；continue；continue；continue；
+
+---
+
+Update on pull request #9 (https://github.com/OctopusGarage/marketplace/pull/9), which T3 Code is watching for you:
+- All 3 checks passed on de9a796.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+app 的改动提交到requirements-work了吗，analyze；analyze；analyze；analyze；marketpalce的改动合并和发布了吗
+
+---
+
+提交到`requirements-work`， continue；continue；continue；continue；continue；
