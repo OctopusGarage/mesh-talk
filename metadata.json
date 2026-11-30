@@ -3,9 +3,10 @@
   "checkpoint_id": "01M8NTKERJGJ4M139WXF1XF9TT",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 5,
+  "checkpoints_count": 6,
   "files_touched": [
     "docs/decisions.md",
+    "docs/network-design-reference.md",
     "frontend/src/features/chat/settings/NetworkSettings.test.ts",
     "frontend/src/features/chat/settings/NetworkSettings.tsx",
     "frontend/src/locales/en.json",
@@ -16,7 +17,9 @@
     "frontend/src/locales/yue.json",
     "frontend/src/locales/zh-Hans.json",
     "frontend/src/locales/zh-Hant.json",
-    "src-tauri/src/settings.rs"
+    "frontend/validation.json",
+    "src-tauri/src/settings.rs",
+    "src-tauri/validation.json"
   ],
   "sessions": [
     {
@@ -46,24 +49,31 @@
       "compact_transcript": "/3/transcript.jsonl",
       "content_hash": "/3/content_hash.txt",
       "prompt": "/3/prompt.txt"
+    },
+    {
+      "metadata": "/4/metadata.json",
+      "transcript": "/4/full.jsonl",
+      "compact_transcript": "/4/transcript.jsonl",
+      "content_hash": "/4/content_hash.txt",
+      "prompt": "/4/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 24735,
+    "input_tokens": 31801,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 2996352,
-    "output_tokens": 2761,
-    "api_call_count": 15
+    "cache_read_tokens": 3907200,
+    "output_tokens": 3678,
+    "api_call_count": 24
   },
   "redaction": {
-    "replacements": 79523,
+    "replacements": 82348,
     "layers": {
-      "betterleaks": 264,
+      "betterleaks": 286,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 16,
       "credentialed_uri": 0,
-      "entropy": 79269,
+      "entropy": 82072,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0
