@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8P5VSPQ0JQD0YNG64G372T6",
+  "strategy": "manual-commit",
+  "branch": "requirements-work",
+  "checkpoints_count": 11,
+  "files_touched": [
+    "docs/CUSTOMIZATION_PACKS.md",
+    "docs/decisions.md",
+    "frontend/src/features/chat/Sidebar.tsx",
+    "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+    "frontend/src/features/chat/settings/AppIconSettings.test.ts",
+    "frontend/src/lib/appIconTheme.ts",
+    "frontend/src/lib/pack.test.ts",
+    "frontend/src/lib/pack.ts",
+    "src-tauri/src/app_icon.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 12591,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 6898304,
+    "output_tokens": 3647,
+    "api_call_count": 29,
+    "subagent_tokens_complete": false
+  },
+  "redaction": {
+    "replacements": 61461,
+    "layers": {
+      "betterleaks": 254,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 15,
+      "credentialed_uri": 0,
+      "entropy": 61217,
+      "key_context": 0,
+      "provider_token": 1,
+      "shell_stdin": 0
+    }
+  }
+}
