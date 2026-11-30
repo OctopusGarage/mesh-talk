@@ -258,3 +258,91 @@ fn a_paged_backlog_finishes_its_snapshot_before_delivering_new_arrivals() {
         assert_eq!(idle.cursor, tail.cursor);
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn failed_append_and_expiry_leave_the_prior_generation_retryable() {
+    let root = tempfile::tempdir().unwrap();
+    let active = root.path().join("active");
+    let offline = root.path().join("offline");
+    let file = active.join("mailbox");
+    let sender = DeviceIdentity::generate();
+    let reader = DeviceIdentity::generate();
+    let mailbox = RelayMailbox::federated(&sender, &reader.public()).unwrap();
+    let scope = mailbox.id();
+    let wrap = |sequence| {
+        mailbox
+            .wrap(&Event::new(
+                &sender,
+                ConversationId::new([3; 32]),
+                sequence,
+                vec![],
+                sequence,
+                0,
+                EventKind::Message,
+                vec![sequence as u8],
+            ))
+            .unwrap()
+    };
+    let first = wrap(1);
+    let second = wrap(2);
+    let open = || {
+        Spool::open(
+            &file,
+            "test password",
+            scope,
+            CapacityLimits::new(2, 0, 128 * 1024, 0).unwrap(),
+            NonZeroU64::new(10).unwrap(),
+        )
+        .unwrap()
+    };
+    let mut spool = open();
+    assert_eq!(spool.deposit(first.clone(), 10).unwrap(), Deposit::Stored);
+    let before = spool.usage();
+    let prior = spool.view(11).delta(&scope, None, 2).unwrap().cursor;
+
+    // The existing Unix file handle stays open, but parent sync and replacement
+    // staging both fail while the original directory pathname is unavailable.
+    std::fs::rename(&active, &offline).unwrap();
+    assert!(matches!(
+        spool.deposit(second.clone(), 11),
+        Err(SpoolError::Storage(_))
+    ));
+    assert!(!spool.durable_have(&second.id, 11));
+    assert_eq!(spool.usage(), before);
+    let mut expiries = 0;
+    assert!(matches!(
+        spool.deposit_observed(second.clone(), 20, |_| expiries += 1),
+        Err(SpoolError::Storage(_))
+    ));
+    assert_eq!(expiries, 0);
+    assert_eq!(spool.usage(), before);
+
+    std::fs::rename(&offline, &active).unwrap();
+    drop(spool);
+    let mut spool = open();
+    assert_eq!(spool.usage(), before);
+    let recovered = spool.view(11).delta(&scope, None, 2).unwrap();
+    assert_eq!(recovered.ids, [first.id]);
+    assert_eq!(recovered.cursor, prior);
+
+    assert_eq!(
+        spool
+            .deposit_observed(second.clone(), 20, |expiry| {
+                assert_eq!(expiry.removed, before);
+                expiries += 1;
+            })
+            .unwrap(),
+        Deposit::Stored
+    );
+    assert_eq!(expiries, 1);
+    drop(spool);
+
+    let spool = open();
+    let after = spool.view(20).delta(&scope, Some(&prior), 2).unwrap();
+    assert!(after.reset && after.complete);
+    assert_eq!(after.cursor.epoch, prior.epoch + 1);
+    assert_eq!(after.ids, [second.id]);
+    assert!(!spool.durable_have(&first.id, 20));
+    assert!(spool.durable_have(&second.id, 20));
+}
