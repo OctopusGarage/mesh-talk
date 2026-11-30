@@ -37,7 +37,7 @@ const defaults = {
 };
 
 afterEach(() => {
-  useAppBrand.setState({ png: null });
+  useAppBrand.setState({ png: null, text: null });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   native.invoke.mockReset();
@@ -132,6 +132,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
         desktop: "images/ball.png",
         tray: "images/ball.png",
         brand: "images/ball.png",
+        brandText: "Ball Talk",
         window: "images/ball.png",
       },
       { id: "legacy", label: "Legacy", file: "images/ball.png" },
@@ -144,6 +145,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
       ...defaults,
       desktop: encoded,
       brand: encoded,
+      brandText: "Ball Talk",
       customized: true,
     })
     .mockResolvedValueOnce({ ...defaults, desktop: encoded, customized: true });
@@ -194,11 +196,13 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
         desktop: encoded,
         tray: encoded,
         brand: encoded,
+        brandText: "Ball Talk",
         window: encoded,
       },
       shortcut: true,
     });
     expect(host.querySelector('img[alt="Brand mark"]')).not.toBeNull();
+    expect(useAppBrand.getState().text).toBe("Ball Talk");
     await click("Legacy");
     expect(native.invoke).toHaveBeenLastCalledWith("set_app_icon_theme", {
       theme: {
@@ -210,6 +214,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
       shortcut: true,
     });
     expect(host.querySelector('svg[aria-label="Brand mark"]')).not.toBeNull();
+    expect(useAppBrand.getState().text).toBeNull();
   } finally {
     await act(async () => root.unmount());
     Reflect.deleteProperty(HTMLImageElement.prototype, "decode");

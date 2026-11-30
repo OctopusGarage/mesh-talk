@@ -1,3 +1,4 @@
+import { useAppBrand } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
@@ -265,7 +266,7 @@ export function Sidebar() {
       >
         <div className="mb-3 flex items-center gap-2.5 font-display text-[16px] font-semibold tracking-tight">
           <Logo size={27} />
-          <span>Mesh-Talk</span>
+          <SidebarBrandText />
         </div>
         <SearchDialog />
         <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
@@ -632,5 +633,14 @@ export function Sidebar() {
         />
       )}
     </aside>
+  );
+}
+
+function SidebarBrandText() {
+  const text = useAppBrand((state) => state.text) ?? "Mesh-Talk";
+  return (
+    <span className="min-w-0 truncate" title={text} dir="auto">
+      {text}
+    </span>
   );
 }

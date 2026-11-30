@@ -380,6 +380,10 @@ and live window icon. Linux supports the tray and live window where the desktop
 environment displays them. The application logo in the sidebar, sign-in screen
 and About dialog can change on all three platforms.
 
+Each design may also specify optional `brandText` for the sidebar heading.
+It accepts up to 32 Unicode code points on one line. A missing or blank value
+uses the default Mesh-Talk heading.
+
 Each new theme can independently supply desktop, tray, brand and window
 artwork. A missing field restores that surface to its default. Legacy packs
 continue to supply their primary image for the Dock or Windows shortcut.

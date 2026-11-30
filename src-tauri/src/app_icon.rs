@@ -56,6 +56,8 @@ pub struct IconTheme {
     desktop: Option<String>,
     tray: Option<String>,
     brand: Option<String>,
+    #[serde(rename = "brandText", skip_serializing_if = "Option::is_none")]
+    brand_text: Option<String>,
     window: Option<String>,
 }
 
@@ -63,6 +65,8 @@ pub struct IconTheme {
 pub struct IconPresentation {
     desktop: Option<String>,
     brand: Option<String>,
+    #[serde(rename = "brandText")]
+    brand_text: Option<String>,
     customized: bool,
     warning: bool,
 }
@@ -82,7 +86,7 @@ mod desktop {
     use tauri::{AppHandle, Manager, image::Image};
 
     const MAX_STORED_PNG: usize = 2 * 1024 * 1024;
-    const MAX_THEME: usize = 4 * MAX_STORED_PNG.div_ceil(3) * 4 + 256;
+    const MAX_THEME: usize = 4 * MAX_STORED_PNG.div_ceil(3) * 4 + 512;
     pub(super) static EDIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
     pub(super) fn path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -154,9 +158,11 @@ mod desktop {
             customized: theme.desktop.is_some()
                 || theme.tray.is_some()
                 || theme.brand.is_some()
+                || theme.brand_text.is_some()
                 || theme.window.is_some(),
             desktop: theme.desktop,
             brand: theme.brand,
+            brand_text: theme.brand_text,
             warning,
         }
     }
@@ -263,6 +269,17 @@ mod desktop {
         #[cfg(not(target_os = "windows"))]
         let _ = shortcut;
         let (theme, native, shortcut_warning, _slot) = tokio::task::spawn_blocking(move || {
+            if let Some(text) = theme.brand_text.take() {
+                let trimmed = text.trim();
+                if text
+                    .chars()
+                    .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+                    || trimmed.chars().count() > 32
+                {
+                    return Err("Invalid app icon brand text".into());
+                }
+                theme.brand_text = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+            }
             for field in [
                 &mut theme.desktop,
                 &mut theme.tray,
@@ -323,6 +340,20 @@ mod desktop {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn restores_saved_sidebar_brand_text() {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("custom-app-icon-theme.json");
+            let theme = IconTheme {
+                brand_text: Some("弗利萨 Talk".into()),
+                ..IconTheme::default()
+            };
+            atomic_write(&path, &serde_json::to_vec(&theme).unwrap()).unwrap();
+            let restored = presentation(load(&path).unwrap(), false);
+            assert!(restored.customized);
+            assert_eq!(restored.brand_text.as_deref(), Some("弗利萨 Talk"));
+        }
 
         #[test]
         fn reads_legacy_icon_until_a_theme_including_explicit_defaults_is_saved() {

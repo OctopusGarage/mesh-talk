@@ -214,6 +214,8 @@ device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACK
 
 Extended designs set optional desktop, tray, window and app-logo artwork in
 a single saved selection. Missing artwork restores the corresponding default.
+Optional sidebar brand text follows the same selection and fallback. It applies
+only to the in-app sidebar heading.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.

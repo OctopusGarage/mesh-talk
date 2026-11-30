@@ -428,7 +428,7 @@ it("validates icon packs only through the app icon import boundary", () => {
   ).toThrow("duplicate");
 });
 
-it("loads optional tray, window, and brand artwork for an icon theme", () => {
+it("loads optional tray, window, and brand presentation for an icon theme", () => {
   const icon = readFileSync(
     new URL("../../../src-tauri/icons/icon.png", import.meta.url),
   );
@@ -448,6 +448,7 @@ it("loads optional tray, window, and brand artwork for an icon theme", () => {
             file,
             tray: "images/tray.png",
             brand: file,
+            brandText: "  弗利萨 Talk  ",
             window: file,
           },
         ],
@@ -459,7 +460,13 @@ it("loads optional tray, window, and brand artwork for an icon theme", () => {
   const pngUrl = expect.stringMatching(/^data:image\/png;base64,/);
   expect(pack).toMatchObject({
     icons: [
-      { desktop: undefined, tray: pngUrl, brand: pngUrl, window: pngUrl },
+      {
+        desktop: undefined,
+        tray: pngUrl,
+        brand: pngUrl,
+        brandText: "弗利萨 Talk",
+        window: pngUrl,
+      },
     ],
   });
 });

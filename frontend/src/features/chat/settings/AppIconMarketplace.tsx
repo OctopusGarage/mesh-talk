@@ -137,7 +137,7 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
       {pack && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2">
           {pack.icons.map(
-            ({ id, label, url, desktop, tray, brand, window }) => (
+            ({ id, label, url, desktop, tray, brand, brandText, window }) => (
               <button
                 className={`${button} flex flex-col items-center gap-1`}
                 type="button"
@@ -151,6 +151,7 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
                     desktop: png(desktop),
                     tray: png(tray),
                     brand: png(brand),
+                    ...(brandText === undefined ? {} : { brandText }),
                     window: png(window),
                   })
                 }

@@ -5,26 +5,35 @@ export interface IconTheme {
   desktop?: string;
   tray?: string;
   brand?: string;
+  brandText?: string;
   window?: string;
 }
 
 export interface IconPresentation {
   desktop: string | null;
   brand: string | null;
+  brandText?: string | null;
   customized: boolean;
   warning: boolean;
 }
 
-export const useAppBrand = create<{ png: string | null }>(() => ({
-  png: null,
-}));
+export const useAppBrand = create<{ png: string | null; text: string | null }>(
+  () => ({
+    png: null,
+    text: null,
+  }),
+);
 
 let revision = 0;
 
 export async function loadAppIconTheme() {
   const current = revision;
   const presentation = await invoke<IconPresentation>("get_app_icon_theme");
-  if (current === revision) useAppBrand.setState({ png: presentation.brand });
+  if (current === revision)
+    useAppBrand.setState({
+      png: presentation.brand,
+      text: presentation.brandText ?? null,
+    });
   return presentation;
 }
 
@@ -38,6 +47,9 @@ export async function applyAppIconTheme(theme: IconTheme, shortcut: boolean) {
     shortcut,
   });
   revision += 1;
-  useAppBrand.setState({ png: presentation.brand });
+  useAppBrand.setState({
+    png: presentation.brand,
+    text: presentation.brandText ?? null,
+  });
   return presentation;
 }
