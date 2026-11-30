@@ -582,6 +582,8 @@
     "postOfficeSendDesc": "Permitir o envio de mensagens, arquivos, confirmações de recebimento e controles de consentimento criptografados aos retransmissores. Desativar esta opção mantém os envios pendentes neste dispositivo.",
     "postOfficeReceive": "Receber por postos de correio",
     "postOfficeReceiveDesc": "Permitir a obtenção de dados criptografados dos retransmissores. Receber arquivos e confirmar a entrega também exige o envio de controles de consentimento e recebimento. As transferências diretas entre participantes continuam disponíveis.",
+    "discoveryPort": "Porta UDP local de descoberta",
+    "discoveryPortDesc": "Aplica-se ao reiniciar o Mesh Talk. Os dispositivos na mesma rede local precisam usar a mesma porta para descoberta automática. Padrão: 47474.",
     "discoveryScope": "Escopo da descoberta de dispositivos",
     "discoveryScopeLocal": "Somente rede local",
     "discoveryScopeRouted": "Redes locais e roteadas",

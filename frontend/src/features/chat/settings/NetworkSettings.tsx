@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useChat } from "@/store/chat";
 import { usePrivacy } from "@/store/privacy";
@@ -84,6 +85,53 @@ export function NetworkSettings({
                   {t("settings.discoveryScopeRouted")}
                 </option>
               </select>
+            }
+          />
+          <SettingsRow
+            id="setting-discovery-port"
+            icon={icon}
+            title={t("settings.discoveryPort")}
+            desc={t("settings.discoveryPortDesc")}
+            control={
+              <form
+                key={JSON.stringify([c.owner, s.discovery_port])}
+                className="flex items-center gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const port = Number(
+                    new FormData(event.currentTarget).get("port"),
+                  );
+                  if (
+                    !c.saving &&
+                    Number.isInteger(port) &&
+                    port >= 1 &&
+                    port <= 65535
+                  ) {
+                    void c.update({ discovery_port: port }, "connection");
+                  }
+                }}
+              >
+                <Input
+                  id="setting-discovery-port"
+                  name="port"
+                  aria-describedby="setting-discovery-port-help"
+                  type="number"
+                  min={1}
+                  max={65535}
+                  required
+                  defaultValue={s.discovery_port ?? 47474}
+                  disabled={c.saving}
+                  className="w-24"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  disabled={c.saving}
+                >
+                  {t("common.save")}
+                </Button>
+              </form>
             }
           />
           <div className="flex justify-end py-2 max-[700px]:justify-start">

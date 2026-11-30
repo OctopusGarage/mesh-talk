@@ -265,10 +265,23 @@ impl PreparedParticipant {
         node: Arc<Node>,
         listener: TcpListener,
         visibility: Arc<DiscoveryVisibility>,
+        config: ParticipantConfig,
+    ) -> std::io::Result<Self> {
+        Self::prepare_with_discovery_socket(node, listener, visibility, config, None)
+    }
+
+    pub(super) fn prepare_with_discovery_socket(
+        node: Arc<Node>,
+        listener: TcpListener,
+        visibility: Arc<DiscoveryVisibility>,
         mut config: ParticipantConfig,
+        socket: Option<UdpSocket>,
     ) -> std::io::Result<Self> {
         let tcp_port = listener.local_addr()?.port();
-        let socket = Arc::new(discovery_socket(config.discovery_port)?);
+        let socket = Arc::new(match socket {
+            Some(socket) => socket,
+            None => discovery_socket(config.discovery_port)?,
+        });
         // Retain the bound endpoint rather than the request (which may be zero).
         // Both address families and every producer must use this same owned port.
         config.discovery_port = socket.local_addr()?.port();

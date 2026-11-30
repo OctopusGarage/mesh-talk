@@ -171,7 +171,7 @@ pub async fn diag_network_info(
         own_name: rt.display_name().to_string(),
         account_id: rt.account_id().to_string(),
         listen_tcp_port: rt.listen_tcp_port(),
-        discovery_port: mesh_talk_core::node::DEFAULT_DISCOVERY_PORT,
+        discovery_port: rt.discovery_port(),
         multicast_group: mesh_talk_core::node::DISCOVERY_MULTICAST_GROUP.to_string(),
         interfaces: mesh_talk_core::node::ipv4_interface_addrs()
             .into_iter()
@@ -353,7 +353,7 @@ mod tests {
         assert!(diag_get_peers(state.clone()).await.is_err());
         assert!(diag_network_info(state.clone()).await.is_err());
 
-        let (own_user_id, _, _) = host
+        let (own_user_id, _, discovery_port) = host
             .start(
                 managed.clone(),
                 root.path(),
@@ -366,10 +366,7 @@ mod tests {
         assert!(diag_get_peers(state.clone()).await.unwrap().is_empty());
         let info = diag_network_info(state.clone()).await.unwrap();
         assert_eq!(info.own_user_id, own_user_id);
-        assert_eq!(
-            info.discovery_port,
-            mesh_talk_core::node::DEFAULT_DISCOVERY_PORT
-        );
+        assert_eq!(info.discovery_port, discovery_port);
         assert!(!info.multicast_group.is_empty());
         assert_eq!(
             serde_json::to_value(

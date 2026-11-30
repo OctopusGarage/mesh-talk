@@ -206,3 +206,26 @@ it("groups discovery, network visibility and delivery without duplicating contro
   ).not.toBeNull();
   expect(host.querySelectorAll("#setting-post-office")).toHaveLength(1);
 });
+
+it("saves a custom local UDP discovery port explicitly", async () => {
+  await render();
+  const input = host.querySelector<HTMLInputElement>("#setting-discovery-port");
+  expect(input?.value).toBe("47474");
+  await act(async () => {
+    input!.value = "65536";
+    input!.form!.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+  });
+  expect(mocks.update).not.toHaveBeenCalled();
+  await act(async () => {
+    input!.value = "51000";
+    input!.form!.dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true }),
+    );
+  });
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    { discovery_port: 51000 },
+    "connection",
+  );
+});

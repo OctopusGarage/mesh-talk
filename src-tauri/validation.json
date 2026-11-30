@@ -279,7 +279,8 @@
             "owner_commands::tests::registered_roster_",
             "owner_commands::tests::registered_conditional_presence_returns_unchanged_only_for_applied_revision",
             "settings::tests::",
-            "chat_commands::diagnostics::tests::"
+            "chat_commands::diagnostics::tests::",
+            "runtime_bootstrap::tests::discovery_port_override_owns_the_socket_and_falls_back_if_unavailable"
           ]
         },
         {

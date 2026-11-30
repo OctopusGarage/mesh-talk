@@ -61,15 +61,19 @@ Visibility is checked before inventory work and again at each admitted send.
 
 ### Managed discovery ports
 
-Desktop discovery uses UDP 47474. Every managed post office uses dedicated UDP
+Desktop discovery defaults to UDP 47474. The desktop's local UDP discovery port
+setting is installation-local and applies on the next runtime startup. LAN
+participants need matching ports for multicast discovery. If the override
+cannot bind, desktop startup uses the default and diagnostics report the actual
+port. The desktop retains the bound socket across startup, without an extra
+timer or discovery worker. Every managed post office uses dedicated UDP
 47478 and shared LAN UDP 47474, regardless of platform or host. Installers reject
 other service discovery ports before modifying installation state. Routed VPN
-inventories supply host addresses; desktops probe both role ports within the
-existing candidate budget. Managed post offices use main TCP 47479; desktops choose and attempt to reuse
-their TCP port. Signed discovery advertises the applicable TCP port;
+inventories supply host addresses. Desktops probe their effective discovery port
+and the managed relay port within the existing candidate budget. Managed post
+offices use main TCP 47479. Desktops choose and attempt to reuse their TCP port. Signed discovery advertises the applicable TCP port;
 port numbers and VPN membership never establish identity or authority. Raw CLI
-custom-port overrides remain available for isolated tests and explicit endpoints,
-not automatic managed discovery. See [routed setup](routed-network-discovery.md).
+custom-port overrides remain available for isolated tests and explicit endpoints. See [routed setup](routed-network-discovery.md).
 For an OS-assigned discovery port (`0`), participant preparation retains the
 actual IPv4 socket port and uses it for the optional IPv6 socket, runtime endpoint
 reporting and discovery producers. Test callers bind atomically through this

@@ -585,6 +585,8 @@
     "postOfficeSendDesc": "Allow encrypted messages, files, receipts and consent controls to be uploaded to relays. Turning this off keeps pending outgoing work on this device.",
     "postOfficeReceive": "Receive through post offices",
     "postOfficeReceiveDesc": "Allow encrypted data to be retrieved from relays. Receiving files and confirming delivery also require sending consent and receipt controls. Direct peer transfers remain available.",
+    "discoveryPort": "Local UDP discovery port",
+    "discoveryPortDesc": "Applies when you restart Mesh Talk. Devices on the same LAN must use the same port for automatic discovery. Default: 47474.",
     "discoveryScope": "Device discovery scope",
     "discoveryScopeLocal": "Local network only",
     "discoveryScopeRouted": "Local and routed networks",

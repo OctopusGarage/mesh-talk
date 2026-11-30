@@ -56,22 +56,39 @@ impl crate::discovery::candidates::CandidateSource for FixedCandidates {
 #[tokio::test]
 async fn runtime_zero_discovery_port_owns_a_reachable_assigned_endpoint() {
     let root = tempfile::tempdir().unwrap();
-    let start = |name| {
-        NodeRuntime::start(
-            root.path(),
-            name,
-            name,
-            "pw",
-            0,
-            |_| {},
-            |_| {},
-            |_| {},
-            |_| {},
-            |_| {},
-        )
-    };
-    let source = start("assigned-source").await.unwrap();
-    let target = start("assigned-target").await.unwrap();
+    let discovery_socket = crate::transport::net::discovery_socket(0).unwrap();
+    let bound_port = discovery_socket.local_addr().unwrap().port();
+    let source = NodeRuntime::start_owned(
+        super::super::RuntimeStartup::bounded(RuntimeConfig {
+            base_dir: root.path(),
+            account_id: "assigned-source",
+            display_name: "Source",
+            password: "pw",
+            discovery_port: bound_port,
+            post_office_enabled: false,
+            candidate_source: None,
+        })
+        .with_discovery_socket(discovery_socket),
+        |_| Ok(()),
+        |launch| launch("Source"),
+    )
+    .await
+    .unwrap();
+    let target = NodeRuntime::start(
+        root.path(),
+        "assigned-target",
+        "Target",
+        "pw",
+        0,
+        |_| {},
+        |_| {},
+        |_| {},
+        |_| {},
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(source.discovery_port(), bound_port);
     let source_port = source.discovery_port();
     let target_port = target.discovery_port();
     let result = async {

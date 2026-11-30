@@ -582,6 +582,8 @@
     "postOfficeSendDesc": "暗号化したメッセージ、ファイル、受領確認、同意情報の中継へのアップロードを許可します。オフにしても未送信データは端末に保持されます。",
     "postOfficeReceive": "郵便局経由で受信",
     "postOfficeReceiveDesc": "中継から暗号化データを取得します。ファイル受信や配信確認には同意情報と受領確認の送信も必要です。端末間の直接転送は利用できます。",
+    "discoveryPort": "ローカル UDP 探索ポート",
+    "discoveryPortDesc": "Mesh Talk の再起動後に適用されます。同一 LAN 内で自動探索するには、端末で同じポートを使用してください。既定値: 47474。",
     "discoveryScope": "端末の探索範囲",
     "discoveryScopeLocal": "ローカルネットワークのみ",
     "discoveryScopeRouted": "ローカルとルーティング先",

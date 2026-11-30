@@ -585,6 +585,8 @@
     "postOfficeSendDesc": "允許向中繼上傳加密訊息、檔案、回執及同意控制。關閉後，待傳送工作保留在此裝置。",
     "postOfficeReceive": "透過郵局接收",
     "postOfficeReceiveDesc": "允許從中繼取得加密資料。接收檔案及確認送達也需要傳送同意控制及回執。仍可直接與節點傳輸。",
+    "discoveryPort": "本機 UDP 探索連接埠",
+    "discoveryPortDesc": "重新啟動 Mesh Talk 後生效。同一區域網絡內的裝置須使用相同連接埠才能自動探索。預設連接埠：47474。",
     "discoveryScope": "裝置探索範圍",
     "discoveryScopeLocal": "僅本地區域網絡",
     "discoveryScopeRouted": "本地及其他可達網絡",

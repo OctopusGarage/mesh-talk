@@ -24,6 +24,27 @@ pub(crate) fn node_start_error_for_log(
     }
 }
 
+fn select_desktop_discovery_port(
+    fallback: u16,
+    configured: Option<std::num::NonZeroU16>,
+) -> (u16, Option<tokio::net::UdpSocket>) {
+    let Some(port) = configured
+        .map(std::num::NonZeroU16::get)
+        .filter(|port| *port != fallback)
+    else {
+        return (fallback, None);
+    };
+    match mesh_talk_core::transport::net::discovery_socket(port) {
+        Ok(socket) => (port, Some(socket)),
+        Err(error) => {
+            log::warn!(
+                "Cannot bind configured UDP discovery port {port}: {error}; using {fallback}"
+            );
+            (fallback, None)
+        }
+    }
+}
+
 /// Spawn the node runtime in the background, wiring its inbound callbacks to the
 /// app's Tauri events, and store it in `node_handle`. Shared by login and by account
 /// adoption after device linking (which drops the old runtime and re-spawns; `start`
@@ -70,6 +91,13 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
         // A replacement releases the retired context before reacquiring. A
         // retained external SDK handle keeps the profile busy by design.
         drop(permit.take_retired());
+        // Test/evaluation entry points retain their explicit discovery endpoint.
+        let (discovery_port, discovery_socket) =
+            if discovery_port == mesh_talk_core::node::DEFAULT_DISCOVERY_PORT {
+                select_desktop_discovery_port(discovery_port, relay_settings.discovery_port)
+            } else {
+                (discovery_port, None)
+            };
         let startup =
             mesh_talk_core::node::RuntimeStartup::bounded(mesh_talk_core::node::RuntimeConfig {
                 base_dir: &base_dir,
@@ -89,6 +117,10 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 physical_lan_only: relay_settings.physical_lan_only,
             })
             .with_network_cost(mesh_talk_core::node::NetworkCost::Unknown);
+        let startup = match discovery_socket {
+            Some(socket) => startup.with_discovery_socket(socket),
+            None => startup,
+        };
         permit.track_startup(startup.completion());
         match mesh_talk_core::node::NodeRuntime::start_owned(
             startup,
@@ -517,6 +549,22 @@ mod tests {
     use super::*;
     use mesh_talk_core::eventlog::event::ConversationId;
     use tauri::Listener;
+
+    #[tokio::test]
+    async fn discovery_port_override_owns_the_socket_and_falls_back_if_unavailable() {
+        use std::num::NonZeroU16;
+        let reserve = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = reserve.local_addr().unwrap().port();
+        let configured = NonZeroU16::new(port);
+        let (selected, socket) = select_desktop_discovery_port(47474, configured);
+        assert_eq!(selected, 47474);
+        assert!(socket.is_none());
+        drop(reserve);
+
+        let (selected, socket) = select_desktop_discovery_port(47474, configured);
+        assert_eq!(selected, port);
+        assert_eq!(socket.unwrap().local_addr().unwrap().port(), port);
+    }
 
     #[test]
     fn inbound_dispatch_does_not_acquire_session_until_main_thread_execution() {

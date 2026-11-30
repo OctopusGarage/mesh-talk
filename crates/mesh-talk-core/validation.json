@@ -494,6 +494,7 @@
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
         "crates/mesh-talk-core/src/node/runtime.rs",
         "crates/mesh-talk-core/src/node/runtime_startup.rs",
+        "crates/mesh-talk-core/src/node/runtime_routed_tests.rs",
         "crates/mesh-talk-core/src/node/runtime_work.rs",
         "crates/mesh-talk-core/src/node/runtime_retirement_tests.rs",
         "crates/mesh-talk-core/src/node/runtime_privacy_tests.rs",

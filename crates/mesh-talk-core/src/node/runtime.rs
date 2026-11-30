@@ -855,6 +855,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            discovery_socket,
             lease,
             work,
             root,
@@ -864,6 +865,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            discovery_socket,
             lease,
             work,
             observe_identity,
@@ -878,6 +880,7 @@ impl NodeRuntime {
         events: Option<RuntimeEvents>,
         network: RuntimeNetworkOptions,
         network_cost: super::NetworkCost,
+        discovery_socket: Option<tokio::net::UdpSocket>,
         supplied_lease: Option<crate::storage::profile::ProfileStorageLease>,
         startup_work: Arc<super::runtime_work::RuntimeWork>,
         observe_identity: impl FnOnce(RuntimeIdentity) -> Result<(), RuntimeError>,
@@ -1100,7 +1103,7 @@ impl NodeRuntime {
             .set_public(!node.privacy_snapshot().invisible)
             .await;
 
-        let prepared = PreparedParticipant::prepare(
+        let prepared = PreparedParticipant::prepare_with_discovery_socket(
             Arc::clone(&node),
             listener,
             visibility,
@@ -1108,6 +1111,7 @@ impl NodeRuntime {
                 discovery_port,
                 candidate_source,
             },
+            discovery_socket,
         )?;
 
         let mut launch = Some(move |current_name: &str| {

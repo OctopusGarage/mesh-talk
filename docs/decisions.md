@@ -27,6 +27,14 @@ point. A shared file keeps lookup and updates simple when the reader has little
 prior context. Revisit the organization if topic headings and search no longer
 make relevant decisions easy to find.
 
+## Allow a desktop-local discovery port override
+
+Keep UDP 47474 as the desktop default. Save overrides per installation and bind
+them at the next runtime startup. If binding fails, use the default and report
+the actual port in diagnostics. This supports shared LAN configuration without
+changing TCP selection or the managed post-office ports. See
+[managed discovery ports](network-design-reference.md#managed-discovery-ports).
+
 ## Share the Mesh Foundation libraries through pinned dependencies
 
 Keep the reusable Rust libraries together in Mesh Foundation. Pin the

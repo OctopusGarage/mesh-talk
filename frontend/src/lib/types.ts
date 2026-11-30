@@ -408,6 +408,7 @@ export interface AppSettings {
   post_office_send_enabled: boolean;
   post_office_receive_enabled: boolean;
   physical_lan_only: boolean;
+  discovery_port?: number | null;
   /** Share public presence through an opt-in post-office bridge. */
   bridge_discovery_enabled: boolean;
   /** Opt in to sharing this device's originating post office with directory viewers. */

@@ -78,6 +78,9 @@ pub struct AppSettings {
     pub post_office_receive_enabled: bool,
     #[serde(default)]
     pub physical_lan_only: bool,
+    /// Installation-local override, applied at the next runtime startup.
+    #[serde(default)]
+    pub discovery_port: Option<std::num::NonZeroU16>,
     /// Share public presence with an opted-in post-office bridge. Defaults off.
     #[serde(default)]
     pub bridge_discovery_enabled: bool,
@@ -135,6 +138,7 @@ impl Default for AppSettings {
             post_office_send_enabled: true,
             post_office_receive_enabled: true,
             physical_lan_only: false,
+            discovery_port: None,
             bridge_discovery_enabled: false,
             origin_sharing_enabled: false,
             bridge_hub_id: String::new(),
@@ -155,6 +159,7 @@ impl Default for AppSettings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct GlobalSettings {
+    discovery_port: Option<std::num::NonZeroU16>,
     minimize_to_tray: bool,
     stay_signed_in: bool,
     startup_verification: bool,
@@ -164,6 +169,7 @@ struct GlobalSettings {
 impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
+            discovery_port: None,
             minimize_to_tray: true,
             stay_signed_in: true,
             startup_verification: true,
@@ -175,6 +181,7 @@ impl Default for GlobalSettings {
 impl From<&AppSettings> for GlobalSettings {
     fn from(value: &AppSettings) -> Self {
         Self {
+            discovery_port: value.discovery_port,
             minimize_to_tray: value.minimize_to_tray,
             stay_signed_in: value.stay_signed_in,
             startup_verification: value.startup_verification,
@@ -258,6 +265,7 @@ impl AccountSettings {
             post_office_send_enabled: self.post_office_send_enabled,
             post_office_receive_enabled: self.post_office_receive_enabled,
             physical_lan_only: self.physical_lan_only,
+            discovery_port: global.discovery_port,
             bridge_discovery_enabled: self.bridge_discovery_enabled,
             origin_sharing_enabled: self.origin_sharing_enabled,
             bridge_hub_id: self.bridge_hub_id.clone(),
@@ -491,6 +499,7 @@ impl SettingsState {
             ));
         }
         inner.revision += 1;
+        inner.global.discovery_port = settings.discovery_port;
         inner.global.minimize_to_tray = settings.minimize_to_tray;
         inner.global.stay_signed_in = settings.stay_signed_in;
         inner.global.startup_verification = settings.startup_verification;
@@ -920,6 +929,7 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 /// Linked preference records are not fresh local consent to relax protection.
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
+    next.discovery_port = previous.discovery_port;
     let level = next.privacy_level;
     next = next.with_privacy_level(level);
     let longer_or_disabled = |old: u32, new: u32| old > 0 && (new == 0 || new > old);
@@ -2052,6 +2062,7 @@ mod tests {
         };
         let bob = AccountSettings::default();
         let global = GlobalSettings {
+            discovery_port: std::num::NonZeroU16::new(51000),
             minimize_to_tray: false,
             stay_signed_in: true,
             startup_verification: true,
@@ -2059,6 +2070,8 @@ mod tests {
         };
         let alice_view = alice.with_global(&global);
         let bob_view = bob.with_global(&global);
+        assert_eq!(alice_view.discovery_port.unwrap().get(), 51000);
+        assert_eq!(alice_view.discovery_port, bob_view.discovery_port);
         assert_eq!(alice_view.retention_days, 7);
         assert_eq!(bob_view.retention_days, 0);
         assert!(!alice_view.notification_preview);

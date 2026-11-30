@@ -135,10 +135,10 @@ python3 scripts/e2e-network-handoff.py --image <linux-runtime-image> \
 4. Validate the discovered identity; normal private-contact/group permissions
    still apply. A blocked TCP listener can prevent delivery after discovery.
 
-The managed discovery contract is platform-independent: desktops use UDP 47474;
+The managed discovery contract is platform-independent: desktops default to UDP 47474;
 every post office uses dedicated UDP 47478 and also participates on shared LAN
 UDP 47474. The macOS and Windows service installers enforce these ports.
-Desktop inventories probe both role ports on each candidate host. Both share
+Desktop inventories probe their effective local discovery port and the managed relay port on each candidate host. Both share
 the same interleaved 256-endpoint budget; duplicate endpoints are queried once
 per snapshot. The port numbers identify entry points; only signed responses
 establish service identity and advertise its TCP port: managed post offices use
@@ -146,8 +146,11 @@ TCP 47479; desktop clients automatically choose and attempt to reuse their port.
 VPN inventories advertise hosts, not Mesh Talk service ports. The raw headless
 CLI retains custom discovery ports for isolated deployments/tests, which must
 supply explicit discovery endpoints; they are not automatically discovered by
-the desktop inventory. The current desktop manual-address form supplies the
-default port only, while CLI `/probe <ip:discovery-port>` supports custom ports.
+the desktop inventory unless it uses the matching port. Desktop **Local UDP
+discovery port** changes the local listener and announcement port on the next
+runtime startup. The manual-address form accepts `host:port` (or `[IPv6]:port`)
+for an explicit remote port, while a bare host uses 47474. CLI
+`/probe <ip:discovery-port>` also supports explicit ports.
 Production services must retain the managed role ports. A device-to-device VPN edge exposes those
 endpoints, not all machines on their neighboring LANs. Tailscale-only and
 EasyTier-only devices still need a shared permitted route or a separately
