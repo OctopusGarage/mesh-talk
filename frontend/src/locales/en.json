@@ -1833,6 +1833,7 @@
   },
   "codeBlock": {
     "compose": "Code block",
+    "exit": "Exit code mode",
     "language": "Code language",
     "plainText": "Plain text",
     "placeholder": "Paste or write code…",

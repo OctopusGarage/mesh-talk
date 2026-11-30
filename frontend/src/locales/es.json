@@ -1833,6 +1833,7 @@
   },
   "codeBlock": {
     "compose": "Bloque de código",
+    "exit": "Salir del modo código",
     "language": "Lenguaje del código",
     "plainText": "Texto sin formato",
     "placeholder": "Pega o escribe código…",

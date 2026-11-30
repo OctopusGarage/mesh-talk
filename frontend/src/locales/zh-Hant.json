@@ -1833,6 +1833,7 @@
   },
   "codeBlock": {
     "compose": "程式碼區塊",
+    "exit": "退出程式碼模式",
     "language": "程式語言",
     "plainText": "純文字",
     "placeholder": "貼上或輸入程式碼…",

@@ -330,11 +330,22 @@ it.each(["own admission", "parent admission", "same event loop"])(
 it("composes literal code without Enter sending and retains it after rejection", async () => {
   send.mockReturnValue(false);
   await render();
+  const entry = host.querySelector<HTMLButtonElement>(
+    '[data-testid="composer-code"]',
+  )!;
+  const tools = entry.closest('[role="toolbar"]')!;
+  expect(tools).not.toBeNull();
+  expect(tools.classList.contains("hidden")).toBe(true);
   await act(async () =>
     host
-      .querySelector<HTMLButtonElement>('[data-testid="composer-code"]')!
+      .querySelector<HTMLButtonElement>('[data-testid="composer-more-tools"]')!
       .click(),
   );
+  await act(async () => entry.click());
+  expect(tools.classList.contains("hidden")).toBe(true);
+  expect(
+    host.querySelector('[data-testid="composer-code-exit"]'),
+  ).not.toBeNull();
   const input = host.querySelector<HTMLTextAreaElement>("textarea")!;
   const code = "  @alice\n\t<script>https://example.com</script>\n\n```\n";
   await act(async () => {
@@ -418,7 +429,7 @@ it("returns to ordinary text without losing the code draft", async () => {
   );
   await act(async () =>
     host
-      .querySelector<HTMLButtonElement>('[data-testid="composer-code"]')!
+      .querySelector<HTMLButtonElement>('[data-testid="composer-code-exit"]')!
       .click(),
   );
   expect(host.querySelector("textarea")!.value).toBe(code);

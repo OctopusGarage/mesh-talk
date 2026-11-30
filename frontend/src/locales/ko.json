@@ -1833,6 +1833,7 @@
   },
   "codeBlock": {
     "compose": "코드 블록",
+    "exit": "코드 모드 종료",
     "language": "코드 언어",
     "plainText": "일반 텍스트",
     "placeholder": "코드를 붙여넣거나 입력하세요…",

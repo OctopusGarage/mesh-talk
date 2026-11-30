@@ -1833,6 +1833,7 @@
   },
   "codeBlock": {
     "compose": "コードブロック",
+    "exit": "コードモードを終了",
     "language": "コードの言語",
     "plainText": "プレーンテキスト",
     "placeholder": "コードを貼り付けるか入力…",

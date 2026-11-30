@@ -27,7 +27,7 @@
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Compose and display literal code blocks over existing encrypted text and durable drafts.",
+        "summary": "Open code mode from composer tools, keep its exit visible while active and preserve literal code in encrypted text and durable drafts.",
         "guide": "docs/module-boundaries.md#code-block-messages",
         "invariants": [
           {

@@ -131,7 +131,15 @@ test("code blocks preserve literal content through compose and send", async ({
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
   await page.getByTestId(`conversation-row-${BOB}`).click();
-  await page.getByTestId("composer-code").click();
+  const codeEntry = page.getByTestId("composer-code");
+  await expect(codeEntry).toBeHidden();
+  await page.getByTestId("composer-more-tools").click();
+  await codeEntry.click();
+  await expect(page.getByTestId("composer-code-exit")).toBeVisible();
+  await expect(page.getByTestId("composer-more-tools")).toHaveAttribute(
+    "aria-expanded",
+    "false",
+  );
   await page
     .getByLabel("Code language", { exact: true })
     .selectOption("typescript");

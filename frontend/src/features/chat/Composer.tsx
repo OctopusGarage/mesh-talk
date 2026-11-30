@@ -548,6 +548,23 @@ export function Composer({
     setSendRejected(false);
   };
 
+  const codeToggleDisabled =
+    queuing || admissionPending || pendingFiles.length > 0;
+  const toggleCodeMode = () => {
+    const next = codeBlock ? codeBlock.code : encodeCodeBlock(text);
+    setDraftText(next);
+    onDraftChange?.(next);
+    setMentionQuery(null);
+    setShowTools(false);
+    setExpressionTab(null);
+    setShowShot(false);
+    setPanelPointerMotion(false);
+    if (ref.current) {
+      ref.current.style.height = "auto";
+      ref.current.focus();
+    }
+  };
+
   const onInput = (e: React.FormEvent<HTMLTextAreaElement>) => {
     const el = e.currentTarget;
     setSendRejected(false);
@@ -1071,10 +1088,28 @@ export function Composer({
           >
             <Smile className="h-4 w-4" />
           </Button>
+          {!codeBlock && (
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              data-testid="composer-code"
+              disabled={codeToggleDisabled}
+              onClick={toggleCodeMode}
+              className="h-9 shrink-0 text-muted-foreground"
+            >
+              <Code2 className="h-4 w-4" aria-hidden="true" />
+              {t("codeBlock.compose")}
+            </Button>
+          )}
         </div>
 
         {codeBlock && (
           <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1 font-medium text-foreground">
+              <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+              {t("codeBlock.compose")}
+            </span>
             <label className="sr-only" htmlFor="composer-code-language">
               {t("codeBlock.language")}
             </label>
@@ -1105,6 +1140,17 @@ export function Composer({
                 </option>
               ))}
             </select>
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              data-testid="composer-code-exit"
+              disabled={codeToggleDisabled}
+              onClick={toggleCodeMode}
+              className="h-8 px-2 text-xs"
+            >
+              {t("codeBlock.exit")}
+            </Button>
             <span>{t("codeBlock.hint")}</span>
           </div>
         )}
@@ -1127,32 +1173,6 @@ export function Composer({
             className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground"
           >
             <Plus className={cn("h-4 w-4", showTools && "rotate-45")} />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            data-testid="composer-code"
-            aria-label={t("codeBlock.compose")}
-            title={t("codeBlock.compose")}
-            aria-pressed={!!codeBlock}
-            disabled={queuing || admissionPending || pendingFiles.length > 0}
-            onClick={() => {
-              const next = codeBlock ? codeBlock.code : encodeCodeBlock(text);
-              setDraftText(next);
-              onDraftChange?.(next);
-              setMentionQuery(null);
-              if (ref.current) {
-                ref.current.style.height = "auto";
-                ref.current.focus();
-              }
-            }}
-            className={cn(
-              "h-9 w-9 shrink-0",
-              codeBlock && "bg-accent text-foreground",
-            )}
-          >
-            <Code2 className="h-4 w-4" />
           </Button>
           <textarea
             ref={ref}
