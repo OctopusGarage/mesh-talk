@@ -1091,15 +1091,16 @@ export function Composer({
           {!codeBlock && (
             <Button
               variant="ghost"
-              size="sm"
+              size="icon"
               type="button"
               data-testid="composer-code"
+              title={t("codeBlock.compose")}
+              aria-label={t("codeBlock.compose")}
               disabled={codeToggleDisabled}
               onClick={toggleCodeMode}
-              className="h-9 shrink-0 text-muted-foreground"
+              className="h-9 w-9 shrink-0 text-muted-foreground"
             >
               <Code2 className="h-4 w-4" aria-hidden="true" />
-              {t("codeBlock.compose")}
             </Button>
           )}
         </div>
