@@ -9,6 +9,11 @@ const state = vi.hoisted(() => ({
   install: vi.fn(async () => {}),
   refresh: vi.fn(),
   packs: [],
+  scope: undefined as
+    { owner: string; account: string; session: string } | undefined,
+  load: vi.fn(),
+  contentToken: vi.fn(() => "empty"),
+  marketplaceOrigin: vi.fn(),
 }));
 vi.mock("@/store/ownership", () => ({
   captureRuntimeOwner: () => {
@@ -18,7 +23,10 @@ vi.mock("@/store/ownership", () => ({
 }));
 vi.mock("@/store/packs", () => ({
   PackIdConflictError: class extends Error {},
-  usePacks: (selector: (snapshot: typeof state) => unknown) => selector(state),
+  usePacks: Object.assign(
+    (selector: (snapshot: typeof state) => unknown) => selector(state),
+    { getState: () => state },
+  ),
 }));
 vi.mock("@/lib/theme", () => ({
   useTheme: { getState: () => ({ refresh: state.refresh }) },
@@ -114,7 +122,16 @@ it("discards a marketplace download from the previous session before hashing or 
     .mockResolvedValueOnce({
       ok: true,
       url: `${origin}/marketplace/catalog.json`,
-      json: async () => ({ schemaVersion: 1, packs: [listing] }),
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            new TextEncoder().encode(
+              JSON.stringify({ schemaVersion: 1, packs: [listing] }),
+            ),
+          );
+          controller.close();
+        },
+      }),
     })
     .mockImplementation(
       () =>
@@ -161,6 +178,7 @@ it("discards a marketplace download from the previous session before hashing or 
     expect(state.install).toHaveBeenCalledExactlyOnceWith(
       bytes,
       expect.any(Function),
+      expect.objectContaining({ expected: "empty" }),
     );
     expect(state.refresh).toHaveBeenCalledOnce();
 
@@ -171,5 +189,99 @@ it("discards a marketplace download from the previous session before hashing or 
     expect(host.textContent).toContain("packs.checksumFailed");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("adds two independent markets, keeps same-ID listings visible, and removes only the selected source", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  state.scope = {
+    owner: "market-test",
+    account: "account",
+    session: "session",
+  };
+  localStorage.clear();
+  const sha256 = "00".repeat(32);
+  const id = "example.theme";
+  const request = vi.fn(async (url: URL) => {
+    const payload = {
+      schemaVersion: 1,
+      packs: [
+        {
+          id,
+          name: url.hostname,
+          version: "1.0.0",
+          kind: "theme",
+          description: "",
+          file: `packs/${id}/1.0.0/${sha256}.zip`,
+          sha256,
+          bytes: 3,
+          apps: ["mesh-talk"],
+          rightsStatus: "documented",
+        },
+      ],
+    };
+    return {
+      ok: true,
+      url: url.href,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)));
+          controller.close();
+        },
+      }),
+    };
+  });
+  vi.stubGlobal("fetch", request);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (label: string) =>
+    act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((item) => item.textContent === label)!
+        .click(),
+    );
+  async function add(url: string) {
+    const input = host.querySelector<HTMLInputElement>('input[type="url"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, url);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input
+        .closest("form")!
+        .dispatchEvent(
+          new Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    await click("packs.marketAdd");
+  }
+  try {
+    await act(async () =>
+      root.render(createElement(PackManager, { kind: "theme" })),
+    );
+    await click("packs.marketManage");
+    await add("https://first.example/catalog.json");
+    await add("https://second.example/catalog.json");
+    const select = host.querySelector("select")!;
+    expect(select.options).toHaveLength(4);
+    await act(async () => {
+      select.value = "";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(
+      host.querySelectorAll('div[aria-label="packs.marketplace"] strong'),
+    ).toHaveLength(3);
+    await click("packs.marketRemoveSource");
+    expect(select.options).toHaveLength(3);
+    expect(
+      host.querySelectorAll('div[aria-label="packs.marketplace"] strong'),
+    ).toHaveLength(2);
+    expect(host.textContent).toContain("second.example");
+    expect(host.textContent).not.toContain("first.example");
+  } finally {
+    await act(async () => root.unmount());
+    state.scope = undefined;
+    localStorage.clear();
   }
 });

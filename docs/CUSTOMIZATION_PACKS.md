@@ -329,3 +329,44 @@ Mesh Talk keeps a snapshot of the 15 ZIPs in `site/market/packs/` for offline te
 ## Share a pack
 
 To share privately, send your ZIP to another Mesh-Talk user; they can install it locally. For public discovery, open the [Share a customization pack issue form](https://github.com/OctopusGarage/marketplace/issues/new?template=pack_submission.yml) with a preview, a link to your source repository, the ZIP's ID/version and validation output, and image rights/attribution. Issues are for proposals and review; opening one does not publish a pack to the marketplace. For a curated listing, submit a pull request to the marketplace repository with source artwork and a generated catalog entry. Maintainers review technical safety, licensing, attribution, and content before merging; Pages publishes it only after a merge to `main`. The marketplace issue form is the supported public proposal path.
+
+### Subscribe to additional marketplaces
+
+In a theme, avatar or sticker pack manager, choose **Manage marketplaces**.
+Paste the public HTTPS URL of a `catalog.json`, preview it, then confirm.
+The official source is built in. Up to eight additional sources are saved for
+each local app user on this device. The source filter applies to the current
+pack browser. Each source refreshes independently, and an unavailable source
+can show its last valid catalog. Removing a source leaves installed packs
+available. Changing a source link preserves the subscription but requires
+confirmation before a pack from the new URL can replace a prior installation.
+
+Third-party publishers can use the same schema-version-1 catalog and immutable
+`packs/<id>/<version>/<sha256>.zip` paths as the official marketplace. Host the
+catalog and archives on the same public HTTPS domain with direct links and
+standard TLS. The desktop downloader rejects redirects, private addresses,
+nonstandard ports and credential-bearing links. A catalog is limited to
+128 KiB and 500 entries. Archives retain the existing 12 MiB limit. Catalog
+refresh loads metadata on demand and never installs or updates packs.
+
+Pack IDs are unique within a catalog. Different sources can list the same
+ID, and the app shows each listing separately. The installed library retains
+one pack per ID. The download must match the listing's size, SHA-256 and
+manifest. An installed pack keeps its source URL and archive SHA-256 locally.
+Replacing a pack from another or unknown source needs explicit confirmation
+against the current installed state. These hashes validate downloaded content
+against its listing. Choose third-party publishers you trust. Catalogs and
+source metadata are device-local, and linked-device sync keeps its existing
+pack format.
+
+## App icon
+
+In **Settings → Appearance → App icon**, import a PNG up to 4 MiB and
+2048 × 2048 pixels, or restore the default. Mesh Talk stores a copy on the
+current computer so the original file can be moved. The icon preference is
+local to the installation.
+
+On macOS the choice applies to the Dock and is restored on launch. On Windows,
+choose **Apply to desktop shortcut** to create or update the Mesh Talk custom
+shortcut, including after restoring the default. Open that shortcut to launch
+Mesh Talk. Application bundles and the system tray keep their bundled icons.

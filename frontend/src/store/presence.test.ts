@@ -1,4 +1,5 @@
 import { createRosterObservation } from "@/lib/rosterObservation";
+import i18n, { i18nReady, prepareAccountLanguage } from "@/lib/i18n";
 import type { PresenceMap } from "@/lib/types";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -529,6 +530,27 @@ it("does not treat repeated polls of one old public observation as a stable reco
     stop();
   }
 });
+
+it.each([
+  ["en", 3599, "Offline · Seen by this client 59m ago"],
+  ["en", 3659, "Offline · Seen by this client 1h ago"],
+  ["en", 3660, "Offline · Seen by this client 1h 1m ago"],
+  ["en", 4980, "Offline · Seen by this client 1h 23m ago"],
+  ["en", 7380, "Offline · Seen by this client 2h 3m ago"],
+  ["zh-Hans", 4980, "离线 · 本机 1 小时 23 分钟前发现"],
+] as const)(
+  "formats %s last seen at %i seconds",
+  async (language, seconds, label) => {
+    await i18nReady;
+    await prepareAccountLanguage(language);
+    expect(
+      presenceLabel(
+        { online: false, last_seen_secs: seconds },
+        i18n.getFixedT(language),
+      ),
+    ).toBe(label);
+  },
+);
 
 it("keeps a latency-tolerant peer online with a weak label instead of re-entering recovery", async () => {
   getPresence.mockResolvedValue({

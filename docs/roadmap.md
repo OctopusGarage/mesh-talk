@@ -32,6 +32,14 @@ consent and eligible sources for cross-network exchange in Mesh Forum. Decide
 how retained copies expire and what happens when an author withdraws a post.
 Use two isolated LANs to verify sharing, deduplication, reconnect and withdrawal.
 
+**Open question: Contributor-provided cloud storage.** Explore whether users
+can opt in to contribute cloud storage as a forum sync node, and whether other
+participants can discover and use those nodes to catch up after leaving their
+original network. Define who can publish a node, which content it may store and
+serve, and how consent, access, expiry and withdrawal apply to retained copies.
+Test catch-up from a different network while the original peer is unavailable
+and an authorized contributed node still has the content.
+
 ## External Rust SDK acceptance
 
 **Status:** Deferred validation. Use a representative Mesh Forum workflow to
@@ -51,6 +59,14 @@ before implementation.
 **Status:** Future work after the [cross-network sharing rules](#cross-network-forum-sharing).
 Define forwarding permission, provenance and withdrawal behavior. Set a
 bounded comment selection and retention policy before choosing an algorithm.
+
+## Forum starter content
+
+**Status:** Future product design. Consider including a small set of posts
+about mathematics and logic by default, so new readers can find something to
+read and discuss on their first visit. Decide who curates the posts, how they
+are attributed, and whether they appear as optional starter content or as
+ordinary forum posts.
 
 ## Contact trust endorsements
 
@@ -79,16 +95,34 @@ The personal feed helps people share updates with selected contacts. The [forum]
 
 **Status:** Deferred. Resume with a feasibility check on physical phones.
 
-Let mobile browser users scan a QR code in Mesh Talk to pair with their online
-desktop or an eligible post-office node. Support multiple authorized nodes and
-selection of an available node. Evaluate same-LAN and remotely reachable setups.
+Let mobile PWA users send and receive Mesh Talk messages on a local network or
+over the public internet. Users explicitly pair with a reachable, authorized
+node. A QR code can simplify pairing. Both access paths should work without UDP
+discovery. The public path should also work when the phone is already using a
+VPN, without requiring a second VPN or private overlay on the phone.
 
+- **Local access:** Let users bind an eligible desktop or post-office node
+  using a LAN DNS name. Verify that target mobile browsers can resolve the
+  name, reach the node and establish a secure connection while on that LAN.
+- **Public access:** Let the PWA bind to and connect directly to an authorized
+  internet-facing gateway at a stable HTTPS endpoint to send and receive
+  messages. Evaluate a dedicated gateway or a browser-facing extension to an
+  existing post-office deployment. Consider Cloudflare or another public
+  hosting or ingress option. Define how the gateway reaches the Mesh Talk
+  network and which transport, routing and custody responsibilities it owns.
+  Local and public bindings may coexist. Preserve the ability to select among
+  available authorized nodes.
 - **Identity and authorization:** Decide whether the browser joins an existing
-  account as a linked device. Define pairing, gateway identity verification,
-  revocation, protected key storage and recovery after browser data loss.
-- **Hosting and discovery:** Evaluate stable app hosting and ways to rediscover
-  an authorized node after its address changes. Verify browser support for local
-  discovery and secure transport on the target phones.
+  account as a linked device. Define how the browser verifies the paired node
+  and protects its keys, and how pairing recovers after browser data loss.
+  Scope public gateway access to individual accounts with distinct, revocable
+  access credentials. An administrator should be able to remove one account,
+  such as a departing organization member, without rotating other accounts'
+  credentials. Keep gateway admission separate from Mesh Talk account identity
+  and message permissions.
+- **Hosting and address changes:** Evaluate stable PWA hosting and how a saved
+  binding reconnects when the node's address changes. Verify secure browser
+  transport on the target phones.
 - **Delivery and performance:** Define what works offline, while the browser is
   suspended and after it resumes. Distinguish local queueing, gateway custody
   and recipient delivery. Measure startup, memory and network use on phones.
@@ -98,7 +132,55 @@ selection of an available node. Evaluate same-LAN and remotely reachable setups.
   persistence as issues to resolve before release.
 - **First acceptance scenario:** Pair once, exchange messages in both directions
   with a second desktop, change the gateway IP, and repeat without rescanning
-  or losing the browser identity. Then verify failover and explicit revocation.
+  or losing the browser identity. On a physical phone outside the LAN, verify
+  that the PWA sends and receives messages by connecting directly to the
+  public gateway without UDP discovery or an additional VPN. Verify failover
+  and that revoking one account blocks its gateway access while a second
+  authorized account can still send and receive.
+
+## Remote computer control
+
+**Status:** Future exploration. Explore whether Mesh Talk should let users
+remotely view and control a computer they own or have permission to access.
+Consider Tailscale-style private networking, Cloudflare Tunnel, and self-hosted
+relays as connectivity options to evaluate.
+
+Brainstorm the use cases and first deliverable when the project is ready to
+revisit this direction. Use the project's existing connectivity, device trust,
+and supported platforms at that time to decide whether to start with access to
+one's own devices or also support attended remote assistance. Define host
+consent, session permissions, visible session state, and how the host can end
+or revoke access before selecting a connectivity approach.
+
+## Decentralized shared storage for groups
+
+**Status:** Future exploration. Explore a shared drive where authorized Mesh
+Talk group members can add, browse and retrieve files over time, including
+when the original uploader is offline. Evaluate eligible Post Office nodes
+and dedicated storage nodes as possible hosts for retained file copies.
+
+Revisit the use cases and first deliverable through brainstorming based on the
+project's group permissions, file transfer and Post Office capabilities at
+that time. Define who can read, upload or remove files, what happens when group
+membership changes, and how storage capacity, retention, deletion and recovery
+work when a storage node is unavailable. Decide whether and how long-term
+group storage can share resources with existing offline message custody.
+
+## Private Markdown notes across linked devices
+
+**Status:** Future exploration. Explore letting users create, edit and read
+private Markdown notes in Mesh Talk and access them from linked devices on
+the same account. Notes are private by default. Let authors explicitly share
+individual notes with selected people for read-only viewing.
+
+Revisit the use cases and first deliverable through brainstorming based on
+the project's linked-device trust, account synchronization and storage
+capabilities at that time. Define how notes sync after offline edits, how
+concurrent edits and deletions are handled, and what happens when a device
+is unlinked. For shared notes, decide how recipients are selected, whether
+they see a snapshot or later edits, and how access revocation affects copies
+already available offline. Decide which Markdown editing, rendering and
+import or export features belong in the first version.
 
 ## Contribution incentives and resource priority
 

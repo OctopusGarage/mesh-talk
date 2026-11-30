@@ -6,106 +6,19 @@ import { useTranslation } from "react-i18next";
 import { PackIdConflictError, usePacks } from "@/store/packs";
 import { useTheme } from "@/lib/theme";
 import { MAX_PACK_ZIP_BYTES } from "@/lib/pack";
+import {
+  MARKET_BASE,
+  MAX_CUSTOM_MARKETS,
+  digest,
+  downloadMarketplacePack,
+  fetchMarketplace,
+  marketplaceUrl,
+  officialMarketplace,
+  type CatalogEntry,
+  type MarketplaceSource,
+} from "@/lib/marketplace";
+import { usePackMarketplaces } from "./usePackMarketplaces";
 import { captureRuntimeOwner } from "@/store/ownership";
-
-const MARKET_BASE = "https://octopusgarage.github.io/marketplace/";
-const MARKET_ORIGIN = new URL(MARKET_BASE).origin;
-interface CatalogEntry {
-  id: string;
-  name: string;
-  version: string;
-  kind: "avatar" | "theme" | "sticker";
-  category?: "personal" | "group";
-  description: string;
-  file: string;
-  sha256: string;
-  bytes: number;
-  apps: string[];
-  rightsStatus: "pending" | "documented";
-}
-
-function catalogEntries(value: unknown): CatalogEntry[] {
-  if (!value || typeof value !== "object")
-    throw new Error("Invalid marketplace catalog");
-  const document = value as Record<string, unknown>;
-  if (document.schemaVersion !== 1 || !Array.isArray(document.packs))
-    throw new Error("Invalid marketplace catalog");
-  const ids = new Set<string>();
-  return document.packs
-    .map((item) => {
-      if (!item || typeof item !== "object")
-        throw new Error("Invalid marketplace entry");
-      const entry = item as Record<string, unknown>;
-      if (
-        typeof entry.id !== "string" ||
-        !/^[a-z0-9][a-z0-9._-]{2,79}$/.test(entry.id) ||
-        typeof entry.name !== "string" ||
-        typeof entry.version !== "string" ||
-        !/^\d+\.\d+\.\d+$/.test(entry.version) ||
-        typeof entry.description !== "string" ||
-        (entry.kind !== "avatar" &&
-          entry.kind !== "theme" &&
-          entry.kind !== "sticker") ||
-        (entry.kind === "avatar"
-          ? entry.category !== "personal" && entry.category !== "group"
-          : entry.category !== undefined) ||
-        typeof entry.file !== "string" ||
-        typeof entry.sha256 !== "string" ||
-        !/^[a-f0-9]{64}$/.test(entry.sha256) ||
-        entry.file !==
-          `packs/${entry.id}/${entry.version}/${entry.sha256}.zip` ||
-        typeof entry.bytes !== "number" ||
-        !Number.isSafeInteger(entry.bytes) ||
-        entry.bytes < 1 ||
-        entry.bytes > MAX_PACK_ZIP_BYTES ||
-        !Array.isArray(entry.apps) ||
-        !entry.apps.every((app) => typeof app === "string") ||
-        (entry.rightsStatus !== "pending" &&
-          entry.rightsStatus !== "documented") ||
-        ids.has(entry.id as string)
-      ) {
-        throw new Error("Invalid marketplace entry");
-      }
-      ids.add(entry.id as string);
-      return entry as unknown as CatalogEntry;
-    })
-    .filter((entry) => entry.apps.includes("mesh-talk"));
-}
-
-async function digest(bytes: Uint8Array): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-  return Array.from(new Uint8Array(hash), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
-async function readDownload(response: Response): Promise<Uint8Array> {
-  if (!response.body) throw new Error("Empty download");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const result = await reader.read();
-      if (result.done) break;
-      size += result.value.byteLength;
-      if (size > MAX_PACK_ZIP_BYTES) {
-        await reader.cancel();
-        throw new Error("Pack ZIP is too large");
-      }
-      chunks.push(result.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
-}
 
 export function PackManager({
   kind,
@@ -123,9 +36,33 @@ export function PackManager({
   );
   const install = usePacks((s) => s.install);
   const remove = usePacks((s) => s.remove);
-  const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
-  const [marketError, setMarketError] = useState(false);
-  const [catalogRetry, setCatalogRetry] = useState(0);
+  const installedOrigin = usePacks((s) => s.marketplaceOrigin);
+  const scope = usePacks((s) => s.scope);
+  const { registry, refresh, refreshing, catalog } = usePackMarketplaces(
+    scope?.owner,
+    scope?.account,
+    scope?.session,
+  );
+  const [manage, setManage] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [link, setLink] = useState("");
+  const [editing, setEditing] = useState<MarketplaceSource>();
+  const [preview, setPreview] = useState<{
+    source: MarketplaceSource;
+    entries: CatalogEntry[];
+    current: () => boolean;
+    replacing?: MarketplaceSource;
+  }>();
+  const [replacement, setReplacement] = useState<{
+    key: string;
+    expected: string;
+    from?: string;
+  }>();
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(
+    () => () => request.current?.abort(),
+    [scope?.owner, scope?.account, scope?.session],
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const errorMessage = (cause: unknown) =>
@@ -135,28 +72,43 @@ export function PackManager({
         ? cause.message
         : String(cause);
 
-  useEffect(() => {
+  const previewMarketplace = async () => {
+    const { current } = captureRuntimeOwner();
     const controller = new AbortController();
-    fetch(`${MARKET_BASE}catalog.json`, { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok || new URL(response.url).origin !== MARKET_ORIGIN)
-          throw new Error("Catalog unavailable");
-        return response.json();
-      })
-      .then((value) => setCatalog(catalogEntries(value)))
-      .catch(() => {
-        if (!controller.signal.aborted) setMarketError(true);
-      });
-    return () => controller.abort();
-  }, [catalogRetry]);
+    request.current = controller;
+    setBusy("preview");
+    setPreview(undefined);
+    setError("");
+    try {
+      if (!scope) return;
+      const url = marketplaceUrl(link);
+      const existing = registry.find(url);
+      if (existing) {
+        setFilter(existing.id);
+        setLink("");
+        setError(t("packs.marketAlreadyAdded"));
+        return;
+      }
+      const source = { id: editing?.id ?? crypto.randomUUID(), url };
+      const entries = await fetchMarketplace(source, controller.signal);
+      if (current() && !controller.signal.aborted)
+        setPreview({ source, entries, current, replacing: editing });
+    } catch (cause) {
+      if (current() && !controller.signal.aborted)
+        setError(errorMessage(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const installBytes = async (
     bytes: Uint8Array,
     current: () => boolean,
     listing?: CatalogEntry,
+    marketplace?: Parameters<typeof install>[2],
   ) => {
     if (!current()) return;
-    await install(bytes, (pack) => {
+    const requirePack: NonNullable<Parameters<typeof install>[1]> = (pack) => {
       if (
         listing &&
         (pack.id !== listing.id ||
@@ -173,7 +125,9 @@ export function PackManager({
       ) {
         throw new Error(t("packs.wrongType"));
       }
-    });
+    };
+    if (marketplace) await install(bytes, requirePack, marketplace);
+    else await install(bytes, requirePack);
     if (!current()) return;
     useTheme.getState().refresh();
     setError("");
@@ -195,20 +149,64 @@ export function PackManager({
     }
   };
 
-  const marketInstall = async (item: CatalogEntry) => {
-    const { current } = captureRuntimeOwner();
-    setBusy(item.id);
+  const marketInstall = async (
+    item: CatalogEntry,
+    source: MarketplaceSource,
+  ) => {
+    const runtime = captureRuntimeOwner();
+    const controller = new AbortController();
+    const current = () =>
+      runtime.current() &&
+      !controller.signal.aborted &&
+      registry.current(source);
+    const key = `${source.id}/${item.file}`;
+    // Load durable metadata before authorizing replacement, including a pack
+    // installed while this manager was closed.
+    const store = usePacks.getState();
+    request.current = controller;
+    setBusy(key);
+    setError("");
     try {
-      const response = await fetch(new URL(item.file, MARKET_BASE));
-      if (!response.ok || new URL(response.url).origin !== MARKET_ORIGIN)
-        throw new Error(t("packs.downloadFailed"));
-      const bytes = await readDownload(response);
+      await store.load();
       if (!current()) return;
-      if (bytes.byteLength !== item.bytes)
+      const latest = usePacks.getState();
+      const token = latest.contentToken(item.id);
+      const installed = latest.packs.some((pack) => pack.id === item.id);
+      const from = latest.marketplaceOrigin(item.id);
+      if (
+        from?.url === source.url &&
+        latest.packs.some(
+          (pack) => pack.id === item.id && pack.version === item.version,
+        ) &&
+        from.sha256 !== item.sha256
+      )
+        throw new Error(t("packs.marketChangedRelease"));
+      const changesSource = installed && from?.url !== source.url;
+      if (
+        changesSource &&
+        (replacement?.key !== key || replacement.expected !== token)
+      ) {
+        setReplacement({ key, expected: token, from: from?.url });
+        return;
+      }
+      setReplacement(undefined);
+      const bytes = await downloadMarketplacePack(
+        source,
+        item.file,
+        controller.signal,
+      );
+      if (!current()) return;
+      if (
+        bytes.byteLength !== item.bytes ||
+        (await digest(bytes)) !== item.sha256
+      )
         throw new Error(t("packs.checksumFailed"));
-      if ((await digest(bytes)) !== item.sha256)
-        throw new Error(t("packs.checksumFailed"));
-      await installBytes(bytes, current, item);
+      await installBytes(bytes, current, item, {
+        expected: token,
+        origin: { url: source.url, sha256: item.sha256 },
+        current,
+        allowSourceChange: changesSource,
+      });
     } catch (cause) {
       if (current()) setError(errorMessage(cause));
     } finally {
@@ -229,10 +227,26 @@ export function PackManager({
     }
   };
 
-  const available = catalog.filter(
-    (item) =>
-      item.kind === kind && (kind !== "avatar" || item.category === category),
-  );
+  const available = registry.sources
+    .filter(
+      (source) =>
+        !filter ||
+        !registry.sources.some(({ id }) => id === filter) ||
+        source.id === filter,
+    )
+    .flatMap((source) =>
+      catalog(source)
+        .entries.filter(
+          (item) =>
+            item.kind === kind &&
+            (kind !== "avatar" || item.category === category),
+        )
+        .map((item) => ({ item, source })),
+    );
+  const sourceName = (source: MarketplaceSource) =>
+    source.id === officialMarketplace.id
+      ? t("packs.marketOfficial")
+      : source.url.replace(/^https:\/\//, "");
   return (
     <div className="space-y-3" data-testid={`pack-manager-${kind}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -283,16 +297,184 @@ export function PackManager({
           ))}
         </div>
       )}
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <label>
+          {t("packs.marketSource")}{" "}
+          <select
+            value={
+              registry.sources.some(({ id }) => id === filter) ? filter : ""
+            }
+            onChange={(event) => setFilter(event.target.value)}
+            className="rounded border border-border bg-background px-2 py-1"
+          >
+            <option value="">{t("packs.marketAllSources")}</option>
+            {registry.sources.map((source) => (
+              <option key={source.id} value={source.id}>
+                {source.id === officialMarketplace.id
+                  ? sourceName(source)
+                  : source.url}
+              </option>
+            ))}
+          </select>
+        </label>
+        {scope && (
+          <button
+            type="button"
+            className="text-primary underline"
+            aria-expanded={manage}
+            onClick={() => setManage(!manage)}
+          >
+            {t("packs.marketManage")}
+          </button>
+        )}
+      </div>
+      {manage && scope && (
+        <div className="space-y-2 rounded-md border border-border p-2 text-xs">
+          <ul className="space-y-1">
+            {registry.sources.map((source) => (
+              <li key={source.id} className="flex flex-wrap items-center gap-2">
+                <span className="min-w-0 break-all">
+                  {source.id === officialMarketplace.id
+                    ? sourceName(source)
+                    : source.url}
+                </span>
+                <button
+                  type="button"
+                  className="text-primary underline"
+                  disabled={refreshing}
+                  onClick={() => refresh(source)}
+                >
+                  {t("packs.marketRefresh")}
+                </button>
+                {source.id !== officialMarketplace.id && (
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    className="text-primary underline"
+                    onClick={() => {
+                      setEditing(source);
+                      setLink(source.url);
+                      setPreview(undefined);
+                    }}
+                  >
+                    {t("packs.marketChangeLink")}
+                  </button>
+                )}
+                {source.id !== officialMarketplace.id && (
+                  <button
+                    type="button"
+                    className="text-destructive underline"
+                    onClick={() => {
+                      registry.remove(source);
+                      setReplacement(undefined);
+                    }}
+                  >
+                    {t("packs.marketRemoveSource")}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {(editing || registry.sources.length <= MAX_CUSTOM_MARKETS) && (
+            <form
+              className="flex flex-wrap gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void previewMarketplace();
+              }}
+            >
+              <input
+                aria-label={t("packs.marketUrl")}
+                type="url"
+                required
+                maxLength={2048}
+                placeholder="https://example.com/catalog.json"
+                value={link}
+                onChange={(event) => {
+                  setLink(event.target.value);
+                  setPreview(undefined);
+                }}
+                disabled={busy !== null}
+                className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1"
+              />
+              {editing && (
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => {
+                    setEditing(undefined);
+                    setLink("");
+                    setPreview(undefined);
+                  }}
+                >
+                  {t("packs.marketCancel")}
+                </button>
+              )}
+              <button type="submit" disabled={busy !== null}>
+                {t("packs.marketPreview")}
+              </button>
+            </form>
+          )}
+          {preview && preview.current() && (
+            <div className="space-y-1">
+              {preview.replacing && (
+                <p className="break-all">
+                  {t("packs.marketPreviousLink", {
+                    url: preview.replacing.url,
+                  })}
+                </p>
+              )}
+              <p className="break-all">{preview.source.url}</p>
+              <p>
+                {t("packs.marketPreviewCount", {
+                  count: preview.entries.length,
+                })}
+              </p>
+              <button
+                type="button"
+                className="text-primary underline"
+                onClick={() => {
+                  try {
+                    if (!preview.current()) return;
+                    registry.save(preview.source, preview.replacing);
+                    registry.cache(preview.source, preview.entries);
+                    setFilter(preview.source.id);
+                    setPreview(undefined);
+                    setLink("");
+                    setEditing(undefined);
+                  } catch (cause) {
+                    setError(errorMessage(cause));
+                  }
+                }}
+              >
+                {t(
+                  preview.replacing
+                    ? "packs.marketSaveLink"
+                    : "packs.marketAdd",
+                )}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {available.length > 0 && (
-        <div className="space-y-1" aria-label={t("packs.marketplace")}>
+        <div
+          className="space-y-1"
+          aria-label={t("packs.marketplace")}
+          aria-busy={refreshing}
+        >
           <p className="text-xs font-medium text-muted-foreground">
             {t("packs.marketplace")}
           </p>
-          {available.map((item) => {
+          {available.map(({ item, source }) => {
+            const key = `${source.id}/${item.file}`;
+            const confirming = replacement?.key === key;
             const installed = packs.find((pack) => pack.id === item.id);
+            const changesSource =
+              installed && installedOrigin(item.id)?.url !== source.url;
             return (
               <div
-                key={item.id}
+                key={key}
                 className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-xs"
               >
                 <span className="min-w-0">
@@ -305,6 +487,9 @@ export function PackManager({
                   <span className="line-clamp-2 text-muted-foreground">
                     {item.description}
                   </span>
+                  <span className="block break-all text-muted-foreground">
+                    {sourceName(source)}
+                  </span>
                   {item.rightsStatus === "pending" && (
                     <span className="block text-muted-foreground">
                       {t("packs.rightsPending")}
@@ -314,46 +499,78 @@ export function PackManager({
                 <button
                   type="button"
                   disabled={busy !== null}
-                  onClick={() => void marketInstall(item)}
+                  onClick={() => void marketInstall(item, source)}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  {installed
-                    ? item.version && installed.version === item.version
-                      ? t("packs.reinstall")
-                      : t("packs.replace")
-                    : t("packs.install")}
+                  {confirming
+                    ? t("packs.marketConfirmReplacement")
+                    : changesSource
+                      ? t("packs.marketReplaceFromSource")
+                      : installed
+                        ? item.version && installed.version === item.version
+                          ? t("packs.reinstall")
+                          : t("packs.replace")
+                        : t("packs.install")}
                 </button>
+                {confirming && (
+                  <div className="min-w-0">
+                    <p className="break-all">
+                      {t("packs.marketReplacingFrom", {
+                        origin:
+                          replacement.from ?? t("packs.marketUnknownSource"),
+                        target: source.url,
+                      })}
+                    </p>
+                    <button
+                      type="button"
+                      className="text-primary underline"
+                      onClick={() => setReplacement(undefined)}
+                    >
+                      {t("packs.marketCancel")}
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
         </div>
       )}
-      {marketError && (
-        <div
-          className="flex items-center gap-2 text-xs text-muted-foreground"
-          role="status"
-        >
-          <span>{t("packs.marketUnavailable")}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setMarketError(false);
-              setCatalogRetry((count) => count + 1);
-            }}
-            className="shrink-0 text-primary underline"
+      {registry.sources
+        .filter((source) => catalog(source).failed)
+        .map((source) => (
+          <div
+            key={source.id}
+            className="flex items-center gap-2 text-xs text-muted-foreground"
+            role="status"
           >
-            {t("packs.retry")}
-          </button>
-        </div>
-      )}
+            <span>
+              {sourceName(source)} · {t("packs.marketUnavailable")}
+              {catalog(source).checkedAt && (
+                <span className="block">
+                  {t("packs.marketLastChecked", {
+                    time: new Date(catalog(source).checkedAt!).toLocaleString(),
+                  })}
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => refresh(source)}
+              className="shrink-0 text-primary underline"
+            >
+              {t("packs.retry")}
+            </button>
+          </div>
+        ))}
       {error && (
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       )}
       <a
-        href="https://octopusgarage.github.io/marketplace/"
+        href={MARKET_BASE}
         target="_blank"
         rel="noreferrer"
         onClick={(event) => {

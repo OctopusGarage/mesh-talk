@@ -1070,6 +1070,21 @@
       ]
     },
     {
+      "id": "frontend-marketplaces",
+      "paths": [
+        "frontend/src/components/PackManager.tsx",
+        "frontend/src/components/PackManager.test.ts",
+        "frontend/src/components/usePackMarketplaces.ts",
+        "frontend/src/lib/marketplace.ts",
+        "frontend/src/lib/marketplace.test.ts",
+        "frontend/src/lib/marketplaceSources.ts"
+      ],
+      "frontend": ["src/components/PackManager.test.ts", "src/lib/marketplace.test.ts", "src/store/packs.test.ts"],
+      "escalation": [
+        "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
+      ]
+    },
+    {
       "id": "frontend-pack-acceptance",
       "paths": [
         "frontend/e2e/packs.spec.ts",
@@ -2103,6 +2118,15 @@
       "escalation": [
         "Run encrypted multi-hop core scenarios and a native settings/profile smoke check; mocked IPC alone does not prove Windows office deployment."
       ]
+    },
+    {
+      "id": "frontend-app-icon",
+      "paths": [
+        "frontend/src/features/chat/settings/AppIconSettings.tsx",
+        "frontend/src/features/chat/settings/AppIconSettings.test.ts"
+      ],
+      "frontend": ["src/features/chat/settings/AppIconSettings.test.ts"],
+      "escalation": ["Verify a packaged macOS Dock icon across launch and reset, and a Windows desktop shortcut across creation, update and launch."]
     },
     {
       "id": "frontend-settings-shell",

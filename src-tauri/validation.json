@@ -924,6 +924,13 @@
       "consumers": ["desktop-conversation-drafts"]
     },
     {
+      "id": "desktop-app-icon",
+      "paths": ["src-tauri/src/app_icon.rs"],
+      "consumers": ["frontend-app-icon"],
+      "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
+      "escalation": ["Confirm native Dock presentation and the Windows ShellLink on real installed applications."]
+    },
+    {
       "id": "desktop-settings",
       "paths": [
         "src-tauri/src/settings.rs",
@@ -1139,6 +1146,13 @@
       "escalation": [
         "Logging/privacy and diagnostics IO changes require affected integration/native evidence."
       ]
+    },
+    {
+      "id": "desktop-marketplace-transport",
+      "consumers": ["frontend-marketplaces"],
+      "paths": ["src-tauri/src/marketplace.rs"],
+      "rust": [{"package": "mesh-talk", "filters": ["marketplace::"]}],
+      "escalation": ["Confirm bounded catalog and archive IPC against a real public HTTPS host in the desktop app."]
     },
     {
       "id": "desktop-updates",

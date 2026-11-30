@@ -17,6 +17,7 @@
 pub mod account_documents;
 pub mod account_profile;
 mod account_security;
+mod app_icon;
 pub mod app_lock;
 pub mod avatars;
 mod background_command;
@@ -40,6 +41,7 @@ mod lan_review;
 mod lan_review_http;
 mod linked_account;
 pub mod logger;
+mod marketplace;
 pub mod message_favorites;
 pub mod message_forwarding;
 mod network_cost;
@@ -357,6 +359,10 @@ pub fn run_tauri_configured(
         .manage(crate::google_drive::DriveState::default())
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+                marketplace::download_marketplace_resource,
+                app_icon::get_custom_app_icon,
+                app_icon::set_custom_app_icon,
+                app_icon::create_app_icon_shortcut,
                 crate::window_visibility::initial_presentation_ready,
                 owner_commands::owner_node_identity,
                 owner_commands::owner_roster_observation,
@@ -618,6 +624,10 @@ pub fn run_tauri_configured(
             std::process::exit(1);
         })
         .run(move |app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Ready) {
+                app_icon::restore_dock_icon(app.clone());
+            }
             if matches!(event, tauri::RunEvent::Ready)
                 && let Some(started) = desktop_start.take()
             {
