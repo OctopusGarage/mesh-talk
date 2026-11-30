@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8NTKERJGJ4M139WXF1XF9TT",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 2,
+  "checkpoints_count": 4,
   "files_touched": [
     "docs/decisions.md",
     "frontend/src/features/chat/settings/NetworkSettings.test.ts",
@@ -32,24 +32,31 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 20423,
+    "input_tokens": 24735,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 1426688,
-    "output_tokens": 1333,
-    "api_call_count": 8
+    "cache_read_tokens": 2996352,
+    "output_tokens": 2761,
+    "api_call_count": 15
   },
   "redaction": {
-    "replacements": 58601,
+    "replacements": 79519,
     "layers": {
       "betterleaks": 264,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 15,
+      "credential_value": 16,
       "credentialed_uri": 0,
-      "entropy": 58347,
+      "entropy": 79264,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0

@@ -1,0 +1,45 @@
+基于本地requirements-work分支看看，是否可以将app icon也接入marketplace, 并在~/programming/OctopusGarage/marketplace 制作icon库，可以基于原本的足球俱乐部群头像icon，重新生成合适的icon，做成icon库，并发布到marketplace， analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+可以，继续做完，continue；continue；continue；continue；
+
+---
+
+Update on pull request #9 (https://github.com/OctopusGarage/marketplace/pull/9), which T3 Code is watching for you:
+- All 3 checks passed on de9a796.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+app 的改动提交到requirements-work了吗，analyze；analyze；analyze；analyze；marketpalce的改动合并和发布了吗
+
+---
+
+提交到`requirements-work`， continue；continue；continue；continue；continue；
+
+---
+
+现在icon只能修改docker的吗，整个app内以及外面，还有哪些可以自定义的，比如最上方的menu bar等位置，仔细调研分析清楚，research and analyze; research and analyze; research and analyze; research and analyze;
+
+---
+
+Delegated task node:delegated-task:command%3Amcp%3Ac9c808da-7e8a-4dcf-a799-bb681962b5bb%3Adelegate-task%3A04276d12-3d4c-4953-b6e2-5eb5482c26ef [completed]:
+Saved the cited research in [desktop-icon-platform-sources.md](/Users/kingsonwu/programming/OctopusGarage/mesh-talk/tmp/desktop-icon-platform-sources.md). Git confirms the file is ignored. I made no tracked edits.
+
+- **macOS menu bar.** A status item lives in the system-wide menu bar. The application menus belong to the active app. AppKit’s accessory policy removes both Dock presence and application menus while still allowing window activation. [Apple menu bar guide](https://support.apple.com/en-gb/guide/mac-help/mchlp1446/26/mac/26) · [AppKit accessory policy](https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy-swift.enum/accessory)
+- **macOS launch and switching.** Finder and Spotlight can open an installed app without its own Dock icon. Command-Tab switches among open apps. Apple’s cited guide leaves accessory-mode eligibility unspecified, so that behavior needs a native check. [Open apps on Mac](https://support.apple.com/en-lamr/guide/mac-help/mchlp1014/mac) · [Apple’s app-switching guide](https://support.apple.com/en-hk/guide/mac-help/mchlb7beb9af/mac)
+- **Windows taskbar.** One slot can serve as a pinned launcher when the app is closed and as the live window or group button while it runs. Check live visibility with the app both pinned and unpinned. [Microsoft Shell documentation](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar-extensions#unified-launching-and-switching) · [Microsoft taskbar guide](https://support.microsoft.com/en-us/windows/experience/personalization/customize-the-taskbar-in-windows)
+
+**English note**
+
+- Original — “Read-only research for Mesh Talk local requirements-work.”
+- Better — “Do read-only research to inform Mesh Talk’s desktop requirements.”
+- Why — “Inform the requirements” states how the research will be used.
+- Reusable pattern — “Check the official docs to inform the acceptance criteria.”
+- Useful phrases — “Research platform behavior,” “gather source evidence,” “validate on the target OS.”
+
+---
+
+能替换的地方都实现可以替换，并且实现一套icon包到market place，然后可以选择后一键全部替换，没有如果icon包没定义的位置就兼容使用默认的就行，continue；continue；continue；continue；continue；continue；continue；
