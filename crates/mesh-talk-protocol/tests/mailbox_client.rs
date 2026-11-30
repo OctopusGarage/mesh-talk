@@ -1,5 +1,5 @@
 use mesh_talk_protocol::mailbox::{
-    client::{MailboxTurnLimits, sync_turn},
+    client::{MailboxTurnErrorKind, MailboxTurnLimits, sync_turn},
     rpc::{self, Frame, MailboxCursor, MailboxDeltaPage},
 };
 use mesh_talk_protocol::{legacy_event::ConversationId, session::ReconciliationSession};
@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 struct Session {
     received: VecDeque<Vec<u8>>,
-    sends: usize,
+    sent: Vec<Vec<u8>>,
 }
 impl ReconciliationSession for Session {
     type Peer = ();
@@ -15,8 +15,8 @@ impl ReconciliationSession for Session {
     fn peer_identity(&self) -> &() {
         &()
     }
-    async fn send(&mut self, _: &[u8]) -> Result<(), Self::Error> {
-        self.sends += 1;
+    async fn send(&mut self, request: &[u8]) -> Result<(), Self::Error> {
+        self.sent.push(request.to_vec());
         Ok(())
     }
     async fn recv(&mut self) -> Result<Vec<u8>, Self::Error> {
@@ -48,7 +48,7 @@ async fn empty_page_checkpoint_is_committed_before_returning_complete() {
     .unwrap();
     let mut session = Session {
         received: VecDeque::from([frame]),
-        sends: 0,
+        sent: Vec::new(),
     };
     let mut saved = None;
     let progress = sync_turn(
@@ -66,7 +66,7 @@ async fn empty_page_checkpoint_is_committed_before_returning_complete() {
     .unwrap();
     assert!(progress.work.complete);
     assert_eq!(saved, Some(c));
-    assert_eq!(session.sends, 1);
+    assert_eq!(session.sent.len(), 1);
 }
 #[tokio::test]
 async fn failed_commit_retains_prior_checkpoint() {
@@ -83,7 +83,7 @@ async fn failed_commit_retains_prior_checkpoint() {
     .unwrap();
     let mut session = Session {
         received: VecDeque::from([frame]),
-        sends: 0,
+        sent: Vec::new(),
     };
     let error = sync_turn(
         &mut session,
@@ -123,13 +123,14 @@ fn pages(
     offset: usize,
 ) -> Session {
     let mut received = VecDeque::new();
+    let upper = offset + events.len();
     for (n, batch) in events.chunks(64).enumerate() {
         let after = offset + (n * 64) + batch.len();
         let mut c = cursor(scope);
         c.after = after as i64;
-        let complete = after == 201;
+        let complete = after == upper;
         if !complete {
-            c.window = Some((201, 1));
+            c.window = Some((upper as i64, 1));
         }
         received.push_back(
             rpc::encode_frame(&Frame::Page(MailboxDeltaPage {
@@ -148,7 +149,10 @@ fn pages(
             .unwrap(),
         );
     }
-    Session { received, sends: 0 }
+    Session {
+        received,
+        sent: Vec::new(),
+    }
 }
 #[tokio::test]
 async fn full_pages_never_turn_a_200_record_budget_into_256_or_skip_unacknowledged_ids() {
@@ -170,7 +174,7 @@ async fn full_pages_never_turn_a_200_record_budget_into_256_or_skip_unacknowledg
     .unwrap();
     assert_eq!(p.work.committed, 192);
     assert!(!p.work.complete);
-    assert_eq!(first.sends, 7);
+    assert_eq!(first.sent.len(), 7);
     assert_eq!(p.cursor.as_ref().unwrap().after, 192);
     let mut second = pages(scope, &events[192..], 192);
     let p = sync_turn(
@@ -189,6 +193,77 @@ async fn full_pages_never_turn_a_200_record_budget_into_256_or_skip_unacknowledg
     assert_eq!(saved, events.iter().map(|e| e.id).collect::<Vec<_>>());
 }
 #[tokio::test]
+async fn a_second_page_failure_resumes_from_the_last_committed_batch() {
+    let scope = ConversationId::new([2; 32]);
+    let events = messages(scope, 65);
+    let expected: Vec<_> = events.iter().map(|event| event.id).collect();
+
+    for connection_closes in [true, false] {
+        let mut interrupted = pages(scope, &events, 0);
+        if connection_closes {
+            // Deliver the second page metadata but close before its bodies.
+            interrupted.received.pop_back().unwrap();
+        }
+        let mut saved = Vec::new();
+        let error = sync_turn(
+            &mut interrupted,
+            scope,
+            None,
+            MailboxTurnLimits::default(),
+            |batch, checkpoint| {
+                if checkpoint.after == 65 {
+                    assert!(!connection_closes);
+                    assert_eq!(batch[0].id, expected[64]);
+                    return Err("commit failed");
+                }
+                saved.extend(batch.iter().map(|event| event.id));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap_err();
+        match (connection_closes, error.kind) {
+            (true, MailboxTurnErrorKind::Transport("closed"))
+            | (false, MailboxTurnErrorKind::Commit("commit failed")) => {}
+            (_, kind) => panic!("unexpected mailbox failure: {kind:?}"),
+        }
+        let checkpoint = error.progress.cursor.unwrap();
+        assert_eq!(checkpoint.after, 64);
+        assert_eq!(checkpoint.window, Some((65, 1)));
+        assert_eq!(error.progress.work.committed, 64);
+        assert!(!error.progress.work.complete);
+        assert_eq!(saved, expected[..64]);
+
+        let mut resumed = pages(scope, &events[64..], 64);
+        let progress = sync_turn(
+            &mut resumed,
+            scope,
+            Some(checkpoint.clone()),
+            MailboxTurnLimits::default(),
+            |batch, _| {
+                saved.extend(batch.iter().map(|event| event.id));
+                Ok::<_, &'static str>(())
+            },
+        )
+        .await
+        .unwrap();
+        let Frame::Delta {
+            conversation,
+            prior,
+        } = rpc::decode_frame(&resumed.sent[0]).unwrap()
+        else {
+            panic!("the retry must request a delta");
+        };
+        assert_eq!(conversation, scope);
+        assert_eq!(prior, Some(checkpoint));
+        assert!(progress.work.complete);
+        assert_eq!(progress.work.committed, 1);
+        assert_eq!(progress.cursor.unwrap().after, 65);
+        assert_eq!(saved, expected);
+    }
+}
+
+#[tokio::test]
 async fn nonadvancing_partial_page_fails_without_acknowledgement() {
     let scope = ConversationId::new([3; 32]);
     let mut c = cursor(scope);
@@ -202,7 +277,7 @@ async fn nonadvancing_partial_page_fails_without_acknowledgement() {
     .unwrap();
     let mut session = Session {
         received: VecDeque::from([bytes]),
-        sends: 0,
+        sent: Vec::new(),
     };
     let result = sync_turn(
         &mut session,
@@ -230,7 +305,7 @@ async fn reset_is_explicit_and_does_not_acknowledge_a_new_checkpoint() {
     .unwrap();
     let mut session = Session {
         received: VecDeque::from([bytes]),
-        sends: 0,
+        sent: Vec::new(),
     };
     let result = sync_turn(
         &mut session,
@@ -268,7 +343,7 @@ async fn partial_snapshot_cannot_move_its_upper_watermark_or_finish_early() {
         .unwrap();
         let mut session = Session {
             received: VecDeque::from([bytes]),
-            sends: 0,
+            sent: Vec::new(),
         };
         let error = sync_turn(
             &mut session,
@@ -301,7 +376,7 @@ async fn first_empty_nonadvancing_page_never_commits() {
     .unwrap();
     let mut session = Session {
         received: VecDeque::from([frame]),
-        sends: 0,
+        sent: Vec::new(),
     };
     let mut commits = 0;
     let result = sync_turn(
