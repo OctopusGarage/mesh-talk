@@ -373,19 +373,31 @@ Mesh Talk. Application bundles and the system tray keep their bundled icons.
 
 ## Desktop app icon libraries
 
-Open **Settings → Appearance → App icon → Browse icon packs** on macOS or
-Windows. Open a pack to preview its icons and select one to apply it. macOS
-updates the Dock icon. On Windows, use **Apply to desktop shortcut** to create
-or refresh the custom shortcut. **Import PNG** also accepts an icon extracted
-from a downloaded ZIP. **Restore default** clears the selected custom icon.
+Open **Settings → Appearance → App icon → Browse icon packs**. Choose a design
+to apply all artwork supplied by that design. macOS supports the Dock and menu
+bar status icon. Windows supports the Mesh Talk desktop shortcut, system tray,
+and live window icon. Linux supports the tray and live window where the desktop
+environment displays them. The application logo in the sidebar, sign-in screen
+and About dialog can change on all three platforms.
 
-The official Marketplace publishes icon libraries in the optional
-`appIconPacks` field of its schema-1 catalog. The existing `packs` array
-continues to serve avatar, theme, and sticker clients. Icon previews are fetched
-on demand and released on close. The selected icon is stored by the native
-app-icon settings and remains available offline. Opening or downloading a
-library does not apply any icon or change linked-account customization.
+Each new theme can independently supply desktop, tray, brand and window
+artwork. A missing field restores that surface to its default. Legacy packs
+continue to supply their primary image for the Dock or Windows shortcut.
+**Restore default** clears the active theme and refreshes an existing Mesh
+Talk shortcut to the default. Windows reports a partial application if it
+cannot create or refresh the shortcut. The button to apply the shortcut
+remains available for retry and for an imported PNG.
 
-The client checks exact archive size, hash, and manifest identity before
-previewing up to 24 square 512-pixel PNGs of up to 512 KiB each. The existing ZIP
-and image limits also apply. An invalid pack leaves the current icon untouched.
+The official schema-1 catalog puts theme packs in the optional
+`appIconThemePacks` array. Older clients still read the existing `packs`
+and `appIconPacks` arrays. Browsing and downloading are on demand and preview
+payloads are released when the gallery closes. Only the selected theme is
+stored on the device. Startup uses that local record and never downloads the
+library or modifies a Windows shortcut. Notifications, installed executables
+and signed application bundles keep their packaged identity and artwork.
+Windows taskbar pinning and shell presentation remain under system control.
+
+The client checks exact archive size, hash and manifest identity before
+previewing up to 24 designs. All referenced images are 512 × 512 PNGs up
+to 512 KiB each and remain subject to the existing ZIP limits. An invalid
+pack leaves the previously saved theme intact.

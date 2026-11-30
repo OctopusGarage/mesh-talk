@@ -5,6 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { URL as FileURL } from "node:url";
+import { Logo } from "@/components/Logo";
+import { useAppBrand } from "@/lib/appIconTheme";
 import { AppIconSettings } from "./AppIconSettings";
 
 const market = vi.hoisted(() => ({
@@ -27,16 +29,24 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+const defaults = {
+  desktop: null,
+  brand: null,
+  customized: false,
+  warning: false,
+};
+
 afterEach(() => {
+  useAppBrand.setState({ png: null });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   native.invoke.mockReset();
   vi.resetAllMocks();
 });
 
-it("shows Dock controls on macOS and hides unsupported Linux controls", async () => {
+it("shows Dock and tray controls on the corresponding platforms", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  native.invoke.mockResolvedValue(null);
+  native.invoke.mockResolvedValue(defaults);
   const platform = vi
     .spyOn(navigator, "userAgent", "get")
     .mockReturnValue("Macintosh");
@@ -48,7 +58,7 @@ it("shows Dock controls on macOS and hides unsupported Linux controls", async ()
     expect(host.textContent).not.toContain("settings.appIconShortcut");
     platform.mockReturnValue("Linux x86_64");
     await act(async () => root.render(createElement(AppIconSettings)));
-    expect(host.textContent).toBe("");
+    expect(host.textContent).toContain("settings.appIconTrayDesc");
   } finally {
     await act(async () => root.unmount());
   }
@@ -58,8 +68,12 @@ it("restores the preview from disk and sends an explicit reset followed by short
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows NT");
   native.invoke
-    .mockResolvedValueOnce("aW1hZ2U=")
-    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({
+      ...defaults,
+      desktop: "aW1hZ2U=",
+      customized: true,
+    })
+    .mockResolvedValueOnce(defaults)
     .mockResolvedValueOnce(undefined);
   const host = document.createElement("div");
   const root = createRoot(host);
@@ -75,8 +89,9 @@ it("restores the preview from disk and sends an explicit reset followed by short
           .click();
       });
     await click("settings.appIconReset");
-    expect(native.invoke).toHaveBeenNthCalledWith(2, "set_custom_app_icon", {
-      png: null,
+    expect(native.invoke).toHaveBeenNthCalledWith(2, "set_app_icon_theme", {
+      theme: {},
+      shortcut: true,
     });
     expect(host.querySelector("img")).toBeNull();
     await click("settings.appIconShortcut");
@@ -99,7 +114,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
     configurable: true,
     value: vi.fn().mockResolvedValue(undefined),
   });
-  native.invoke.mockResolvedValue(null);
+  native.invoke.mockResolvedValue(defaults);
   const png = readFileSync(
     new FileURL("../../../../../src-tauri/icons/icon.png", import.meta.url),
   );
@@ -109,8 +124,29 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
     version: "1.0.0",
     name: "Football Icons",
     kind: "app-icon",
-    icons: [{ id: "ball", label: "Ball", file: "images/ball.png" }],
+    icons: [
+      {
+        id: "ball",
+        label: "Ball",
+        file: "images/ball.png",
+        desktop: "images/ball.png",
+        tray: "images/ball.png",
+        brand: "images/ball.png",
+        window: "images/ball.png",
+      },
+      { id: "legacy", label: "Legacy", file: "images/ball.png" },
+    ],
   };
+  const encoded = png.toString("base64");
+  native.invoke
+    .mockResolvedValueOnce(defaults)
+    .mockResolvedValueOnce({
+      ...defaults,
+      desktop: encoded,
+      brand: encoded,
+      customized: true,
+    })
+    .mockResolvedValueOnce({ ...defaults, desktop: encoded, customized: true });
   const bytes = zipSync({
     "manifest.json": strToU8(JSON.stringify(manifest)),
     "images/ball.png": png,
@@ -132,7 +168,16 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
       button!.click();
     });
   try {
-    await act(async () => root.render(createElement(AppIconSettings)));
+    await act(async () =>
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(AppIconSettings),
+          createElement(Logo, { title: "Brand mark" }),
+        ),
+      ),
+    );
     expect(market.fetchAppIconMarketplace).not.toHaveBeenCalled();
     await click("settings.appIconMarketplaceOpen");
     expect(market.downloadMarketplacePack).not.toHaveBeenCalled();
@@ -144,9 +189,27 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
     await click("settings.appIconMarketplaceRetry");
     expect(native.invoke).toHaveBeenCalledTimes(1);
     await click("Ball");
-    expect(native.invoke).toHaveBeenLastCalledWith("set_custom_app_icon", {
-      png: png.toString("base64"),
+    expect(native.invoke).toHaveBeenLastCalledWith("set_app_icon_theme", {
+      theme: {
+        desktop: encoded,
+        tray: encoded,
+        brand: encoded,
+        window: encoded,
+      },
+      shortcut: true,
     });
+    expect(host.querySelector('img[alt="Brand mark"]')).not.toBeNull();
+    await click("Legacy");
+    expect(native.invoke).toHaveBeenLastCalledWith("set_app_icon_theme", {
+      theme: {
+        desktop: encoded,
+        tray: undefined,
+        brand: undefined,
+        window: undefined,
+      },
+      shortcut: true,
+    });
+    expect(host.querySelector('svg[aria-label="Brand mark"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
     Reflect.deleteProperty(HTMLImageElement.prototype, "decode");

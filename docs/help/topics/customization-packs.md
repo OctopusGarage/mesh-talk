@@ -12,10 +12,12 @@ These screens offer marketplace installation and **Install ZIP** for a local pac
 
 ## Change the desktop app icon
 
-On macOS or Windows, open **Appearance & language → App icon → Browse icon
-packs**. Open a library to preview the icons, then select an icon. On Windows,
-use **Apply to desktop shortcut** to update the shortcut. The selected icon is
-saved on this device. You can also import a local PNG or restore the default.
+On macOS, Windows or Linux, open **Appearance & language → App icon → Browse
+icon packs**. Open a library and choose a design to apply it wherever the app
+and your desktop support its artwork. A design may include a Dock or shortcut
+icon, a menu bar or tray icon, a window icon, and the app's logo. Missing artwork
+uses the default. The selection is saved on this device. You can also import
+a local PNG or restore the default.
 
 ## Know what is shared
 

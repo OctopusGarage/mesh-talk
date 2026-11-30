@@ -207,3 +207,12 @@ The schema-1 catalog exposes app icon libraries through optional
 filtering by app, so that array retains its existing pack kinds. The desktop
 loads icon libraries on demand and saves the selected image through the
 device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+
+## Apply desktop icon themes as one device-scoped selection
+
+Extended designs set optional desktop, tray, window and app-logo artwork in
+a single saved selection. Missing artwork restores the corresponding default.
+Advertise extended archives through `appIconThemePacks` because older icon-pack
+readers reject images they cannot find in the legacy manifest. Keep signed
+bundle resources and OS-managed app identity outside the runtime selection.
+See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).

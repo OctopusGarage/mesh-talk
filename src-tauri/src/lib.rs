@@ -360,8 +360,8 @@ pub fn run_tauri_configured(
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 marketplace::download_marketplace_resource,
-                app_icon::get_custom_app_icon,
-                app_icon::set_custom_app_icon,
+                app_icon::get_app_icon_theme,
+                app_icon::set_app_icon_theme,
                 app_icon::create_app_icon_shortcut,
                 crate::window_visibility::initial_presentation_ready,
                 owner_commands::owner_node_identity,
@@ -624,9 +624,9 @@ pub fn run_tauri_configured(
             std::process::exit(1);
         })
         .run(move |app, event| {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             if matches!(event, tauri::RunEvent::Ready) {
-                app_icon::restore_dock_icon(app.clone());
+                app_icon::restore_app_icon_theme(app.clone());
             }
             if matches!(event, tauri::RunEvent::Ready)
                 && let Some(started) = desktop_start.take()

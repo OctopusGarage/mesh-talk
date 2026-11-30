@@ -35,7 +35,18 @@ export function catalogEntries(
     document.packs.length > 500
   )
     throw new Error("Invalid marketplace catalog");
-  const entries = kind ? (document.appIconPacks ?? []) : document.packs;
+  const legacyIcons = document.appIconPacks ?? [];
+  const iconThemes = document.appIconThemePacks ?? [];
+  if (
+    kind &&
+    (!Array.isArray(legacyIcons) ||
+      !Array.isArray(iconThemes) ||
+      legacyIcons.length + iconThemes.length > 500)
+  )
+    throw new Error("Invalid marketplace catalog");
+  const entries = kind
+    ? [...(legacyIcons as unknown[]), ...(iconThemes as unknown[])]
+    : document.packs;
   if (!Array.isArray(entries) || entries.length > 500)
     throw new Error("Invalid marketplace catalog");
   const ids = new Set<string>();

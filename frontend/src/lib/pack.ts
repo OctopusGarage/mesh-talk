@@ -30,8 +30,18 @@ export interface StickerPack extends PackBase {
   stickers: { id: string; label: string; fallback: string; url: string }[];
 }
 
+export interface AppIconVariant {
+  id: string;
+  label: string;
+  url: string;
+  desktop?: string;
+  tray?: string;
+  brand?: string;
+  window?: string;
+}
+
 export interface AppIconPack extends PackBase<"app-icon"> {
-  icons: { id: string; label: string; url: string }[];
+  icons: AppIconVariant[];
 }
 
 export type CustomizationPack = AvatarPack | ThemePack | StickerPack;
@@ -112,7 +122,10 @@ export function referencedPackImages(manifest: unknown): string[] {
   } else if (raw.kind === "sticker" && Array.isArray(raw.stickers)) {
     references = raw.stickers.map((item) => object(item).file);
   } else if (raw.kind === "app-icon" && Array.isArray(raw.icons)) {
-    references = raw.icons.map((item) => object(item).file);
+    references = raw.icons.flatMap((item) => {
+      const { file, desktop, tray, brand, window } = object(item);
+      return [file, desktop, tray, brand, window];
+    });
   } else if (raw.kind === "theme") {
     references = [raw.wallpaper, raw.crest];
     if (Array.isArray(raw.wallpapers)) {
@@ -263,21 +276,41 @@ export function parsePack(
       if (!/^[a-z0-9][a-z0-9_-]*$/.test(id) || ids.has(id))
         throw new Error("Invalid or duplicate app icon id");
       ids.add(id);
-      const file = path(entry.file);
-      const png = files[file];
-      const dimensions =
-        png && png.length <= 512 * 1024 && imageDimensions(png, "image/png");
-      if (
-        !file.endsWith(".png") ||
-        !dimensions ||
-        dimensions.width !== 512 ||
-        dimensions.height !== 512
-      )
-        throw new Error("App icons must be 512 × 512 PNGs of up to 512 KiB");
+      const iconImage = (value: unknown) => {
+        const file = path(value);
+        const png = files[file];
+        const dimensions =
+          png && png.length <= 512 * 1024 && imageDimensions(png, "image/png");
+        if (
+          !file.endsWith(".png") ||
+          !dimensions ||
+          dimensions.width !== 512 ||
+          dimensions.height !== 512
+        )
+          throw new Error("App icons must be 512 × 512 PNGs of up to 512 KiB");
+        return image(files, file);
+      };
+      const url = iconImage(entry.file);
+      const hasSurfaces = [
+        entry.desktop,
+        entry.tray,
+        entry.brand,
+        entry.window,
+      ].some((value) => value !== undefined);
       return {
         id,
         label: named(entry.label, "app icon label"),
-        url: image(files, file),
+        url,
+        desktop:
+          entry.desktop !== undefined
+            ? iconImage(entry.desktop)
+            : hasSurfaces
+              ? undefined
+              : url,
+        tray: entry.tray === undefined ? undefined : iconImage(entry.tray),
+        brand: entry.brand === undefined ? undefined : iconImage(entry.brand),
+        window:
+          entry.window === undefined ? undefined : iconImage(entry.window),
       };
     });
     return { ...base, kind: "app-icon", icons };

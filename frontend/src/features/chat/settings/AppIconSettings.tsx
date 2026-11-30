@@ -2,6 +2,12 @@ import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 
+import {
+  applyAppIconTheme,
+  loadAppIconTheme,
+  type IconTheme,
+  type IconPresentation,
+} from "@/lib/appIconTheme";
 import { AppIconMarketplace } from "./AppIconMarketplace";
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -12,6 +18,7 @@ function appIconSurface(native: boolean, userAgent: string) {
   if (!native) return null;
   if (/Macintosh|Mac OS X/i.test(userAgent)) return "dock";
   if (/Windows NT/i.test(userAgent)) return "shortcut";
+  if (/Linux/i.test(userAgent)) return "tray";
   return null;
 }
 
@@ -35,7 +42,8 @@ export function AppIconSettings() {
   const { t } = useTranslation();
   const surface = appIconSurface(isTauri(), navigator.userAgent);
   const [marketOpen, setMarketOpen] = useState(false);
-  const [icon, setIcon] = useState<string | null>(null);
+  const [presentation, setPresentation] = useState<IconPresentation>();
+  const icon = presentation?.desktop ?? presentation?.brand;
   const [busy, setBusy] = useState(true);
   const [feedback, setFeedback] = useState<{
     message: string;
@@ -45,9 +53,9 @@ export function AppIconSettings() {
   useEffect(() => {
     if (!surface) return;
     let current = true;
-    void invoke<string | null>("get_custom_app_icon")
+    void loadAppIconTheme()
       .then((value) => {
-        if (current) setIcon(value);
+        if (current) setPresentation(value);
       })
       .catch(() => {
         if (current)
@@ -63,19 +71,29 @@ export function AppIconSettings() {
 
   if (!surface) return null;
 
-  const change = async (file?: File | string) => {
+  const change = async (input?: File | IconTheme) => {
     setFeedback(undefined);
-    if (file instanceof File && file.size > MAX_BYTES) {
+    if (input instanceof File && input.size > MAX_BYTES) {
       setFeedback({ message: "settings.appIconInvalid", failed: true });
       return;
     }
     setBusy(true);
     try {
-      setIcon(
-        await invoke<string | null>("set_custom_app_icon", {
-          png: file instanceof File ? await pngBase64(file) : (file ?? null),
-        }),
-      );
+      let theme: IconTheme;
+      if (input instanceof File) {
+        const desktop = await pngBase64(input);
+        theme =
+          surface === "tray"
+            ? { brand: desktop, tray: desktop, window: desktop }
+            : { desktop };
+      } else {
+        theme = input ?? {};
+      }
+      const applied = await applyAppIconTheme(theme, !(input instanceof File));
+      setPresentation(applied);
+      if (applied.warning) {
+        setFeedback({ message: "settings.appIconApplyPartial", failed: true });
+      }
     } catch {
       setFeedback({ message: "settings.appIconSaveFailed", failed: true });
     } finally {
@@ -105,9 +123,11 @@ export function AppIconSettings() {
       </h3>
       <p className="text-xs text-muted-foreground">
         {t(
-          surface === "dock"
-            ? "settings.appIconDockDesc"
-            : "settings.appIconShortcutDesc",
+          surface === "tray"
+            ? "settings.appIconTrayDesc"
+            : surface === "dock"
+              ? "settings.appIconDockDesc"
+              : "settings.appIconShortcutDesc",
         )}
       </p>
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -150,7 +170,7 @@ export function AppIconSettings() {
         <button
           type="button"
           className={buttonClass}
-          disabled={busy || !icon}
+          disabled={busy || !presentation?.customized}
           onClick={() => void change()}
         >
           {t("settings.appIconReset")}

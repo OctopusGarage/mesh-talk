@@ -2124,10 +2124,11 @@
       "paths": [
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
-        "frontend/src/features/chat/settings/AppIconMarketplace.tsx"
+        "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+        "frontend/src/lib/appIconTheme.ts"
       ],
       "frontend": ["src/features/chat/settings/AppIconSettings.test.ts", "src/lib/marketplace.test.ts", "src/lib/pack.test.ts"],
-      "escalation": ["Verify a packaged macOS Dock icon across launch and reset, and a Windows desktop shortcut across creation, update and launch."]
+      "escalation": ["Verify packaged macOS Dock and menu bar artwork, Windows and Linux tray and live window artwork, and Windows shortcut creation, update and launch. Verify brand fallback and unavailable OS surfaces."]
     },
     {
       "id": "frontend-settings-shell",

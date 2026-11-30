@@ -1,4 +1,4 @@
-#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+#[cfg(any(test, target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod png {
     use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
     use std::io::Cursor;
@@ -50,18 +50,39 @@ mod png {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[derive(Default, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct IconTheme {
+    desktop: Option<String>,
+    tray: Option<String>,
+    brand: Option<String>,
+    window: Option<String>,
+}
+
+#[derive(Default, serde::Serialize)]
+pub struct IconPresentation {
+    desktop: Option<String>,
+    brand: Option<String>,
+    customized: bool,
+    warning: bool,
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod desktop {
-    use super::png::{MAX_INPUT, normalize};
+    use super::{
+        IconPresentation, IconTheme,
+        png::{MAX_INPUT, decode_png, normalize},
+    };
     use base64::{Engine, engine::general_purpose::STANDARD};
     use std::{
         fs::{self, File},
         io::{Read, Write},
         path::{Path, PathBuf},
     };
-    use tauri::{AppHandle, Manager};
+    use tauri::{AppHandle, Manager, image::Image};
 
-    const MAX_STORED: usize = 2 * 1024 * 1024;
+    const MAX_STORED_PNG: usize = 2 * 1024 * 1024;
+    const MAX_THEME: usize = 4 * MAX_STORED_PNG.div_ceil(3) * 4 + 256;
     pub(super) static EDIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
     pub(super) fn path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -69,23 +90,34 @@ mod desktop {
             .path()
             .app_data_dir()
             .map_err(|e| e.to_string())?
-            .join("custom-app-icon.png"))
+            .join("custom-app-icon-theme.json"))
     }
 
-    pub(super) fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    fn read(path: &Path, limit: usize) -> Result<Option<Vec<u8>>, String> {
         let file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.to_string()),
         };
         let mut bytes = Vec::new();
-        file.take(MAX_STORED as u64 + 1)
+        file.take(limit as u64 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        if bytes.len() > MAX_STORED {
-            return Err("Stored app icon exceeds its size limit".into());
+        if bytes.len() > limit {
+            return Err("Stored app icon theme exceeds its size limit".into());
         }
         Ok(Some(bytes))
+    }
+
+    pub(super) fn load(path: &Path) -> Result<IconTheme, String> {
+        if let Some(bytes) = read(path, MAX_THEME)? {
+            return serde_json::from_slice(&bytes).map_err(|e| e.to_string());
+        }
+        Ok(IconTheme {
+            desktop: read(&path.with_file_name("custom-app-icon.png"), MAX_STORED_PNG)?
+                .map(|png| STANDARD.encode(png)),
+            ..IconTheme::default()
+        })
     }
 
     pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -102,135 +134,268 @@ mod desktop {
         Ok(())
     }
 
-    pub(super) fn render(bytes: Option<Vec<u8>>) -> Option<String> {
-        bytes.map(|png| STANDARD.encode(png))
+    pub(super) fn decode(encoded: &str) -> Result<Vec<u8>, String> {
+        if encoded.len() > MAX_INPUT.div_ceil(3) * 4 {
+            return Err("App icon exceeds 4 MiB".into());
+        }
+        STANDARD.decode(encoded).map_err(|e| e.to_string())
     }
 
-    pub(super) async fn read_icon(app: AppHandle) -> Result<Option<String>, String> {
+    fn normalize_field(field: &mut Option<String>) -> Result<(), String> {
+        if let Some(encoded) = field {
+            let png = normalize(&decode(encoded)?)?;
+            *encoded = STANDARD.encode(png);
+        }
+        Ok(())
+    }
+
+    fn presentation(theme: IconTheme, warning: bool) -> IconPresentation {
+        IconPresentation {
+            customized: theme.desktop.is_some()
+                || theme.tray.is_some()
+                || theme.brand.is_some()
+                || theme.window.is_some(),
+            desktop: theme.desktop,
+            brand: theme.brand,
+            warning,
+        }
+    }
+
+    fn raster(encoded: &str, size: u32) -> Result<Image<'static>, String> {
+        let png = decode_png(&decode(encoded)?)?
+            .resize_exact(size, size, image::imageops::FilterType::Lanczos3)
+            .into_rgba8();
+        Ok(Image::new_owned(png.into_raw(), size, size))
+    }
+
+    struct NativeIcons {
+        tray: Option<Image<'static>>,
+        #[cfg(target_os = "macos")]
+        dock: Option<Vec<u8>>,
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        window: Option<Image<'static>>,
+    }
+
+    impl NativeIcons {
+        fn prepare(theme: &IconTheme) -> Result<Self, String> {
+            Ok(Self {
+                tray: theme
+                    .tray
+                    .as_deref()
+                    .map(|icon| raster(icon, if cfg!(target_os = "macos") { 36 } else { 32 }))
+                    .transpose()?,
+                #[cfg(target_os = "macos")]
+                dock: theme.desktop.as_deref().map(decode).transpose()?,
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                window: theme
+                    .window
+                    .as_deref()
+                    .map(|icon| raster(icon, 64))
+                    .transpose()?,
+            })
+        }
+
+        async fn apply(self, app: &AppHandle) -> bool {
+            #[cfg(target_os = "macos")]
+            let dock = self.dock;
+            let tray_icon = self.tray;
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let window_icon = self.window;
+            let handle = app.clone();
+            let warning = match tokio::task::spawn_blocking(move || {
+                let mut warning = false;
+                if let Some(tray) = handle.tray_by_id(crate::tray::TRAY_ID) {
+                    let icon = tray_icon.or_else(|| handle.default_window_icon().cloned());
+                    if let Err(error) =
+                        tray.set_icon_with_as_template(icon, cfg!(target_os = "macos"))
+                    {
+                        log::warn!("Could not apply the tray icon: {error}");
+                        warning = true;
+                    }
+                }
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                if let Some(window) = handle.get_webview_window("main")
+                    && let Some(icon) =
+                        window_icon.or_else(|| handle.default_window_icon().cloned())
+                    && let Err(error) = window.set_icon(icon)
+                {
+                    log::warn!("Could not apply the window icon: {error}");
+                    warning = true;
+                }
+                warning
+            })
+            .await
+            {
+                Ok(warning) => warning,
+                Err(error) => {
+                    log::warn!("Could not apply desktop icons: {error}");
+                    true
+                }
+            };
+            #[cfg(target_os = "macos")]
+            let warning = match super::apply_dock(app, dock).await {
+                Ok(()) => warning,
+                Err(error) => {
+                    log::warn!("Could not apply the Dock icon: {error}");
+                    true
+                }
+            };
+            warning
+        }
+    }
+
+    pub(super) async fn get(app: AppHandle) -> Result<IconPresentation, String> {
         let path = path(&app)?;
-        tokio::task::spawn_blocking(move || read(&path).map(render))
+        tokio::task::spawn_blocking(move || load(&path).map(|theme| presentation(theme, false)))
             .await
             .map_err(|e| e.to_string())?
     }
 
-    pub(super) async fn set(app: AppHandle, png: Option<String>) -> Result<Option<String>, String> {
+    pub(super) async fn set(
+        app: AppHandle,
+        mut theme: IconTheme,
+        shortcut: bool,
+    ) -> Result<IconPresentation, String> {
         let slot = EDIT
             .try_acquire()
             .map_err(|_| "An app icon change is already in progress")?;
         let path = path(&app)?;
-        let (bytes, slot) = tokio::task::spawn_blocking(move || {
-            let png = png
-                .map(|encoded| {
-                    if encoded.len() > MAX_INPUT.div_ceil(3) * 4 {
-                        return Err("App icon exceeds 4 MiB".to_owned());
-                    }
-                    let bytes = STANDARD.decode(encoded).map_err(|e| e.to_string())?;
-                    normalize(&bytes)
-                })
-                .transpose()?;
-            match &png {
-                Some(bytes) => atomic_write(&path, bytes)?,
-                None => match fs::remove_file(&path) {
-                    Ok(()) => (),
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-                    Err(error) => return Err(error.to_string()),
-                },
+        #[cfg(not(target_os = "windows"))]
+        let _ = shortcut;
+        let (theme, native, shortcut_warning, _slot) = tokio::task::spawn_blocking(move || {
+            for field in [
+                &mut theme.desktop,
+                &mut theme.tray,
+                &mut theme.brand,
+                &mut theme.window,
+            ] {
+                normalize_field(field)?;
             }
-            Ok::<_, String>((png, slot))
+            let native = NativeIcons::prepare(&theme)?;
+            let stored = serde_json::to_vec(&theme).map_err(|e| e.to_string())?;
+            atomic_write(&path, &stored)?;
+            #[cfg(target_os = "windows")]
+            let shortcut_warning = if shortcut {
+                match super::windows_shortcut::refresh(&path, &theme, theme.desktop.is_some()) {
+                    Ok(()) => false,
+                    Err(error) => {
+                        log::warn!("Could not apply the desktop shortcut icon: {error}");
+                        true
+                    }
+                }
+            } else {
+                false
+            };
+            #[cfg(not(target_os = "windows"))]
+            let shortcut_warning = false;
+            Ok::<_, String>((theme, native, shortcut_warning, slot))
         })
         .await
         .map_err(|e| e.to_string())??;
-        #[cfg(target_os = "macos")]
-        super::macos::apply(&app, bytes.clone(), slot).await?;
-        #[cfg(target_os = "windows")]
-        drop(slot);
-        Ok(render(bytes))
+        let warning = native.apply(&app).await;
+        Ok(presentation(theme, warning || shortcut_warning))
     }
 
-    #[cfg(target_os = "macos")]
     pub(super) async fn restore(app: AppHandle) -> Result<(), String> {
         let Ok(slot) = EDIT.try_acquire() else {
             return Ok(());
         };
         let path = path(&app)?;
-        let (bytes, slot) =
-            tokio::task::spawn_blocking(move || read(&path).map(|bytes| (bytes, slot)))
-                .await
-                .map_err(|e| e.to_string())??;
-        if bytes.is_some() {
-            super::macos::apply(&app, bytes, slot).await?;
+        let (native, _slot) = tokio::task::spawn_blocking(move || {
+            let theme = load(&path)?;
+            let any_native =
+                theme.desktop.is_some() || theme.tray.is_some() || theme.window.is_some();
+            let native = if any_native {
+                Some(NativeIcons::prepare(&theme)?)
+            } else {
+                None
+            };
+            Ok::<_, String>((native, slot))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if let Some(native) = native {
+            native.apply(&app).await;
         }
         Ok(())
     }
-}
 
-#[cfg(target_os = "macos")]
-mod macos {
-    use objc2::{AllocAnyThread, MainThreadMarker};
-    use objc2_app_kit::{NSApplication, NSImage};
-    use objc2_foundation::NSData;
-    use tauri::AppHandle;
+    #[cfg(test)]
+    mod tests {
+        use super::*;
 
-    pub(super) async fn apply(
-        handle: &AppHandle,
-        png: Option<Vec<u8>>,
-        slot: tokio::sync::SemaphorePermit<'static>,
-    ) -> Result<(), String> {
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        handle
-            .run_on_main_thread(move || {
-                let _slot = slot;
-                let result = (|| {
-                    let main =
-                        MainThreadMarker::new().ok_or("Dock icon requires the main thread")?;
-                    let app = NSApplication::sharedApplication(main);
-                    let icon = png
-                        .map(|png| {
-                            NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))
-                                .ok_or("Cannot load the Dock icon")
-                        })
-                        .transpose()?;
-                    // AppKit copies the image as needed. This runs in the app's main thread.
-                    unsafe { app.setApplicationIconImage(icon.as_deref()) };
-                    Ok(())
-                })();
-                let _ = tx.send(result);
-            })
-            .map_err(|e| e.to_string())?;
-        rx.await.map_err(|e| e.to_string())?.map_err(str::to_owned)
+        #[test]
+        fn reads_legacy_icon_until_a_theme_including_explicit_defaults_is_saved() {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("custom-app-icon-theme.json");
+            atomic_write(&path.with_file_name("custom-app-icon.png"), b"legacy").unwrap();
+            assert!(load(&path).unwrap().desktop.is_some());
+            atomic_write(&path, &serde_json::to_vec(&IconTheme::default()).unwrap()).unwrap();
+            assert!(!presentation(load(&path).unwrap(), false).customized);
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
-pub fn restore_dock_icon(app: tauri::AppHandle) {
+async fn apply_dock(handle: &tauri::AppHandle, png: Option<Vec<u8>>) -> Result<(), String> {
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::NSData;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    handle
+        .run_on_main_thread(move || {
+            let result = (|| {
+                let main = MainThreadMarker::new().ok_or("Dock icon requires the main thread")?;
+                let app = NSApplication::sharedApplication(main);
+                let icon = png
+                    .map(|png| {
+                        NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))
+                            .ok_or("Cannot load the Dock icon")
+                    })
+                    .transpose()?;
+                unsafe { app.setApplicationIconImage(icon.as_deref()) };
+                Ok(())
+            })();
+            let _ = tx.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())?.map_err(str::to_owned)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub fn restore_app_icon_theme(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Err(error) = desktop::restore(app).await {
-            log::warn!("Could not restore the custom Dock icon: {error}");
+            log::warn!("Could not restore the app icon theme: {error}");
         }
     });
 }
 
 #[tauri::command]
-pub async fn get_custom_app_icon(app: tauri::AppHandle) -> Result<Option<String>, String> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    return desktop::read_icon(app).await;
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub async fn get_app_icon_theme(app: tauri::AppHandle) -> Result<IconPresentation, String> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    return desktop::get(app).await;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = app;
-        Ok(None)
+        Ok(IconPresentation::default())
     }
 }
 
 #[tauri::command]
-pub async fn set_custom_app_icon(
+pub async fn set_app_icon_theme(
     app: tauri::AppHandle,
-    png: Option<String>,
-) -> Result<Option<String>, String> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    return desktop::set(app, png).await;
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    theme: IconTheme,
+    shortcut: bool,
+) -> Result<IconPresentation, String> {
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    return tauri::async_runtime::spawn(desktop::set(app, theme, shortcut))
+        .await
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        let _ = (app, png);
+        let _ = (app, theme, shortcut);
         Err("Custom app icons are unavailable on this platform".into())
     }
 }
@@ -274,11 +439,24 @@ mod windows_shortcut {
     }
 
     pub(super) fn create(app: tauri::AppHandle) -> Result<(), String> {
-        let png_path = super::desktop::path(&app)?;
+        let path = super::desktop::path(&app)?;
         let _slot = super::desktop::EDIT
             .try_acquire()
             .map_err(|_| "An app icon change is already in progress")?;
-        let png = super::desktop::read(&png_path)?
+        let theme = super::desktop::load(&path)?;
+        refresh(&path, &theme, true)
+    }
+
+    pub(super) fn refresh(
+        path: &Path,
+        theme: &super::IconTheme,
+        create: bool,
+    ) -> Result<(), String> {
+        let png = theme
+            .desktop
+            .as_deref()
+            .map(super::desktop::decode)
+            .transpose()?
             .unwrap_or_else(|| include_bytes!("../icons/128x128@2x.png").to_vec());
         let icon = super::png::decode_png(&png)?.resize_exact(
             256,
@@ -295,7 +473,7 @@ mod windows_shortcut {
         ico.extend_from_slice(&(png.len() as u32).to_le_bytes());
         ico.extend_from_slice(&22_u32.to_le_bytes());
         ico.extend_from_slice(&png);
-        let icon_path = png_path.with_file_name("mesh-talk-desktop-shortcut.ico");
+        let icon_path = path.with_file_name("mesh-talk-desktop-shortcut.ico");
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
 
         let desktop = unsafe {
@@ -305,6 +483,13 @@ mod windows_shortcut {
             CoTaskMemFree(Some(raw.0.cast()));
             desktop
         };
+        if !create {
+            match std::fs::symlink_metadata(desktop.join("Mesh Talk (Custom Icon).lnk")) {
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error.to_string()),
+            }
+        }
         save_shortcut(&desktop, &exe, &icon_path, &ico)
     }
 

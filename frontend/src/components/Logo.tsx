@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useAppBrand } from "@/lib/appIconTheme";
 import { cn } from "@/lib/utils";
 
 /**
@@ -27,8 +28,21 @@ export function Logo({
 }: LogoProps) {
   // Unique gradient ids so multiple <Logo>s on a page don't collide.
   const uid = useId().replace(/:/g, "");
+  const brand = useAppBrand((state) => state.png);
   const trace = `mt-trace-${uid}`;
   const glow = `mt-glow-${uid}`;
+
+  if (brand) {
+    return (
+      <img
+        src={`data:image/png;base64,${brand}`}
+        alt={title}
+        width={size}
+        height={size}
+        className={cn("shrink-0 object-contain", className)}
+      />
+    );
+  }
 
   return (
     <svg

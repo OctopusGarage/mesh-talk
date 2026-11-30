@@ -87,7 +87,7 @@ ashpd = { version = "0.14.0", default-features = false, features = ["tokio", "sc
 url = "2.5"
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
 
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

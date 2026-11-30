@@ -7,13 +7,16 @@ import {
   officialMarketplace,
   type CatalogEntry,
 } from "@/lib/marketplace";
+import type { IconTheme } from "@/lib/appIconTheme";
 import { parsePack, type AppIconPack } from "@/lib/pack";
+
+const png = (url?: string) => url?.slice("data:image/png;base64,".length);
 
 type Listing = CatalogEntry<"app-icon">;
 
 type Props = {
   busy: boolean;
-  onApply: (png: string) => void;
+  onApply: (theme: IconTheme) => void;
 };
 
 export function AppIconMarketplace({ busy, onApply }: Props) {
@@ -58,7 +61,14 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
           candidate.version !== selected.version
         )
           throw new Error("App icon pack does not match its listing");
-        for (const { url } of candidate.icons) {
+        const artwork = new Set(
+          candidate.icons.flatMap(({ url, desktop, tray, brand, window }) =>
+            [url, desktop, tray, brand, window].filter(
+              (image): image is string => Boolean(image),
+            ),
+          ),
+        );
+        for (const url of artwork) {
           const image = new Image();
           image.src = url;
           try {
@@ -126,29 +136,36 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
         ))}
       {pack && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2">
-          {pack.icons.map(({ id, label, url }) => (
-            <button
-              className={`${button} flex flex-col items-center gap-1`}
-              type="button"
-              key={id}
-              disabled={busy}
-              aria-label={t("settings.appIconMarketplaceApply", {
-                name: label,
-              })}
-              onClick={() =>
-                onApply(url.slice("data:image/png;base64,".length))
-              }
-            >
-              <img
-                src={url}
-                width={48}
-                height={48}
-                className="size-12 object-contain"
-                alt=""
-              />
-              {label}
-            </button>
-          ))}
+          {pack.icons.map(
+            ({ id, label, url, desktop, tray, brand, window }) => (
+              <button
+                className={`${button} flex flex-col items-center gap-1`}
+                type="button"
+                key={id}
+                disabled={busy}
+                aria-label={t("settings.appIconMarketplaceApply", {
+                  name: label,
+                })}
+                onClick={() =>
+                  onApply({
+                    desktop: png(desktop),
+                    tray: png(tray),
+                    brand: png(brand),
+                    window: png(window),
+                  })
+                }
+              >
+                <img
+                  src={url}
+                  width={48}
+                  height={48}
+                  className="size-12 object-contain"
+                  alt=""
+                />
+                {label}
+              </button>
+            ),
+          )}
         </div>
       )}
     </div>

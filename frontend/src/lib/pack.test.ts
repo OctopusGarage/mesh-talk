@@ -427,3 +427,39 @@ it("validates icon packs only through the app icon import boundary", () => {
     ),
   ).toThrow("duplicate");
 });
+
+it("loads optional tray, window, and brand artwork for an icon theme", () => {
+  const icon = readFileSync(
+    new URL("../../../src-tauri/icons/icon.png", import.meta.url),
+  );
+  const file = "images/ball.png";
+  const pack = parsePack(
+    archive(
+      {
+        format: 1,
+        id: "test.themes",
+        version: "1.0.0",
+        name: "Themes",
+        kind: "app-icon",
+        icons: [
+          {
+            id: "ball",
+            label: "Ball",
+            file,
+            tray: "images/tray.png",
+            brand: file,
+            window: file,
+          },
+        ],
+      },
+      { [file]: icon, "images/tray.png": icon },
+    ),
+    true,
+  );
+  const pngUrl = expect.stringMatching(/^data:image\/png;base64,/);
+  expect(pack).toMatchObject({
+    icons: [
+      { desktop: undefined, tray: pngUrl, brand: pngUrl, window: pngUrl },
+    ],
+  });
+});

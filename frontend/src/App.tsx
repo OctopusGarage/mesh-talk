@@ -1,3 +1,4 @@
+import { initializeAppBrand } from "@/lib/appIconTheme";
 import { startNativeWindowVisibility } from "@/lib/nativeWindowVisibility";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Loader2, LockKeyhole } from "lucide-react";
@@ -27,6 +28,7 @@ const ChatApp = lazy(() =>
 );
 
 export default function App() {
+  useEffect(initializeAppBrand, []);
   const { t } = useTranslation();
   const user = useAuth((s) => s.user);
   const owner = user?.id ?? null;
