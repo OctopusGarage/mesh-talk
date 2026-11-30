@@ -1,0 +1,12 @@
+基于requirements-work改一下 [Image: vvvvvv.jpg; ref=image_ae480e52-52d7-4519-9041-afdeddcb7818] ， 这个设置绝大多数情况不会改，也不能随便改，应该弱化显示，默认置灰，避免无修改，而且修改需要验证通过菜心，比如touchid之类的。optimise；optimise；optimise；optimise；optimise；optimise；
+
+<t3_context version="1">
+<context kind="image" id="image_ae480e52-52d7-4519-9041-afdeddcb7818">
+name: vvvvvv.jpg
+mimeType: image/jpeg
+sizeBytes: 256057
+attachmentId: 2870c00c-9ba1-4883-bbb1-88f975c8dfd4-e2350164-af35-47f6-8bc7-403d595324ab
+</context>
+</t3_context>
+
+[Attached image "vvvvvv.jpg" is saved at: /Users/kingsonwu/.t3/userdata/attachments/2870c00c-9ba1-4883-bbb1-88f975c8dfd4-e2350164-af35-47f6-8bc7-403d595324ab.jpg]

@@ -3,12 +3,15 @@
   "checkpoint_id": "01M8NTGWDERG0YC7A0A1XEYGCJ",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 5,
+  "checkpoints_count": 6,
   "files_touched": [
+    "docs/CUSTOMIZATION_PACKS.md",
     "docs/decisions.md",
+    "docs/help/topics/customization-packs.md",
     "frontend/src/App.tsx",
     "frontend/src/components/Logo.tsx",
     "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+    "frontend/src/features/chat/settings/AppIconSettings.test.ts",
     "frontend/src/features/chat/settings/AppIconSettings.tsx",
     "frontend/src/lib/appIconTheme.ts",
     "frontend/src/lib/marketplace.ts",
@@ -22,6 +25,7 @@
     "frontend/src/locales/yue.json",
     "frontend/src/locales/zh-Hans.json",
     "frontend/src/locales/zh-Hant.json",
+    "frontend/validation.json",
     "src-tauri/Cargo.toml",
     "src-tauri/src/app_icon.rs",
     "src-tauri/src/lib.rs"
@@ -54,25 +58,32 @@
       "compact_transcript": "/3/transcript.jsonl",
       "content_hash": "/3/content_hash.txt",
       "prompt": "/3/prompt.txt"
+    },
+    {
+      "metadata": "/4/metadata.json",
+      "transcript": "/4/full.jsonl",
+      "compact_transcript": "/4/transcript.jsonl",
+      "content_hash": "/4/content_hash.txt",
+      "prompt": "/4/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 190309,
+    "input_tokens": 282815,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 19007104,
-    "output_tokens": 36348,
-    "api_call_count": 120,
+    "cache_read_tokens": 22433152,
+    "output_tokens": 46267,
+    "api_call_count": 164,
     "subagent_tokens_complete": false
   },
   "redaction": {
-    "replacements": 79523,
+    "replacements": 82348,
     "layers": {
-      "betterleaks": 264,
+      "betterleaks": 286,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 16,
       "credentialed_uri": 0,
-      "entropy": 79269,
+      "entropy": 82072,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0

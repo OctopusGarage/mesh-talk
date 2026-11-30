@@ -1,0 +1,65 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8NTGWDERG0YC7A0A1XEYGCJ",
+  "session_id": "01a22ba2-9d4f-7da2-bea5-1dbdaca81508",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-30T08:53:51.528873Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/CUSTOMIZATION_PACKS.md",
+    "docs/decisions.md",
+    "docs/help/topics/customization-packs.md",
+    "frontend/src/App.tsx",
+    "frontend/src/components/Logo.tsx",
+    "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+    "frontend/src/features/chat/settings/AppIconSettings.test.ts",
+    "frontend/src/features/chat/settings/AppIconSettings.tsx",
+    "frontend/src/lib/appIconTheme.ts",
+    "frontend/src/lib/marketplace.ts",
+    "frontend/src/lib/pack.test.ts",
+    "frontend/src/lib/pack.ts",
+    "frontend/src/locales/en.json",
+    "frontend/src/locales/es.json",
+    "frontend/src/locales/ja.json",
+    "frontend/src/locales/ko.json",
+    "frontend/src/locales/pt-BR.json",
+    "frontend/src/locales/yue.json",
+    "frontend/src/locales/zh-Hans.json",
+    "frontend/src/locales/zh-Hant.json",
+    "frontend/validation.json",
+    "src-tauri/Cargo.toml",
+    "src-tauri/src/app_icon.rs",
+    "src-tauri/src/lib.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "32a8bf28ed8a",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 92506,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3426048,
+    "output_tokens": 9919,
+    "api_call_count": 44,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2825,
+    "layers": {
+      "betterleaks": 22,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2803,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
