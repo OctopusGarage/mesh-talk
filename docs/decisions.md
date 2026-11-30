@@ -30,7 +30,9 @@ make relevant decisions easy to find.
 ## Allow a desktop-local discovery port override
 
 Keep UDP 47474 as the desktop default. Save overrides per installation and bind
-them at the next runtime startup. If binding fails, use the default and report
+them at the next runtime startup. Keep the desktop control locked until the user
+chooses to edit it, and require fresh identity verification before saving a
+changed port. If binding fails, use the default and report
 the actual port in diagnostics. This supports shared LAN configuration without
 changing TCP selection or the managed post-office ports. See
 [managed discovery ports](network-design-reference.md#managed-discovery-ports).

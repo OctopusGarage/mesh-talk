@@ -2085,6 +2085,24 @@
       }
     },
     {
+      "id": "frontend-discovery-port-verification",
+      "paths": [
+        "frontend/src/features/chat/settings/NetworkSettings.tsx",
+        "frontend/src/features/chat/settings/NetworkSettings.test.ts"
+      ],
+      "frontend": ["src/features/chat/settings/NetworkSettings.test.ts"],
+      "capability": {
+        "summary": "Keep the local UDP discovery port locked until explicitly edited.",
+        "guide": "docs/network-design-reference.md#managed-discovery-ports",
+        "invariants": [
+          {
+            "name": "Unchanged, invalid and cancelled drafts do not submit, and a successful save restores the locked control.",
+            "reference": "docs/network-design-reference.md#managed-discovery-ports"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-discovery-origin",
       "paths": [
         "frontend/src/features/chat/memberProfileDetails.ts",

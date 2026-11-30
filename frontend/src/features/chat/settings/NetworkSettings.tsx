@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { LockKeyhole, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
@@ -87,52 +87,11 @@ export function NetworkSettings({
               </select>
             }
           />
-          <SettingsRow
-            id="setting-discovery-port"
-            icon={icon}
-            title={t("settings.discoveryPort")}
-            desc={t("settings.discoveryPortDesc")}
-            control={
-              <form
-                key={JSON.stringify([c.owner, s.discovery_port])}
-                className="flex items-center gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const port = Number(
-                    new FormData(event.currentTarget).get("port"),
-                  );
-                  if (
-                    !c.saving &&
-                    Number.isInteger(port) &&
-                    port >= 1 &&
-                    port <= 65535
-                  ) {
-                    void c.update({ discovery_port: port }, "connection");
-                  }
-                }}
-              >
-                <Input
-                  id="setting-discovery-port"
-                  name="port"
-                  aria-describedby="setting-discovery-port-help"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  required
-                  defaultValue={s.discovery_port ?? 47474}
-                  disabled={c.saving}
-                  className="w-24"
-                />
-                <Button
-                  type="submit"
-                  variant="outline"
-                  size="sm"
-                  disabled={c.saving}
-                >
-                  {t("common.save")}
-                </Button>
-              </form>
-            }
+          <DiscoveryPortSetting
+            key={JSON.stringify([c.owner, s.discovery_port])}
+            port={s.discovery_port ?? 47474}
+            saving={c.saving}
+            update={c.update}
           />
           <div className="flex justify-end py-2 max-[700px]:justify-start">
             <Button
@@ -322,5 +281,83 @@ export function NetworkSettings({
         </SettingsSection>
       )}
     </>
+  );
+}
+
+function DiscoveryPortSetting({
+  port,
+  saving,
+  update,
+}: {
+  port: number;
+  saving: boolean;
+  update: SettingsController["update"];
+}) {
+  const { t } = useTranslation();
+  const [draft, setDraft] = useState<string | null>(null);
+  const editing = draft !== null;
+  const candidate = Number(draft);
+  const canSave =
+    editing &&
+    !saving &&
+    Number.isInteger(candidate) &&
+    candidate >= 1 &&
+    candidate <= 65535 &&
+    candidate !== port;
+
+  return (
+    <SettingsRow
+      id="setting-discovery-port"
+      icon={<LockKeyhole className="h-4 w-4" />}
+      title={t("settings.discoveryPort")}
+      desc={t("settings.discoveryPortDesc")}
+      control={
+        <form
+          className="flex max-w-full flex-wrap items-center gap-2"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (
+              canSave &&
+              (await update({ discovery_port: candidate }, "connection"))
+            ) {
+              setDraft(null);
+            }
+          }}
+        >
+          <Input
+            id="setting-discovery-port"
+            aria-describedby="setting-discovery-port-help"
+            type="number"
+            min={1}
+            max={65535}
+            required
+            value={draft ?? port}
+            onChange={(event) => setDraft(event.target.value)}
+            disabled={!editing || saving}
+            className="w-24 tabular-nums disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="text-muted-foreground"
+            disabled={saving}
+            onClick={() => setDraft(editing ? null : String(port))}
+          >
+            {t(editing ? "common.cancel" : "settings.editDiscoveryPort")}
+          </Button>
+          {editing && (
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              disabled={!canSave}
+            >
+              {t("common.save")}
+            </Button>
+          )}
+        </form>
+      }
+    />
   );
 }

@@ -1652,6 +1652,33 @@
       "consumers": ["frontend-sensitive-operations"]
     },
     {
+      "id": "desktop-discovery-port-verification",
+      "paths": ["src-tauri/src/settings.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "denied_discovery_port_change_leaves_installation_untouched",
+            "successful_settings_save_releases_serialization_before_live_application"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Protect changes to the installation-local UDP discovery port with fresh identity verification.",
+        "guide": "docs/network-design-reference.md#managed-discovery-ports",
+        "invariants": [
+          {
+            "name": "Port-only edits require exact session authority and persist only installation settings before acknowledging the change.",
+            "reference": "docs/network-design-reference.md#managed-discovery-ports"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify the native macOS authentication prompt and the non-macOS account-password fallback on desktop."
+      ],
+      "consumers": ["frontend-discovery-port-verification"]
+    },
+    {
       "id": "desktop-group-mute",
       "paths": [
         "src-tauri/src/settings.rs",

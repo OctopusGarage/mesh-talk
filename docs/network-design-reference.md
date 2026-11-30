@@ -62,8 +62,11 @@ Visibility is checked before inventory work and again at each admitted send.
 ### Managed discovery ports
 
 Desktop discovery defaults to UDP 47474. The desktop's local UDP discovery port
-setting is installation-local and applies on the next runtime startup. LAN
-participants need matching ports for multicast discovery. If the override
+setting is installation-local and applies on the next runtime startup. The control
+starts locked. Editing stages a local draft, and submitting a changed port requires
+[fresh identity verification](privacy-controls.md#verify-sensitive-operations).
+The desktop verifies the current session at commit and persists a port-only edit
+without writing account preferences or rebinding the live socket. LAN participants need matching ports for multicast discovery. If the override
 cannot bind, desktop startup uses the default and diagnostics report the actual
 port. The desktop retains the bound socket across startup, without an extra
 timer or discovery worker. Every managed post office uses dedicated UDP

@@ -508,6 +508,30 @@ impl SettingsState {
         Ok(inner.global.clone())
     }
 
+    fn commit_discovery_port(
+        &self,
+        owner: &str,
+        revision: u64,
+        port: Option<std::num::NonZeroU16>,
+        path: impl FnOnce() -> Option<std::path::PathBuf>,
+    ) -> Result<(), CommandError> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.owner.as_deref() != Some(owner) || inner.revision != revision {
+            return Err(CommandError::Authorization("settings superseded".into()));
+        }
+        if inner.global.discovery_port == port {
+            return Ok(());
+        }
+        let path = path().ok_or_else(|| CommandError::Io("No settings directory".into()))?;
+        let mut global = inner.global.clone();
+        global.discovery_port = port;
+        config_store::write_account(&path, &global)?;
+        inner.global = global;
+        inner.current.discovery_port = port;
+        inner.revision += 1;
+        Ok(())
+    }
+
     fn update_without_owner(&self, settings: AppSettings) -> Result<GlobalSettings, CommandError> {
         let mut inner = self.0.lock().unwrap();
         if inner.owner.is_some() {
@@ -1039,13 +1063,46 @@ pub async fn set_app_settings<R: tauri::Runtime>(
             None => settings.clone(),
         };
         let next = normalize_settings(next)?;
-        if requires_identity_verification(&previous, &next) {
+        let port_changed = previous.discovery_port != next.discovery_port;
+        let port_only = patch
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|fields| fields.len() == 1 && fields.contains_key("discovery_port"));
+        let reason = if port_changed {
+            Some("change the Mesh Talk local discovery port")
+        } else if requires_identity_verification(&previous, &next) {
+            Some("change Mesh-Talk privacy protections")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
             let verified = admission
                 .take()
                 .unwrap()
-                .verify_identity(password, "change Mesh-Talk privacy protections")
+                .verify_identity(password, reason)
                 .await?;
             admission = Some(verified);
+        }
+        if port_only {
+            return admission
+                .as_ref()
+                .unwrap()
+                .with_runtime(|runtime| {
+                    require_settings_account(runtime, expected_account.as_deref())?;
+                    state.commit_discovery_port(
+                        owner,
+                        entry_revision.unwrap(),
+                        next.discovery_port,
+                        || {
+                            #[cfg(test)]
+                            if let Some(path) = &state.2 {
+                                return Some(path.clone());
+                            }
+                            config_store::config_path(&app, SETTINGS_FILE)
+                        },
+                    )
+                })
+                .await;
         }
     }
     // Remembered credentials share authentication ordering with login, logout,
@@ -1307,6 +1364,15 @@ mod tests {
 
     #[tokio::test]
     async fn denied_saved_login_change_leaves_acknowledged_settings_untouched() {
+        assert_denied_settings_change(serde_json::json!({"stay_signed_in": true})).await;
+    }
+
+    #[tokio::test]
+    async fn denied_discovery_port_change_leaves_installation_untouched() {
+        assert_denied_settings_change(serde_json::json!({"discovery_port": 51000})).await;
+    }
+
+    async fn assert_denied_settings_change(patch: serde_json::Value) {
         use tauri::Manager;
         let root = tempfile::tempdir().unwrap();
         let auth = crate::state::AppState::new(crate::services::auth_service::AuthService::new(
@@ -1346,13 +1412,14 @@ mod tests {
             app.state(),
             Some("settings-owner".into()),
             state.get(),
-            Some(serde_json::json!({"stay_signed_in": true})),
+            Some(patch),
             None,
             None,
         )
         .await;
         assert!(matches!(result, Err(CommandError::Auth(_))));
         assert!(!state.get().stay_signed_in);
+        assert_eq!(state.get().discovery_port, None);
         assert!(!root.path().join("settings.json").exists());
         assert!(!root.path().join("account.json").exists());
     }
@@ -1397,7 +1464,7 @@ mod tests {
         let account = runtime.account_id().to_owned();
         *node.0.write().await = Some(runtime);
         let app = tauri::test::mock_builder()
-            .manage(auth)
+            .manage(auth.clone())
             .manage(state.clone())
             .manage(node.clone())
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -1412,7 +1479,7 @@ mod tests {
                 Some(lease.owner().into()),
                 state.get(),
                 Some(serde_json::json!({"ringtone": "digital"})),
-                Some(account),
+                Some(account.clone()),
                 None,
             ),
         )
@@ -1422,6 +1489,36 @@ mod tests {
         assert_eq!(state.get().ringtone, "digital");
         assert!(state.account_path(lease.owner()).unwrap().exists());
         assert!(state.1.try_lock().is_ok());
+        let global_path = root.path().join("settings.json");
+        let set_port = || {
+            set_app_settings(
+                app.handle().clone(),
+                app.state(),
+                app.state(),
+                app.state(),
+                Some(lease.owner().into()),
+                state.get(),
+                Some(serde_json::json!({"discovery_port": 51000})),
+                Some(account.clone()),
+                None,
+            )
+        };
+        std::fs::create_dir(&global_path).unwrap();
+        auth.app_lock().set_identity_verifier(|| Ok(()));
+        assert!(matches!(set_port().await, Err(CommandError::Io(_))));
+        assert_eq!(state.get().discovery_port, None);
+        std::fs::remove_dir(&global_path).unwrap();
+        let account_path = state.account_path(lease.owner()).unwrap();
+        let account_before = std::fs::read(&account_path).unwrap();
+        auth.app_lock().set_identity_verifier(|| Ok(()));
+        set_port().await.unwrap();
+        let global = config_store::read_account::<GlobalSettings>(&global_path);
+        assert_eq!(global.discovery_port.unwrap().get(), 51000);
+        assert_eq!(state.get().discovery_port, global.discovery_port);
+        assert_eq!(std::fs::read(&account_path).unwrap(), account_before);
+        auth.app_lock()
+            .set_identity_verifier(|| panic!("unchanged port must not prompt"));
+        set_port().await.unwrap();
         node.0.write().await.take().unwrap().stop().await;
     }
 

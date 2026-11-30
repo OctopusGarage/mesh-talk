@@ -207,25 +207,48 @@ it("groups discovery, network visibility and delivery without duplicating contro
   expect(host.querySelectorAll("#setting-post-office")).toHaveLength(1);
 });
 
-it("saves a custom local UDP discovery port explicitly", async () => {
+it("locks the discovery port until editing and submits only a changed valid port", async () => {
   await render();
-  const input = host.querySelector<HTMLInputElement>("#setting-discovery-port");
-  expect(input?.value).toBe("47474");
-  await act(async () => {
-    input!.value = "65536";
-    input!.form!.dispatchEvent(
-      new Event("submit", { bubbles: true, cancelable: true }),
-    );
-  });
+  const input = host.querySelector<HTMLInputElement>(
+    "#setting-discovery-port",
+  )!;
+  const button = (key: string) =>
+    [...host.querySelectorAll("button")].find(
+      (node) => node.textContent === key,
+    )!;
+  const change = (value: string) => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  expect(input.value).toBe("47474");
+  expect(input.disabled).toBe(true);
+  expect(button("common.save")).toBeUndefined();
+  await act(async () => button("settings.editDiscoveryPort").click());
+  expect(input.disabled).toBe(false);
+  expect(button("common.save").disabled).toBe(true);
+  await act(async () => change("65536"));
+  expect(button("common.save").disabled).toBe(true);
+  await act(async () => change("51000"));
+  await act(async () => button("common.cancel").click());
+  expect(input.value).toBe("47474");
+  expect(input.disabled).toBe(true);
   expect(mocks.update).not.toHaveBeenCalled();
-  await act(async () => {
-    input!.value = "51000";
-    input!.form!.dispatchEvent(
+
+  await act(async () => button("settings.editDiscoveryPort").click());
+  await act(async () => change("51000"));
+  expect(button("common.save").disabled).toBe(false);
+  mocks.update.mockResolvedValue(true);
+  await act(async () =>
+    input.form!.dispatchEvent(
       new Event("submit", { bubbles: true, cancelable: true }),
-    );
-  });
+    ),
+  );
   expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
     { discovery_port: 51000 },
     "connection",
   );
+  expect(input.disabled).toBe(true);
 });
