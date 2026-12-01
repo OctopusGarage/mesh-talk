@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useSerialPoll } from "@/features/chat/useSerialPoll";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { googleDrive, type DriveProgress } from "@/lib/api/googleDrive";
 export function GoogleDriveProgress({
@@ -6,26 +8,24 @@ export function GoogleDriveProgress({
 }: {
   connectionId: string;
 }) {
+  return <ConnectionProgress key={connectionId} connectionId={connectionId} />;
+}
+function ConnectionProgress({ connectionId }: { connectionId: string }) {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<DriveProgress | null>(null);
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const next = await googleDrive.progress(connectionId);
-        if (active) setProgress(next);
-      } catch {
-        /* Parent operation reports the actionable failure. */
-      }
-      if (active) timer = setTimeout(() => void poll(), 500);
-    };
-    void poll();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [connectionId]);
+  const subscribe = useCallback(
+    (wake: () => void) =>
+      listen(`drive-progress-${connectionId}`, wake, { target: "main" }),
+    [connectionId],
+  );
+  useSerialPoll(
+    true,
+    500,
+    () => googleDrive.progress(connectionId),
+    setProgress,
+    () => {},
+    subscribe,
+  );
   const phase = progress?.phase;
   const label =
     phase === "uploading"

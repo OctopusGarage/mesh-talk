@@ -9,6 +9,7 @@ struct LockInner {
     lease: Option<SessionLease>,
     generation: u64,
     authorization_revision: u64,
+    authorization_changes: tokio::sync::watch::Sender<()>,
     last_activity: Instant,
     call_active: bool,
     #[cfg(test)]
@@ -21,11 +22,19 @@ impl Default for LockInner {
             lease: None,
             generation: 0,
             authorization_revision: 0,
+            authorization_changes: Default::default(),
             last_activity: Instant::now(),
             call_active: false,
             #[cfg(test)]
             identity_verifier: None,
         }
+    }
+}
+
+impl LockInner {
+    fn advance_authorization(&mut self) {
+        self.authorization_revision = self.authorization_revision.wrapping_add(1);
+        self.authorization_changes.send_replace(());
     }
 }
 
@@ -72,6 +81,15 @@ impl AppLock {
             .map_err(|_| CommandError::Internal("lock unavailable".into()))
     }
 
+    pub(crate) fn subscribe_authorization(
+        &self,
+    ) -> Result<tokio::sync::watch::Receiver<()>, CommandError> {
+        self.0
+            .lock()
+            .map(|inner| inner.authorization_changes.subscribe())
+            .map_err(|_| CommandError::Internal("lock unavailable".into()))
+    }
+
     /// Keep lock transitions serialized through the final sensitive projection.
     pub(crate) fn with_unchanged_revision<T>(
         &self,
@@ -99,7 +117,7 @@ impl AppLock {
             .0
             .lock()
             .map_err(|_| CommandError::Internal("lock unavailable".into()))?;
-        inner.authorization_revision = inner.authorization_revision.wrapping_add(1);
+        inner.advance_authorization();
         inner.generation = lease.generation();
         inner.lease = Some(lease);
         inner.call_active = false;
@@ -116,7 +134,7 @@ impl AppLock {
                 "session changed while locked".into(),
             ));
         }
-        guard.authorization_revision = guard.authorization_revision.wrapping_add(1);
+        guard.advance_authorization();
         guard.lease = None;
         guard.last_activity = Instant::now();
         Ok(())
@@ -124,7 +142,7 @@ impl AppLock {
 
     pub fn clear(&self) {
         if let Ok(mut guard) = self.0.lock() {
-            guard.authorization_revision = guard.authorization_revision.wrapping_add(1);
+            guard.advance_authorization();
             guard.lease = None;
             guard.call_active = false;
             guard.last_activity = Instant::now();
@@ -182,7 +200,7 @@ impl AppLock {
                 let still_due =
                     inner.generation == lease.generation() && due(&inner, settings, hidden);
                 if still_due {
-                    inner.authorization_revision = inner.authorization_revision.wrapping_add(1);
+                    inner.advance_authorization();
                     inner.lease = Some(lease.clone());
                     app.lan_review.stop(&lease);
                     mesh_talk_core::transport::diagnostics::stop_current();

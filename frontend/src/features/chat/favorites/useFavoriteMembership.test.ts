@@ -244,3 +244,13 @@ it("drains a timed-out second page before starting one invalidated scan", async 
   await act(async () => release({ saved_message_ids: [] }));
   expect(mock.inspect).toHaveBeenCalledTimes(4);
 });
+
+it("recomputes the outstanding wall deadline on foreground after a clock jump", async () => {
+  const end = Date.now() + 60_000;
+  await mount("first", [{ ...message, expiresAtMs: end }]);
+  vi.setSystemTime(end - 100);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  const reads = mock.inspect.mock.calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mock.inspect).toHaveBeenCalledTimes(reads + 1);
+});

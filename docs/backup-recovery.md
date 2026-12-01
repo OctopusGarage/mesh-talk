@@ -126,6 +126,15 @@ local device settings.
 
 ## Google Drive backup and restore
 
+The active transfer publishes a connection-scoped progress wake to the main
+window on phase changes and at most four times per second within a phase.
+The visible progress view reads the authorized snapshot, reconciles after
+listener installation and on activation, and uses sparse repair. If event
+registration fails it retains its serial half-second fallback. Cancellation,
+desktop session replacement and app-lock revision changes wake pending transfers.
+An admitted snapshot drains its runtime restart before returning a retirement
+error.
+
 Google Drive is an optional destination for the same encrypted `.mtbackup` format.
 Backups run only when requested; there is no schedule or background cloud sync.
 

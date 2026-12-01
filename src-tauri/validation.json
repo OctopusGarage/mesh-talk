@@ -1358,7 +1358,7 @@
         "guide": "docs/backup-recovery.md#google-drive-backup-and-restore",
         "invariants": [
           {
-            "name": "Active Drive connections and pending work belong to the exact desktop session generation; saved refresh grants are encrypted per local user, signed-out restore remains temporary, and recovery keys never reach Google.",
+            "name": "Drive session and lock retirement wake pending transfers, while snapshots drain through restart. Active connections belong to the exact desktop generation; saved refresh grants are encrypted per local user, signed-out restore remains temporary, and recovery keys never reach Google.",
             "reference": "docs/backup-recovery.md#google-drive-security-and-boundaries"
           },
           {

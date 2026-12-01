@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
+import {
+  scheduleRefreshDeadline,
+  startRecoveryRefresh,
+} from "@/lib/recoveryRefresh";
 import { startTrackedRead } from "@/lib/readDeadline";
 import { messageFavorites } from "@/lib/api/messageFavorites";
 import {
@@ -91,25 +94,29 @@ export function useFavoriteMembership(
       }
     };
     void load();
-    const stopRecovery = startRecoveryRefresh(() => void load(), {
-      background: false,
-    });
-    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelExpiry: (() => void) | undefined;
+    const deadlines = expiries.split(",").map(Number);
     const scheduleExpiry = () => {
-      const next = expiries
-        .split(",")
-        .map(Number)
-        .find((end) => end > Date.now());
+      cancelExpiry?.();
+      const now = Date.now();
+      const next = deadlines.find((end) => end > now);
       if (next === undefined) return;
-      expiryTimer = setTimeout(
+      cancelExpiry = scheduleRefreshDeadline(
+        Math.min(2_147_483_647, next - now),
         () => {
-          void load();
+          if (Date.now() >= next) void load();
           scheduleExpiry();
         },
-        Math.min(2_147_483_647, Math.max(1, next - Date.now())),
       );
     };
     scheduleExpiry();
+    const stopRecovery = startRecoveryRefresh(
+      () => {
+        scheduleExpiry();
+        void load();
+      },
+      { background: false },
+    );
     const stop = subscribeSyncInvalidation((change) => {
       if (change.owner === lease.owner && isDocumentInvalidation(change))
         void load();
@@ -117,7 +124,7 @@ export function useFavoriteMembership(
     return () => {
       active = false;
       stopRecovery();
-      clearTimeout(expiryTimer);
+      cancelExpiry?.();
       stop();
     };
   }, [kind, target, requested, scope, expiries]);

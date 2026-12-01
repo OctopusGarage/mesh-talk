@@ -19,7 +19,10 @@ export function useSerialPoll<T>(
   request: () => Promise<T>,
   onResult: (result: T) => void,
   onError: (error: unknown) => void,
-  wakeOn?: SyncInvalidation["kind"] | "connectivity",
+  wakeOn?:
+    | SyncInvalidation["kind"]
+    | "connectivity"
+    | ((wake: () => void) => Promise<() => void>),
   acceptsInvalidation?: (change: SyncInvalidation) => boolean,
   pushRecoveryMs = RECOVERY_REFRESH_MS,
 ) {
@@ -36,11 +39,15 @@ export function useSerialPoll<T>(
     let servingActivation = false;
     let cancelDeadline: (() => void) | undefined;
     const hidden = () => document.hidden || isNativeWindowMinimized();
+    let nativeSubscribed = false;
     const schedule = () => {
       cancelDeadline?.();
       if (!active || busy || hidden()) return;
       const delay =
-        wakeOn && wakeOn !== "connectivity" && supportsPushState()
+        nativeSubscribed ||
+        (typeof wakeOn === "string" &&
+          wakeOn !== "connectivity" &&
+          supportsPushState())
           ? pushRecoveryMs
           : intervalMs;
       cancelDeadline = scheduleRefreshDeadline(delay, () => poll());
@@ -79,13 +86,32 @@ export function useSerialPoll<T>(
           void read.settled.then(release);
         });
     };
-    const unlisten = subscribeSyncInvalidation((change) => {
-      if (
-        change.kind === wakeOn &&
-        (handlers.current.acceptsInvalidation?.(change) ?? true)
-      )
-        poll(true);
-    });
+    let unlisten: (() => void) | undefined;
+    if (typeof wakeOn === "function") {
+      void wakeOn(() => poll(true)).then(
+        (stop) => {
+          if (!active) {
+            stop();
+            return;
+          }
+          nativeSubscribed = true;
+          unlisten = stop;
+          // Read after registration, including changes missed by a slow installation.
+          poll(true);
+        },
+        () => {
+          poll(true); // Initial snapshot and normal fallback without native wakes.
+        },
+      );
+    } else if (wakeOn && wakeOn !== "connectivity") {
+      unlisten = subscribeSyncInvalidation((change) => {
+        if (
+          change.kind === wakeOn &&
+          (handlers.current.acceptsInvalidation?.(change) ?? true)
+        )
+          poll(true);
+      });
+    }
     let activationQueued = false;
     const stopActivation = subscribeRefreshActivation(
       (source) => {
@@ -110,12 +136,14 @@ export function useSerialPoll<T>(
         connectivity: wakeOn === "connectivity",
       },
     );
-    poll();
+    if (typeof wakeOn === "function")
+      schedule(); // A stalled registration still has a deadline.
+    else poll();
     return () => {
       active = false;
       cancelDeadline?.();
       stopActivation();
-      unlisten();
+      unlisten?.();
     };
   }, [enabled, intervalMs, wakeOn, pushRecoveryMs]);
 }

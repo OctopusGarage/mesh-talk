@@ -370,6 +370,15 @@ fn registered_cloud_commands_round_trip_real_archive_and_restart_runtime() {
                 media,
             )
         });
+    let progress_wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = progress_wakes.clone();
+    tauri::Listener::listen(
+        &source.view,
+        format!("drive-progress-{CONNECTION}"),
+        move |_| {
+            observed.fetch_add(1, Ordering::Relaxed);
+        },
+    );
     source.grant(&provider.client);
     assert_eq!(
         source.invoke("google_drive_list", json!({})).unwrap(),
@@ -380,6 +389,10 @@ fn registered_cloud_commands_round_trip_real_archive_and_restart_runtime() {
     let backup = source
         .invoke("google_drive_create_backup", json!({"recoveryKey":key}))
         .unwrap();
+    assert!(
+        progress_wakes.load(Ordering::Relaxed) >= 3,
+        "snapshot, uploading and complete wakes"
+    );
     assert_eq!(backup["preview"]["account_id"], account);
     assert_eq!(backup["preview"]["favorites"], 1);
     assert_eq!(backup["preview"]["favorite_files"], 2);

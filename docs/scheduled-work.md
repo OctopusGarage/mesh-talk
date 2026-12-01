@@ -25,6 +25,13 @@ Reuse the entry point that already owns the business work. Reference examples
 show the scheduling pattern to follow when a different lifecycle or authority
 requires its own owner.
 
+Drive progress registers a native wake with the serial view reader. A successful
+registration switches to sparse repair after a catch-up read. Favorites display
+and membership expiry use the shared renderer deadline timer while retaining
+their own wall-clock and data authority. The Bridge Directory worker parks its
+renewal tick while discovery policy disallows registration; policy and network
+changes can still wake it, and eligibility restoration starts a wave immediately.
+
 ## Component contracts for new registrations
 
 These contracts define how a shared scheduling component should behave when

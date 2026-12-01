@@ -234,3 +234,10 @@ Register snapshot recovery through the existing refresh owners. Serial reads and
 activation-based reconciliation share the nearest deadline and lifecycle listeners.
 Each business owner retains its own visibility, retry, and stale-result policy.
 See [scheduled work and recovery](scheduled-work.md).
+
+## Drive and Bridge work wake from their lifecycle owners
+
+Drive uses connection-scoped progress hints and native authorization changes for
+active transfers. Snapshots keep their existing restart ownership through
+retirement. Bridge directory renewals run only while registration is allowed.
+See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).

@@ -229,9 +229,10 @@ impl Node {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut network = self.network_changes.subscribe();
         let mut policy = BridgePolicyStamp::capture(&self);
+        let mut allowed = self.bridge_directory_allowed();
         loop {
             tokio::select! {
-                _ = tick.tick() => {},
+                _ = tick.tick(), if allowed => {},
                 _ = self.bridge_notify.notified() => {},
                 _ = network.changed() => {
                     waves.shutdown().await;
@@ -248,9 +249,14 @@ impl Node {
                 self.bridge_refresh.lock().await.generation = None;
                 policy = current_policy;
             }
-            if !self.bridge_directory_allowed() {
+            let previously_allowed = allowed;
+            allowed = self.bridge_directory_allowed();
+            if !allowed {
                 waves.shutdown().await;
                 continue;
+            }
+            if !previously_allowed {
+                tick.reset();
             }
             if waves.len() < MAX_CONCURRENT_DIRECTORY_QUERIES {
                 let node = self.clone();
@@ -1082,6 +1088,37 @@ mod tests {
         .unwrap();
         node.set_bridge_discovery_enabled(true);
         node
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disabled_directory_parks_until_policy_enables_renewal() {
+        use std::{
+            future::{Future, poll_fn},
+            sync::atomic::AtomicUsize,
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let node = directory_client(temp.path());
+        node.set_bridge_discovery_enabled(false);
+        let mut worker = Box::pin(node.clone().run_bridge_directory());
+        let polls = Arc::new(AtomicUsize::new(0));
+        let observed = polls.clone();
+        let task = tokio::spawn(poll_fn(move |cx| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            worker.as_mut().poll(cx)
+        }));
+        tokio::task::yield_now().await;
+        let baseline = polls.load(Ordering::Relaxed);
+        assert!(baseline > 0);
+        tokio::time::advance(DIRECTORY_REFRESH_INTERVAL * 10).await;
+        tokio::task::yield_now().await;
+        assert_eq!(polls.load(Ordering::Relaxed), baseline);
+        node.set_bridge_discovery_enabled(true);
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert!(node.bridge_refresh.lock().await.generation.is_some());
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
     }
 
     #[tokio::test]

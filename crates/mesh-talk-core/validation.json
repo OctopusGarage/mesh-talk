@@ -2616,7 +2616,7 @@
             "reference": "docs/network-design-reference.md#optional-registration-origin-disclosure"
           },
           {
-            "name": "Opt-out serializes with active sends and invalidates prepared work; original 15-second consent leases cannot be renewed by forwarding or presentation tolerance",
+            "name": "Disabled directory registration parks periodic renewal and policy re-enablement wakes it. Opt-out serializes with active sends and invalidates prepared work; original 15-second consent leases cannot be renewed by forwarding or presentation tolerance",
             "reference": "docs/network-design-reference.md#optional-registration-origin-disclosure"
           },
           {
