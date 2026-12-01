@@ -1,0 +1,3 @@
+Act as the research sub-agent for this task.
+
+Quick independent primary-source check of an open-source IM conferencing whiteboard implementation (Jitsi Meet). Inspect official source, report exact links and write a short sourced English note in tmp/im-whiteboard-source.md. No other edits.
