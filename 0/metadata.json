@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8RBT9SHAJ0R151G6N6NXTTM",
+  "session_id": "01a22b48-8ea3-7f11-8cfb-19ce61726917",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-01T08:33:53.386543Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "crates/mesh-talk-core/src/node/opaque_relay/incremental.rs",
+    "docs/decisions.md",
+    "docs/event-driven-design.md",
+    "frontend/src/features/chat/Sidebar.test.ts",
+    "frontend/src/features/chat/Sidebar.tsx",
+    "frontend/src/features/chat/sidebar/conversationList.ts",
+    "frontend/src/store/chat.test.ts",
+    "frontend/src/store/chat.ts"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "a352946e0e26",
+  "compact_transcript_start": 0,
+  "redaction": {
+    "replacements": 10,
+    "layers": {
+      "betterleaks": 10,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 6
+  }
+}
