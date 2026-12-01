@@ -1,10 +1,12 @@
+import { callWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { useGroupVoice } from "./groupVoice";
 import { create } from "zustand";
 import { calls, privacy } from "@/lib/api";
 import { errorMessage } from "@/lib/error";
 import { useAuth } from "@/store/auth";
 import { useSettings } from "@/store/settings";
-import type { CallSignalEvent } from "@/lib/types";
+import { rosterProjection } from "@/lib/rosterProjection";
+import type { CallSignalEvent, PeerInfo } from "@/lib/types";
 
 /**
  * 1:1 voice/video calling over WebRTC, signaled across the mesh (see lib/api `calls`).
@@ -109,7 +111,7 @@ interface CallState {
   toggleCam: () => void;
   startWindowShare: () => Promise<void>;
   stopWindowShare: () => Promise<void>;
-  onSignal: (e: CallSignalEvent) => void;
+  onSignal: (e: CallSignalEvent, peerAccountId?: string | null) => void;
   /** Dismiss the transient end-of-call note (declined / busy / failed). */
   clearEnded: () => void;
   /** Stop capture + tear down any active call (called on logout). */
@@ -120,13 +122,32 @@ interface CallState {
 // trigger re-renders and so we never serialize a live RTCPeerConnection.
 let pc: RTCPeerConnection | null = null;
 let pcPreparation: AbortController | null = null;
-let pendingOffer: { sdp: string; video: boolean } | null = null;
+// Each incoming offer owns a distinct binding. Accept transfers that same object
+// to the connection and retained snapshot, so a later ringing offer cannot rebind it.
+type IncomingPeer = { deviceId: string; accountId: string | null };
+let boardPeer: IncomingPeer | null = null;
+let pendingOffer: {
+  sdp: string;
+  video: boolean;
+  peer: IncomingPeer;
+} | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 /** While an OUTGOING call is ringing, the devices still being rung (we offered to all of the
  * account's devices). Emptied once one answers (it becomes the locked `peerId`) or the call
  * ends. Always empty for an incoming call. */
 let ringingPeers: string[] = [];
 let outgoingOffered = false;
+
+/** Called only when the chat runtime publishes a changed, owner-checked roster. */
+export function observeCallPeerRoster(peers: readonly PeerInfo[]) {
+  for (const peer of [pendingOffer?.peer, boardPeer]) {
+    if (!peer || peer.accountId) continue;
+    const account = rosterProjection(peers).accountForDevice(peer.deviceId);
+    if (!account) continue;
+    peer.accountId = account;
+    if (peer === boardPeer) callWhiteboard.bindPeerAccount(account);
+  }
+}
 
 const CONNECT_TIMEOUT_MS = 20_000;
 
@@ -253,13 +274,65 @@ export const useCalls = create<CallState>((set, get) => {
     return { conn, signal: preparation.signal };
   }
 
+  let stopBoardOwnerWatch: (() => void) | null = null;
+  function forgetWhiteboard() {
+    boardPeer = null;
+    stopBoardOwnerWatch?.();
+    stopBoardOwnerWatch = null;
+    callWhiteboard.close(false);
+  }
+  function beginWhiteboardOwner() {
+    forgetWhiteboard();
+    const { user, generation } = useAuth.getState();
+    stopBoardOwnerWatch = useAuth.subscribe((now) => {
+      if (now.user?.id !== user?.id || now.generation !== generation)
+        forgetWhiteboard();
+    });
+  }
+
+  function prepareWhiteboard(
+    conn: RTCPeerConnection,
+    caller: boolean,
+    peer: { accountId: string | null },
+  ) {
+    const ownerWatch = stopBoardOwnerWatch;
+    if (!ownerWatch) return;
+    if (caller) {
+      // Optional SCTP support must not prevent a legacy webview from placing a call.
+      try {
+        const channel = conn.createDataChannel?.(WHITEBOARD_CHANNEL, {
+          ordered: true,
+        });
+        if (channel) callWhiteboard.attach(channel, "caller", peer.accountId);
+      } catch {
+        /* Voice/video can still negotiate normally. */
+      }
+    } else {
+      let admitted = false;
+      conn.ondatachannel = ({ channel }) => {
+        if (admitted || pc !== conn || stopBoardOwnerWatch !== ownerWatch) {
+          channel.close();
+          return;
+        }
+        admitted = callWhiteboard.attach(channel, "callee", peer.accountId);
+      };
+    }
+  }
+
   function cleanup() {
+    callWhiteboard.close(true);
+    if (callWhiteboard.store.getState().phase !== "ended") {
+      boardPeer = null;
+      stopBoardOwnerWatch?.();
+      stopBoardOwnerWatch = null;
+    }
     releaseWindow();
     if (connectTimer) clearTimeout(connectTimer);
     connectTimer = null;
     pcPreparation?.abort();
     pcPreparation = null;
     if (pc) {
+      pc.ondatachannel = null;
       pc.ontrack = null;
       pc.onconnectionstatechange = null;
       pc.close();
@@ -346,6 +419,7 @@ export const useCalls = create<CallState>((set, get) => {
       if (target.deviceIds.length === 0) return;
       const owner = useAuth.getState().user?.id;
       if (!owner) return;
+      beginWhiteboardOwner();
       const callId = crypto.randomUUID();
       ringingPeers = [];
       set({
@@ -388,6 +462,7 @@ export const useCalls = create<CallState>((set, get) => {
         preparation = signal;
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
+        prepareWhiteboard(conn, true, target);
         const offer = await conn.createOffer();
         await conn.setLocalDescription(offer);
         const sdp = await gatherComplete(conn, signal);
@@ -442,7 +517,9 @@ export const useCalls = create<CallState>((set, get) => {
     accept: async () => {
       const { phase, peerId, callId } = get();
       if (phase !== "incoming" || !pendingOffer || !peerId || !callId) return;
+      beginWhiteboardOwner();
       const offer = pendingOffer;
+      boardPeer = offer.peer;
       pendingOffer = null;
       let captured = false;
       let preparation: AbortSignal | null = null;
@@ -467,6 +544,7 @@ export const useCalls = create<CallState>((set, get) => {
         preparation = signal;
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
+        prepareWhiteboard(conn, false, offer.peer);
         await conn.setRemoteDescription({ type: "offer", sdp: offer.sdp });
         const answer = await conn.createAnswer();
         await conn.setLocalDescription(answer);
@@ -596,7 +674,7 @@ export const useCalls = create<CallState>((set, get) => {
       set({ camOn: next });
     },
 
-    onSignal: (e) => {
+    onSignal: (e, peerAccountId = null) => {
       const msg = parseSignal(e.payload);
       if (!msg) return;
       const { phase, callId, peerId } = get();
@@ -621,7 +699,11 @@ export const useCalls = create<CallState>((set, get) => {
           });
           return;
         }
-        pendingOffer = { sdp: msg.sdp, video: msg.video };
+        pendingOffer = {
+          sdp: msg.sdp,
+          video: msg.video,
+          peer: { deviceId: e.from, accountId: peerAccountId },
+        };
         set({
           phase: "incoming",
           peerId: e.from,
@@ -686,6 +768,9 @@ export const useCalls = create<CallState>((set, get) => {
         retryTarget: null,
       }),
 
-    teardown: () => end(null, "hangup"),
+    teardown: () => {
+      end(null, "hangup");
+      forgetWhiteboard();
+    },
   };
 });

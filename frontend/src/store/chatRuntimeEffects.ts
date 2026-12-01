@@ -1,4 +1,6 @@
+import { rosterProjection } from "@/lib/rosterProjection";
 import type {
+  PeerInfo,
   CallSignalEvent,
   FileProgressEvent,
   ProfileReceivedEvent,
@@ -51,8 +53,17 @@ export function applyChatProfile(event: ProfileReceivedEvent) {
   void useAccountProfiles.getState().invalidate(event.account_id);
 }
 
-export function applyChatCallSignal(event: CallSignalEvent, self: string) {
-  if (!handleGroupVoiceSignal(event, self)) useCalls.getState().onSignal(event);
+export function applyChatCallSignal(
+  event: CallSignalEvent,
+  self: string,
+  peers: readonly PeerInfo[],
+) {
+  if (!handleGroupVoiceSignal(event, self))
+    useCalls
+      .getState()
+      .onSignal(event, rosterProjection(peers).accountForDevice(event.from));
 }
 
 export { resetFileAvailability as resetChatFileAvailability };
+
+export { observeCallPeerRoster } from "./calls";

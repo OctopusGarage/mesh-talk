@@ -24,6 +24,8 @@ import { cn } from "@/lib/utils";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { ease, useMotionOK } from "@/lib/motion";
 import { useAuth } from "@/store/auth";
+import { CallWhiteboard, CallWhiteboardEntry } from "./CallWhiteboard";
+import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { CallConnectionNotice } from "./CallConnectionNotice";
 
 /** Explicit false means mailbox-only; older hosts without this field remain attemptable. */
@@ -241,6 +243,16 @@ export function CallDialog() {
         ? t("call.busy")
         : t("call.failed");
 
+  const boardPhase = useCallWhiteboard((s) => s.phase);
+  const boardId = useCallWhiteboard((s) => s.boardId);
+  const [collapsedBoard, setCollapsedBoard] = useState<string | null>(null);
+  const boardOpen =
+    boardPhase === "ended" ||
+    boardPhase === "ending" ||
+    (phase === "connected" &&
+      boardPhase === "active" &&
+      collapsedBoard !== boardId);
+  const boardVisible = boardOpen && phase !== "incoming";
   const who = rosterName || peerName || t("call.unknown");
   // The caller's name is only trustworthy when it comes from our roster (keyed by the
   // authenticated device id). For an unknown caller the name is self-asserted, so show the
@@ -284,7 +296,7 @@ export function CallDialog() {
         )}
       </AnimatePresence>
       <AnimatePresence>
-        {phase !== "idle" && (
+        {(phase !== "idle" || boardVisible) && (
           <motion.div
             key="call-surface"
             initial={{ opacity: 0 }}
@@ -307,10 +319,15 @@ export function CallDialog() {
                 transform: motionOK ? "scale(.985)" : "none",
               }}
               transition={{ duration: motionOK ? 0.18 : 0.08, ease }}
-              className="flex w-[min(92vw,720px)] flex-col overflow-hidden rounded-xl border bg-card shadow-elevation-lg"
+              className="flex max-h-[96dvh] w-[min(92vw,720px)] flex-col overflow-y-auto rounded-xl border bg-card shadow-elevation-lg"
             >
               {/* Stage: remote video (or a glyph for ringing / audio-only), local PiP. */}
-              <div className="relative aspect-video w-full bg-black">
+              <div
+                className={cn(
+                  "relative aspect-video w-full shrink-0 bg-black",
+                  boardVisible && "hidden",
+                )}
+              >
                 {/* Audio-only calls still need a player for the remote sound. */}
                 {phase === "connected" && remoteStream && (
                   <StreamVideo
@@ -376,112 +393,129 @@ export function CallDialog() {
                 </div>
               </div>
 
+              {boardOpen && (
+                <CallWhiteboard
+                  hidden={!boardVisible}
+                  key={`${boardId}-${boardPhase}`}
+                  onCollapse={() => setCollapsedBoard(boardId)}
+                />
+              )}
               {windowShareError && (
                 <p role="alert" className="px-4 pt-3 text-sm text-destructive">
                   {t(`call.${windowShareError}`)}
                 </p>
               )}
               {/* Controls. */}
-              <div className="flex items-center justify-center gap-3 p-4">
-                {phase === "incoming" ? (
-                  <>
-                    <Button
-                      onClick={() => void accept()}
-                      data-testid="call-accept"
-                      className="gap-2 bg-signal text-white hover:bg-signal/90"
-                    >
-                      <PhoneIncoming className="h-4 w-4" />
-                      {t("call.accept")}
-                    </Button>
-                    <Button
-                      onClick={() => decline()}
-                      data-testid="call-decline"
-                      variant="destructive"
-                      className="gap-2"
-                    >
-                      <PhoneOff className="h-4 w-4" />
-                      {t("call.decline")}
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    {!ringing && (
-                      <>
-                        <Button
-                          variant="secondary"
-                          size="icon"
-                          onClick={() => toggleMic()}
-                          aria-label={micOn ? t("call.mute") : t("call.unmute")}
-                          title={micOn ? t("call.mute") : t("call.unmute")}
-                          data-testid="call-toggle-mic"
-                        >
-                          {micOn ? (
-                            <Mic className="h-4 w-4" />
-                          ) : (
-                            <MicOff className="h-4 w-4" />
-                          )}
-                        </Button>
-                        {hasVideo && !sharedWindow && (
+              {phase !== "idle" && (
+                <div className="flex flex-wrap items-center justify-center gap-2 p-4">
+                  {phase === "connected" && !boardVisible && (
+                    <CallWhiteboardEntry
+                      name={who}
+                      reopen={() => setCollapsedBoard(null)}
+                    />
+                  )}
+                  {phase === "incoming" ? (
+                    <>
+                      <Button
+                        onClick={() => void accept()}
+                        data-testid="call-accept"
+                        className="gap-2 bg-signal text-white hover:bg-signal/90"
+                      >
+                        <PhoneIncoming className="h-4 w-4" />
+                        {t("call.accept")}
+                      </Button>
+                      <Button
+                        onClick={() => decline()}
+                        data-testid="call-decline"
+                        variant="destructive"
+                        className="gap-2"
+                      >
+                        <PhoneOff className="h-4 w-4" />
+                        {t("call.decline")}
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {!ringing && (
+                        <>
                           <Button
                             variant="secondary"
                             size="icon"
-                            onClick={() => toggleCam()}
+                            onClick={() => toggleMic()}
                             aria-label={
-                              camOn ? t("call.cameraOff") : t("call.cameraOn")
+                              micOn ? t("call.mute") : t("call.unmute")
                             }
-                            title={
-                              camOn ? t("call.cameraOff") : t("call.cameraOn")
-                            }
-                            data-testid="call-toggle-cam"
+                            title={micOn ? t("call.mute") : t("call.unmute")}
+                            data-testid="call-toggle-mic"
                           >
-                            {camOn ? (
-                              <VideoIcon className="h-4 w-4" />
+                            {micOn ? (
+                              <Mic className="h-4 w-4" />
                             ) : (
-                              <VideoOff className="h-4 w-4" />
+                              <MicOff className="h-4 w-4" />
                             )}
                           </Button>
-                        )}
-                      </>
-                    )}
-                    {canShareWindow && (
+                          {hasVideo && !sharedWindow && (
+                            <Button
+                              variant="secondary"
+                              size="icon"
+                              onClick={() => toggleCam()}
+                              aria-label={
+                                camOn ? t("call.cameraOff") : t("call.cameraOn")
+                              }
+                              title={
+                                camOn ? t("call.cameraOff") : t("call.cameraOn")
+                              }
+                              data-testid="call-toggle-cam"
+                            >
+                              {camOn ? (
+                                <VideoIcon className="h-4 w-4" />
+                              ) : (
+                                <VideoOff className="h-4 w-4" />
+                              )}
+                            </Button>
+                          )}
+                        </>
+                      )}
+                      {canShareWindow && (
+                        <Button
+                          variant="secondary"
+                          disabled={windowShareBusy}
+                          onClick={() => {
+                            const call = useCalls.getState();
+                            void (sharedWindow
+                              ? call.stopWindowShare()
+                              : call.startWindowShare());
+                          }}
+                          data-testid="call-window-share"
+                          className="gap-2"
+                        >
+                          <MonitorUp className="h-4 w-4" aria-hidden="true" />
+                          {t(
+                            sharedWindow
+                              ? "call.stopWindowShare"
+                              : "call.shareWindow",
+                          )}
+                        </Button>
+                      )}
                       <Button
-                        variant="secondary"
-                        disabled={windowShareBusy}
-                        onClick={() => {
-                          const call = useCalls.getState();
-                          void (sharedWindow
-                            ? call.stopWindowShare()
-                            : call.startWindowShare());
-                        }}
-                        data-testid="call-window-share"
-                        className="gap-2"
+                        onClick={() => hangup()}
+                        variant="destructive"
+                        className={cn("gap-2", ringing && "px-6")}
+                        data-testid="call-hangup"
                       >
-                        <MonitorUp className="h-4 w-4" aria-hidden="true" />
-                        {t(
-                          sharedWindow
-                            ? "call.stopWindowShare"
-                            : "call.shareWindow",
-                        )}
+                        <PhoneOff className="h-4 w-4" />
+                        {ringing ? t("call.cancel") : t("call.hangup")}
                       </Button>
-                    )}
-                    <Button
-                      onClick={() => hangup()}
-                      variant="destructive"
-                      className={cn("gap-2", ringing && "px-6")}
-                      data-testid="call-hangup"
-                    >
-                      <PhoneOff className="h-4 w-4" />
-                      {ringing ? t("call.cancel") : t("call.hangup")}
-                    </Button>
-                  </>
-                )}
-              </div>
+                    </>
+                  )}
+                </div>
+              )}
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
       <CallConnectionNotice
-        open={phase === "idle" && endedReason === "failed"}
+        open={phase === "idle" && !boardVisible && endedReason === "failed"}
         onOpenChange={(open) => {
           if (!open) {
             clearEnded();

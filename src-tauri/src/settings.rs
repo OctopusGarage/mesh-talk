@@ -457,7 +457,8 @@ impl SettingsState {
     }
 
     pub(crate) fn activate(&self, owner: &str) {
-        let path = config_store::account_path(&crate::data_dir(), owner, SETTINGS_FILE)
+        let path = self
+            .account_path(owner)
             .expect("authenticated owner has a valid profile path");
         self.activate_at(owner, &path);
     }

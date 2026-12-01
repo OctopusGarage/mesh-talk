@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CallButtons, CallDialog } from "./CallDialog";
 import { useCalls } from "@/store/calls";
+import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { useChat } from "@/store/chat";
 import { usePresence } from "@/store/presence";
 import { useSettings } from "@/store/settings";
@@ -269,4 +270,195 @@ it("preserves playback when a video stream is replaced by audio-only fallback", 
   ].find((element) => element.srcObject === audio);
   expect(player).toBeDefined();
   expect(previousPlayer.srcObject).not.toBe(video);
+});
+
+it("preserves the unmuted remote player while opening, collapsing and ending a whiteboard", async () => {
+  const stream = remoteStream(false);
+  useCalls.setState({ remoteStream: stream, video: false });
+  useCallWhiteboard.setState({ boardId: "playback-board", phase: "active" });
+  try {
+    await act(async () => root.render(createElement(CallDialog)));
+    const player = host.querySelector("video")!;
+    expect(player.srcObject).toBe(stream);
+    const click = async (label: string) => {
+      const button = Array.from(host.querySelectorAll("button")).find(
+        (el) => el.textContent === label,
+      );
+      expect(button).toBeTruthy();
+      await act(async () => button!.click());
+    };
+    expect(
+      host.querySelector('[data-testid="whiteboard-canvas"]'),
+    ).not.toBeNull();
+    await click("whiteboard.collapse");
+    expect(host.querySelector('[data-testid="whiteboard-canvas"]')).toBeNull();
+    await click("whiteboard.reopen");
+    await act(async () => useCallWhiteboard.setState({ phase: "ended" }));
+    expect(host.querySelector("video")).toBe(player);
+    expect(player.muted).toBe(false);
+    expect(player.srcObject).toBe(stream);
+    expect(host.querySelector('[data-testid="call-hangup"]')).not.toBeNull();
+    await act(async () =>
+      useCalls.setState({ phase: "idle", remoteStream: null }),
+    );
+    expect(host.textContent).toContain("whiteboard.ended");
+    expect(host.querySelector('[data-testid="call-hangup"]')).toBeNull();
+  } finally {
+    await act(async () =>
+      useCallWhiteboard.setState(useCallWhiteboard.getInitialState(), true),
+    );
+  }
+});
+
+it("temporarily hides an ended board for an incoming call and restores it on decline", async () => {
+  useCalls.setState({ phase: "idle" });
+  useCallWhiteboard.setState({
+    phase: "ended",
+    boardId: "previous-board",
+    peerAccountId: "previous-peer",
+    objects: [
+      {
+        id: "caller-1",
+        order: 1,
+        author: "caller",
+        kind: "text",
+        points: [{ x: 5, y: 5 }],
+        text: "Original sketch",
+        color: "#123456",
+        width: 5,
+      },
+    ],
+  });
+  try {
+    await act(async () => root.render(createElement(CallDialog)));
+    const board = host.querySelector<HTMLElement>(
+      'section[aria-label="whiteboard.title"]',
+    )!;
+    expect(board.textContent).toContain("Original sketch");
+    await act(async () =>
+      useCalls.setState({
+        phase: "incoming",
+        callId: "new-call",
+        peerName: "New caller",
+      }),
+    );
+    expect(board.hidden).toBe(true);
+    const caller = Array.from(host.querySelectorAll("p")).find(
+      (p) => p.textContent === "New caller",
+    );
+    expect(caller).toBeDefined();
+    expect(caller!.closest(".hidden")).toBeNull();
+    expect(host.querySelector('[data-testid="call-accept"]')).not.toBeNull();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="call-decline"]')!
+        .click(),
+    );
+    expect(board.isConnected).toBe(true);
+    expect(board.hidden).toBe(false);
+    expect(board.textContent).toContain("Original sketch");
+    expect(useCallWhiteboard.getState().peerAccountId).toBe("previous-peer");
+  } finally {
+    await act(async () =>
+      useCallWhiteboard.setState(useCallWhiteboard.getInitialState(), true),
+    );
+  }
+});
+
+async function pressControl(id: string) {
+  const button = host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+  expect(button).toBeTruthy();
+  await act(async () => button!.click());
+}
+
+it("keeps microphone, camera, and window sharing controls usable on an open board", async () => {
+  const startWindowShare = vi.fn();
+  const stopWindowShare = vi.fn();
+  const toggleMic = vi.fn();
+  const toggleCam = vi.fn();
+  const hangup = vi.fn();
+  const controls = {
+    startWindowShare,
+    stopWindowShare,
+    toggleMic,
+    toggleCam,
+    hangup,
+  };
+  const original = useCalls.getState();
+  const mediaDevices = Object.getOwnPropertyDescriptor(
+    navigator,
+    "mediaDevices",
+  );
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getDisplayMedia: vi.fn() },
+  });
+  useCalls.setState({
+    ...controls,
+    micOn: true,
+    camOn: true,
+    hasVideo: true,
+    windowShareAvailable: true,
+    localStream: remoteStream(true),
+  });
+  useCallWhiteboard.setState({ boardId: "active-board", phase: "active" });
+  try {
+    await act(async () => root.render(createElement(CallDialog)));
+    await pressControl("call-toggle-mic");
+    await pressControl("call-toggle-cam");
+    await act(async () => useCalls.setState({ micOn: false, camOn: false }));
+    expect(host.querySelector('[aria-label="call.unmute"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="call.cameraOn"]')).not.toBeNull();
+    expect(toggleMic).toHaveBeenCalledOnce();
+    expect(toggleCam).toHaveBeenCalledOnce();
+    await pressControl("call-window-share");
+    expect(startWindowShare).toHaveBeenCalledOnce();
+    await act(async () =>
+      useCalls.setState({ sharedWindow: remoteStream(true) }),
+    );
+    expect(host.textContent).toContain("call.stopWindowShare");
+    expect(host.querySelector('[data-testid="call-toggle-cam"]')).toBeNull();
+    await pressControl("call-window-share");
+    expect(stopWindowShare).toHaveBeenCalledOnce();
+    await act(async () =>
+      useCalls.setState({
+        sharedWindow: null,
+        windowShareError: "restoreFailed",
+      }),
+    );
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "call.restoreFailed",
+    );
+    await pressControl("call-hangup");
+    expect(hangup).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => {
+      useCalls.setState(original);
+      useCallWhiteboard.setState(useCallWhiteboard.getInitialState(), true);
+    });
+    if (mediaDevices)
+      Object.defineProperty(navigator, "mediaDevices", mediaDevices);
+    else Reflect.deleteProperty(navigator, "mediaDevices");
+  }
+});
+
+it("can accept an incoming call while the previous board is finalizing", async () => {
+  const original = useCalls.getState();
+  const accept = vi.fn();
+  useCalls.setState({ phase: "incoming", accept });
+  useCallWhiteboard.setState({ boardId: "closing-board", phase: "ending" });
+  try {
+    await act(async () => root.render(createElement(CallDialog)));
+    expect(host.querySelector("section")?.hidden).toBe(true);
+    await pressControl("call-accept");
+    expect(accept).toHaveBeenCalledOnce();
+    await act(async () => useCalls.setState({ phase: "outgoing" }));
+    expect(host.textContent).toContain("call.cancel");
+    expect(host.querySelector('[data-testid="call-toggle-mic"]')).toBeNull();
+  } finally {
+    await act(async () => {
+      useCalls.setState(original);
+      useCallWhiteboard.setState(useCallWhiteboard.getInitialState(), true);
+    });
+  }
 });

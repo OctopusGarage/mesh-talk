@@ -2335,6 +2335,14 @@
         "frontend/src/features/chat/GroupVoiceControls.test.ts",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
+        "frontend/src/features/chat/CallWhiteboard.test.ts",
+        "frontend/src/features/chat/attachments/whiteboardSnapshot.test.ts",
+        "frontend/src/store/callWhiteboard.test.ts",
+        "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
+        "frontend/src/features/chat/attachments/whiteboardSnapshot.ts",
+        "frontend/src/store/callWhiteboard.ts",
+        "frontend/src/store/callWhiteboardDrawing.ts",
         "frontend/src/features/chat/CallDialog.tsx",
         "frontend/src/features/chat/CallConnectionNotice.tsx",
         "frontend/src/features/chat/CallDialog.test.ts",
@@ -2352,6 +2360,9 @@
         "src/store/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
         "src/store/calls.test.ts",
+        "src/features/chat/CallWhiteboard.test.ts",
+        "src/features/chat/attachments/whiteboardSnapshot.test.ts",
+        "src/store/callWhiteboard.test.ts",
         "src/features/chat/CallDialog.test.ts",
         "src/lib/localeParity.test.ts",
         "src/lib/mediaDeviceCheck.test.ts",
@@ -2369,6 +2380,10 @@
           {
             "name": "Local device checks live inside enabled call settings, acquire microphone/camera independently only on explicit action, release resources across view/session/call retirement, and use advancing media statistics for advanced local-only diagnostics.",
             "reference": "docs/help/topics/calls.md#check-microphone-and-camera"
+          },
+          {
+            "name": "Direct-call whiteboards require peer consent, converge on independently drawn objects and owner-specific undo, preserve audio playback and export explicitly to the original conversation.",
+            "reference": "docs/help/topics/calls.md#sketch-together-on-a-whiteboard"
           },
           {
             "name": "Connected video calls can replace their outgoing camera with one explicitly selected window, restore the camera when sharing stops, and release display capture on retirement.",
@@ -3681,6 +3696,11 @@
       "paths": [
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
+        "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
+        "frontend/src/features/chat/attachments/whiteboardSnapshot.ts",
+        "frontend/src/store/callWhiteboard.ts",
+        "frontend/src/store/callWhiteboardDrawing.ts",
         "frontend/src/features/chat/CallDialog.tsx",
         "frontend/src/features/chat/CallConnectionNotice.tsx",
         "frontend/src/features/chat/CallDialog.test.ts",

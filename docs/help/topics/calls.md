@@ -77,6 +77,21 @@ During an established one-to-one video call, choose **Share window** when the ap
 
 **Sharing a window** appears while your window is being sent. Choose **Stop sharing**, close the shared window, or use the system stop control to end the share. The call restores the camera to its previous state. Hanging up, losing the call, or locking the app ends the capture. If the picker returns a display or browser tab, choose a window instead.
 
+## Sketch together on a whiteboard
+
+During a connected one-to-one voice or video call, choose **Whiteboard** and
+invite the other person. Once they accept, both of you can draw, add arrows
+and label the diagram. Undo removes your own last object. The board works with
+the camera off and does not request screen-capture access.
+
+Hide the board to return to the call and reopen it to continue drawing.
+Use the snapshot action to preview a PNG and send it to the original direct
+conversation. The attachment is a static image. **Save PNG** writes the
+preview to your configured download folder, or the system Downloads folder,
+and displays its path. Ending a call keeps the local sketch available to
+export. Save or send it before starting or accepting another direct call,
+discarding the sketch, locking the app or signing out.
+
 ## Connection limits
 
 Calling is experimental. A working message or post-office route does not guarantee a usable media path. Post offices are not a general media relay, and a cross-site introduction does not make the peers directly reachable.

@@ -416,7 +416,7 @@ pub async fn save_file<R: tauri::Runtime>(
 /// `~/Downloads` — resolved by Tauri's path API. This is the default save location when the
 /// user hasn't chosen one. `None` only if no usable directory is resolvable at all.
 #[tauri::command]
-pub fn default_download_dir(app: tauri::AppHandle) -> Option<String> {
+pub fn default_download_dir<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> Option<String> {
     use tauri::Manager;
     app.path()
         .download_dir()

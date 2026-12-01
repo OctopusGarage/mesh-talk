@@ -51,6 +51,13 @@ for (const scenario of [
   },
   { name: "voice", video: false, cameras: [true, true], remoteVideo: [0, 0] },
   {
+    name: "voice with a peer without whiteboard support",
+    video: false,
+    cameras: [true, true],
+    remoteVideo: [0, 0],
+    legacyCaller: true,
+  },
+  {
     name: "video with audio-only fallback",
     video: true,
     cameras: [false, false],
@@ -85,6 +92,19 @@ for (const scenario of [
     let answerDelay: ReturnType<typeof setTimeout> | undefined;
     try {
       const answers: Signal[] = [];
+      if ("legacyCaller" in scenario) {
+        // Old callers create a media-only SDP offer. Exercise the actual
+        // Chromium negotiation and playback with that optional API absent.
+        await a.addInitScript(() => {
+          Object.defineProperty(
+            RTCPeerConnection.prototype,
+            "createDataChannel",
+            {
+              value: undefined,
+            },
+          );
+        });
+      }
       if ("deferredIce" in scenario) {
         await b.clock.install();
         await b.addInitScript({
@@ -291,6 +311,73 @@ for (const scenario of [
             players: 1,
             videoTracks: scenario.remoteVideo[index],
           });
+      }
+      if ("legacyCaller" in scenario) {
+        for (const page of [a, b]) {
+          await expect(page.getByTestId("whiteboard-invite")).toHaveCount(0);
+        }
+      }
+      if (scenario.name === "voice") {
+        await a.getByTestId("whiteboard-invite").click();
+        await b.getByTestId("whiteboard-accept").click();
+        await Promise.all(
+          [a, b].map(async (page, index) => {
+            const canvas = page.getByTestId("whiteboard-canvas");
+            await expect(canvas).toBeVisible();
+            const bounds = await canvas.boundingBox();
+            if (!bounds) throw new Error("Missing whiteboard bounds");
+            const x = bounds.x + bounds.width * (index ? 0.65 : 0.25);
+            const y = bounds.y + bounds.height * 0.4;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + 30, y + 20, { steps: 4 });
+            await page.mouse.up();
+          }),
+        );
+        for (const page of [a, b]) {
+          await expect(page.getByTestId("whiteboard-object")).toHaveCount(2);
+        }
+        await a.getByRole("button", { name: "Preview PNG" }).click();
+        const preview = a.getByRole("img", { name: "Preview PNG" });
+        await expect(preview).toBeVisible();
+        // Decode the exported PNG, including actual ink on both halves.
+        expect(
+          await preview.evaluate(async (image: HTMLImageElement) => {
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = 320;
+            canvas.height = 180;
+            const ctx = canvas.getContext("2d")!;
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const pixels = ctx.getImageData(
+              0,
+              0,
+              canvas.width,
+              canvas.height,
+            ).data;
+            const ink = [0, 0];
+            for (let i = 0; i < pixels.length; i += 4) {
+              if (
+                pixels[i + 3] === 255 &&
+                Math.min(...pixels.subarray(i, i + 3)) < 160
+              )
+                ink[(i / 4) % canvas.width < canvas.width / 2 ? 0 : 1]++;
+            }
+            return ink.every((count) => count > 0);
+          }),
+        ).toBe(true);
+        await a.getByRole("button", { name: "Back", exact: true }).click();
+        const retainedObject = b.getByTestId("whiteboard-object");
+        await a.getByTestId("whiteboard-undo").click();
+        await expect(retainedObject).toHaveCount(1);
+        await b.getByTestId("whiteboard-undo").click();
+        for (const page of [a, b]) {
+          await expect(page.getByTestId("whiteboard-object")).toHaveCount(0);
+          expect(
+            (await page.evaluate(() => window.__callMediaHarness.playback()))
+              .playing,
+          ).toBe(true);
+        }
       }
       if (scenario.name === "video") {
         await a.evaluate(() => {

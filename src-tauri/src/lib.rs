@@ -542,6 +542,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::register_sticker_source,
                 crate::chat_commands::pending_sticker_sources,
                 crate::chat_commands::write_temp_file,
+                crate::chat_commands::save_whiteboard_snapshot,
                 crate::chat_commands::delete_temp_file,
                 crate::chat_commands::capture_screen,
                 crate::chat_commands::screenshot_available,

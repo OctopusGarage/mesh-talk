@@ -1632,6 +1632,17 @@ wait before closing it. Every settlement removes its native and cancellation
 listeners, and a late completion cannot signal for or terminate a replacement
 call. Candidate readiness is an observed protocol condition, not elapsed time.
 
+A supporting direct-call peer negotiates an optional ordered WebRTC data
+channel on the same authenticated connection. Both peers must opt in before
+exchanging whiteboard objects. The board has no discovery, relay or idle
+polling path. Each participant can retain 128 objects, each stroke has at most
+256 points, and previews are emitted at most 20 times per second while drawing.
+Congested previews yield to final objects and control frames. Clean board
+completion drains preceding ordered edits; connection loss retains the local
+committed view. These are protocol budgets; native drawing latency and peak
+WebView memory still require device measurements. Only an explicitly sent PNG enters the ordinary attachment
+delivery path. See [call whiteboards](help/topics/calls.md#sketch-together-on-a-whiteboard).
+
 ### G. Linking and ongoing account synchronization
 
 Device adoption prepares a durable exact-device account-transition record before

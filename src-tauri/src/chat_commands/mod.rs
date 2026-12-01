@@ -18,6 +18,7 @@ mod platform;
 mod presence;
 mod state;
 mod sync;
+mod whiteboard;
 
 #[cfg(test)]
 use files::temp_file_basename;
@@ -36,6 +37,7 @@ pub use presence::*;
 pub use state::{NodeState, StartupIdentity};
 pub(crate) use state::{RuntimeAuthority, StartupPermit};
 pub use sync::*;
+pub use whiteboard::*;
 
 pub(crate) fn parse_channel_id(hex_id: &str) -> Result<ConversationId, CommandError> {
     let bytes =

@@ -27,6 +27,13 @@ point. A shared file keeps lookup and updates simple when the reader has little
 prior context. Revisit the organization if topic headings and search no longer
 make relevant decisions easy to find.
 
+## Scope the first collaborative whiteboard to a direct call
+
+Two people can sketch while talking and explicitly send a PNG to their direct
+conversation. Live drawing belongs to the connected peer session. Long-lived
+editable documents and group membership changes would require separate
+ownership and recovery rules. See [call whiteboards](help/topics/calls.md#sketch-together-on-a-whiteboard).
+
 ## Allow a desktop-local discovery port override
 
 Keep UDP 47474 as the desktop default. Save overrides per installation and bind

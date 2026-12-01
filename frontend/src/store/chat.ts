@@ -73,6 +73,7 @@ import {
 } from "./reception";
 import {
   applyChatCallSignal,
+  observeCallPeerRoster,
   applyChatFileProgress,
   applyChatProfile,
   finishChatAvatarIdentity,
@@ -957,6 +958,7 @@ async function refreshRosterSnapshot(
         ...(resolved.length ? { unread, pendingUnknownUnread } : {}),
       });
     }
+    if (rosterChanged && lease.current()) observeCallPeerRoster(peers);
     if (presenceOnly) return;
     await channelWork;
     if (!requestCurrent()) return;
@@ -1365,7 +1367,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
                   applyChatProfile(receipt.event);
                   break;
                 case "call":
-                  applyChatCallSignal(receipt.event, get().myId);
+                  applyChatCallSignal(receipt.event, get().myId, get().peers);
                   break;
                 case "progress":
                   applyChatFileProgress(receipt.event);
@@ -1740,7 +1742,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         if (lease.current()) applyChatProfile(e);
       },
       onCallSignal: (e) => {
-        if (lease.current()) applyChatCallSignal(e, get().myId);
+        if (lease.current()) applyChatCallSignal(e, get().myId, get().peers);
       },
     });
 

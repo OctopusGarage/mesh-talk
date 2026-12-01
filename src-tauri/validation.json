@@ -2,6 +2,30 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-whiteboard-export",
+      "paths": [
+        "src-tauri/src/chat_commands/whiteboard.rs",
+        "src-tauri/src/chat_commands/mod.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["chat_commands::whiteboard::tests::"]
+        }
+      ],
+      "capability": {
+        "summary": "Export a confirmed call whiteboard PNG into the user's download folder.",
+        "guide": "docs/help/topics/calls.md#sketch-together-on-a-whiteboard",
+        "invariants": [
+          {
+            "name": "The exact unlocked session admits staging and publication separately. Admitted filesystem work can finish after retirement without holding session locks. Existing files are preserved.",
+            "reference": "docs/ai-coding-reliability.md"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-group-voice-admission",
       "paths": ["src-tauri/src/chat_commands/messaging.rs"],
       "capability": {
