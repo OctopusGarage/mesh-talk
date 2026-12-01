@@ -119,10 +119,12 @@ still limits exact replay suppression; this is not an unlimited deletion journal
 
 Unread counters and pending-sender counters persist at the chat-store boundary,
 including explicit clear actions. The native badge writer coalesces changes to
-the latest total and reasserts it on focus/visibility changes. Failed writes retry
+the latest total. On foreground activation it reconciles unread state and writes
+the result once per frame, coalescing focus and visibility hints. Failed writes retry
 with exponential backoff from one second to thirty seconds. A five-second
 watchdog releases a stalled UI wait, with at most four unresolved native calls per
-installed writer. A stopped/replaced desktop, runtime or account cannot continue
+installed writer. When all four calls remain unresolved, the writer parks until a
+native call settles and then checks the latest total. A stopped/replaced desktop, runtime or account cannot continue
 its retry loop or update the replacement's diagnostic state. Native owner and
 revision admission still rejects obsolete commands. The unread review exposes
 update failures and a manual retry; an IPC acknowledgement does not prove the

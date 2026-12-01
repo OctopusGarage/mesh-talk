@@ -499,7 +499,9 @@ without admitting work. Anchor failure cooldown to actual read/attempt completio
 including after a held operation. The [profile publisher owner](../crates/mesh-talk-core/src/node/runtime.rs)
 and [runtime controls](../crates/mesh-talk-core/src/node/runtime_routed_tests.rs)
 retain real held connections, pending retries, storage recovery and a fixed repair
-that continuous irrelevant observations cannot postpone.
+that continuous irrelevant observations cannot postpone. The [badge writer tests](../frontend/src/lib/badgeSync.test.ts)
+check both the native call limit and the absence of scheduled retries while every
+slot is occupied. A bound on call count alone can conceal periodic empty wakes.
 
 Select serialized admission budgets with the caller's error and deadline contract.
 Bounded delivery can explicitly wait through one valid slow authentication owner,

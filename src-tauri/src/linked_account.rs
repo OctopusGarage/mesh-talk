@@ -46,7 +46,7 @@ pub(crate) async fn adopt_linked_account<R: tauri::Runtime>(
                 .and_then(|id| id.as_str())
                 .map(str::to_owned)
         });
-    spawn_node_runtime(
+    let startup = spawn_node_runtime(
         app_handle.clone(),
         lease.clone(),
         password,
@@ -54,27 +54,20 @@ pub(crate) async fn adopt_linked_account<R: tauri::Runtime>(
         app_state.session().clone(),
     );
     if let Some(expected) = expected {
-        tokio::time::timeout(std::time::Duration::from_secs(90), async {
-            loop {
-                app_state
-                    .session()
-                    .matching(&lease, |_| ())
-                    .map_err(CommandError::Authorization)?;
-                let ready = {
-                    let guard = node_state.0.read().await;
-                    guard.as_ref().is_some_and(|runtime| {
-                        runtime.account_id() == expected
-                            && runtime.handle().account_access_snapshot().is_some()
-                    })
-                };
-                if ready {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-            let admission = crate::runtime_admission::RuntimeAdmission::capture_lease(
-                app_state, node_state, &lease,
+        let startup =
+            startup.ok_or_else(|| CommandError::Authorization("session replaced".into()))?;
+        let installation = startup.subscribe_installation()?;
+        let session_changes = app_state.session().subscribe_changes();
+        app_state
+            .session()
+            .matching(&lease, |_| ())
+            .map_err(CommandError::Authorization)?;
+        let apply = async {
+            let admission = crate::runtime_admission::RuntimeAdmission::for_startup(
+                app_state, node_state, &startup,
             )?;
+
+            wait_for_account_access(node_state, &admission, &expected).await?;
             crate::shared_account_login::apply_current(
                 app_handle,
                 root,
@@ -83,14 +76,66 @@ pub(crate) async fn adopt_linked_account<R: tauri::Runtime>(
                 admission,
             )
             .await
-        })
-        .await
-        .map_err(|_| {
-            CommandError::Service(
-                "Account adopted; applying its shared login is still pending. Keep this app open"
-                    .into(),
-            )
-        })??;
+        };
+        wait_for_adoption(installation, session_changes, apply).await?;
     }
     Ok(())
+}
+
+pub(super) async fn wait_for_account_access(
+    node: &NodeState,
+    admission: &crate::runtime_admission::RuntimeAdmission,
+    expected: &str,
+) -> Result<(), CommandError> {
+    let mut access = {
+        let guard = node.0.read().await;
+        let runtime = guard.as_ref().ok_or_else(CommandError::not_started)?;
+        admission.checked(runtime, || {
+            if runtime.account_id() != expected {
+                return Err(CommandError::Authorization(
+                    "Linked account identity mismatch".into(),
+                ));
+            }
+            Ok(runtime.handle().subscribe_account_access())
+        })?
+    };
+    // Core seeds this watch from storage and publishes every committed update.
+    access
+        .wait_for(|value| value.is_some())
+        .await
+        .map(|_| ())
+        .map_err(|_| CommandError::Authorization("Linked account runtime retired".into()))
+}
+
+pub(super) async fn wait_for_adoption(
+    mut installation: tokio::sync::watch::Receiver<crate::chat_commands::StartupIdentity>,
+    mut session_changes: tokio::sync::watch::Receiver<()>,
+    apply: impl std::future::Future<Output = Result<(), CommandError>>,
+) -> Result<(), CommandError> {
+    let wait = async {
+        let installed = installation
+            .wait_for(|identity| identity.installation_result().is_some())
+            .await
+            .map_err(|_| CommandError::Authorization("startup superseded".into()))?
+            .installation_result();
+        if installed != Some(true) {
+            return Err(CommandError::Service(
+                "Linked account runtime failed to start".into(),
+            ));
+        }
+
+        tokio::select! {
+            biased;
+            _ = installation.changed() => Err(CommandError::Authorization("startup superseded".into())),
+            result = apply => result,
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = session_changes.changed() => Err(CommandError::Authorization("session replaced".into())),
+        result = tokio::time::timeout(std::time::Duration::from_secs(90), wait) => result
+            .map_err(|_| CommandError::Service(
+                "Account adopted; applying its shared login is still pending. Keep this app open".into(),
+            ))?,
+    }
 }

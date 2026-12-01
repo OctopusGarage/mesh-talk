@@ -1348,7 +1348,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Renderer snapshot and recovery registrations reconcile deadlines once per lifecycle dispatch, share one timer, park visible-only work when hidden, and cancel pending callbacks on retirement.",
+            "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Visible-only recovery parks when hidden. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
             "reference": "docs/scheduled-work.md#choose-an-existing-owner"
           },
           {
@@ -2711,7 +2711,7 @@
             "reference": "docs/group-conversation-reception.md#unread-messages-and-notifications"
           },
           {
-            "name": "The badge writer coalesces current counts, retries with bounded backoff and native admission, and retires with its exact desktop/account/runtime lifetime.",
+            "name": "Foreground activation coalesces badge reconciliation. At four unresolved writes the writer parks until a native settlement, retains the latest count, and retires with its desktop/account/runtime.",
             "reference": "docs/group-conversation-reception.md#unread-review-and-badge-recovery"
           },
           {

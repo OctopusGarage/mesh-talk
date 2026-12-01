@@ -1467,6 +1467,7 @@
             "shared_account_login::tests::",
             "account_security::tests::",
             "runtime_admission::integration_lease_tests::prepared_security_publication",
+            "runtime_admission::integration_lease_tests::linked_adoption_",
             "services::auth_service::tests::",
             "desktop_session::",
             "commands::tests::",
@@ -1493,7 +1494,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Credential installation checks exact session and runtime authority at atomic commit; device-bound adoption intent permits only the selected account transition",
+            "name": "Linked adoption observes the requested runtime installation and account access snapshot under one deadline. Credential installation checks exact session and runtime authority at atomic commit; device-bound adoption intent permits only the selected account transition",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {

@@ -1,3 +1,4 @@
+import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
 import type { AccountInfo } from "@/lib/types";
 
 /** Every roster caller shares one owner-scoped lane and one pending invalidation. */
@@ -47,13 +48,13 @@ const MAX_CONTACT_HINTS = 256;
 export function createContactHistoryRefresh(refresh: () => Promise<void>) {
   const sources = new Map<string, { next: number; pending: boolean }>();
   let due = Infinity;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelDeadline: (() => void) | undefined;
   let armed = Infinity;
   let active: Promise<void> | undefined;
 
   function disarm() {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
+    cancelDeadline?.();
+    cancelDeadline = undefined;
     armed = Infinity;
   }
 
@@ -63,7 +64,7 @@ export function createContactHistoryRefresh(refresh: () => Promise<void>) {
     if (active || due === armed) return;
     disarm();
     armed = due;
-    timer = setTimeout(run, Math.max(0, due - performance.now()));
+    cancelDeadline = scheduleRefreshDeadline(due - performance.now(), run);
   }
 
   function run() {
@@ -125,17 +126,17 @@ export function createContactHistoryRefresh(refresh: () => Promise<void>) {
 /** One native contact-list recheck at the earliest advertised deadline. */
 export function createContactExpiry(recheck: () => void) {
   let deadline = Infinity;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelDeadline: (() => void) | undefined;
   const arm = () => {
     // A backward wall-clock adjustment can move even a one-day deadline far
     // beyond the browser timer range. Recheck the clock before native reads.
-    timer = setTimeout(
+    cancelDeadline = scheduleRefreshDeadline(
+      Math.min(86_400_000, deadline - Date.now()),
       () => {
-        timer = undefined;
+        cancelDeadline = undefined;
         if (Date.now() < deadline) arm();
         else recheck();
       },
-      Math.min(86_400_000, Math.max(0, deadline - Date.now())),
     );
   };
   return {
@@ -148,13 +149,13 @@ export function createContactExpiry(recheck: () => void) {
       // A consumed deadline stays parked on a failed read. The existing
       // activation and recovery refreshes retry it without a zero-delay loop.
       if (next === deadline) return;
-      if (timer !== undefined) clearTimeout(timer);
-      timer = undefined;
+      cancelDeadline?.();
+      cancelDeadline = undefined;
       deadline = next;
       if (next !== Infinity) arm();
     },
     stop() {
-      if (timer !== undefined) clearTimeout(timer);
+      cancelDeadline?.();
     },
   };
 }

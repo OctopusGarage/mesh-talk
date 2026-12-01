@@ -32,6 +32,10 @@ their own wall-clock and data authority. The Bridge Directory worker parks its
 renewal tick while discovery policy disallows registration; policy and network
 changes can still wake it, and eligibility restoration starts a wave immediately.
 
+Linked-account adoption waits for the requested runtime installation and the
+account access snapshot under its existing command deadline. Subscribe before
+checking the snapshot so a commit during setup can wake the command.
+
 ## Component contracts for new registrations
 
 These contracts define how a shared scheduling component should behave when

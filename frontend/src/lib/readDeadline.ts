@@ -1,3 +1,5 @@
+import { scheduleRefreshDeadline } from "./recoveryRefresh";
+
 /** UI read watchdog. Mutations must retain their acceptance/commit semantics.
  * Native work cannot be cancelled by a webview timeout: keep an explicit global
  * admission budget until the original operation settles, even after timeout. */
@@ -18,19 +20,18 @@ export function readWithDeadline<T>(
     return Promise.reject(error);
   }
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("Native read timed out")),
-      timeoutMs,
+    const cancelDeadline = scheduleRefreshDeadline(timeoutMs, () =>
+      reject(new Error("Native read timed out")),
     );
     operation.then(
       (value) => {
         pending--;
-        clearTimeout(timer);
+        cancelDeadline();
         resolve(value);
       },
       (error) => {
         pending--;
-        clearTimeout(timer);
+        cancelDeadline();
         reject(error);
       },
     );

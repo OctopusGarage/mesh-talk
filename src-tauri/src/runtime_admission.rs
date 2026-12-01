@@ -24,6 +24,7 @@ pub(crate) struct RuntimeAdmission {
     app: AppState,
     node: NodeState,
     lease: SessionLease,
+    startup_ticket: Option<u64>,
     sensitive: Option<crate::app_lock::SensitiveAction>,
 }
 
@@ -64,9 +65,30 @@ impl RuntimeAdmission {
                     node: node.clone(),
                     lease: lease.clone(),
                     sensitive: None,
+                    startup_ticket: None,
                 })
             })
             .map_err(CommandError::Authorization)?
+    }
+
+    pub(crate) fn for_startup(
+        app: &AppState,
+        node: &NodeState,
+        authority: &crate::chat_commands::RuntimeAuthority,
+    ) -> Result<Self, CommandError> {
+        let mut admission = Self::capture_lease(app, node, &authority.lease)?;
+        admission.startup_ticket = Some(authority.ticket);
+        Ok(admission)
+    }
+
+    fn check_startup(&self) -> Result<(), CommandError> {
+        if self
+            .startup_ticket
+            .is_some_and(|ticket| !self.node.ticket_current(ticket))
+        {
+            return Err(CommandError::Authorization("startup superseded".into()));
+        }
+        Ok(())
     }
 
     fn capture_for(
@@ -93,6 +115,7 @@ impl RuntimeAdmission {
             node: node.clone(),
             lease,
             sensitive: None,
+            startup_ticket: None,
         })
     }
 
@@ -131,6 +154,7 @@ impl RuntimeAdmission {
         self.app
             .session()
             .matching(&self.lease, |info| {
+                self.check_startup()?;
                 self.node.check_installation(&self.lease)?;
                 if runtime.host_account_id() != Some(self.lease.owner())
                     || self.app.app_lock().is_locked()
@@ -152,6 +176,7 @@ impl RuntimeAdmission {
     ) -> Result<T, CommandError> {
         self.node
             .with_session_runtime(self.app.session(), &self.lease, runtime, || {
+                self.check_startup()?;
                 if self.app.app_lock().is_locked() {
                     return Err(CommandError::Authorization("app locked".into()));
                 }
@@ -173,6 +198,7 @@ impl RuntimeAdmission {
     ) -> Result<T, CommandError> {
         self.node
             .with_session_runtime(self.app.session(), &self.lease, runtime, || {
+                self.check_startup()?;
                 match &self.sensitive {
                     Some(proof) => proof.commit_at_revision(revision, operation),
                     None => self
@@ -293,6 +319,78 @@ mod integration_lease_tests {
             is_online: true,
         };
         (root, app, NodeState::empty(), user)
+    }
+
+    #[tokio::test]
+    async fn linked_adoption_observes_delayed_and_existing_access_only_for_its_installation() {
+        use crate::chat_commands::RuntimeAuthority;
+        use crate::linked_account::wait_for_account_access;
+        let (root, app, node, user) = fixture();
+        let lease = app.session().publish("token".into(), user, "pw".into());
+        let start = || {
+            RuntimeAuthority::request(app.session().clone(), lease.clone(), node.clone()).unwrap()
+        };
+        let root_path = root.path();
+        let install = |authority: RuntimeAuthority| async move {
+            let mut permit = authority.begin().await.unwrap();
+            if let Some(retired) = permit.take_retired() {
+                retired.close().unwrap();
+            }
+            let runtime = NodeRuntime::start(
+                root_path,
+                "integration-owner",
+                "Owner",
+                "pw",
+                0,
+                |_| {},
+                |_| {},
+                |_| {},
+                |_| {},
+                |_| {},
+            )
+            .await
+            .unwrap();
+            assert!(permit.install(runtime).await);
+        };
+        let startup = start();
+        install(startup.clone()).await;
+        let admission = RuntimeAdmission::for_startup(&app, &node, &startup).unwrap();
+        let account = admission
+            .with_runtime(|rt| Ok(rt.account_id().to_owned()))
+            .await
+            .unwrap();
+        assert!(
+            wait_for_account_access(&node, &admission, "wrong-account")
+                .await
+                .is_err()
+        );
+        let delayed = wait_for_account_access(&node, &admission, &account);
+        tokio::pin!(delayed);
+        tokio::select! {
+            biased;
+            _ = &mut delayed => panic!("access should wait for a committed record"),
+            _ = std::future::ready(()) => {}
+        }
+        admission
+            .with_runtime(|rt| {
+                rt.handle()
+                    .publish_account_access_if(vec![1], |commit| commit())?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        delayed.await.unwrap();
+        wait_for_account_access(&node, &admission, &account)
+            .await
+            .unwrap();
+        install(start()).await;
+        // The replacement has the same owner, session, account and stored record.
+        assert!(
+            wait_for_account_access(&node, &admission, &account)
+                .await
+                .is_err()
+        );
+        node.0.write().await.take().unwrap().stop().await;
     }
 
     #[tokio::test]

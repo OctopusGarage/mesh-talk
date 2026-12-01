@@ -3,6 +3,10 @@ import { groupAttentionCount } from "./groupMute";
 import { create } from "zustand";
 import { chat } from "@/lib/api/chat";
 import { createBadgeSync } from "@/lib/badgeSync";
+import {
+  isRefreshVisible,
+  subscribeRefreshActivation,
+} from "@/lib/recoveryRefresh";
 import { captureRuntimeOwner } from "./ownership";
 import { useChat } from "./chat";
 
@@ -65,7 +69,9 @@ export function startUnreadBadge(owner: string): () => void {
     if (current()) sync.update(unreadTotal(useChat.getState()), true);
   };
   useUnreadBadge.setState({ error: null, retry });
+  let refreshing = false;
   const unsubscribe = useChat.subscribe((state, previous) => {
+    if (refreshing) return;
     if (
       state.unread !== previous.unread ||
       state.ledger !== previous.ledger ||
@@ -74,30 +80,40 @@ export function startUnreadBadge(owner: string): () => void {
       sync.update(unreadTotal(state));
   });
   const unsubscribeSettings = useSettings.subscribe((state, previous) => {
-    if (state.mutedGroups !== previous.mutedGroups) retry();
+    if (state.mutedGroups !== previous.mutedGroups)
+      sync.update(unreadTotal(useChat.getState()));
   });
-  let frame = 0;
-  const onFocus = () => {
-    if (!current()) return;
-    useChat.getState().markLegacyActiveRead();
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      if (!current()) return;
+  let frame: number | undefined;
+  const cancelFrame = () => {
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    frame = undefined;
+  };
+  const refreshForeground = () => {
+    frame = undefined;
+    if (!current() || !isRefreshVisible()) return;
+    refreshing = true;
+    try {
       useChat.getState().markLegacyActiveRead();
-      retry();
-    });
+    } finally {
+      refreshing = false;
+    }
     retry();
   };
-  window.addEventListener("focus", onFocus);
-  document.addEventListener("visibilitychange", onFocus);
+  const stopActivation = subscribeRefreshActivation(
+    () => {
+      if (!current() || !isRefreshVisible()) cancelFrame();
+      else if (frame === undefined)
+        frame = requestAnimationFrame(refreshForeground);
+    },
+    { background: false },
+  );
   retry();
   return () => {
     unsubscribe();
     unsubscribeSettings();
     sync.stop();
-    cancelAnimationFrame(frame);
-    window.removeEventListener("focus", onFocus);
-    document.removeEventListener("visibilitychange", onFocus);
+    stopActivation();
+    cancelFrame();
     if (useUnreadBadge.getState().retry === retry)
       useUnreadBadge.setState({ error: null, retry: () => {} });
   };

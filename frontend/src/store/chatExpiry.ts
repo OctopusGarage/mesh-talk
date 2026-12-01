@@ -1,3 +1,4 @@
+import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
 import type { ChatState } from "./chat";
 
 type ExpiryState = Pick<
@@ -10,7 +11,7 @@ type ExpiryState = Pick<
   | "expiryNow"
 >;
 
-/** One actual-deadline timer per chat owner. No data means no timer and no clock
+/** One actual-deadline registration per chat owner. No data means no timer and no clock
  * publication. The host retains authoritative expiry; this retires presentation. */
 export function startChatExpiry(ports: {
   get: () => ExpiryState;
@@ -21,7 +22,7 @@ export function startChatExpiry(ports: {
   const monotonicStart = performance.now();
   let stopped = false;
   let refreshQueued = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cancelDeadline: (() => void) | undefined;
   const now = () =>
     Math.max(
       ports.get().expiryNow,
@@ -52,8 +53,8 @@ export function startChatExpiry(ports: {
     return next;
   };
   const schedule = () => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
+    cancelDeadline?.();
+    cancelDeadline = undefined;
     if (stopped || !ports.current()) return;
     const deadline = nextDeadline();
     if (deadline === Infinity) return;
@@ -71,9 +72,9 @@ export function startChatExpiry(ports: {
       return;
     }
     // A sparse clock check only while expiring content exists also bounds wall-clock jumps.
-    timer = setTimeout(
+    cancelDeadline = scheduleRefreshDeadline(
+      Math.min(5 * 60_000, deadline - now()),
       refresh,
-      Math.min(5 * 60_000, Math.max(0, deadline - now())),
     );
   };
   const refresh = () => {
@@ -88,7 +89,7 @@ export function startChatExpiry(ports: {
     refresh,
     stop: () => {
       stopped = true;
-      if (timer !== undefined) clearTimeout(timer);
+      cancelDeadline?.();
     },
   };
 }

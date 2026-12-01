@@ -246,7 +246,9 @@ See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-librari
 
 Register snapshot recovery through the existing refresh owners. Serial reads and
 activation-based reconciliation share the nearest deadline and lifecycle listeners.
-Each business owner retains its own visibility, retry, and stale-result policy.
+Read watchdogs, chat and contact expiry, and trailing contact refresh also use
+the shared timer. Each business owner retains its clock, visibility, retry, and
+stale-result policy.
 See [scheduled work and recovery](scheduled-work.md).
 
 ## Drive and Bridge work wake from their lifecycle owners

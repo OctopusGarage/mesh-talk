@@ -57,12 +57,11 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
     password: String,
     node_handle: crate::chat_commands::NodeState,
     session: crate::state::SessionState,
-) {
+) -> Option<RuntimeAuthority> {
     let integration_lease = lease.clone();
     let integration_state = app_handle.state::<crate::state::AppState>().inner().clone();
-    let Ok(authority) = RuntimeAuthority::request(session, lease, node_handle.clone()) else {
-        return;
-    };
+    let authority = RuntimeAuthority::request(session, lease, node_handle.clone()).ok()?;
+    let requested = authority.clone();
     let observation = authority.observation_lifetime();
     tauri::async_runtime::spawn(async move {
         let _observation = observation;
@@ -243,6 +242,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
             ),
         }
     });
+    Some(requested)
 }
 
 /// A local migration marker records which cryptographic account has already
@@ -832,6 +832,40 @@ mod tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn linked_adoption_exits_on_failure_replacement_logout_and_deadline() {
+        use crate::commands::CommandError;
+        use crate::linked_account::wait_for_adoption;
+        for transition in ["failed", "superseded", "logout", "deadline"] {
+            let (session, node, startup) = authority();
+            let installation = startup.subscribe_installation().unwrap();
+            let changes = session.subscribe_changes();
+            let started = tokio::time::Instant::now();
+            let waiter = tokio::spawn(wait_for_adoption(installation, changes, async {
+                panic!("pending or failed installation must never apply credentials");
+            }));
+            tokio::task::yield_now().await;
+            match transition {
+                "failed" => drop(startup.observation_lifetime()),
+                "superseded" => {
+                    node.next_lifecycle_ticket();
+                }
+                "logout" => session.clear(),
+                _ => {}
+            }
+            let error = waiter.await.unwrap().unwrap_err();
+            match transition {
+                "failed" => assert!(error.to_string().contains("failed to start")),
+                "deadline" => {
+                    assert!(error.to_string().contains("pending"))
+                }
+                _ => assert!(matches!(error, CommandError::Authorization(_))),
+            }
+            let elapsed = started.elapsed().as_secs();
+            assert_eq!(elapsed, if transition == "deadline" { 90 } else { 0 });
+        }
+    }
+
     #[tokio::test]
     async fn startup_identity_installation_keeps_ready_until_next_ticket() {
         let root = tempfile::tempdir().unwrap();
@@ -894,9 +928,27 @@ mod tests {
         let admitted = node.node_for_owner(&session, "host-owner").await.unwrap();
         assert_eq!(installed["phase"], "ready");
         assert_eq!(installed["account_id"], admitted.account_id());
+        // A late adopter sees the durable ready result immediately. Holding the
+        // retired Core handle cannot keep an old installation's waiter alive.
+        let installation = authority.subscribe_installation().unwrap();
+        let changes = session.subscribe_changes();
+        let (entered, applying) = tokio::sync::oneshot::channel();
+        let waiter = tokio::spawn(crate::linked_account::wait_for_adoption(
+            installation,
+            changes,
+            async {
+                entered.send(()).unwrap();
+                std::future::pending().await
+            },
+        ));
+        applying.await.unwrap();
         let replacement =
             RuntimeAuthority::request(session.clone(), authority.lease.clone(), node.clone())
                 .unwrap();
+        assert!(matches!(
+            waiter.await.unwrap(),
+            Err(crate::commands::CommandError::Authorization(_))
+        ));
         let pending = startup_projection(&session, &node, &replacement);
         assert_eq!(pending["phase"], "pending");
         assert!(pending.get("account_id").is_none());
