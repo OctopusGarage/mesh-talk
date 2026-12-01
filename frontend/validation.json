@@ -561,7 +561,7 @@
             "reference": "docs/favorites.md#ownership-and-acceptance"
           },
           {
-            "name": "Favorite list reads have bounded observation waits, including refresh after a successful mutation; an unavailable projection cannot conceal or duplicate durable collection acceptance.",
+            "name": "One successful local favorites mutation refreshes the list once while notifying other document readers. An independent change during that read retains a follow-up. List reads have bounded observation waits; an unavailable projection cannot conceal or duplicate durable collection acceptance.",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {

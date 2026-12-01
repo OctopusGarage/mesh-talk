@@ -111,6 +111,10 @@ with five-minute repair. Hidden and minimized collection dialogs defer list
 reads until foreground reconciliation. Each refresh page and queued follow-up
 rechecks the view lifetime before starting more native work. Clocks wait for actual expiry or local midnight; a
 monotonic floor prevents expired content returning after a wall-clock rollback.
+After a local save, edit or removal, the favorites store owns the list refresh.
+It tags the document notification so the open list skips its own echo while
+membership and other document observers still receive it. An independent change
+during the list read retains a follow-up.
 Same-owner/query refreshes coalesce until the actual native read retires, even
 after its UI watchdog. Retired owners and replaced queries cannot publish or
 restart a stale refresh; independent foreground search retains its admission.

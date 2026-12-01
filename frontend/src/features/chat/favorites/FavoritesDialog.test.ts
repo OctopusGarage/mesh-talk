@@ -47,7 +47,10 @@ import { FavoritesDialog } from "./FavoritesDialog";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { useMessageFavorites } from "@/store/messageFavorites";
-import { notifySyncInvalidation } from "@/lib/syncInvalidation";
+import {
+  notifySyncInvalidation,
+  subscribeDocumentInvalidation,
+} from "@/lib/syncInvalidation";
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -375,6 +378,61 @@ it.each(["hidden", "minimized"])(
     }
   },
 );
+it("refreshes once for a local removal and still notifies other document readers", async () => {
+  await settleFavoritesList();
+  const before = listReads();
+  const observer = vi.fn();
+  const stop = subscribeDocumentInvalidation("alice", observer);
+  try {
+    await act(async () => useMessageFavorites.getState().remove(favorite));
+    expect(
+      bridge.invoke.mock.calls.filter(
+        ([cmd]) => cmd === "owner_remove_message_favorite",
+      ),
+    ).toHaveLength(1);
+    expect(observer).toHaveBeenCalledOnce();
+    expect(listReads()).toBe(before + 1);
+  } finally {
+    stop();
+  }
+});
+
+it("retains an independent document change during a local mutation's refresh", async () => {
+  await settleFavoritesList();
+  const held = deferred<{ items: MessageFavorite[]; has_more: boolean }>();
+  const previous = bridge.invoke.getMockImplementation()!;
+  let reads = 0;
+  bridge.invoke.mockImplementation((command, ...args) => {
+    if (command === "owner_list_message_favorites") {
+      reads++;
+      return reads === 1
+        ? held.promise
+        : Promise.resolve({
+            items: [{ ...favorite, revision: 3 }],
+            has_more: false,
+          });
+    }
+    return previous(command, ...args);
+  });
+  let removal!: Promise<void>;
+  await act(async () => {
+    removal = useMessageFavorites.getState().remove(favorite);
+  });
+  await act(async () =>
+    notifySyncInvalidation({
+      owner: "alice",
+      kind: "state",
+      scope: "documents",
+    }),
+  );
+  expect(reads).toBe(1);
+  await act(async () => {
+    held.resolve({ items: [], has_more: false });
+    await removal;
+  });
+  expect(reads).toBe(2);
+  expect(useMessageFavorites.getState().items[0]?.revision).toBe(3);
+});
 it("coalesces a document arrival during a held list read into one non-overlapping follow-up", async () => {
   await settleFavoritesList();
   const held = deferred<{ items: MessageFavorite[]; has_more: boolean }>();

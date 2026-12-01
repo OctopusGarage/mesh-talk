@@ -6,6 +6,7 @@ export type RosterTicket = ReturnType<
 /** Local fan-out after the chat owner validates a native invalidation. */
 export type SyncInvalidation = {
   owner: string;
+  origin?: "favorites-store";
   rosterObservation?: RosterTicket;
   scope?: "documents" | "sync_status" | "read_receipts";
   kind:
@@ -44,10 +45,11 @@ export function isDeviceSyncInvalidation(
 /** One lifecycle-owned subscription for saved documents and preferences. */
 export function subscribeDocumentInvalidation(
   owner: string,
-  refresh: () => void,
+  refresh: (change: SyncInvalidation) => void,
 ) {
   return subscribeSyncInvalidation((change) => {
-    if (change.owner === owner && isDocumentInvalidation(change)) refresh();
+    if (change.owner === owner && isDocumentInvalidation(change))
+      refresh(change);
   });
 }
 

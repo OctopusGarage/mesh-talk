@@ -152,9 +152,13 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
       cancelQuery();
       void reconcile();
     };
-    const stopDocuments = subscribeDocumentInvalidation(lease.owner!, () => {
-      if (!initial) void reconcile();
-    });
+    const stopDocuments = subscribeDocumentInvalidation(
+      lease.owner!,
+      (change) => {
+        // The store owns its post-mutation list read. Other document changes still need reconciliation.
+        if (!initial && change.origin !== "favorites-store") void reconcile();
+      },
+    );
     const stopRecovery = startRecoveryRefresh(wake, { background: false });
     return () => {
       active = false;
@@ -538,7 +542,6 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
             retireDetailActions();
             setEditing(null);
             setSelected(null);
-            refresh();
           }}
         />
       )}

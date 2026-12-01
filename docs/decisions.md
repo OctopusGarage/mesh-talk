@@ -253,7 +253,8 @@ activation-based reconciliation share the nearest deadline and lifecycle listene
 Read watchdogs, chat and contact expiry, and trailing contact refresh also use
 the shared timer. Each business owner retains its clock, visibility, retry, and
 stale-result policy. View-owned list reads apply the same visibility rule to
-scoped events, paged continuations and recovery wakes.
+scoped events, paged continuations and recovery wakes. A local favorites
+mutation owns its list refresh and identifies its notification to other readers.
 See [scheduled work and recovery](scheduled-work.md).
 
 ## Drive and Bridge work wake from their lifecycle owners

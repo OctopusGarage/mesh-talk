@@ -95,7 +95,11 @@ export function createMessageFavoritesStore(
       // Invalidate observations started before this durable mutation. The caller
       // owns its editor draft; only a successful result may close that editor.
       request++;
-      notifySyncInvalidation({ owner: lease.owner, kind: "state" });
+      notifySyncInvalidation({
+        owner: lease.owner,
+        kind: "state",
+        origin: "favorites-store",
+      });
       await get().refresh();
       if (!lease.current() || epoch !== lifetime)
         throw new Error("Session changed");
