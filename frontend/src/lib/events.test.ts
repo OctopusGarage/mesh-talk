@@ -3,6 +3,10 @@ import { beforeEach, expect, it, vi } from "vitest";
 const { listen } = vi.hoisted(() => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen }));
 
+import {
+  notifySyncInvalidation,
+  subscribeSyncInvalidation,
+} from "./syncInvalidation";
 import { subscribeNodeEvents } from "./events";
 
 beforeEach(() => {
@@ -151,4 +155,27 @@ it("preserves runtime identity on roster invalidations and releases the registra
   expect(onRosterChanged).toHaveBeenCalledWith(scope);
   stop();
   await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+});
+
+it("delivers invalidations in order after a listener fails synchronously", () => {
+  const order: number[] = [];
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const stops = [
+    subscribeSyncInvalidation(() => {
+      order.push(1);
+      throw Error("test failure");
+    }),
+    subscribeSyncInvalidation(() => {
+      order.push(2);
+    }),
+  ];
+  try {
+    notifySyncInvalidation({ owner: "owner", kind: "state" });
+    order.push(3);
+    expect(order).toEqual([1, 2, 3]);
+    expect(diagnostic).toHaveBeenCalledOnce();
+  } finally {
+    stops.forEach((stop) => stop());
+    diagnostic.mockRestore();
+  }
 });

@@ -565,7 +565,7 @@
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {
-            "name": "Favorite membership and list observations ignore known pure sync-status invalidations, retain same-owner document and legacy broad refresh, and reject retired owner/runtime callbacks. Open views use real expiry/calendar deadlines and event/activation refresh with five-minute repair; same-query background reads remain coalesced until actual native retirement, including after the UI watchdog.",
+            "name": "Favorite membership and list observations ignore known pure sync-status invalidations, retain same-owner document and legacy broad refresh, and reject retired owner/runtime callbacks. Hidden or minimized favorites dialogs defer list IPC, including queued retries and additional pages. Restoring the view reconciles once, and closing it retires its refresh. Open views use real expiry/calendar deadlines and event/activation refresh with five-minute repair; same-query background reads remain coalesced until actual native retirement, including after the UI watchdog.",
             "reference": "docs/favorites.md#ownership-and-acceptance"
           }
         ]
@@ -1372,7 +1372,7 @@
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {
-            "name": "Semantic invalidations and coalesced activation remain prompt; modern quiet projections use sparse recovery, presentation-only owners park timers when the page is hidden or the native window is minimized, durable background recovery keeps its deadline, and legacy reads preserve bounded progress.",
+            "name": "A synchronous listener failure preserves later invalidation and activation delivery and allows the publisher to continue. Semantic invalidations and coalesced activation remain prompt; modern quiet projections use sparse recovery, presentation-only owners park timers when the page is hidden or the native window is minimized, durable background recovery keeps its deadline, and legacy reads preserve bounded progress.",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           },
           {

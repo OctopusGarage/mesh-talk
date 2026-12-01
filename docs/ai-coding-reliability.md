@@ -2066,6 +2066,11 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 ## R10: Evidence that exercises the failure
 
+For a synchronous notification shared by independent consumers, inject a failing
+listener before a healthy one. The [invalidation tests](../frontend/src/lib/events.test.ts)
+check delivery order and publisher progress; the [activation tests](../frontend/src/lib/recoveryRefresh.test.ts)
+also check the next scheduled wake.
+
 Native key injection needs an observed matching press and release before another
 key-dependent action. A helper exit or rendered frame does not establish release;
 focus may move to `BODY` when the activated control unmounts. Validate the owned

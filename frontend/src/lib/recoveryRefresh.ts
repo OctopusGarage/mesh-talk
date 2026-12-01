@@ -80,7 +80,11 @@ export function subscribeRefreshActivation(
         for (const [notify, options] of observers) {
           if (source === "native" && options.background) continue;
           if (source === "connectivity" && !options.connectivity) continue;
-          notify(source);
+          try {
+            notify(source);
+          } catch {
+            console.error("Refresh activation listener failed", source);
+          }
         }
       } finally {
         batching = outerBatch;

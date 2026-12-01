@@ -252,7 +252,8 @@ Register snapshot recovery through the existing refresh owners. Serial reads and
 activation-based reconciliation share the nearest deadline and lifecycle listeners.
 Read watchdogs, chat and contact expiry, and trailing contact refresh also use
 the shared timer. Each business owner retains its clock, visibility, retry, and
-stale-result policy.
+stale-result policy. View-owned list reads apply the same visibility rule to
+scoped events, paged continuations and recovery wakes.
 See [scheduled work and recovery](scheduled-work.md).
 
 ## Drive and Bridge work wake from their lifecycle owners

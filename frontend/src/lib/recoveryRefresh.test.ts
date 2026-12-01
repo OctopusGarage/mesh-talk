@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { startRecoveryRefresh, RECOVERY_REFRESH_MS } from "./recoveryRefresh";
+import {
+  startRecoveryRefresh,
+  RECOVERY_REFRESH_MS,
+  subscribeRefreshActivation,
+} from "./recoveryRefresh";
 const native = vi.hoisted(() => ({
   minimized: false,
   listeners: new Set<() => void>(),
@@ -162,3 +166,30 @@ it.each([10, 100, 500])(
     expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+it("keeps activation and deadline delivery live after a synchronous observer failure", async () => {
+  const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
+  const release = subscribeRefreshActivation(
+    () => {
+      throw Error("observer failure");
+    },
+    { background: false },
+  );
+  const refresh = vi.fn();
+  stop = startRecoveryRefresh(refresh, {
+    background: false,
+    intervalMs: () => 1000,
+  });
+  try {
+    events.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(diagnostic).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refresh).toHaveBeenCalledTimes(2);
+  } finally {
+    release();
+    diagnostic.mockRestore();
+  }
+});

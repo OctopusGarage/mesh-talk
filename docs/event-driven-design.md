@@ -72,7 +72,9 @@ Delivery of a native alert does not acknowledge the renderer's durable page.
 4. Bound work at the receiver. Keep one in-flight refresh and one pending
    indication when latest-state semantics suffice. For durable work, use a
    bounded page or cursor. Keep synchronous listener callbacks small. Route
-   failure to the owner and give any retry a deadline.
+   failure to the owner and give any retry a deadline. Isolate synchronous
+   exceptions per listener so later subscribers and the publisher can finish.
+   Diagnostics identify the dispatch path without including event contents.
 5. Treat event payloads as input to the owning boundary. Prefer scoped
    identifiers or revisions. Keep sensitive message content in authorized
    queries where the existing contract allows it. Preserve legacy payloads

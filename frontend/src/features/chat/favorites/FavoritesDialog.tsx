@@ -1,5 +1,9 @@
 import { useFavoriteClock } from "./useFavoriteClock";
-import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
+import {
+  isRefreshVisible,
+  scheduleRefreshDeadline,
+  startRecoveryRefresh,
+} from "@/lib/recoveryRefresh";
 import { FavoriteMessageText } from "./FavoriteMessageText";
 import { useEffect, useRef, useState } from "react";
 import { Star, ChevronLeft, Pencil, Search, Trash2 } from "lucide-react";
@@ -111,21 +115,15 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
     },
     [],
   );
-  const queryRef = useRef(query);
-  queryRef.current = query;
   const refresh = () => void useMessageFavorites.getState().refresh();
   useEffect(() => {
-    const timer = setTimeout(() => {
-      if (lease.current()) void useMessageFavorites.getState().load(query);
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [query, lease]);
-  useEffect(() => {
     let active = true;
+    let initial = true;
     let busy = false;
     let dirty = false;
-    const refresh = async () => {
-      if (!active || !lease.current()) return;
+    const visible = () => active && lease.current() && isRefreshVisible();
+    const reconcile = async () => {
+      if (!visible()) return;
       if (busy) {
         dirty = true;
         return;
@@ -134,25 +132,37 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
       try {
         do {
           dirty = false;
-          await useMessageFavorites.getState().refresh();
-        } while (active && lease.current() && dirty);
+          const store = useMessageFavorites.getState();
+          if (initial) {
+            initial = false;
+            await store.load(query);
+          } else {
+            await store.refresh(visible);
+          }
+        } while (dirty && visible());
       } finally {
         busy = false;
       }
     };
-    const stopDocuments = subscribeDocumentInvalidation(
-      lease.owner!,
-      () => void refresh(),
-    );
-    const stopRecovery = startRecoveryRefresh(() => void refresh(), {
-      background: false,
+    // A hidden query stays pending. Activation reads it even if its debounce
+    // elapsed while the view was parked.
+    const cancelQuery = scheduleRefreshDeadline(200, () => void reconcile());
+    const wake = () => {
+      if (!visible()) return;
+      cancelQuery();
+      void reconcile();
+    };
+    const stopDocuments = subscribeDocumentInvalidation(lease.owner!, () => {
+      if (!initial) void reconcile();
     });
+    const stopRecovery = startRecoveryRefresh(wake, { background: false });
     return () => {
       active = false;
+      cancelQuery();
       stopDocuments();
       stopRecovery();
     };
-  }, [lease]);
+  }, [query, lease]);
   const retireDetailActions = () => {
     actions.current++;
     setOpening(false);

@@ -17,8 +17,13 @@ interface FavoriteState {
   error: string | null;
   hasMore: boolean;
   reset: () => void;
-  load: (query: string, append?: boolean, refresh?: boolean) => Promise<void>;
-  refresh: () => Promise<void>;
+  load: (
+    query: string,
+    append?: boolean,
+    refresh?: boolean,
+    eligible?: () => boolean,
+  ) => Promise<void>;
+  refresh: (eligible?: () => boolean) => Promise<void>;
   save: (
     source: FavoriteSource,
     metadata: FavoriteMetadata,
@@ -45,7 +50,7 @@ export function createMessageFavoritesStore(
   };
   // A UI watchdog does not retire the native list or release its global slot.
   const actualReads = new Set<ReadOwner>();
-  let queuedRefresh: ReadOwner | undefined;
+  let queuedRefresh: (ReadOwner & { eligible?: () => boolean }) | undefined;
   const empty = {
     items: [] as MessageFavorite[],
     query: "",
@@ -76,7 +81,7 @@ export function createMessageFavoritesStore(
       if (matchingRead(intent)) return;
       queuedRefresh = undefined;
       void get()
-        .refresh()
+        .refresh(intent.eligible)
         .catch(() => {});
     };
     const mutate = async <T>(operation: (owner: string) => Promise<T>) => {
@@ -105,9 +110,10 @@ export function createMessageFavoritesStore(
         queuedRefresh = undefined;
         set(empty);
       },
-      refresh: () => {
+      refresh: (eligible) => {
         const lease = capture();
-        if (!lease.owner || !lease.current()) return Promise.resolve();
+        if (!lease.owner || !lease.current() || (eligible && !eligible()))
+          return Promise.resolve();
         const intent = {
           owner: lease.owner,
           epoch: lifetime,
@@ -115,12 +121,18 @@ export function createMessageFavoritesStore(
           current: lease.current,
         };
         if (matchingRead(intent)) {
-          queuedRefresh = intent;
+          // A pending mutation refresh retains its own completion policy.
+          if (
+            !queuedRefresh ||
+            queuedRefresh.eligible ||
+            !queuedRefresh.current()
+          )
+            queuedRefresh = { ...intent, eligible };
           return Promise.resolve();
         }
-        return get().load(intent.query, false, true);
+        return get().load(intent.query, false, true, eligible);
       },
-      load: async (query, append = false, refresh = false) => {
+      load: async (query, append = false, refresh = false, eligible) => {
         const lease = capture();
         if (!lease.owner || !lease.current()) return;
         if (append && (get().loading || get().query !== query)) return;
@@ -164,6 +176,10 @@ export function createMessageFavoritesStore(
             });
             if (!lease.current() || epoch !== lifetime || sequence !== request)
               return;
+            if (eligible && !eligible()) {
+              set({ loading: false });
+              return;
+            }
             accumulated.push(...page.items);
             hasMore = page.has_more;
             if (!page.items.length) break;

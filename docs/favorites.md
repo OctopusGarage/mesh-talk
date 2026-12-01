@@ -107,7 +107,9 @@ query quiet. Retired owner/runtime callbacks remain ineligible; status observati
 must not substitute for document or mutation ownership.
 
 Open views refresh on relevant document/file changes and foreground activation,
-with five-minute repair. Clocks wait for actual expiry or local midnight; a
+with five-minute repair. Hidden and minimized collection dialogs defer list
+reads until foreground reconciliation. Each refresh page and queued follow-up
+rechecks the view lifetime before starting more native work. Clocks wait for actual expiry or local midnight; a
 monotonic floor prevents expired content returning after a wall-clock rollback.
 Same-owner/query refreshes coalesce until the actual native read retires, even
 after its UI watchdog. Retired owners and replaced queries cannot publish or

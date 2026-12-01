@@ -42,6 +42,7 @@ vi.mock("./FavoriteEditor", () => ({
       "Cancel",
     ),
 }));
+import * as nativeVisibility from "@/lib/nativeWindowVisibility";
 import { FavoritesDialog } from "./FavoritesDialog";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
@@ -312,6 +313,68 @@ it("refreshes mounted favorites on foreground activation", async () => {
   await act(async () => window.dispatchEvent(new Event("focus")));
   expect(listReads()).toBe(before + 1);
 });
+it("recovers an initial query whose debounce elapsed while hidden", async () => {
+  const state = vi
+    .spyOn(document, "visibilityState", "get")
+    .mockReturnValue("hidden");
+  try {
+    const before = listReads();
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    expect(listReads()).toBe(before);
+    state.mockReturnValue("visible");
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(listReads()).toBe(before + 1);
+  } finally {
+    state.mockRestore();
+  }
+});
+it.each(["hidden", "minimized"])(
+  "parks list invalidations while %s and drops them on close",
+  async (mode) => {
+    await settleFavoritesList();
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const minimized = vi.spyOn(nativeVisibility, "isNativeWindowMinimized");
+    const park = async (value: boolean) => {
+      visibility.mockReturnValue(
+        mode === "hidden" && value ? "hidden" : "visible",
+      );
+      minimized.mockReturnValue(mode === "minimized" && value);
+      await act(async () =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+    };
+    const invalidate = () =>
+      act(async () =>
+        notifySyncInvalidation({
+          owner: "alice",
+          kind: "state",
+          scope: "documents",
+        }),
+      );
+    try {
+      const before = listReads();
+      await park(true);
+      for (let i = 0; i < 3; i++) await invalidate();
+      expect(listReads()).toBe(before);
+      await park(false);
+      expect(listReads()).toBe(before + 1);
+      await park(true);
+      await invalidate();
+      await textClick("Close");
+      await park(false);
+      expect(listReads()).toBe(before + 1);
+    } finally {
+      minimized.mockRestore();
+      visibility.mockRestore();
+    }
+  },
+);
 it("coalesces a document arrival during a held list read into one non-overlapping follow-up", async () => {
   await settleFavoritesList();
   const held = deferred<{ items: MessageFavorite[]; has_more: boolean }>();

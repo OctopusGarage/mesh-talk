@@ -52,7 +52,13 @@ export function subscribeDocumentInvalidation(
 }
 
 export function notifySyncInvalidation(change: SyncInvalidation) {
-  for (const listener of listeners) listener(change);
+  for (const listener of listeners) {
+    try {
+      listener(change);
+    } catch {
+      console.error("Sync invalidation listener failed");
+    }
+  }
 }
 
 let pushOwner: string | null = null;
