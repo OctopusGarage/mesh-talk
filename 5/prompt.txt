@@ -1,0 +1,45 @@
+基于当前分支，我们一起讨论一下PWA需求应该怎么实现，你可以先看下之前的PWA相关的需求记录，
+
+
+我的设想是这样的
+设计一个手机端可运行的PWA到github page的mesh talk 的 pwa路径，
+然后里面的设计是这样的：
+因为PWA应用的限制，只能通过指定HTTP接口的连接形式对外进行通信
+PWA可以连接三种节点，作为HTTP通信接口与其他人进行通信以及接收信息：
+1、自己同账号的桌面mesh talk节点，通过局域网内网local域名来连接；
+2、可达的postoffice节点，也提供HTTP通信接口；
+3、外网部署的中转节点，（打算新实现一个中继节点部署到cloudflare），因为在外网，需要支持认证和账号绑定
+
+大概是这样，你结合之前记录PWA需求信息，一起补充完善修正这个整体的方案；
+
+research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze;
+
+---
+
+我的设想是cloudflare 部署的外网网关，本身也承担postoffice的角色，所以cloudflare这个进程，是不是得单独设计一个node服务，只是用会共用原来postoffice的部份功能，因为这个外网网关的权限管理等和接入方式和原本的postoffice都会有一些差异的，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+把整体的技术方案重新整理一下吧，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+记录到PWA需求中，提交到requirements-work就行，后续继续讨论和实现，continue；，continue；，continue；，continue；，continue；
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/roadmap.md')
+s=p.read_text()
+a=s.index('**Status:** Deferred.',s.index('## Mobile PWA'))
+b=s.index('## Remote computer',a)
+p.write_...
+
+Output tail:
+Structural standards: pass; 1303 source inputs, 196 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work 266b6c6b] docs: define mobile PWA and public post-office requirements
+ 1 file changed, 71 insertions(+), 44 deletions(-)
