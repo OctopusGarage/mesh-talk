@@ -1,0 +1,25 @@
+基于当前分支，重新看下目前线上的所有issue，哪些是已经实现了，哪些是未实现的，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+#396 协作白板 协作白板你觉得应该怎么实现合适，先做一个简单实用的版本？research and analyze; research and analyze; research and analyze;
+
+---
+
+#396 有提交是群的场景吗？？research and analyze;research and analyze;
+
+---
+
+那你看下白板在这个项目应该怎么简单专业实用的实现就行，research and analyze;research and analyze;
+
+---
+
+你调查一下IM各类工具的白板功能的实现吧，我们选一个常见且实用的场景来实现吧，research and analyze;research and analyze;
+
+---
+
+行吧，那你就基于基于当前分支new worktree 一个新分支来实现吧，continue；continue；continue；continue；continue；continue；continue；
+
+---
+
+验证后并覆盖测试覆盖率到92以上之后，提交并直接合并到requirements-work分支，analyze；analyze；analyze；analyze；analyze；analyze；
