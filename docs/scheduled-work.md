@@ -96,4 +96,8 @@ Presentation-only registrations park on hide or minimize. Network inventory
 readers can select `connectivity` to wake on browser online/offline changes.
 Keep a visible repair deadline for SSID or interface changes that preserve
 connectivity. Retiring a registration cancels its pending wake. In-flight native
-reads retain their original admission and authority checks.
+reads retain their original admission and authority checks. Use `startTrackedRead`
+when a shared key or serial reader needs both the UI result and native settlement.
+Window activation batches deadline changes across all participating readers.
+The scheduler regression measures one deadline scan and one timer rearm for a
+focus transition with 10, 100 and 500 active registrations.

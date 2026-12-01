@@ -9,7 +9,14 @@ const deadlines = new Map<() => void, number>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let armedAt = Infinity;
 
+let batching = false;
+let needsRearm = false;
+
 function armNearest() {
+  if (batching) {
+    needsRearm = true;
+    return;
+  }
   let nearest = Infinity;
   for (const due of deadlines.values()) nearest = Math.min(nearest, due);
   if (nearest === armedAt) return;
@@ -65,23 +72,30 @@ export function subscribeRefreshActivation(
   if (!disconnect) {
     const host = typeof window === "undefined" ? undefined : window;
     const page = typeof document === "undefined" ? undefined : document;
-    const activate = () => {
-      for (const notify of observers.keys()) notify();
-    };
-    const networkChanged = () => {
-      for (const [notify, options] of observers) {
-        if (options.connectivity) notify();
+    const dispatch = (source: "window" | "native" | "connectivity") => {
+      const outerBatch = batching;
+      batching = true;
+      try {
+        for (const [notify, options] of observers) {
+          if (source === "native" && options.background) continue;
+          if (source === "connectivity" && !options.connectivity) continue;
+          notify();
+        }
+      } finally {
+        batching = outerBatch;
+        if (!batching && needsRearm) {
+          needsRearm = false;
+          armNearest();
+        }
       }
     };
+    const activate = () => dispatch("window");
+    const networkChanged = () => dispatch("connectivity");
     host?.addEventListener?.("online", networkChanged);
     host?.addEventListener?.("offline", networkChanged);
     host?.addEventListener?.("focus", activate);
     page?.addEventListener?.("visibilitychange", activate);
-    const stopNative = subscribeNativeWindowMinimized(() => {
-      for (const [notify, options] of observers) {
-        if (!options.background) notify();
-      }
-    });
+    const stopNative = subscribeNativeWindowMinimized(() => dispatch("native"));
     disconnect = () => {
       host?.removeEventListener?.("online", networkChanged);
       host?.removeEventListener?.("offline", networkChanged);

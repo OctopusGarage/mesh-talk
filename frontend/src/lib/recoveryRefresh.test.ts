@@ -132,3 +132,33 @@ it("shares one wake across different cadences and removes retired work", async (
   expect(vi.getTimerCount()).toBe(0);
   expect(native.listeners.size).toBe(0);
 });
+
+it.each([10, 100, 500])(
+  "reconciles deadlines once on focus with %i visible readers",
+  async (count) => {
+    const run = vi.fn();
+    const stops = Array.from({ length: count }, (_, index) =>
+      startRecoveryRefresh(run, { intervalMs: () => 1000 + index }),
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(100);
+      const scans = vi.spyOn(Map.prototype, "values");
+      const arms = vi.spyOn(globalThis, "setTimeout");
+      let scanCount, armCount;
+      try {
+        events.dispatchEvent(new Event("focus"));
+        scanCount = scans.mock.calls.length;
+        armCount = arms.mock.calls.length;
+      } finally {
+        scans.mockRestore();
+        arms.mockRestore();
+      }
+      expect({ scanCount, armCount }).toEqual({ scanCount: 1, armCount: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(run).toHaveBeenCalledTimes(count);
+    } finally {
+      stops.forEach((stop) => stop());
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);

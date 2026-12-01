@@ -36,3 +36,17 @@ export function readWithDeadline<T>(
     );
   });
 }
+
+/** A serial or shared reader retains its key until the admitted operation drains. */
+export function startTrackedRead<T>(request: () => Promise<T>) {
+  let settled = Promise.resolve();
+  const result = readWithDeadline(() => {
+    const operation = request();
+    settled = operation.then(
+      () => {},
+      () => {},
+    );
+    return operation;
+  });
+  return { result, settled };
+}

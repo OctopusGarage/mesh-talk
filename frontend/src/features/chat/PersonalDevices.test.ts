@@ -235,13 +235,13 @@ it("pure sync status refreshes device status without rereading hostnames", async
     }),
   );
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(statuses + 1);
-  for (const scope of ["documents", undefined] as const) {
+  for (const scope of ["documents", "read_receipts", undefined] as const) {
     await act(async () =>
       notifySyncInvalidation({ owner: "owner", kind: "state", scope }),
     );
   }
   expect(chat.getDeviceHostnames).toHaveBeenCalledTimes(names + 2);
-  expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(statuses + 3);
+  expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(statuses + 2);
 });
 
 it("loads this device safety number only on demand", async () => {

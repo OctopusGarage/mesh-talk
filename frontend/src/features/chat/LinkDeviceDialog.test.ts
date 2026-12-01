@@ -1110,6 +1110,11 @@ it("refreshes device sync on its owner signal and retains the visible fallback",
     notifySyncInvalidation({
       owner: "owner-a",
       kind: "state",
+      scope: "read_receipts",
+    });
+    notifySyncInvalidation({
+      owner: "owner-a",
+      kind: "state",
       scope: "documents",
     });
   });

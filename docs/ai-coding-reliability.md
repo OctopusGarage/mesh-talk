@@ -353,6 +353,8 @@ hidden views and a follow-up admitted after all 64 read slots were occupied.
 The [notification permission tests](../frontend/src/lib/notify.test.ts) also
 cover two foreground observers after the watchdog expires. Both share the
 original native read until settlement, then the next activation may read again.
+[Favorite attachment tests](../frontend/src/features/chat/favorites/FavoriteAttachment.test.ts)
+exercise this rule for a shared file key and retain a pending invalidation across timeout.
 
 Consume the canonical process owner's result contract rather than deriving a new
 verdict from a diagnostic flag. Windows atomically terminates its owned job even

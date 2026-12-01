@@ -1,3 +1,4 @@
+import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Smartphone, KeyRound, Loader2, Copy, Check, X } from "lucide-react";
@@ -243,9 +244,7 @@ function OwnedLinkDeviceDialog({
     },
     (error) => setSyncStatusError(errorMessage(error)),
     "state",
-    (change) =>
-      change.owner === owner &&
-      (change.scope == null || change.scope === "sync_status"),
+    (change) => isDeviceSyncInvalidation(change, owner),
     // Availability expiry is time-derived and does not always emit a status wake.
     DEVICE_SYNC_REFRESH_MS,
   );

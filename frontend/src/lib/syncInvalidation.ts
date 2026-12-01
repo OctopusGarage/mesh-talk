@@ -30,6 +30,17 @@ export function isDocumentInvalidation(change: SyncInvalidation): boolean {
   );
 }
 
+export function isDeviceSyncInvalidation(
+  change: SyncInvalidation,
+  owner: string,
+) {
+  return (
+    change.owner === owner &&
+    change.kind === "state" &&
+    (change.scope == null || change.scope === "sync_status")
+  );
+}
+
 /** One lifecycle-owned subscription for saved documents and preferences. */
 export function subscribeDocumentInvalidation(
   owner: string,

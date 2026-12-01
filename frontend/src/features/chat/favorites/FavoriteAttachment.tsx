@@ -1,4 +1,4 @@
-import { readWithDeadline } from "@/lib/readDeadline";
+import { startTrackedRead } from "@/lib/readDeadline";
 import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import {
   subscribeDocumentInvalidation,
@@ -23,16 +23,17 @@ import { fileGlyph, blobMime, withinInlineCap } from "../mediaFile";
 type Lease = ReturnType<typeof captureRuntimeOwner>;
 const pendingAvailability = new Map<
   string,
-  { lease: Lease; read: Promise<boolean> }
+  { lease: Lease; read: ReturnType<typeof startTrackedRead<boolean>> }
 >();
 
 function readAvailability(lease: Lease, fileConv: string) {
   const key = JSON.stringify([lease.owner, fileConv]);
   const pending = pendingAvailability.get(key);
   if (pending?.lease.current()) return pending.read;
-  const read = readWithDeadline(() =>
+  const read = startTrackedRead(() =>
     messageFavorites.fileAvailable(lease.owner!, fileConv),
-  ).finally(() => {
+  );
+  void read.settled.then(() => {
     if (pendingAvailability.get(key)?.read === read)
       pendingAvailability.delete(key);
   });
@@ -56,7 +57,10 @@ export function FavoriteAttachment({
     };
   }, []);
   const [ready, setReady] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [availabilityError, setAvailabilityError] = useState<string | null>(
+    null,
+  );
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
@@ -74,15 +78,20 @@ export function FavoriteAttachment({
       try {
         do {
           dirty = false;
+          const read = readAvailability(lease, file.file_conv);
           try {
-            const available = await readAvailability(lease, file.file_conv);
-            if (active && lease.current()) setReady(available);
+            const available = await read.result;
+            if (active && lease.current()) {
+              setReady(available);
+              setAvailabilityError(null);
+            }
           } catch (e) {
             if (active && lease.current()) {
               setReady(false);
-              setError(errorMessage(e));
+              setAvailabilityError(errorMessage(e));
             }
           }
+          await read.settled;
         } while (active && lease.current() && dirty);
       } finally {
         reading = false;
@@ -116,7 +125,7 @@ export function FavoriteAttachment({
   const save = async () => {
     if (busy || !ready || !lease.current()) return;
     setBusy(true);
-    setError(null);
+    setActionError(null);
     try {
       const path = await saveAttachment(
         { ...file, fileConv: file.file_conv },
@@ -125,7 +134,7 @@ export function FavoriteAttachment({
       );
       if (lease.current() && path) setSaved(true);
     } catch (e) {
-      if (lease.current()) setError(errorMessage(e));
+      if (lease.current()) setActionError(errorMessage(e));
     } finally {
       if (lease.current()) setBusy(false);
     }
@@ -139,7 +148,7 @@ export function FavoriteAttachment({
     )
       return;
     setBusy(true);
-    setError(null);
+    setActionError(null);
     try {
       const bytes = await messageFavorites.readFile(
         lease.owner!,
@@ -152,11 +161,12 @@ export function FavoriteAttachment({
           ),
         );
     } catch (e) {
-      if (lease.current()) setError(errorMessage(e));
+      if (lease.current()) setActionError(errorMessage(e));
     } finally {
       if (lease.current()) setBusy(false);
     }
   };
+  const error = actionError ?? availabilityError;
   return (
     <div className="space-y-2 rounded-md border p-3">
       <div className="flex items-start gap-2">

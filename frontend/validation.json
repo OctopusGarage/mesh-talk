@@ -1348,11 +1348,11 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Renderer snapshot and recovery registrations share one deadline timer, park visible-only work when hidden, and cancel pending callbacks on retirement.",
+            "name": "Renderer snapshot and recovery registrations reconcile deadlines once per lifecycle dispatch, share one timer, park visible-only work when hidden, and cancel pending callbacks on retirement.",
             "reference": "docs/scheduled-work.md#choose-an-existing-owner"
           },
           {
-            "name": "Read timeouts preserve native admission bounds; stale owners cannot apply snapshots and missed pushes reconcile through fallback.",
+            "name": "Read timeouts preserve native admission bounds and shared attachment query ownership until physical settlement; stale owners cannot apply snapshots and missed pushes reconcile through fallback.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {

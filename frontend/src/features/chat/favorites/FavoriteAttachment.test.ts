@@ -183,3 +183,40 @@ it("shares a pending retained-file query between visible copies", async () => {
   await act(async () => held.resolve(true));
   expect(saveButton().disabled).toBe(false);
 });
+
+it("holds a timed-out native read across invalidations and clears its error on recovery", async () => {
+  const held = deferred<boolean>();
+  bridge.invoke.mockReturnValueOnce(held.promise).mockResolvedValue(true);
+  await mount();
+  await act(async () => {
+    notifySyncInvalidation({ owner: "alice", kind: "files" });
+    await vi.advanceTimersByTimeAsync(10_001);
+    notifySyncInvalidation({ owner: "alice", kind: "files" });
+  });
+  expect(host.textContent).toContain("Native read timed out");
+  expect(reads()).toBe(1);
+  await act(async () => held.resolve(false));
+  expect(reads()).toBe(2);
+  expect(saveButton().disabled).toBe(false);
+  expect(host.textContent).not.toContain("Native read timed out");
+});
+
+it("keeps preview errors visible after a successful availability refresh", async () => {
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command === "owner_favorite_file_available") return true;
+    throw new Error("Preview read failed");
+  });
+  await mount();
+  const preview = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Preview",
+  );
+  expect(preview).toBeDefined();
+  await act(async () => preview!.click());
+  await act(async () =>
+    notifySyncInvalidation({ owner: "alice", kind: "files" }),
+  );
+  expect(reads()).toBe(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Preview read failed",
+  );
+});

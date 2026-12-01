@@ -4,7 +4,7 @@ import {
   supportsPushState,
   type SyncInvalidation,
 } from "@/lib/syncInvalidation";
-import { readWithDeadline } from "@/lib/readDeadline";
+import { startTrackedRead } from "@/lib/readDeadline";
 import {
   RECOVERY_REFRESH_MS,
   scheduleRefreshDeadline,
@@ -53,15 +53,8 @@ export function useSerialPoll<T>(
       busy = true;
       dirty = false;
       cancelDeadline?.();
-      let physical: Promise<void> | undefined;
-      void readWithDeadline(() => {
-        const operation = Promise.resolve(handlers.current.request());
-        physical = operation.then(
-          () => {},
-          () => {},
-        );
-        return operation;
-      })
+      const read = startTrackedRead(() => handlers.current.request());
+      void read.result
         .then(
           (result) => {
             if (active) handlers.current.onResult(result);
@@ -79,8 +72,7 @@ export function useSerialPoll<T>(
           };
           // A UI timeout cannot cancel native work. Drain after actual settlement
           // and after the global read admission has released its original slot.
-          if (physical) void physical.then(() => queueMicrotask(release));
-          else release();
+          void read.settled.then(release);
         });
     };
     const unlisten = subscribeSyncInvalidation((change) => {
