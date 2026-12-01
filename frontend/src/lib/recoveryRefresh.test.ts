@@ -115,3 +115,20 @@ it("parks presentation recovery on native minimize even when the WebView reports
   await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
   expect(run).toHaveBeenCalledOnce();
 });
+
+it("shares one wake across different cadences and removes retired work", async () => {
+  const fast = vi.fn();
+  const slow = vi.fn();
+  const stopFast = startRecoveryRefresh(fast, { intervalMs: () => 10 });
+  stop = startRecoveryRefresh(slow, { intervalMs: () => 25 });
+  expect(vi.getTimerCount()).toBe(1);
+  await vi.advanceTimersByTimeAsync(20);
+  expect(fast).toHaveBeenCalledTimes(2);
+  expect(slow).not.toHaveBeenCalled();
+  stopFast();
+  await vi.advanceTimersByTimeAsync(5);
+  expect(slow).toHaveBeenCalledOnce();
+  stop();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(native.listeners.size).toBe(0);
+});

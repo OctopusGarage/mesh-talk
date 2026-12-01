@@ -243,7 +243,9 @@ function OwnedLinkDeviceDialog({
     },
     (error) => setSyncStatusError(errorMessage(error)),
     "state",
-    (change) => change.owner === owner && change.scope !== "documents",
+    (change) =>
+      change.owner === owner &&
+      (change.scope == null || change.scope === "sync_status"),
     // Availability expiry is time-derived and does not always emit a status wake.
     DEVICE_SYNC_REFRESH_MS,
   );
@@ -265,6 +267,9 @@ function OwnedLinkDeviceDialog({
       setLoginStatus(null);
       setLoginStatusFailed(true);
     },
+    "account_profile",
+    (change) => change.owner === owner,
+    DEVICE_SYNC_REFRESH_MS,
   );
 
   const setSyncCategory = async (category: SyncCategory, enabled: boolean) => {

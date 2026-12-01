@@ -165,3 +165,21 @@ it("does not enable protected file actions when the authoritative read fails", a
     ),
   ).toBe(true);
 });
+
+it("shares a pending retained-file query between visible copies", async () => {
+  const held = deferred<boolean>();
+  bridge.invoke.mockReturnValue(held.promise);
+  await act(async () =>
+    root.render(
+      createElement(
+        "div",
+        null,
+        createElement(FavoriteAttachment, { file }),
+        createElement(FavoriteAttachment, { file }),
+      ),
+    ),
+  );
+  expect(reads()).toBe(1);
+  await act(async () => held.resolve(true));
+  expect(saveButton().disabled).toBe(false);
+});

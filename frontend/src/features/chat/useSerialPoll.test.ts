@@ -307,3 +307,28 @@ it("pauses optional reads on native minimize even if the document stays visible"
     setMinimized(false);
   }
 });
+
+it("reads network changes promptly and repairs silent interface changes", async () => {
+  vi.useFakeTimers();
+  const read = vi.fn().mockResolvedValue(null);
+  const root = createRoot(document.createElement("div"));
+  function Probe() {
+    useSerialPoll(
+      true,
+      60_000,
+      read,
+      () => {},
+      () => {},
+      "connectivity",
+    );
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => window.dispatchEvent(new Event("offline")));
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(async () => root.unmount());
+  window.dispatchEvent(new Event("online"));
+  expect(read).toHaveBeenCalledTimes(3);
+});

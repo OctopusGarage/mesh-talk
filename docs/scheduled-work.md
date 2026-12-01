@@ -88,3 +88,12 @@ durable work identity and the existing policy for eligible destinations.
    Keep first and second caller tests, and record the owning contract and
    measurements. Reuse timers within an owner before considering coordination
    across independent executors or processes.
+
+Renderer recovery registrations share one monotonic deadline timer and window
+lifecycle subscription per WebView. Use `useSerialPoll` for a serial snapshot
+read and `startRecoveryRefresh` for an owner that already serializes its work.
+Presentation-only registrations park on hide or minimize. Network inventory
+readers can select `connectivity` to wake on browser online/offline changes.
+Keep a visible repair deadline for SSID or interface changes that preserve
+connectivity. Retiring a registration cancels its pending wake. In-flight native
+reads retain their original admission and authority checks.

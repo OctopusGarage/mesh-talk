@@ -1730,13 +1730,18 @@ export const useChat = create<ChatState>((rawSet, get) => ({
           useAuth.getState().user?.id === event.user.id &&
           state.myAccountId === event.account_id &&
           state.myId === event.device_id
-        )
+        ) {
           useAuth.setState({
             user: event.user,
             ...(event.saved_session != null
               ? { savedSession: event.saved_session }
               : {}),
           });
+          notifySyncInvalidation({
+            owner: event.user.id,
+            kind: "account_profile",
+          });
+        }
       },
       onProfile: (e) => {
         if (lease.current()) applyChatProfile(e);

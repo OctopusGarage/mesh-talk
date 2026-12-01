@@ -1,14 +1,15 @@
-import {
-  isNativeWindowMinimized,
-  subscribeNativeWindowMinimized,
-} from "@/lib/nativeWindowVisibility";
+import { isNativeWindowMinimized } from "@/lib/nativeWindowVisibility";
 import {
   subscribeSyncInvalidation,
   supportsPushState,
   type SyncInvalidation,
 } from "@/lib/syncInvalidation";
 import { readWithDeadline } from "@/lib/readDeadline";
-import { RECOVERY_REFRESH_MS } from "@/lib/recoveryRefresh";
+import {
+  RECOVERY_REFRESH_MS,
+  scheduleRefreshDeadline,
+  subscribeRefreshActivation,
+} from "@/lib/recoveryRefresh";
 import { useEffect, useRef } from "react";
 
 /** Event-owned refresh with one visible recovery deadline and one actual read. */
@@ -18,7 +19,7 @@ export function useSerialPoll<T>(
   request: () => Promise<T>,
   onResult: (result: T) => void,
   onError: (error: unknown) => void,
-  wakeOn?: SyncInvalidation["kind"],
+  wakeOn?: SyncInvalidation["kind"] | "connectivity",
   acceptsInvalidation?: (change: SyncInvalidation) => boolean,
   pushRecoveryMs = RECOVERY_REFRESH_MS,
 ) {
@@ -32,13 +33,16 @@ export function useSerialPoll<T>(
     let active = true;
     let busy = false;
     let dirty = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancelDeadline: (() => void) | undefined;
     const hidden = () => document.hidden || isNativeWindowMinimized();
     const schedule = () => {
-      clearTimeout(timer);
+      cancelDeadline?.();
       if (!active || busy || hidden()) return;
-      const delay = wakeOn && supportsPushState() ? pushRecoveryMs : intervalMs;
-      timer = setTimeout(() => poll(), delay);
+      const delay =
+        wakeOn && wakeOn !== "connectivity" && supportsPushState()
+          ? pushRecoveryMs
+          : intervalMs;
+      cancelDeadline = scheduleRefreshDeadline(delay, () => poll());
     };
     const poll = (invalidate = false) => {
       if (!active) return;
@@ -48,7 +52,7 @@ export function useSerialPoll<T>(
       }
       busy = true;
       dirty = false;
-      clearTimeout(timer);
+      cancelDeadline?.();
       let physical: Promise<void> | undefined;
       void readWithDeadline(() => {
         const operation = Promise.resolve(handlers.current.request());
@@ -88,18 +92,17 @@ export function useSerialPoll<T>(
     });
     const foreground = () => {
       if (!hidden()) poll(true);
-      else clearTimeout(timer);
+      else cancelDeadline?.();
     };
-    window.addEventListener("focus", foreground);
-    document.addEventListener("visibilitychange", foreground);
-    const stopNative = subscribeNativeWindowMinimized(foreground);
+    const stopActivation = subscribeRefreshActivation(foreground, {
+      background: false,
+      connectivity: wakeOn === "connectivity",
+    });
     poll();
     return () => {
       active = false;
-      clearTimeout(timer);
-      window.removeEventListener("focus", foreground);
-      document.removeEventListener("visibilitychange", foreground);
-      stopNative();
+      cancelDeadline?.();
+      stopActivation();
       unlisten();
     };
   }, [enabled, intervalMs, wakeOn, pushRecoveryMs]);

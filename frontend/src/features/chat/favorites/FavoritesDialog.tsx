@@ -144,7 +144,9 @@ function FavoritesContents({ onClose }: { onClose: () => void }) {
       lease.owner!,
       () => void refresh(),
     );
-    const stopRecovery = startRecoveryRefresh(() => void refresh());
+    const stopRecovery = startRecoveryRefresh(() => void refresh(), {
+      background: false,
+    });
     return () => {
       active = false;
       stopDocuments();

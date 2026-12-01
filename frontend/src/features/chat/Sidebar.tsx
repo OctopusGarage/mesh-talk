@@ -155,6 +155,7 @@ export function Sidebar() {
     () => chat.networkName(),
     setSsid,
     () => {},
+    "connectivity",
   );
   useSerialPoll(
     ready,
@@ -162,6 +163,7 @@ export function Sidebar() {
     () => diag.networkInfo(),
     (info) => setNoNetwork(info.interfaces.length === 0),
     () => {},
+    "connectivity",
   );
 
   // "Offline direct connect" prompt — surfaces only when stranded: the node is up but, after a

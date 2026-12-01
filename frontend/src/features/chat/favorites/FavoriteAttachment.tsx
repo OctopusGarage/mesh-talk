@@ -1,3 +1,4 @@
+import { readWithDeadline } from "@/lib/readDeadline";
 import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import {
   subscribeDocumentInvalidation,
@@ -18,6 +19,26 @@ import { errorMessage } from "@/lib/error";
 import { isVideo } from "@/lib/mediaTypes";
 import { attachmentLabel } from "@/lib/directoryAttachment";
 import { fileGlyph, blobMime, withinInlineCap } from "../mediaFile";
+
+type Lease = ReturnType<typeof captureRuntimeOwner>;
+const pendingAvailability = new Map<
+  string,
+  { lease: Lease; read: Promise<boolean> }
+>();
+
+function readAvailability(lease: Lease, fileConv: string) {
+  const key = JSON.stringify([lease.owner, fileConv]);
+  const pending = pendingAvailability.get(key);
+  if (pending?.lease.current()) return pending.read;
+  const read = readWithDeadline(() =>
+    messageFavorites.fileAvailable(lease.owner!, fileConv),
+  ).finally(() => {
+    if (pendingAvailability.get(key)?.read === read)
+      pendingAvailability.delete(key);
+  });
+  pendingAvailability.set(key, { lease, read });
+  return read;
+}
 
 /** Favorites use their own retained-file authority, independent of cleared history. */
 export function FavoriteAttachment({
@@ -54,10 +75,7 @@ export function FavoriteAttachment({
         do {
           dirty = false;
           try {
-            const available = await messageFavorites.fileAvailable(
-              lease.owner!,
-              file.file_conv,
-            );
+            const available = await readAvailability(lease, file.file_conv);
             if (active && lease.current()) setReady(available);
           } catch (e) {
             if (active && lease.current()) {
@@ -78,7 +96,9 @@ export function FavoriteAttachment({
       if (change.owner === lease.owner && change.kind === "files")
         void refresh();
     });
-    const stopRecovery = startRecoveryRefresh(() => void refresh());
+    const stopRecovery = startRecoveryRefresh(() => void refresh(), {
+      background: false,
+    });
     void refresh();
     return () => {
       active = false;

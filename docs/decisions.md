@@ -227,3 +227,10 @@ Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
 See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+
+## Share renderer refresh scheduling within each WebView
+
+Register snapshot recovery through the existing refresh owners. Serial reads and
+activation-based reconciliation share the nearest deadline and lifecycle listeners.
+Each business owner retains its own visibility, retry, and stale-result policy.
+See [scheduled work and recovery](scheduled-work.md).

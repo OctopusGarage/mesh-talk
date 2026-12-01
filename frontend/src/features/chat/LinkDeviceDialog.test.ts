@@ -1128,6 +1128,10 @@ it("refreshes device sync on its owner signal and retains the visible fallback",
   });
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(3);
   expect(chat.getAccountLoginSyncStatus).toHaveBeenCalledTimes(1);
+  await act(async () =>
+    notifySyncInvalidation({ owner: "owner-a", kind: "account_profile" }),
+  );
+  expect(chat.getAccountLoginSyncStatus).toHaveBeenCalledTimes(2);
   await act(async () => vi.advanceTimersByTimeAsync(5_000));
   expect(chat.getDeviceSyncStatus).toHaveBeenCalledTimes(4);
 });
