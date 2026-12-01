@@ -321,6 +321,29 @@ mod integration_lease_tests {
         (root, app, NodeState::empty(), user)
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn linked_adoption_deadline_expires_at_initial_node_lock_without_requesting_startup() {
+        let (_root, app, node, user) = fixture();
+        app.session().publish("token".into(), user, "pw".into());
+        let shell = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let guard = node.0.write().await;
+        let started = tokio::time::Instant::now();
+        let result =
+            crate::linked_account::adopt_linked_account(shell.handle().clone(), &app, &node).await;
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("before runtime restart")
+        );
+        assert_eq!(started.elapsed(), std::time::Duration::from_secs(90));
+        drop(guard);
+        tokio::task::yield_now().await;
+        assert!(node.ticket_current(0));
+    }
+
     #[tokio::test]
     async fn linked_adoption_observes_delayed_and_existing_access_only_for_its_installation() {
         use crate::chat_commands::RuntimeAuthority;

@@ -109,6 +109,36 @@ struct Adoption {
     policy: Option<mesh_talk_core::node::DeviceSyncPolicy>,
 }
 
+/// Older pairing flows leave no intent. A present but unreadable record must
+/// never downgrade a shared-login transition to that compatibility path.
+pub(super) async fn adoption_target(
+    root: &Path,
+    owner: &str,
+) -> Result<Option<String>, CommandError> {
+    let path = path(root, owner, "account-login-adoption.json")?;
+    let bytes = match tokio::fs::read(path).await {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(CommandError::Io(format!(
+                "Unable to read linked-account adoption record: {}",
+                error.kind()
+            )));
+        }
+    };
+    let record: Adoption = serde_json::from_slice(&bytes)
+        .map_err(|_| CommandError::Io("Invalid linked-account adoption record".into()))?;
+    if record.next_account.trim().is_empty()
+        || record.previous_account.trim().is_empty()
+        || record.device.trim().is_empty()
+    {
+        return Err(CommandError::Io(
+            "Invalid linked-account adoption record".into(),
+        ));
+    }
+    Ok(Some(record.next_account))
+}
+
 fn path(root: &Path, owner: &str, filename: &str) -> Result<PathBuf, CommandError> {
     crate::config_store::account_path(root, owner, filename)
         .ok_or_else(|| CommandError::Authorization("Invalid local storage owner".into()))

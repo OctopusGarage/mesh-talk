@@ -217,6 +217,10 @@ durable activation. Native mutation results expose pending publication separatel
 from local acceptance. This does not provide independent protection against
 password-plus-file compromise or distributed replay/rollback protection.
 
+A completed linked-account restart requires the requested runtime installation,
+including for older pairing flows without an adoption record. See the
+[linked-account scheduling contract](scheduled-work.md#choose-an-existing-owner).
+
 ### Local TOTP recovery consumption
 
 Recovery verifiers remain immutable policy configuration. Consumption is bounded encrypted local history scoped to the enrollment seed; same-seed imports preserve it, while a new seed resets it. Local proof attempts and consumption do not advance shared policy generations. Offline devices cannot guarantee globally single-use recovery codes.

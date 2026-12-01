@@ -455,6 +455,9 @@ waits and all alternatives; carry its remaining time into subordinate work where
 needed. Distinguish observation deadlines, admission refusal and transport failure.
 Preserve the owner-defined retry policy and original operation identity. Do not
 reset the overall budget on every attempt or increase it just to hide a hang.
+The [linked-adoption admission regression](../src-tauri/src/runtime_admission.rs)
+holds the initial node lock through the deadline and checks that releasing it
+cannot launch the expired request.
 
 Immediate best-effort sends must reuse the bounded delivery exchange owner;
 wrapping only the background retry leaves the public send waiting indefinitely

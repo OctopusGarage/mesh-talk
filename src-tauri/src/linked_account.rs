@@ -4,6 +4,7 @@ use crate::chat_commands::NodeState;
 use crate::commands::CommandError;
 use crate::runtime_bootstrap::spawn_node_runtime;
 use crate::state::AppState;
+use tokio::time::{Duration, Instant};
 
 /// Restart the installed runtime under the current session so it reloads the
 /// linked account keystore and re-advertises. Startup remains serialized by
@@ -13,56 +14,57 @@ pub(crate) async fn adopt_linked_account<R: tauri::Runtime>(
     app_state: &AppState,
     node_state: &NodeState,
 ) -> Result<(), CommandError> {
+    let deadline = Instant::now() + Duration::from_secs(90);
     let lease = app_state
         .session()
         .capture()
         .map_err(CommandError::Authentication)?;
-    let password = {
-        let guard = node_state.0.read().await;
-        app_state
-            .session()
-            .matching(&lease, |_| {
-                node_state.check_installation(&lease)?;
-                guard
-                    .as_ref()
-                    .filter(|runtime| runtime.host_account_id() == Some(lease.owner()))
-                    .map(|runtime| runtime.restart_password().to_string())
-                    .ok_or_else(CommandError::not_started)
-            })
-            .map_err(CommandError::Authentication)??
+    let mut session_changes = app_state.session().subscribe_changes();
+    app_state
+        .session()
+        .matching(&lease, |_| ())
+        .map_err(CommandError::Authorization)?;
+    let root = crate::recovery::data_root(node_state);
+    let prepare = async {
+        let password = {
+            let guard = node_state.0.read().await;
+            app_state
+                .session()
+                .matching(&lease, |_| {
+                    node_state.check_installation(&lease)?;
+                    guard
+                        .as_ref()
+                        .filter(|runtime| runtime.host_account_id() == Some(lease.owner()))
+                        .map(|runtime| runtime.restart_password().to_string())
+                        .ok_or_else(CommandError::not_started)
+                })
+                .map_err(CommandError::Authentication)??
+        };
+        let expected = crate::shared_account_login::adoption_target(&root, lease.owner()).await?;
+        Ok::<_, CommandError>((password, expected))
     };
-    // Startup reloads the adopted key asynchronously. Do not announce success
-    // before this exact session has applied the source account's login record.
-    let root = crate::data_dir();
-    let intent_path =
-        crate::config_store::account_path(&root, lease.owner(), "account-login-adoption.json")
-            .ok_or_else(|| CommandError::Authorization("Invalid local owner".into()))?;
-    let expected = std::fs::read(&intent_path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|value| {
-            value
-                .get("next_account")
-                .and_then(|id| id.as_str())
-                .map(str::to_owned)
-        });
+    let preparation_timeout =
+        || CommandError::Service("Linked account setup timed out before runtime restart".into());
+    let (password, expected) = tokio::select! {
+        biased;
+        _ = session_changes.changed() => return Err(CommandError::Authorization("session replaced".into())),
+        _ = tokio::time::sleep_until(deadline) => return Err(preparation_timeout()),
+        result = prepare => result?,
+    };
+    if Instant::now() >= deadline {
+        return Err(preparation_timeout());
+    }
     let startup = spawn_node_runtime(
         app_handle.clone(),
         lease.clone(),
         password,
         node_state.clone(),
         app_state.session().clone(),
-    );
-    if let Some(expected) = expected {
-        let startup =
-            startup.ok_or_else(|| CommandError::Authorization("session replaced".into()))?;
-        let installation = startup.subscribe_installation()?;
-        let session_changes = app_state.session().subscribe_changes();
-        app_state
-            .session()
-            .matching(&lease, |_| ())
-            .map_err(CommandError::Authorization)?;
-        let apply = async {
+    )
+    .ok_or_else(|| CommandError::Authorization("session replaced".into()))?;
+    let installation = startup.subscribe_installation()?;
+    let apply = async {
+        if let Some(expected) = expected {
             let admission = crate::runtime_admission::RuntimeAdmission::for_startup(
                 app_state, node_state, &startup,
             )?;
@@ -75,11 +77,11 @@ pub(crate) async fn adopt_linked_account<R: tauri::Runtime>(
                 node_state.clone(),
                 admission,
             )
-            .await
-        };
-        wait_for_adoption(installation, session_changes, apply).await?;
-    }
-    Ok(())
+            .await?;
+        }
+        Ok(())
+    };
+    wait_for_adoption(deadline, installation, session_changes, apply).await
 }
 
 pub(super) async fn wait_for_account_access(
@@ -108,6 +110,7 @@ pub(super) async fn wait_for_account_access(
 }
 
 pub(super) async fn wait_for_adoption(
+    deadline: Instant,
     mut installation: tokio::sync::watch::Receiver<crate::chat_commands::StartupIdentity>,
     mut session_changes: tokio::sync::watch::Receiver<()>,
     apply: impl std::future::Future<Output = Result<(), CommandError>>,
@@ -133,9 +136,9 @@ pub(super) async fn wait_for_adoption(
     tokio::select! {
         biased;
         _ = session_changes.changed() => Err(CommandError::Authorization("session replaced".into())),
-        result = tokio::time::timeout(std::time::Duration::from_secs(90), wait) => result
-            .map_err(|_| CommandError::Service(
-                "Account adopted; applying its shared login is still pending. Keep this app open".into(),
-            ))?,
+        _ = tokio::time::sleep_until(deadline) => Err(CommandError::Service(
+            "Account adopted; applying its shared login is still pending. Keep this app open".into(),
+        )),
+        result = wait => result,
     }
 }

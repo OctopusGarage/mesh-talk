@@ -1671,3 +1671,30 @@ async fn totp_equal_generation_conflicting_signed_policy_preserves_local_state()
     drop(guard);
     fixture.stop().await;
 }
+
+#[tokio::test]
+async fn linked_adoption_only_treats_a_missing_record_as_optional() {
+    let root = tempfile::tempdir().unwrap();
+    let owner = "owner";
+    let file = path(root.path(), owner, "account-login-adoption.json").unwrap();
+    let read = || adoption_target(root.path(), owner);
+    assert_eq!(read().await.unwrap(), None);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    for invalid in [
+        "{",
+        r#"{"previous_account":"old","device":"device"}"#,
+        r#"{"previous_account":"old","next_account":"","device":"device"}"#,
+    ] {
+        std::fs::write(&file, invalid).unwrap();
+        assert!(matches!(read().await, Err(CommandError::Io(_))));
+    }
+    std::fs::write(
+        &file,
+        r#"{"previous_account":"old","next_account":"new","device":"device"}"#,
+    )
+    .unwrap();
+    assert_eq!(read().await.unwrap().as_deref(), Some("new"));
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    assert!(matches!(read().await, Err(CommandError::Io(_))));
+}

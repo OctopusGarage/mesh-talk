@@ -841,9 +841,14 @@ mod tests {
             let installation = startup.subscribe_installation().unwrap();
             let changes = session.subscribe_changes();
             let started = tokio::time::Instant::now();
-            let waiter = tokio::spawn(wait_for_adoption(installation, changes, async {
-                panic!("pending or failed installation must never apply credentials");
-            }));
+            let waiter = tokio::spawn(wait_for_adoption(
+                started + std::time::Duration::from_secs(60),
+                installation,
+                changes,
+                async {
+                    panic!("pending or failed installation must never apply credentials");
+                },
+            ));
             tokio::task::yield_now().await;
             match transition {
                 "failed" => drop(startup.observation_lifetime()),
@@ -862,7 +867,7 @@ mod tests {
                 _ => assert!(matches!(error, CommandError::Authorization(_))),
             }
             let elapsed = started.elapsed().as_secs();
-            assert_eq!(elapsed, if transition == "deadline" { 90 } else { 0 });
+            assert_eq!(elapsed, if transition == "deadline" { 60 } else { 0 });
         }
     }
 
@@ -934,6 +939,7 @@ mod tests {
         let changes = session.subscribe_changes();
         let (entered, applying) = tokio::sync::oneshot::channel();
         let waiter = tokio::spawn(crate::linked_account::wait_for_adoption(
+            tokio::time::Instant::now() + std::time::Duration::from_secs(90),
             installation,
             changes,
             async {

@@ -32,9 +32,11 @@ their own wall-clock and data authority. The Bridge Directory worker parks its
 renewal tick while discovery policy disallows registration; policy and network
 changes can still wake it, and eligibility restoration starts a wave immediately.
 
-Linked-account adoption waits for the requested runtime installation and the
-account access snapshot under its existing command deadline. Subscribe before
-checking the snapshot so a commit during setup can wake the command.
+Linked-account adoption starts its 90-second deadline before acquiring the node
+read lock. Preparation, runtime installation and credential application share
+that deadline. A missing adoption record permits installation-only completion
+for older pairing flows. A read or decoding failure stops the restart. Subscribe
+before checking the snapshot so a commit during setup can wake the command.
 
 ## Component contracts for new registrations
 
