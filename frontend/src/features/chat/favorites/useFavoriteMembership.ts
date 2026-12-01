@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
-import { readWithDeadline } from "@/lib/readDeadline";
+import { startTrackedRead } from "@/lib/readDeadline";
 import { messageFavorites } from "@/lib/api/messageFavorites";
 import {
   isDocumentInvalidation,
@@ -52,15 +52,21 @@ export function useFavoriteMembership(
       try {
         const saved = new Set<string>();
         for (let offset = 0; offset < ids.length; offset += 500) {
-          const result = await readWithDeadline(() =>
+          const read = startTrackedRead(() =>
             messageFavorites.inspect(lease.owner!, {
               kind,
               target,
               message_ids: ids.slice(offset, offset + 500),
             }),
           );
-          if (!active || !lease.current()) return;
-          result.saved_message_ids.forEach((id) => saved.add(id));
+          try {
+            const result = await read.result;
+            if (!active || !lease.current()) return;
+            result.saved_message_ids.forEach((id) => saved.add(id));
+          } catch (error) {
+            await read.settled;
+            throw error;
+          }
         }
         if (active && lease.current()) {
           const previous = published.current;

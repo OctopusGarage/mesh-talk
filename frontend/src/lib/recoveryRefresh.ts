@@ -55,14 +55,15 @@ export function scheduleRefreshDeadline(delay: number, refresh: () => void) {
   };
 }
 
+type ActivationSource = "window" | "native" | "connectivity";
 const observers = new Map<
-  () => void,
+  (source: ActivationSource) => void,
   { background: boolean; connectivity: boolean }
 >();
 let disconnect: (() => void) | undefined;
 
 export function subscribeRefreshActivation(
-  observer: () => void,
+  observer: (source: ActivationSource) => void,
   {
     background,
     connectivity = false,
@@ -72,14 +73,14 @@ export function subscribeRefreshActivation(
   if (!disconnect) {
     const host = typeof window === "undefined" ? undefined : window;
     const page = typeof document === "undefined" ? undefined : document;
-    const dispatch = (source: "window" | "native" | "connectivity") => {
+    const dispatch = (source: ActivationSource) => {
       const outerBatch = batching;
       batching = true;
       try {
         for (const [notify, options] of observers) {
           if (source === "native" && options.background) continue;
           if (source === "connectivity" && !options.connectivity) continue;
-          notify();
+          notify(source);
         }
       } finally {
         batching = outerBatch;
@@ -113,6 +114,14 @@ export function subscribeRefreshActivation(
   };
 }
 
+export function isRefreshVisible(background = false) {
+  return (
+    (typeof document === "undefined" ||
+      document.visibilityState !== "hidden") &&
+    (background || !isNativeWindowMinimized())
+  );
+}
+
 export function startRecoveryRefresh(
   refresh: () => void,
   {
@@ -126,10 +135,7 @@ export function startRecoveryRefresh(
   let active = true;
   let queued = false;
   let cancel: (() => void) | undefined;
-  const visible = () =>
-    (typeof document === "undefined" ||
-      document.visibilityState !== "hidden") &&
-    (background || !isNativeWindowMinimized());
+  const visible = () => isRefreshVisible(background);
   const arm = () => {
     cancel?.();
     if (!active || !intervalMs || (!background && !visible())) return;

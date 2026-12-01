@@ -100,4 +100,7 @@ reads retain their original admission and authority checks. Use `startTrackedRea
 when a shared key or serial reader needs both the UI result and native settlement.
 Window activation batches deadline changes across all participating readers.
 The scheduler regression measures one deadline scan and one timer rearm for a
-focus transition with 10, 100 and 500 active registrations.
+focus transition with 10, 100 and 500 active registrations. Serial readers
+coalesce foreground hints in one turn and while serving an activation. A business
+invalidation during that read still requests a follow-up. Hidden attachment views
+defer file and document checks until presentation resumes.

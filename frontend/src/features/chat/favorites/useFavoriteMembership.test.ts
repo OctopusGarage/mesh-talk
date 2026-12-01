@@ -219,3 +219,28 @@ it("ignores pure sync status but retains same-owner document and legacy membersh
   );
   expect(mock.inspect).toHaveBeenCalledTimes(baseline + 2);
 });
+
+it("drains a timed-out second page before starting one invalidated scan", async () => {
+  let release!: (value: { saved_message_ids: string[] }) => void;
+  mock.inspect
+    .mockResolvedValueOnce({ saved_message_ids: [] })
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          release = done;
+        }),
+    );
+  await mount(
+    "paged",
+    Array.from({ length: 501 }, (_, i) => ({ ...message, id: String(i) })),
+  );
+  expect(mock.inspect).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    notifySyncInvalidation({ owner: "alice", kind: "state" });
+    await vi.advanceTimersByTimeAsync(10_001);
+    notifySyncInvalidation({ owner: "alice", kind: "state" });
+  });
+  expect(mock.inspect).toHaveBeenCalledTimes(2);
+  await act(async () => release({ saved_message_ids: [] }));
+  expect(mock.inspect).toHaveBeenCalledTimes(4);
+});

@@ -1352,7 +1352,7 @@
             "reference": "docs/scheduled-work.md#choose-an-existing-owner"
           },
           {
-            "name": "Read timeouts preserve native admission bounds and shared attachment query ownership until physical settlement; stale owners cannot apply snapshots and missed pushes reconcile through fallback.",
+            "name": "Read timeouts retain native admission and serialize membership pages through physical settlement. Visible attachments joining a timed-out file read share one follow-up; stale owners cannot apply snapshots and missed pushes reconcile through fallback.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {

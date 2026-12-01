@@ -332,3 +332,54 @@ it("reads network changes promptly and repairs silent interface changes", async 
   window.dispatchEvent(new Event("online"));
   expect(read).toHaveBeenCalledTimes(3);
 });
+
+it("combines visibility and focus while retaining a business invalidation during the read", async () => {
+  const read = vi.fn().mockResolvedValue(1);
+  const root = createRoot(document.createElement("div"));
+  function Probe() {
+    useSerialPoll(
+      true,
+      60_000,
+      read,
+      () => {},
+      () => {},
+      "state",
+    );
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    let finish!: (value: number) => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = done;
+        }),
+    );
+    await act(async () =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await act(async () => finish(1));
+    expect(read).toHaveBeenCalledTimes(3);
+    read.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = done;
+        }),
+    );
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await act(async () =>
+      notifySyncInvalidation({ owner: "alice", kind: "state" }),
+    );
+    await act(async () => finish(1));
+    expect(read).toHaveBeenCalledTimes(5);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

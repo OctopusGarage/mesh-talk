@@ -33,6 +33,7 @@ export function useSerialPoll<T>(
     let active = true;
     let busy = false;
     let dirty = false;
+    let servingActivation = false;
     let cancelDeadline: (() => void) | undefined;
     const hidden = () => document.hidden || isNativeWindowMinimized();
     const schedule = () => {
@@ -44,13 +45,14 @@ export function useSerialPoll<T>(
           : intervalMs;
       cancelDeadline = scheduleRefreshDeadline(delay, () => poll());
     };
-    const poll = (invalidate = false) => {
+    const poll = (invalidate = false, activation = false) => {
       if (!active) return;
       if (busy || hidden()) {
         dirty ||= invalidate;
         return;
       }
       busy = true;
+      servingActivation = activation;
       dirty = false;
       cancelDeadline?.();
       const read = startTrackedRead(() => handlers.current.request());
@@ -60,12 +62,14 @@ export function useSerialPoll<T>(
             if (active) handlers.current.onResult(result);
           },
           (error) => {
+            servingActivation = false;
             if (active) handlers.current.onError(error);
           },
         )
         .finally(() => {
           const release = () => {
             busy = false;
+            servingActivation = false;
             if (!active) return;
             if (dirty && !hidden()) poll();
             else schedule();
@@ -82,14 +86,30 @@ export function useSerialPoll<T>(
       )
         poll(true);
     });
-    const foreground = () => {
-      if (!hidden()) poll(true);
-      else cancelDeadline?.();
-    };
-    const stopActivation = subscribeRefreshActivation(foreground, {
-      background: false,
-      connectivity: wakeOn === "connectivity",
-    });
+    let activationQueued = false;
+    const stopActivation = subscribeRefreshActivation(
+      (source) => {
+        if (hidden()) {
+          servingActivation = false;
+          cancelDeadline?.();
+          return;
+        }
+        if (source === "connectivity") {
+          poll(true);
+          return;
+        }
+        if (activationQueued) return;
+        activationQueued = true;
+        queueMicrotask(() => {
+          activationQueued = false;
+          if (active && !hidden() && !servingActivation) poll(true, true);
+        });
+      },
+      {
+        background: false,
+        connectivity: wakeOn === "connectivity",
+      },
+    );
     poll();
     return () => {
       active = false;

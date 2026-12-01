@@ -1,5 +1,5 @@
 import { startTrackedRead } from "@/lib/readDeadline";
-import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
+import { isRefreshVisible, startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import {
   subscribeDocumentInvalidation,
   subscribeSyncInvalidation,
@@ -23,22 +23,34 @@ import { fileGlyph, blobMime, withinInlineCap } from "../mediaFile";
 type Lease = ReturnType<typeof captureRuntimeOwner>;
 const pendingAvailability = new Map<
   string,
-  { lease: Lease; read: ReturnType<typeof startTrackedRead<boolean>> }
+  {
+    lease: Lease;
+    read: ReturnType<typeof startTrackedRead<boolean>>;
+    failed: boolean;
+    retryRequested: boolean;
+  }
 >();
 
 function readAvailability(lease: Lease, fileConv: string) {
   const key = JSON.stringify([lease.owner, fileConv]);
   const pending = pendingAvailability.get(key);
-  if (pending?.lease.current()) return pending.read;
+  if (pending?.lease.current()) {
+    if (pending.failed) pending.retryRequested = true;
+    return pending;
+  }
   const read = startTrackedRead(() =>
     messageFavorites.fileAvailable(lease.owner!, fileConv),
   );
+  const entry = { lease, read, failed: false, retryRequested: false };
+  void read.result.catch(() => {
+    entry.failed = true;
+  });
   void read.settled.then(() => {
     if (pendingAvailability.get(key)?.read === read)
       pendingAvailability.delete(key);
   });
-  pendingAvailability.set(key, { lease, read });
-  return read;
+  pendingAvailability.set(key, entry);
+  return entry;
 }
 
 /** Favorites use their own retained-file authority, independent of cleared history. */
@@ -69,7 +81,7 @@ export function FavoriteAttachment({
     let reading = false;
     let dirty = false;
     const refresh = async () => {
-      if (!active || !lease.current()) return;
+      if (!active || !lease.current() || !isRefreshVisible()) return;
       if (reading) {
         dirty = true;
         return;
@@ -78,7 +90,8 @@ export function FavoriteAttachment({
       try {
         do {
           dirty = false;
-          const read = readAvailability(lease, file.file_conv);
+          const entry = readAvailability(lease, file.file_conv);
+          const { read } = entry;
           try {
             const available = await read.result;
             if (active && lease.current()) {
@@ -92,7 +105,8 @@ export function FavoriteAttachment({
             }
           }
           await read.settled;
-        } while (active && lease.current() && dirty);
+          dirty ||= entry.retryRequested;
+        } while (active && lease.current() && dirty && isRefreshVisible());
       } finally {
         reading = false;
       }
