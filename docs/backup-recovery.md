@@ -128,9 +128,12 @@ local device settings.
 
 The active transfer publishes a connection-scoped progress wake to the main
 window on phase changes and at most four times per second within a phase.
+A pending byte update receives one trailing wake if the transfer stalls. The
+transfer owns this deadline and releases it on completion or retirement.
 The visible progress view reads the authorized snapshot, reconciles after
 listener installation and on activation, and uses sparse repair. If event
-registration fails it retains its serial half-second fallback. Cancellation,
+registration fails it retains its serial half-second fallback and retries the listener
+on foreground activation. Cancellation,
 desktop session replacement and app-lock revision changes wake pending transfers.
 An admitted snapshot drains its runtime restart before returning a retirement
 error.

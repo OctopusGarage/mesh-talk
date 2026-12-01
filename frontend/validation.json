@@ -1352,7 +1352,7 @@
             "reference": "docs/scheduled-work.md#choose-an-existing-owner"
           },
           {
-            "name": "Read timeouts retain native admission and serialize membership pages through physical settlement. Visible attachments joining a timed-out file read share one follow-up; stale owners cannot apply snapshots and missed pushes reconcile through fallback.",
+            "name": "Hidden views defer membership queries until activation. Read timeouts retain native admission and serialize membership pages through physical settlement. Visible attachments joining a timed-out file read share one follow-up; stale owners cannot apply snapshots and missed pushes reconcile through fallback.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
@@ -1525,7 +1525,7 @@
         "guide": "docs/backup-recovery.md#google-drive-backup-and-restore",
         "invariants": [
           {
-            "name": "Initial Google authorization and every backup require user actions; later views silently resume remembered grants, while retiring a view cancels only its operation connection and ignores late results.",
+            "name": "Drive progress retries failed listener installation on activation and terminal phases yield to the parent. Initial Google authorization and every backup require user actions; later views silently resume remembered grants, while retiring a view cancels only its operation connection and ignores late results.",
             "reference": "docs/backup-recovery.md#google-drive-security-and-boundaries"
           },
           {

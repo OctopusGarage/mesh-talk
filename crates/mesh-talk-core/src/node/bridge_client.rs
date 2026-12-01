@@ -911,8 +911,50 @@ mod tests {
         let pending = !first.is_finished();
         let duplicated = slow_count.load(Ordering::SeqCst);
         let policy_refresh = if runtime {
+            let old_policy = BridgePolicyStamp::capture(&node);
+            let relay = node
+                .roster
+                .lock()
+                .unwrap()
+                .peers()
+                .into_iter()
+                .find(|peer| peer.post_office)
+                .unwrap();
             node.set_bridge_discovery_enabled(false);
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while !node
+                    .bridge_refresh
+                    .lock()
+                    .await
+                    .active
+                    .lock()
+                    .unwrap()
+                    .is_empty()
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("old directory queries drain on disable");
+            let disabled_count = slow_count.load(Ordering::SeqCst);
+            tokio::time::sleep(DIRECTORY_REFRESH_INTERVAL + Duration::from_millis(50)).await;
+            assert_eq!(slow_count.load(Ordering::SeqCst), disabled_count);
+            assert!(node.bridge_dm_pull_peers.lock().unwrap().is_empty());
             node.set_bridge_discovery_enabled(true);
+            let stale = DeviceIdentity::generate();
+            let stale_proof = Announce::new_with_account(&stale, &Account::generate(), "late", 1);
+            assert!(
+                node.publish_bridge_response(
+                    &relay,
+                    vec![stale_proof],
+                    None,
+                    Instant::now(),
+                    &old_policy
+                )
+                .await
+                .is_none()
+            );
+            assert!(node.roster.lock().unwrap().get(&stale.user_id()).is_none());
             tokio::time::timeout(Duration::from_secs(3), async {
                 while slow_count.load(Ordering::SeqCst) < 2 {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1113,10 +1155,13 @@ mod tests {
         tokio::task::yield_now().await;
         assert_eq!(polls.load(Ordering::Relaxed), baseline);
         node.set_bridge_discovery_enabled(true);
-        for _ in 0..8 {
-            tokio::task::yield_now().await;
-        }
-        assert!(node.bridge_refresh.lock().await.generation.is_some());
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while node.bridge_refresh.lock().await.generation.is_none() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("re-enablement admits the new directory generation");
         task.abort();
         assert!(task.await.unwrap_err().is_cancelled());
     }

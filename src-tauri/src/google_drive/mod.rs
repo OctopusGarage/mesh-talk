@@ -104,25 +104,6 @@ impl Connection {
             };
         }
     }
-    fn progress_publisher<'a, R: tauri::Runtime>(
-        &'a self,
-        app: tauri::AppHandle<R>,
-        id: &str,
-    ) -> impl FnMut(&'static str, u64, u64) + 'a {
-        use tauri::Emitter;
-        let event = format!("drive-progress-{id}");
-        let mut last = None;
-        move |phase, transferred, total| {
-            self.phase(phase, transferred, total);
-            let now = Instant::now();
-            if last.is_none_or(|(previous, at)| {
-                previous != phase || now.duration_since(at) >= Duration::from_millis(250)
-            }) {
-                last = Some((phase, now));
-                let _ = app.emit_to("main", &event, ());
-            }
-        }
-    }
     fn begin(self: &Arc<Self>) -> Result<Job, CommandError> {
         self.current()?;
         if self.busy.swap(true, Ordering::AcqRel) {
@@ -211,6 +192,41 @@ impl Connection {
             .ok_or_else(|| CommandError::Authentication("Connect Google Drive first".into()))
     }
 }
+// The transfer future owns the trailing wake, so retirement drops both together.
+async fn with_progress_wakes<T>(
+    transfer: impl Future<Output = T>,
+    mut updates: watch::Receiver<()>,
+    wake: impl Fn(),
+) -> T {
+    const INTERVAL: Duration = Duration::from_millis(250);
+    let mut next = tokio::time::Instant::now() + INTERVAL;
+    let mut pending = false;
+    tokio::pin!(transfer);
+    loop {
+        tokio::select! {
+            result = &mut transfer => return result,
+            changed = updates.changed(), if !pending => {
+                if changed.is_err() { return transfer.await; }
+                pending = true;
+            },
+            _ = tokio::time::sleep_until(next), if pending => {
+                updates.borrow_and_update();
+                wake();
+                pending = false;
+                next = tokio::time::Instant::now() + INTERVAL;
+            }
+        }
+    }
+}
+
+fn progress_wake<R: tauri::Runtime>(app: tauri::AppHandle<R>, id: &str) -> impl Fn() + use<R> {
+    use tauri::Emitter;
+    let event = format!("drive-progress-{id}");
+    move || {
+        let _ = app.emit_to("main", &event, ());
+    }
+}
+
 struct Job(Arc<Connection>);
 impl Drop for Job {
     fn drop(&mut self) {
@@ -466,8 +482,9 @@ pub(crate) async fn google_drive_create_backup<R: tauri::Runtime>(
         let scratch = tempfile::tempdir()
             .map_err(|_| CommandError::Io("Could not stage Google Drive backup".into()))?;
         let path = scratch.path().join("archive.mtbackup");
-        let mut publish = connection.progress_publisher(app.clone(), &connection_id);
-        publish("snapshot", 0, 0);
+        let wake = progress_wake(app.clone(), &connection_id);
+        connection.phase("snapshot", 0, 0);
+        wake();
         let backup = connection
             .finish_snapshot(recovery::create_backup_with_status(
                 app,
@@ -483,11 +500,18 @@ pub(crate) async fn google_drive_create_backup<R: tauri::Runtime>(
         connection.current()?;
         let name = format!("mesh-talk-{}.mtbackup", backup.preview.created_at_ms);
         let token = connection.access_token().await?;
+        connection.phase("uploading", 0, backup.archive_bytes);
+        wake();
+        let (updates, changes) = watch::channel(());
+        let upload = client.upload(&token, &path, &name, |sent, total| {
+            connection.phase("uploading", sent, total);
+            updates.send_replace(());
+        });
         let archive = connection
-            .run(client.upload(&token, &path, &name, |sent, total| {
-                publish("uploading", sent, total)
-            }))
+            .run(with_progress_wakes(upload, changes, &wake))
             .await?;
+        connection.phase("complete", backup.archive_bytes, backup.archive_bytes);
+        wake();
         let status = BackupStatus {
             destination: format!("Google Drive / {}", archive.name),
             preview: backup.preview.clone(),
@@ -504,7 +528,6 @@ pub(crate) async fn google_drive_create_backup<R: tauri::Runtime>(
             })
             .await;
         connection.current()?;
-        publish("complete", backup.archive_bytes, backup.archive_bytes);
         Ok(backup)
     })
     .await
@@ -521,19 +544,21 @@ pub(crate) async fn google_drive_download<R: tauri::Runtime>(
     let _job = connection.begin()?;
     let token = connection.access_token().await?;
     *connection.archive.lock().await = None;
-    let mut publish = connection.progress_publisher(app, &connection_id);
-    publish("downloading", 0, 0);
+    let wake = progress_wake(app, &connection_id);
+    connection.phase("downloading", 0, 0);
+    wake();
+    let (updates, changes) = watch::channel(());
+    let client = state.client()?;
+    let download = client.download(&token, &file_id, |received, total| {
+        connection.phase("downloading", received, total);
+        updates.send_replace(());
+    });
     let file = connection
-        .run(
-            state
-                .client()?
-                .download(&token, &file_id, |received, total| {
-                    publish("downloading", received, total)
-                }),
-        )
+        .run(with_progress_wakes(download, changes, &wake))
         .await?;
     *connection.archive.lock().await = Some(Arc::new(file));
-    publish("downloaded", 0, 0);
+    connection.phase("downloaded", 0, 0);
+    wake();
     Ok(())
 }
 async fn downloaded(connection: &Connection) -> Result<Arc<tempfile::NamedTempFile>, CommandError> {
@@ -617,6 +642,37 @@ mod tests {
         session.clear();
         assert!(connection.run(async { Ok(()) }).await.is_err());
     }
+    #[tokio::test(start_paused = true)]
+    async fn stalled_progress_emits_one_trailing_wake_and_retires_quietly() {
+        use std::sync::atomic::AtomicUsize;
+        let (updates, changes) = watch::channel(());
+        let observed = AtomicUsize::new(0);
+        let (end, wait) = tokio::sync::oneshot::channel::<()>();
+        let work = with_progress_wakes(wait, changes, || {
+            observed.fetch_add(1, Ordering::Relaxed);
+        });
+        tokio::pin!(work);
+        let mut poll_pending = || {
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            assert!(work.as_mut().poll(&mut cx).is_pending());
+        };
+        poll_pending();
+        updates.send_replace(());
+        updates.send_replace(());
+        poll_pending();
+        tokio::time::advance(Duration::from_millis(249)).await;
+        poll_pending();
+        assert_eq!(observed.load(Ordering::Relaxed), 0);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        poll_pending();
+        assert_eq!(observed.load(Ordering::Relaxed), 1);
+        tokio::time::advance(Duration::from_secs(2)).await;
+        poll_pending();
+        assert_eq!(observed.load(Ordering::Relaxed), 1);
+        end.send(()).unwrap();
+        work.await.unwrap();
+    }
+
     #[tokio::test(start_paused = true)]
     async fn pending_drive_requests_wake_on_session_and_lock_retirement() {
         for replace_session in [true, false] {

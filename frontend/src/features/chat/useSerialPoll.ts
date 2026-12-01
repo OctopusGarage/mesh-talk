@@ -87,23 +87,30 @@ export function useSerialPoll<T>(
         });
     };
     let unlisten: (() => void) | undefined;
-    if (typeof wakeOn === "function") {
+    let installing = false;
+    const install = () => {
+      if (typeof wakeOn !== "function" || installing || nativeSubscribed)
+        return;
+      installing = true;
       void wakeOn(() => poll(true)).then(
         (stop) => {
+          installing = false;
           if (!active) {
             stop();
             return;
           }
           nativeSubscribed = true;
           unlisten = stop;
-          // Read after registration, including changes missed by a slow installation.
           poll(true);
         },
         () => {
-          poll(true); // Initial snapshot and normal fallback without native wakes.
+          installing = false;
+          poll(true);
         },
       );
-    } else if (wakeOn && wakeOn !== "connectivity") {
+    };
+    if (typeof wakeOn === "function") install();
+    else if (wakeOn && wakeOn !== "connectivity") {
       unlisten = subscribeSyncInvalidation((change) => {
         if (
           change.kind === wakeOn &&
@@ -128,7 +135,10 @@ export function useSerialPoll<T>(
         activationQueued = true;
         queueMicrotask(() => {
           activationQueued = false;
-          if (active && !hidden() && !servingActivation) poll(true, true);
+          if (!active || hidden()) return;
+          if (typeof wakeOn === "function" && !nativeSubscribed && !installing)
+            install();
+          else if (!servingActivation) poll(true, true);
         });
       },
       {

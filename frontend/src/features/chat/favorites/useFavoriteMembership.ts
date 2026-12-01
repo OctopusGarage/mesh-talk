@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  isRefreshVisible,
   scheduleRefreshDeadline,
   startRecoveryRefresh,
 } from "@/lib/recoveryRefresh";
@@ -46,7 +47,7 @@ export function useFavoriteMembership(
       dirty = false;
     const ids = requested ? requested.split(",") : [];
     const load = async () => {
-      if (!active || !lease.current()) return;
+      if (!active || !lease.current() || !isRefreshVisible()) return;
       if (busy) {
         dirty = true;
         return;
@@ -64,7 +65,7 @@ export function useFavoriteMembership(
           );
           try {
             const result = await read.result;
-            if (!active || !lease.current()) return;
+            if (!active || !lease.current() || !isRefreshVisible()) return;
             result.saved_message_ids.forEach((id) => saved.add(id));
           } catch (error) {
             await read.settled;
@@ -98,6 +99,7 @@ export function useFavoriteMembership(
     const deadlines = expiries.split(",").map(Number);
     const scheduleExpiry = () => {
       cancelExpiry?.();
+      if (!isRefreshVisible()) return;
       const now = Date.now();
       const next = deadlines.find((end) => end > now);
       if (next === undefined) return;

@@ -126,13 +126,28 @@ it("refreshes owner state and foreground activation, ignoring other owners and r
   expect(mock.inspect).toHaveBeenCalledTimes(3);
 });
 it("parks hidden recovery and resumes on return", async () => {
-  await mount();
+  await mount(
+    "first",
+    [1, 2].map((i) => ({
+      ...message,
+      id: String(i),
+      expiresAtMs: Date.now() + i * 1000,
+    })),
+  );
   Object.defineProperty(document, "visibilityState", {
     configurable: true,
     value: "hidden",
   });
   await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-  await act(async () => vi.advanceTimersByTimeAsync(600000));
+  await act(async () => {
+    notifySyncInvalidation({
+      owner: "alice",
+      kind: "state",
+      scope: "documents",
+    });
+    await vi.advanceTimersByTimeAsync(600000);
+    notifySyncInvalidation({ owner: "alice", kind: "state" });
+  });
   expect(mock.inspect).toHaveBeenCalledTimes(1);
   Object.defineProperty(document, "visibilityState", {
     configurable: true,

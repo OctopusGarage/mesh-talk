@@ -3,14 +3,11 @@ import { useSerialPoll } from "@/features/chat/useSerialPoll";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { googleDrive, type DriveProgress } from "@/lib/api/googleDrive";
-export function GoogleDriveProgress({
-  connectionId,
-}: {
-  connectionId: string;
-}) {
-  return <ConnectionProgress key={connectionId} connectionId={connectionId} />;
+type Props = { connectionId: string; operation: "backup" | "restore" };
+export function GoogleDriveProgress(props: Props) {
+  return <ConnectionProgress key={props.connectionId} {...props} />;
 }
-function ConnectionProgress({ connectionId }: { connectionId: string }) {
+function ConnectionProgress({ connectionId, operation }: Props) {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<DriveProgress | null>(null);
   const subscribe = useCallback(
@@ -27,12 +24,15 @@ function ConnectionProgress({ connectionId }: { connectionId: string }) {
     subscribe,
   );
   const phase = progress?.phase;
+  if (phase === "downloaded" || phase === "complete") return null;
   const label =
-    phase === "uploading"
-      ? t("drive.uploading")
-      : phase === "downloading"
-        ? t("drive.downloading")
-        : t("drive.snapshot");
+    phase === "snapshot"
+      ? t("drive.snapshot")
+      : phase === "uploading"
+        ? t("drive.uploading")
+        : phase === "downloading" || operation === "restore"
+          ? t("drive.downloading")
+          : t("common.loading");
   return (
     <div role="status" className="space-y-2 text-xs text-muted-foreground">
       <p>{label}</p>

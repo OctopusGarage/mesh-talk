@@ -345,7 +345,10 @@ function BackupDialog({
           )}
           {busy && destinationKind === "drive" && (
             <div className="space-y-2">
-              <GoogleDriveProgress connectionId={connectionId} />
+              <GoogleDriveProgress
+                operation="backup"
+                connectionId={connectionId}
+              />
               <Button
                 variant="outline"
                 size="sm"
