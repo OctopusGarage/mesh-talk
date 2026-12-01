@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8RVE2C1BPR9WAXN8CFTPHQG",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 36,
+  "checkpoints_count": 37,
   "files_touched": [
     "docs/decisions.md"
   ],
@@ -28,17 +28,24 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
   "redaction": {
-    "replacements": 417285,
+    "replacements": 420110,
     "layers": {
-      "betterleaks": 256,
+      "betterleaks": 278,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 18,
       "credentialed_uri": 0,
-      "entropy": 417459,
+      "entropy": 420262,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0
