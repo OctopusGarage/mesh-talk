@@ -1602,6 +1602,28 @@ the same coverage and ordering. A separate full-text index would require
 evidence of user need and tests for protected content, recall, expiry,
 deletion, rebuild and write amplification.
 
+### Local storage design
+
+Participant and post-office profiles use embedded SQLCipher through Rust's
+`rusqlite`. Domain tables share a serialized profile connection. An event append
+can commit signed bytes, parent edges, author sequence and frontier together.
+History selectors fetch the bodies needed for the requested page. The main
+database uses WAL and FULL synchronous commits. Sync selection can spill
+recomputable results to an encrypted temporary database with cheaper commits.
+Managed media uses separately encrypted chunked files so large exports and
+writes can stream. Publishing a file and changing its SQL reference cross two
+durability boundaries and require recoverable cleanup. The standalone legacy
+event-log API retains its own compatibility contract.
+
+Two comparable clients illustrate the design space.
+[Signal Desktop](https://github.com/signalapp/Signal-Desktop/blob/main/package.json)
+ships SQLCipher. [Delta Chat's Rust core](https://github.com/deltachat/deltachat-core-rust/blob/main/src/sql.rs)
+allocates connections from a pool according to read or write intent. Sharing an
+engine leaves connection scheduling a local workload decision. SQLite WAL
+allows separate readers alongside one writer, while a long-lived reader can
+delay checkpoint completion. See [SQLite WAL concurrency](https://sqlite.org/wal.html#concurrency)
+and the [mixed-workload evaluation](performance-requirements.md#local-storage-under-mixed-load).
+
 ### Storage replay and query budgets
 
 The indexed-storage connection owner in `storage/database.rs` uses SQLCipher

@@ -27,6 +27,20 @@ point. A shared file keeps lookup and updates simple when the reader has little
 prior context. Revisit the organization if topic headings and search no longer
 make relevant decisions easy to find.
 
+## Keep SQLCipher for local participant and post-office storage
+
+Choose the same embedded engine for a new implementation of the current feature
+set. Offline nodes need durable local transactions, indexed history and encrypted
+metadata. An append log plus a key-value store would make each domain responsible
+for maintaining secondary indexes across crashes. Field encryption over ordinary
+SQLite would require separate protection for searchable metadata. A database
+service adds deployment and recovery work to every installation. Legacy import
+exists to preserve earlier profiles and is independent of the engine choice.
+Revisit connection sharing if foreground work queues behind sync, and assess a
+dedicated post-office backend if sustained custody traffic exhausts one writer
+after transaction and checkpoint costs have been measured. See the
+[storage design](ARCHITECTURE.md#local-storage-design).
+
 ## Scope the first collaborative whiteboard to a direct call
 
 Two people can sketch while talking and explicitly send a PNG to their direct

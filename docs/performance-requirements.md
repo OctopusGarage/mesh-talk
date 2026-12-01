@@ -38,6 +38,25 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Local storage under mixed load
+
+Use the reference fixture above and a tenfold history variant to evaluate a
+storage or connection-model change. Use a production build with production key
+derivation. Record database open, first actionable conversation, first history
+page and catch-up completion separately. Compare foreground sends and history
+reads alone, during offline catch-up, and during repeated recent-window searches
+while messages arrive. Report P50/P95/P99 with sample counts, separating
+connection wait, SQL execution and durable commit time. After an acknowledged
+receive, restart and verify history, deduplication and sync resumption.
+
+For a dedicated post office, overlap sustained custody admission with expiry.
+Record throughput, checkpoint duration, peak WAL size and physical writes
+through return to idle. A bounded vacuum slice can still trigger a checkpoint
+over accumulated WAL frames. Use OS counters for the full idle-write window.
+Query plans, VM steps and cold page-cache tests establish access costs for their
+specific paths. End-to-end latency and disk-write claims require measurements
+on the target platform.
+
 ### Desktop acceptance
 
 Use the desktop CPU, retained-memory and startup figures above as optimization
