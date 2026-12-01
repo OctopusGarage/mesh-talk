@@ -202,12 +202,10 @@ impl FederationDirectory {
     }
 
     pub fn has_live_presence(&self) -> bool {
-        !self
-            .0
+        self.0
             .lock()
             .expect("directory lock not poisoned")
-            .export_federated(Instant::now(), unix_now())
-            .is_empty()
+            .has_live_presence(Instant::now(), unix_now())
     }
 
     pub(crate) fn shared(&self) -> Arc<Mutex<BridgeDirectory>> {

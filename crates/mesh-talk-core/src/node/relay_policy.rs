@@ -25,9 +25,9 @@ impl Node {
         if changed {
             self.post_office_receive_notify.notify_one();
             self.storage.database().maintenance_waker().notify();
+            self.bridge_notify.notify_one();
+            self.delivery_notify.notify_one();
         }
-        self.bridge_notify.notify_one();
-        self.delivery_notify.notify_one();
     }
 
     /// Independently permit opaque-mailbox publication and retrieval. Disabling a
@@ -53,7 +53,9 @@ impl Node {
                 .expect("upload cache")
                 .clear_receive_repair_leases();
         }
-        self.delivery_notify.notify_one();
+        if send_changed || receive_changed {
+            self.delivery_notify.notify_one();
+        }
     }
 
     pub(in crate::node) fn relay_send_allowed(

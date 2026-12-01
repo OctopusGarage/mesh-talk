@@ -173,8 +173,12 @@ impl Node {
     /// Explicitly share this device's public presence with a discovered relay
     /// directory. Disabling immediately revokes introduced-peer recovery.
     pub fn set_bridge_discovery_enabled(&self, enabled: bool) {
-        self.bridge_discovery_enabled
-            .store(enabled, Ordering::Release);
+        let previous = self
+            .bridge_discovery_enabled
+            .swap(enabled, Ordering::AcqRel);
+        if enabled && previous {
+            return;
+        }
         if !enabled {
             self.clear_bridge_introductions();
         }
@@ -1130,6 +1134,31 @@ mod tests {
         .unwrap();
         node.set_bridge_discovery_enabled(true);
         node
+    }
+
+    #[tokio::test]
+    async fn reapplying_enabled_relay_settings_does_not_schedule_network_work() {
+        use futures_util::FutureExt;
+        let temp = tempfile::tempdir().unwrap();
+        let node = directory_client(temp.path());
+        node.set_post_office_enabled(true);
+        node.set_post_office_permissions(true, true);
+        let _ = node.bridge_notify.notified().now_or_never();
+        let _ = node.delivery_notify.notified().now_or_never();
+        let _ = node.post_office_receive_notify.notified().now_or_never();
+
+        node.set_post_office_permissions(true, true);
+        node.set_post_office_enabled(true);
+        node.set_bridge_hub_id(None).unwrap();
+        node.set_bridge_discovery_enabled(true);
+        assert!(node.bridge_notify.notified().now_or_never().is_none());
+        assert!(node.delivery_notify.notified().now_or_never().is_none());
+        assert!(
+            node.post_office_receive_notify
+                .notified()
+                .now_or_never()
+                .is_none()
+        );
     }
 
     #[tokio::test(start_paused = true)]

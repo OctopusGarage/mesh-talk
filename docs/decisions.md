@@ -263,3 +263,10 @@ Drive uses connection-scoped progress hints and native authorization changes for
 active transfers. Snapshots keep their existing restart ownership through
 retirement. Bridge directory renewals run only while registration is allowed.
 See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).
+
+## Measure post-office idle storage over a full hour
+
+Use separate process disk read and write budgets for a populated, converged
+post office. Keep the tighter controlled CPU target and use the field CPU
+threshold to trigger investigation. Record the effective workload alongside
+the OS counters. See [headless post-office nodes](performance-requirements.md#headless-post-office-nodes).

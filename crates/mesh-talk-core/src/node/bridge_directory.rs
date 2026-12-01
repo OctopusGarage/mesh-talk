@@ -370,25 +370,35 @@ impl BridgeDirectory {
             .then_some((proof.announce.user_id, proof.proxy_port))
     }
 
-    pub fn export_federated(&self, now: Instant, unix_now: u64) -> Vec<FederatedPresence> {
-        let mut proofs = Vec::new();
-        for (announce, seen) in self.members.values() {
+    fn live_local_presence(&self, now: Instant) -> impl Iterator<Item = (&Announce, u64)> {
+        self.members.values().filter_map(move |(announce, seen)| {
             let age = now.saturating_duration_since(*seen).as_secs();
-            if age < TTL.as_secs() && !announce.post_office {
-                proofs.push(FederatedPresence {
-                    announce: announce.clone(),
-                    expires_at_secs: unix_now.saturating_add(TTL.as_secs() - age),
-                });
-            }
-        }
+            (age < TTL.as_secs() && !announce.post_office).then(|| (announce, TTL.as_secs() - age))
+        })
+    }
+
+    fn live_remote_presence(&self, unix_now: u64) -> impl Iterator<Item = &FederatedPresence> {
+        self.remote_members.values().filter(move |entry| {
+            entry.expires_at_secs > unix_now && !self.members.contains_key(&entry.announce.user_id)
+        })
+    }
+
+    pub(crate) fn has_live_presence(&self, now: Instant, unix_now: u64) -> bool {
+        self.live_local_presence(now).next().is_some()
+            || self.live_remote_presence(unix_now).next().is_some()
+    }
+
+    pub fn export_federated(&self, now: Instant, unix_now: u64) -> Vec<FederatedPresence> {
+        let mut proofs = self
+            .live_local_presence(now)
+            .map(|(announce, remaining)| FederatedPresence {
+                announce: announce.clone(),
+                expires_at_secs: unix_now.saturating_add(remaining),
+            })
+            .collect::<Vec<_>>();
         proofs.sort_by(|a, b| a.announce.user_id.cmp(&b.announce.user_id));
         let mut remote = self
-            .remote_members
-            .values()
-            .filter(|entry| {
-                entry.expires_at_secs > unix_now
-                    && !self.members.contains_key(&entry.announce.user_id)
-            })
+            .live_remote_presence(unix_now)
             .cloned()
             .collect::<Vec<_>>();
         remote.sort_by(|a, b| a.announce.user_id.cmp(&b.announce.user_id));
@@ -1460,10 +1470,14 @@ mod tests {
         origin
             .register(&device.public(), Some(&proof), true, observed)
             .unwrap();
+        assert!(origin.has_live_presence(observed, unix_now));
+        assert!(!origin.has_live_presence(observed + TTL, unix_now + TTL.as_secs()));
         let exported = origin.export_federated(observed, unix_now);
         assert_eq!(exported[0].expires_at_secs, unix_now + 15);
         let mut relay = BridgeDirectory::default();
         relay.import_federated(&exported, unix_now);
+        assert!(relay.has_live_presence(observed, unix_now));
+        assert!(!relay.has_live_presence(observed + TTL, unix_now + TTL.as_secs()));
         let forwarded = relay.export_federated(observed + Duration::from_secs(10), unix_now + 10);
         assert_eq!(forwarded[0].expires_at_secs, unix_now + 15);
         relay.import_federated(&forwarded, unix_now + 14);

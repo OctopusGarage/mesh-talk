@@ -89,6 +89,12 @@ cannot establish the retained-workload result.
   empty drains and repeated unreachable peers must settle or back off. Sample
   both an empty relay and a populated relay after warmup, including CPU, memory,
   wakeups and disk writes. Observe the full hour to claim the write target.
+- For a warmed, populated and converged post office, target at most 10 MiB of
+  process-attributable disk reads and 2 MiB of writes in one full quiet hour.
+  Use operating-system disk counters and check custody, expiry and federation
+  progress over the same window. Report active work separately. A five-minute
+  average above 3% of one logical CPU is a field investigation threshold;
+  the controlled headless idle CPU target remains 0.5%.
 - Under traffic, measure delivery and custody latency, queue depth, memory,
   CPU and I/O. Verify bounded batches, overload handling, restart recovery,
   federation convergence and return to idle. Keep receipt meanings, retention,
