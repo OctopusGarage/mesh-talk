@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8RJEXA1VWJGNVABE1KD0NV1",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 44,
+  "checkpoints_count": 45,
   "files_touched": [
     "docs/decisions.md",
     "docs/scheduled-work.md",
@@ -59,14 +59,21 @@
       "compact_transcript": "/6/transcript.jsonl",
       "content_hash": "/6/content_hash.txt",
       "prompt": "/6/prompt.txt"
+    },
+    {
+      "metadata": "/7/metadata.json",
+      "transcript": "/7/full.jsonl",
+      "compact_transcript": "/7/transcript.jsonl",
+      "content_hash": "/7/content_hash.txt",
+      "prompt": "/7/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 890109,
+    "input_tokens": 919932,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 78210304,
-    "output_tokens": 75988,
-    "api_call_count": 422,
+    "cache_read_tokens": 78351232,
+    "output_tokens": 76925,
+    "api_call_count": 428,
     "subagent_tokens": {
       "input_tokens": 0,
       "cache_creation_tokens": 0,
