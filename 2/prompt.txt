@@ -1,0 +1,3 @@
+Act as the research sub-agent for this task.
+
+Read-only research for Mesh Talk local requirements-work. Check official Apple and Microsoft sources on menu bar status item vs application menu, Dock vs Finder/Spotlight/Command-Tab, Windows live window vs pinned taskbar. Write concise cited Markdown to ignored tmp/desktop-icon-platform-sources.md; no tracked edits. Return findings.
