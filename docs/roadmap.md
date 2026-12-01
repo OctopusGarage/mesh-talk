@@ -93,50 +93,77 @@ The personal feed helps people share updates with selected contacts. The [forum]
 
 ## Mobile PWA and paired communication nodes
 
-**Status:** Deferred. Resume with a feasibility check on physical phones.
+**Status:** Proposed for further discussion and physical-device feasibility testing.
+The first milestone covers linked devices and two-way text DMs.
 
-Let mobile PWA users send and receive Mesh Talk messages on a local network or
-over the public internet. Users explicitly pair with a reachable, authorized
-node. A QR code can simplify pairing. Both access paths should work without UDP
-discovery. The public path should also work when the phone is already using a
-VPN, without requiring a second VPN or private overlay on the phone.
+Host the installable shell on GitHub Pages at `/mesh-talk/pwa/`. Cache it for
+offline launch and keep the app origin stable across gateway changes. Review
+who can publish under that origin before storing device keys there: browser
+storage isolation applies to the entire origin.
 
-- **Local access:** Let users bind an eligible desktop or post-office node
-  using a LAN DNS name. Verify that target mobile browsers can resolve the
-  name, reach the node and establish a secure connection while on that LAN.
-- **Public access:** Let the PWA bind to and connect directly to an authorized
-  internet-facing gateway at a stable HTTPS endpoint to send and receive
-  messages. Evaluate a dedicated gateway or a browser-facing extension to an
-  existing post-office deployment. Consider Cloudflare or another public
-  hosting or ingress option. Define how the gateway reaches the Mesh Talk
-  network and which transport, routing and custody responsibilities it owns.
-  Local and public bindings may coexist. Preserve the ability to select among
-  available authorized nodes.
-- **Identity and authorization:** Decide whether the browser joins an existing
-  account as a linked device. Define how the browser verifies the paired node
-  and protects its keys, and how pairing recovers after browser data loss.
-  Scope public gateway access to individual accounts with distinct, revocable
-  access credentials. An administrator should be able to remove one account,
-  such as a departing organization member, without rotating other accounts'
-  credentials. Keep gateway admission separate from Mesh Talk account identity
-  and message permissions.
-- **Hosting and address changes:** Evaluate stable PWA hosting and how a saved
-  binding reconnects when the node's address changes. Verify secure browser
-  transport on the target phones.
-- **Delivery and performance:** Define what works offline, while the browser is
-  suspended and after it resumes. Distinguish local queueing, gateway custody
-  and recipient delivery. Measure startup, memory and network use on phones.
-- **Existing prototype:** `origin/feature/mobile-pwa` at `1cd7e78e` contains a
-  browser node and WebRTC gateway. Its feasibility notes record IP-dependent
-  bootstrap, gateway identity verification and plaintext session-password
-  persistence as issues to resolve before release.
-- **First acceptance scenario:** Pair once, exchange messages in both directions
-  with a second desktop, change the gateway IP, and repeat without rescanning
-  or losing the browser identity. On a physical phone outside the LAN, verify
-  that the PWA sends and receives messages by connecting directly to the
-  public gateway without UDP discovery or an additional VPN. Verify failover
-  and that revoking one account blocks its gateway access while a second
-  authorized account can still send and receive.
+### Device identity and HTTPS access
+
+An authorized account device approves the phone as a linked device with its
+own keys. The phone encrypts and decrypts messages locally. Pairing with a
+gateway is a separate grant: a one-time QR invitation identifies the expected
+node and endpoint. Verify the node on reconnect, protect local keys, and
+support re-linking and revoking the lost device after browser storage loss.
+
+Use one HTTPS interface for capability discovery, authenticated submission,
+incremental retrieval and receipts. Support cross-origin requests from the
+PWA origin. Users can keep multiple bindings, select a preferred node and
+choose whether failover may send traffic through the public service.
+
+| Entry point | Reachability and responsibilities |
+| --- | --- |
+| Same-account desktop | Connect by LAN DNS without UDP discovery. Forward to reachable mesh peers while the desktop is online. |
+| Reachable post office | Enable browser access explicitly. Accept opaque mail under the existing custody policy while the user's desktop is offline. |
+| Cloudflare public post office | Provide a stable public HTTPS endpoint, an independent node identity and a durable mailbox. Accept custody while the user's devices and native peers are offline, then exchange mail when a permitted route returns. |
+
+### Public service and custody
+
+Deploy the Cloudflare service independently. Reuse the existing [post-office
+contracts](post-office-federation.md) for envelopes, deduplication, retention,
+capacity and receipts. Add per-account admission and quotas, revocable device
+credentials and rate limits. Revoking one account must terminate its active
+access while other accounts continue operating. Clients retain authority over
+conversation membership and content keys.
+
+Define a bidirectional path to native peers, including which side initiates
+the connection and how it resumes. The proposed first path lets an external
+contact deposit mail through a trusted native post office. Direct deposit by
+unregistered contacts and retention after account revocation remain open.
+Evaluate a Rust service reusing the existing storage implementation and a
+Workers/Durable Objects backend against the same custody and restart tests.
+A tunnel to a user's desktop alone cannot provide independent cloud custody.
+
+Persist outgoing events on the phone before submission. Retry the same event
+ID across bindings, deduplicate received events and keep a cursor per gateway.
+A fallback gateway can return only mail it has obtained. Show local queueing,
+durable post-office custody and authenticated recipient delivery separately.
+Resume foreground sync after suspension. Consider lock-screen push separately.
+
+### Feasibility and acceptance
+
+1. Install on a physical iPhone and Android phone. Verify LAN DNS (including
+   the proposed `.local` setup), certificate trust, local-network permission
+   denial and recovery, and record the household setup steps. Exchange DMs
+   with a second desktop before and after a gateway IP change without
+   rescanning. Repeat with cached assets and no internet connection.
+2. With the recipient's desktop off and phone offline, deposit a DM from a
+   native sender. Restart the cloud node after it confirms custody. Retrieve
+   and decrypt the DM on cellular with an existing VPN and no additional
+   overlay. Verify the sender receives the recipient receipt and test a reply.
+3. Lose the submission response, switch gateways and retry. Verify one visible
+   message. Suspend and resume the phone, exercise quota exhaustion, and
+   revoke one of two active accounts while the other still exchanges messages.
+4. Measure phone startup, memory, idle requests and catch-up traffic, plus
+   cloud idle and storage costs before selecting a runtime or push mechanism.
+
+The browser node and WebRTC gateway prototype at `1cd7e78e` records
+IP-dependent bootstrap, unverified gateway identity and plaintext session
+password persistence. Its LAN roster check leaves two-way physical-phone DM
+delivery unverified.
 
 ## Remote computer control
 
