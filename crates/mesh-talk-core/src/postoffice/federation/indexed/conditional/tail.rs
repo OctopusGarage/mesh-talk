@@ -34,8 +34,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Option<Offer>, IndexedRelayError> {
         body[32..64].try_into().unwrap(),
     );
     let mut ids = Vec::new();
-    for chunk in body[64..].chunks_exact(32) {
-        let id = ConversationId::new(chunk.try_into().unwrap());
+    for &chunk in body[64..].as_chunks::<32>().0 {
+        let id = ConversationId::new(chunk);
         if !crate::postoffice::opaque::RelayMailbox::is_federated_id(&id) || ids.contains(&id) {
             return Err("invalid inventory tail key".into());
         }
