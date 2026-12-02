@@ -4,8 +4,8 @@
 //! one-time AES-256-GCM key from two X25519 Diffie-Hellman outputs:
 //! `DH(sender_static, recipient_static)` (authenticates the sender to the
 //! recipient) and `DH(ephemeral, recipient_static)` (fresh per message). There
-//! is no forward secrecy — compromising a long-term X25519 key exposes past
-//! messages — which is the accepted v1 tradeoff (Double Ratchet is Phase 3).
+//! is no forward secrecy against recipient static-key compromise. New DM content
+//! uses the Double Ratchet. Control events and manifest proofs still use v1.
 //!
 //! The sealed bytes fill an event's `ciphertext` field. The event is separately
 //! Ed25519-signed over its content (Plan 3), which binds the ciphertext to its

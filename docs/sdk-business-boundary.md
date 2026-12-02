@@ -62,10 +62,39 @@ Foundation owns scoped device-key agreement in
 [relay mailbox envelopes](../crates/mesh-talk-protocol/src/mailbox/mod.rs).
 The adapters supply separate historical domain inputs and output lengths. DM
 responder bootstrap uses the identity crate’s optional ratchet-responder feature
-to initialize the SDK state machine with the device-owned X25519 key. The [v1 seal](../crates/mesh-talk-core/src/dm.rs) still has
-[production writers](../crates/mesh-talk-core/src/node/reactions.rs). Treat its
-wire profile and security properties as explicit compatibility decisions before
-offering any shared sealing API.
+to initialize the SDK state machine with the device-owned X25519 key. The application also maintains the following historical sealing profile.
+
+### v1 recipient-sealed writes
+
+The [v1 envelope](../crates/mesh-talk-core/src/dm.rs) mixes static and ephemeral
+X25519 agreement for one recipient. Compromise of the recipient's static secret
+permits decryption of retained envelopes. The event owner signs the ciphertext
+and enforces account, device or group authority. Ordinary new DM content uses the
+[DM ratchet](../crates/mesh-talk-core/src/node/dm_ratchet.rs). The outer event
+kind alone cannot identify the cipher profile.
+
+| New writes using v1 | Production entry and compatibility obligation |
+| --- | --- |
+| DM and group reactions and recalls (`React`, `Delete`) | [Reactions](../crates/mesh-talk-core/src/node/reactions.rs), [account recalls](../crates/mesh-talk-core/src/node/recall.rs) and [group actions](../crates/mesh-talk-core/src/node/message_actions.rs) seal for individual devices or build a `SealedPayload` recipient list. Preserve fanout and the signed target ID. |
+| Delivery receipts (`Message`) | [ReceiptPayload](../crates/mesh-talk-core/src/node/delivery_receipt.rs) seals the confirmation for the original sender. Recovery must preserve its binding to the original event and the accepted receipt. |
+| File manifests and personal-file evidence (`FileManifest`) | [File publication](../crates/mesh-talk-core/src/node/files.rs) creates a signed event per destination. The personal-file path self-seals a detached proof whose ID binds those exact bytes. This concerns manifest metadata, not bulk chunk encryption. |
+| Per-device profile publication (`Profile`) | [Profile I/O](../crates/mesh-talk-core/src/node/profile_io.rs) calls [append_profile_publication](../crates/mesh-talk-core/src/node/node.rs). Retained publication lookup precedes fresh sealing. |
+| Group sender-key distribution (`KeyRotation`) | [seal_keys_for](../crates/mesh-talk-core/src/node/channel.rs) wraps sender distributions per member during [channel operations](../crates/mesh-talk-core/src/node/channels.rs) and [outgoing messages](../crates/mesh-talk-core/src/node/outgoing_message.rs). Group message bodies have their own cipher. |
+| Group metadata, history and device inheritance | [Metadata publication and retry](../crates/mesh-talk-core/src/node/group_metadata.rs), [join-history release](../crates/mesh-talk-core/src/node/join_history/indexed/send.rs) and [account receive-key sharing](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs) wrap keys for eligible devices. Recheck historical membership, source authority and the recipient at release. |
+
+When reviewing a change, follow both direct `dm::seal` calls and wrappers such
+as `SealedPayload::seal` to a production caller. Read paths include [manifest
+reception](../crates/mesh-talk-core/src/node/serving.rs), [selected reaction
+history](../crates/mesh-talk-core/src/node/reactions/selected/sources.rs) and
+[history key import](../crates/mesh-talk-core/src/node/join_history/indexed/receive.rs).
+A decoder or test fixture alone establishes no new-write requirement.
+
+Keep this profile with the application pending a second independent use with
+the same key agreement, authentication and failure contract. Before changing
+writers, establish reader capability for each destination, retain historical
+reads and test mixed-version rejection, offline retry and replay of the exact
+signed event after restart. A second event kind using the same helper supplies
+coverage within Mesh Talk, but does not demonstrate independent SDK demand.
 
 ## Explicit application policies
 
@@ -116,13 +145,13 @@ During local iteration use the SDK's `scripts/sdk.py patch --source crates-io`
 to generate a temporary Cargo configuration. For review, commit the application
 adapter and its compatibility tests on the candidate branch. Commit the SDK
 change on its own branch. Run from Mesh Talk with both checkouts at the intended
-commits (Python 3.11 with tarfile extraction filters or newer):
+commits (Python 3.11 or newer):
 
 ```sh
 python3 scripts/ci/foundation-consumer.py --sdk ../mesh-foundation
 ```
 
-This command exports both HEADs into temporary directories, prints their SHAs,
+This command checks out both committed HEADs into temporary directories, prints their SHAs,
 uses the SDK's patch generator, verifies Cargo selected each local package,
 and runs the consumer's protocol library suite with the resolved lockfile.
 Only committed inputs participate. Use `--package`, `--target` and `--filter`
