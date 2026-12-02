@@ -2556,37 +2556,56 @@ impl Node {
                 let _reception = self
                     .request_reception_scope(&store, &channel)
                     .ok_or(SessionError::UnexpectedMessage)?;
-                let result =
-                    super::session::request_sync_turn_paged(&mut channel, &store, conversation)
-                        .await;
-                self.dispatch_received_sync_work(&store);
-                #[cfg(test)]
-                self.trace_account_client(&peer.public, || match &result {
-                    Ok(outcome) => format!(
-                        "delivery_range_done message={} complete={} limited={} applied={}",
-                        conversation == destination.event.conversation_id,
-                        outcome.complete,
-                        outcome.limited,
-                        outcome.applied
-                    ),
-                    Err(error) => format!("delivery_range_failed stage=sync error={error}"),
-                });
-                let outcome = result?;
-                // This framed range turn has actually completed. Publish its
-                // measured cost before the separate Have RPC, so the existing
-                // adaptive owner can use its existing deadline ceiling in time.
-                self.observe_control_exchange(&channel, started);
-                let (complete, limited) = (outcome.complete, outcome.limited);
-                if conversation != destination.event.conversation_id {
-                    return Ok((false, complete, limited));
+                let mut remaining_turns = 3;
+                loop {
+                    let result =
+                        super::session::request_sync_turn_paged(&mut channel, &store, conversation)
+                            .await;
+                    self.dispatch_received_sync_work(&store);
+                    #[cfg(test)]
+                    self.trace_account_client(&peer.public, || match &result {
+                        Ok(outcome) => format!(
+                            "delivery_range_done message={} complete={} limited={} applied={}",
+                            conversation == destination.event.conversation_id,
+                            outcome.complete,
+                            outcome.limited,
+                            outcome.applied
+                        ),
+                        Err(error) => format!("delivery_range_failed stage=sync error={error}"),
+                    });
+                    let outcome = result?;
+                    // This framed range turn has actually completed. Publish its
+                    // measured cost before the separate Have RPC, so the existing
+                    // adaptive owner can use its existing deadline ceiling in time.
+                    self.observe_control_exchange(&channel, started);
+                    let (complete, limited) = (outcome.complete, outcome.limited);
+                    if conversation != destination.event.conversation_id {
+                        return Ok((false, complete, limited));
+                    }
+                    let held = super::session::request_durable_have(
+                        &mut channel,
+                        conversation,
+                        destination.event.id,
+                    )
+                    .await?;
+                    if held
+                        || complete
+                        || limited
+                        || remaining_turns == 0
+                        || !self.delivery_destination_allowed(destination)
+                        || !self
+                            .delivery
+                            .lock()
+                            .expect("delivery lock")
+                            .contains_work_event(destination.event.id)
+                    {
+                        return Ok((held, complete, limited));
+                    }
+                    // Preparation can finish before the peer receives the event. Continue
+                    // this admitted attempt on the same stream under its original deadline.
+                    remaining_turns -= 1;
+                    tokio::task::yield_now().await;
                 }
-                super::session::request_durable_have(
-                    &mut channel,
-                    conversation,
-                    destination.event.id,
-                )
-                .await
-                .map(|held| (held, complete, limited))
             }
             .await;
             match exchange {
