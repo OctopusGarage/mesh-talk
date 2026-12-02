@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8T52885VHEP7P2J9AMHDNXM",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 43,
+  "checkpoints_count": 44,
   "files_touched": [
     "crates/mesh-talk-core/src/discovery/roster.rs",
     "crates/mesh-talk-core/src/eventlog/persist.rs",
@@ -66,6 +66,11 @@
     "crates/mesh-talk-core/src/node/privacy_sync/principal.rs",
     "crates/mesh-talk-core/src/node/privacy_sync/principal/progress.rs",
     "crates/mesh-talk-core/src/node/profile_io.rs",
+    "crates/mesh-talk-core/src/node/reactions/selected.rs",
+    "crates/mesh-talk-core/src/node/reactions/selected/preparation.rs",
+    "crates/mesh-talk-core/src/node/reactions/selected/sources.rs",
+    "crates/mesh-talk-core/src/node/reactions/selected/store.rs",
+    "crates/mesh-talk-core/src/node/reactions/selected/tests.rs",
     "crates/mesh-talk-core/src/node/received_store.rs",
     "crates/mesh-talk-core/src/node/recovery.rs",
     "crates/mesh-talk-core/src/node/runtime.rs",
@@ -86,6 +91,7 @@
     "crates/mesh-talk-core/src/storage/database/selection_work.rs",
     "crates/mesh-talk-core/src/storage/profile/participant/event_ownership.rs",
     "crates/mesh-talk-core/validation.json",
+    "docs/ARCHITECTURE.md",
     "docs/ai-coding-reliability.md",
     "docs/decisions.md",
     "docs/event-driven-design.md",
@@ -141,17 +147,24 @@
       "compact_transcript": "/5/transcript.jsonl",
       "content_hash": "/5/content_hash.txt",
       "prompt": "/5/prompt.txt"
+    },
+    {
+      "metadata": "/6/metadata.json",
+      "transcript": "/6/full.jsonl",
+      "compact_transcript": "/6/transcript.jsonl",
+      "content_hash": "/6/content_hash.txt",
+      "prompt": "/6/prompt.txt"
     }
   ],
   "redaction": {
-    "replacements": 424009,
+    "replacements": 424033,
     "layers": {
       "betterleaks": 278,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 18,
       "credentialed_uri": 0,
-      "entropy": 424164,
+      "entropy": 424189,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0
