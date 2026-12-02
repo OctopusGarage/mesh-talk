@@ -751,7 +751,7 @@ it.each(["closes", "replaces the image"])(
     expect(signal?.aborted).toBe(true);
 
     const response = () =>
-      new Response(new Blob(["image"], { type: "image/png" }));
+      new Response("image", { headers: { "Content-Type": "image/png" } });
     await act(async () => pending[0](response()));
     expect(canShare).not.toHaveBeenCalled();
     if (change === "replaces the image") {

@@ -11,6 +11,10 @@ yanked = "warn"
 # Advisories with no available upstream fix / out of scope, justified per entry.
 # Real vulnerabilities not listed here still fail the check.
 ignore = [
+  # mesh-foundation-connect requires snow 0.9.6. Its only v4 operations
+  # are X25519 Montgomery multiplication, unaffected by this advisory.
+  # The ban below restricts older versions to that reviewed consumer.
+  "RUSTSEC-2026-0620",
   # bincode 1.x unmaintained (direct dep, used for local at-rest serialization).
   # No vulnerability; migration to bincode 2.x is tracked separately.
   "RUSTSEC-2025-0141",
@@ -63,6 +67,9 @@ allow = ["MIT", "BSD-3-Clause", "blessing", "WTFPL"]
 # Tauri's tree legitimately pulls several duplicate versions; warn rather than fail.
 multiple-versions = "warn"
 wildcards = "allow"
+deny = [
+  { name = "curve25519-dalek", version = "<5.1.0", wrappers = ["snow"] },
+]
 
 [sources]
 unknown-registry = "deny"
