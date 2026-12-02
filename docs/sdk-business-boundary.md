@@ -109,15 +109,37 @@ Upgrade all Mesh Foundation dependencies together, regenerate Cargo.lock and run
 session, range and SQL selection tests. Published alphas are immutable and exact
 pins prevent unintended prerelease upgrades.
 
-For local development with a matching SDK version:
+### Cross-repository consumer acceptance
+
+During local iteration use the SDK's `scripts/sdk.py patch --source crates-io`
+to generate a temporary Cargo configuration. For review, commit the application
+adapter and its compatibility tests on the candidate branch. Commit the SDK
+change on its own branch. Run from Mesh Talk with both checkouts at the intended
+commits (Python 3.11 with tarfile extraction filters or newer):
 
 ```sh
-python3 ../mesh-foundation/scripts/sdk.py patch --source crates-io > /tmp/mesh-talk-sdk.toml
-cargo --config /tmp/mesh-talk-sdk.toml test -p mesh-talk-core --lib
+python3 scripts/ci/foundation-consumer.py --sdk ../mesh-foundation
 ```
 
-The override is temporary and stays outside the repository. Restore lockfile
-changes caused by local overrides and validate without the override before committing.
+This command exports both HEADs into temporary directories, prints their SHAs,
+uses the SDK's patch generator, verifies Cargo selected each local package,
+and runs the consumer's protocol library suite with the resolved lockfile.
+Only committed inputs participate. Use `--package`, `--target` and `--filter`
+to select the affected consumer boundary. A selector must execute a passing test.
+The temporary source, lockfile and default build directory are reclaimed on exit.
+
+For shared evidence dispatch **Foundation consumer compatibility** on the consumer
+candidate ref with the full SDK commit SHA. Its default covers the protocol library;
+record other affected consumer selectors alongside the SHA pair. A baseline consumer
+exercises compatibility with existing calls. Adoption evidence requires the selected
+consumer test to reach the new API through a committed adapter. Keep application
+IDs, historical wire vectors and rejection/retry assertions in the consumer.
+
+Full-scope Linux CI checks coordinated exact registry pins and lockfile checksums
+without requiring an SDK checkout. After SDK publication, upgrade the registry pins
+and lockfile and rerun the affected consumer tests with `cargo test --locked` in
+a clean checkout without the development override. Record registry and candidate
+results separately. Local source compatibility cannot verify package contents.
 
 ## Historical mailbox paging through the shared engine
 

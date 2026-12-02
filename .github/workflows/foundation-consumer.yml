@@ -1,0 +1,41 @@
+name: Foundation consumer compatibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      sdk_sha:
+        description: Full commit SHA in OctopusGarage/mesh-foundation
+        required: true
+        type: string
+      filter:
+        description: Optional protocol library test filter
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  protocol:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate SDK revision
+        env:
+          SDK_SHA: ${{ inputs.sdk_sha }}
+        run: '[[ "$SDK_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: consumer
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: OctopusGarage/mesh-foundation
+          ref: ${{ inputs.sdk_sha }}
+          path: foundation
+          persist-credentials: false
+      - name: Exercise the committed consumer
+        working-directory: consumer
+        env:
+          TEST_FILTER: ${{ inputs.filter }}
+        run: python3 scripts/ci/foundation-consumer.py --sdk ../foundation --filter "$TEST_FILTER"

@@ -86,6 +86,10 @@ Use the [SDK ownership decision](sdk-business-boundary.md#choosing-an-owner-for-
 when a consumer needs to customize or reproduce a shared mechanism. Revisit local
 candidates when another consumer or a released SDK capability supplies new evidence.
 
+Cross-repository acceptance uses committed consumer and Foundation revisions with
+verified temporary Cargo patches. The release gate uses coordinated registry pins.
+See [consumer acceptance](sdk-business-boundary.md#cross-repository-consumer-acceptance).
+
 Use the SDK range summary wire codec for every application range index. Keep
 authorization, prepared-view lifetime, and durable admission with the
 application repository; a canonical summary does not establish custody.
