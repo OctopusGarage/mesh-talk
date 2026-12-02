@@ -6,6 +6,26 @@ use crate::{
 };
 
 #[test]
+fn relay_profile_applies_its_bounded_pager_budget_on_create_and_reopen() {
+    let dir = tempfile::tempdir().unwrap();
+    let device = DeviceIdentity::generate();
+    let path = dir.path().join("relay.events");
+    for _ in 0..2 {
+        let lease = ProfileStorageLease::acquire(dir.path()).unwrap();
+        let profile =
+            super::context::ProfileStorage::open_relay(lease, &device.public(), &path, "pw", 12)
+                .unwrap();
+        let cache_kib = profile
+            .database()
+            .read(|c| {
+                Ok(c.pragma_query_value(Some("main"), "cache_size", |row| row.get::<_, i64>(0))?)
+            })
+            .unwrap();
+        assert_eq!(cache_kib, -16_384);
+    }
+}
+
+#[test]
 fn wrong_legacy_password_preserves_source_and_allows_correct_retry() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arbitrary.events");

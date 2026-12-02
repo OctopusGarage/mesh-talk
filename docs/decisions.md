@@ -292,7 +292,9 @@ See [federation refreshes](post-office-federation.md#unchanged-federation-refres
 Use separate process disk read and write budgets for a populated, converged
 post office. Keep the tighter controlled CPU target and use the field CPU
 threshold to trigger investigation. Record the effective workload alongside
-the OS counters. See [headless post-office nodes](performance-requirements.md#headless-post-office-nodes).
+the OS counters. Keep repeated custody probes on the shared relay pager, with
+a demand-grown 16 MiB cache target inside the headless memory budget.
+See [headless post-office nodes](performance-requirements.md#headless-post-office-nodes).
 
 
 ## Reuse confirmed mailbox dispatch across ordinary appends

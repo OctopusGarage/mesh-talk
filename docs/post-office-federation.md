@@ -369,6 +369,11 @@ Route aliases cannot create overlapping exchanges for one identity or erase a
 pending mail wake/full-batch continuation. A silent route retains the existing
 exchange deadline before fallback; this is not a new latency guarantee.
 
+The relay profile uses one demand-grown main SQLite page cache with a 16 MiB
+target. This retains hot covering-index leaves for scoped custody probes across
+mailboxes. Closing the profile releases its cache. Every probe checks current
+retention and eligibility in the owning transaction.
+
 Resource regressions measure actual SQLite row/page mutations and unchanged
 expiry/media selection work, separately from native release CPU, RSS, disk and
 network measurements. Functional delivery alone does not certify idle efficiency.

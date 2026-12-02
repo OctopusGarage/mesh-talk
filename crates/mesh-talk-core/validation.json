@@ -1544,7 +1544,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Retained-event payloads use integer-rowid storage with metadata before the final body column; small composite-key and covering indexes keep header and GC metadata reads independent of overflowing payload size, verified by engine plans and SQLite page-cache miss counters.",
+            "name": "Retained-event payloads use integer-rowid storage with metadata before the final body column; small composite-key and covering indexes keep header and GC metadata reads independent of overflowing payload size, verified by engine plans and SQLite page-cache miss counters. Each relay profile applies its 16 MiB main pager target on both creation and reopen so repeated scoped custody probes can reuse index pages.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {

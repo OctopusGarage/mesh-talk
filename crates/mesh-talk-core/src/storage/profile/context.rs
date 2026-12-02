@@ -189,6 +189,12 @@ impl ProfileStorage {
         binding.extend_from_slice(&identity.ed25519_pub);
         binding.extend_from_slice(&identity.x25519_pub);
         let database = publication::open_database(&lease, &paths, password, &binding)?;
+        // Leave room for other hot pages alongside the scoped custody index.
+        // SQLite grows this connection's cache on demand and releases it at close.
+        database.read(|c| {
+            c.pragma_update(Some("main"), "cache_size", -16_384i64)?;
+            Ok(())
+        })?;
         let profile = Arc::new(Self {
             database: OnceLock::from(database),
             participant: None,
