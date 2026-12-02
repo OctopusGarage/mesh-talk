@@ -1743,12 +1743,13 @@
     {
       "id": "core-ratchet",
       "paths": [
-        "crates/mesh-talk-core/src/ratchet/"
+        "crates/mesh-talk-core/src/ratchet/",
+        "crates/mesh-talk-core/src/node/dm_ratchet.rs"
       ],
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["ratchet::"]
+          "filters": ["ratchet::", "dm_messages_are_forward_secret_over_the_ratchet"]
         }
       ],
       "escalation": [

@@ -14,15 +14,16 @@ use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 /// Derive the shared root secret from the two identities' X25519 keys (symmetric).
-fn shared_root(me: &DeviceIdentity, peer: &PublicIdentity) -> [u8; 32] {
+fn shared_root(me: &DeviceIdentity, peer: &PublicIdentity) -> Result<[u8; 32], LogError> {
     let my_secret = StaticSecret::from(me.secret_bytes().1); // x25519 secret (mirror dm.rs)
-    let dh = my_secret
-        .diffie_hellman(&PublicKey::from(peer.x25519_pub))
-        .to_bytes();
-    let hk = Hkdf::<Sha256>::new(None, &dh);
+    let dh = my_secret.diffie_hellman(&PublicKey::from(peer.x25519_pub));
+    if !dh.was_contributory() {
+        return Err(LogError::Serialization("invalid ratchet peer key".into()));
+    }
+    let hk = Hkdf::<Sha256>::new(None, dh.as_bytes());
     let mut out = [0u8; 32];
     hk.expand(b"MeshTalk-DM-Root", &mut out).expect("32 valid");
-    out
+    Ok(out)
 }
 
 /// Frame a header + ciphertext into one wire blob: `u16-BE header_len ‖ header ‖ ct`.
@@ -87,7 +88,7 @@ impl DmRatchet {
         let peer_id = peer.user_id();
         let mut state = match self.sessions.get(&peer_id) {
             Some(s) => s,
-            None => init_alice(&shared_root(me, peer), &peer.x25519_pub),
+            None => init_alice(&shared_root(me, peer)?, &peer.x25519_pub),
         };
         let (header, ct) = state
             .ratchet_encrypt(plaintext)
@@ -117,11 +118,10 @@ impl DmRatchet {
         let (header, ct) =
             unframe(wire).ok_or_else(|| LogError::Serialization("bad wire".into()))?;
         let peer_id = peer.user_id();
-        let my_secret = me.secret_bytes().1; // x25519 secret bytes
 
         let mut state = match self.sessions.get(&peer_id) {
             Some(s) => s,
-            None => init_bob(&shared_root(me, peer), my_secret),
+            None => init_bob(&shared_root(me, peer)?, me.secret_bytes().1),
         };
         let established_receiving_chain = state.has_receiving_chain();
         match state.ratchet_decrypt(&header, ct) {
@@ -134,7 +134,7 @@ impl DmRatchet {
                 // once. An established receiving chain must never be reset by an
                 // old ciphertext that still authenticates against fresh bootstrap.
                 if !established_receiving_chain && peer_id < me.public().user_id() {
-                    let mut fresh = init_bob(&shared_root(me, peer), my_secret);
+                    let mut fresh = init_bob(&shared_root(me, peer)?, me.secret_bytes().1);
                     let pt = fresh
                         .ratchet_decrypt(&header, ct)
                         .map_err(|_| LogError::Serialization("ratchet decrypt".into()))?;
@@ -180,6 +180,26 @@ mod tests {
 
     fn manager(dir: &std::path::Path, name: &str) -> DmRatchet {
         DmRatchet::new(RatchetSessions::open(&dir.join(name), "pw").unwrap())
+    }
+
+    #[test]
+    fn bootstrap_root_preserves_profile_and_rejects_invalid_peer() {
+        let secret =
+            hex::decode("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+                .unwrap();
+        let me = DeviceIdentity::from_secret_bytes([0; 32], secret.try_into().unwrap());
+        let mut peer = me.public();
+        peer.x25519_pub =
+            hex::decode("de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        assert_eq!(
+            hex::encode(shared_root(&me, &peer).unwrap()),
+            "c9221ce5ad84e4382e702935bbe63c475619065eeb9115e71be22af35937ea01"
+        );
+        peer.x25519_pub = [0; 32];
+        assert!(shared_root(&me, &peer).is_err());
     }
 
     #[test]

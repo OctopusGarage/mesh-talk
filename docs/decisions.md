@@ -82,6 +82,10 @@ defines its own transport interface so consumers can compose it with Mesh
 Connect or another suitable channel. See [SDK ownership](sdk-business-boundary.md)
 for the current dependency and update procedure.
 
+Use the [SDK ownership decision](sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms)
+when a consumer needs to customize or reproduce a shared mechanism. Revisit local
+candidates when another consumer or a released SDK capability supplies new evidence.
+
 Use the SDK range summary wire codec for every application range index. Keep
 authorization, prepared-view lifetime, and durable admission with the
 application repository; a canonical summary does not establish custody.

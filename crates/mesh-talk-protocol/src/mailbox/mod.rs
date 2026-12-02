@@ -365,6 +365,28 @@ mod tests {
     }
 
     #[test]
+    fn mailbox_key_profiles_match_independent_vectors() {
+        use sha2::Digest;
+        let alice = DeviceIdentity::from_secret_bytes([1; 32], [2; 32]);
+        let bob = DeviceIdentity::from_secret_bytes([3; 32], [4; 32]);
+        let relay = DeviceIdentity::from_secret_bytes([5; 32], [6; 32]).public();
+        for (relay, expected_digest) in [
+            (
+                Some(&relay),
+                "5209c72e014fec7dc0d4327eee71e3f3037fee6e8a9f390256d2a9a58f11ccb8",
+            ),
+            (
+                None,
+                "841c55f97b0a8863ba0c94ec5e4507ba3943977bf01561998b12d9106645df39",
+            ),
+        ] {
+            let mut material = [0; 160];
+            RelayMailbox::derive_material(&alice, &bob.public(), relay, &mut material).unwrap();
+            assert_eq!(hex::encode(Sha256::digest(material)), expected_digest);
+        }
+    }
+
+    #[test]
     fn mailbox_is_scoped_to_the_recipient_pair_and_relay() {
         let alice = DeviceIdentity::generate();
         let bob = DeviceIdentity::generate();

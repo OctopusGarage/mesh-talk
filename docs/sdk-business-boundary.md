@@ -25,6 +25,47 @@ contracts. The application remains on its existing development branch; this is
 source migration, not a new application or registry release.
 
 
+## Choosing an owner for new or changed mechanisms
+
+Apply this decision when a change introduces a wire codec, key operation, transport,
+replication algorithm or reusable storage operation, or when an application adapter
+starts repeating one. Inspect the version and features resolved by Cargo.lock, its
+public API and a production caller. A facility on the SDK development branch
+becomes available to Mesh Talk only after a coordinated dependency update.
+
+| Decision | Evidence to look for | Example |
+| --- | --- | --- |
+| Use the SDK directly | The released operation already owns the invariant and failure behavior. | Frame I/O, Noise state transitions and canonical range summaries. |
+| Compose an SDK port | The difference is a source, transport, cursor, policy or commit callback. Exercise a real adapter under rejection or retry. | BlobSession on SecureChannel, the SQL RangeRead adapter and the historical mailbox DeltaCursor. |
+| Propose a narrow SDK addition | The consumer must reproduce a generic sensitive operation or extract secrets to perform it. Identify the missing operation, its inputs, error cases and a plausible independent use. | Device-key agreement for deriving a scoped shared key. Mesh Talk retains its historical derivation domain and peer-binding rules. |
+| Incubate with the application owner | The generic contract or recovery behavior is still changing. Keep the smallest testable operation near its caller. Revisit when a second use exposes the same invariant or an SDK update supplies it. | Bounded relay forwarding and repair scheduling may yield reusable operations. Destination trust, authorization and custody stay with their existing owners. |
+| Keep product policy local | Correctness depends on Mesh Talk identities, group membership, user intent, legacy bytes or runtime ownership. | Chat event kinds, recipient selection, account transitions and delivery status. |
+
+For a candidate, describe the released APIs tried, the smallest remaining gap,
+and who owns authorization, resource limits, cancellation and durable commit
+where applicable. Record the decision in the affected PR; put durable changes
+in this guide or the owning capability contract. Reassess on changes to that
+caller or on SDK upgrades. An independent consumer or a small neutral fixture
+should demonstrate reuse without importing Mesh Talk types.
+
+For a transfer, first pin independent compatibility vectors and failure cases
+at the consumer boundary. For cryptographic derivations include peer-key rejection
+and byte-for-byte output for supported profiles. Verify new writes and historical
+reads separately. For stateful operations cover interrupted work and retry under
+the host's commit authority. Land the neutral operation and conformance tests in
+Foundation, consume the released version through the existing owner, and remove
+the superseded implementation after its callers pass the same vectors. Update
+the affected validation selectors when ownership or coverage changes.
+
+The current key-agreement candidate is visible in
+[DM bootstrap](../crates/mesh-talk-core/src/node/dm_ratchet.rs) and
+[relay mailbox envelopes](../crates/mesh-talk-protocol/src/mailbox/mod.rs).
+Review each derivation independently: agreement inputs, domain separation and
+output use differ. The [v1 seal](../crates/mesh-talk-core/src/dm.rs) still has
+[production writers](../crates/mesh-talk-core/src/node/reactions.rs). Treat its
+wire profile and security properties as explicit compatibility decisions before
+offering any shared sealing API.
+
 ## Explicit application policies
 
 The neutral SDK account has no lifecycle timestamps. This application's existing

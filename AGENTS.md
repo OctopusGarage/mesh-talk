@@ -109,6 +109,8 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Architecture & Components
 
+- For changes to shared communication, crypto, replication or storage mechanisms, apply the
+  [SDK ownership decision](docs/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
 - Before adding business logic, consult [module ownership and reuse](docs/module-boundaries.md),
   inspect the owning module and its callers, and extend its existing implementation.
   Parallel tasks should name their owned paths and shared-interface dependencies;
