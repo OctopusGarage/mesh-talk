@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tarfile
 import tempfile
 import tomllib
 
@@ -47,12 +46,12 @@ def registry_packages(root):
 def snapshot(repo, dest):
     sha = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD^{commit}"], text=True).strip()
     print(f"{dest.name}: {sha}", flush=True)
-    dest.mkdir()
-    with tempfile.TemporaryFile() as archive:
-        subprocess.run(["git", "-C", repo, "archive", sha], stdout=archive, check=True)
-        archive.seek(0)
-        with tarfile.open(fileobj=archive) as source:
-            source.extractall(dest, filter="data")
+    # Release archives omit validation scripts. Check out the exact commit so
+    # test selection, contracts and source all come from the same revision.
+    subprocess.run(["git", "init", "--quiet", dest], check=True)
+    subprocess.run(["git", "fetch", "--quiet", "--depth=1", Path(repo).resolve(), sha],
+                   cwd=dest, check=True)
+    subprocess.run(["git", "checkout", "--quiet", "--detach", sha], cwd=dest, check=True)
 
 
 def candidate(args, temp):
