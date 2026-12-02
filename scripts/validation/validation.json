@@ -494,6 +494,7 @@
         "scripts/diagnostics/ci-docs-scope.test.mjs"
       ],
       "node": [
+        "scripts/diagnostics/rust-contracts.test.mjs",
         "scripts/diagnostics/ui-runner.test.mjs",
         "scripts/diagnostics/asan.test.mjs",
         "scripts/ci/asan-cli.test.mjs",
