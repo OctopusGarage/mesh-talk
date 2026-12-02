@@ -4051,6 +4051,13 @@ describe("incoming events", () => {
 
   it("routes a channel message to its channel conversation", async () => {
     const stop = await boot();
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === "list_channels"
+          ? [{ channel_id: "c1", name: "general", member_count: 1 }]
+          : [],
+      ),
+    );
     captured.current!.onChannelMessage({
       channel_id: "c1",
       channel_name: "general",
@@ -4059,6 +4066,11 @@ describe("incoming events", () => {
       reply_to: null,
     });
     expect(useChat.getState().unread["channel:c1"]).toBe(1);
+    await vi.waitFor(() =>
+      expect(
+        useChat.getState().channels.some((c) => c.channel_id === "c1"),
+      ).toBe(true),
+    );
     stop();
   });
 

@@ -2642,6 +2642,13 @@ function get_handleDm(set: Set, get: Get, e: DmReceivedEvent) {
 }
 
 function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
+  const state = get();
+  if (
+    state.ready &&
+    !state.channels.some((channel) => channel.channel_id === e.channel_id) &&
+    !state.personalConversationStates[`channel:${e.channel_id}`]?.hidden
+  )
+    void state.refreshChannels(e.channel_id);
   const conv: Conversation = {
     kind: "channel",
     id: e.channel_id,
