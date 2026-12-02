@@ -278,3 +278,13 @@ test("every Rust selector has nonignored library test evidence in its owning mod
     }
   }
 });
+
+test("SDK acceptance selects protocol, transport and the real ratchet caller by default", () => {
+  const select = (...ids) => JSON.parse(execFileSync(process.execPath,
+    ["scripts/ci/foundation-select.mjs", ...ids], { cwd: root, stdio: ["ignore", "pipe", "pipe"] }));
+  const ratchet = select("core-ratchet");
+  assert.deepEqual(select("core-ratchet", "core-ratchet"), ratchet);
+  assert.ok(ratchet.some(([pkg, filter]) => pkg === "mesh-talk-core" && filter === "dm_messages_are_forward_secret_over_the_ratchet"));
+  assert.deepEqual(select(), [["mesh-talk-protocol", null], ...select("core-transport", "core-ratchet")]);
+  assert.throws(() => select("unknown-owner"), /No Rust consumer selectors/);
+});

@@ -75,11 +75,11 @@ def candidate(args, temp):
         if (not path.is_relative_to(sdk) or len(selected) != 1
                 or not selected[0].endswith(f"({path})")):
             raise ValueError(f"Cargo did not uniquely select the candidate {name}: {selected}")
-    if args.capability:
+    if args.package or args.filter or args.target:
+        selected = [(args.package or "mesh-talk-protocol", args.filter)]
+    else:
         selected = json.loads(subprocess.check_output(
             ["node", "scripts/ci/foundation-select.mjs", *args.capability], cwd=app))
-    else:
-        selected = [(args.package or "mesh-talk-protocol", args.filter)]
     env = dict(os.environ, CARGO_TARGET_DIR=str(temp / "target"))
     for package, test_filter in selected:
         run_selected(cargo, app, env, package, args.target, test_filter)
@@ -106,12 +106,14 @@ def run_selected(cargo, app, env, package, target, test_filter):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, help="test committed HEADs using this SDK checkout")
-    parser.add_argument("--capability", action="append", help="select Rust tests by consumer validation contract ID (repeatable)")
+    parser.add_argument("--capability", action="append", default=[], help="select Rust tests by consumer validation contract ID (repeatable)")
     parser.add_argument("--package", help="consumer package (default: mesh-talk-protocol)")
     parser.add_argument("--target", help="integration test target (default: library)")
     parser.add_argument("--filter", help="libtest filter (default: all tests in selected target)")
     args = parser.parse_args()
-    if args.capability and (not args.sdk or args.package or args.target or args.filter):
+    if not args.sdk and (args.capability or args.package or args.target or args.filter):
+        parser.error("test selectors require --sdk")
+    if args.capability and (args.package or args.target or args.filter):
         parser.error("--capability requires --sdk and selects its own package, target and filter")
     try:
         if args.sdk:

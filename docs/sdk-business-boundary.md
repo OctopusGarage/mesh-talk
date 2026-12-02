@@ -153,7 +153,8 @@ python3 scripts/ci/foundation-consumer.py --sdk ../mesh-foundation
 
 This command checks out both committed HEADs into temporary directories, prints their SHAs,
 uses the SDK's patch generator, verifies Cargo selected each local package,
-and runs the consumer's protocol library suite with the resolved lockfile.
+and runs the full protocol library plus the core transport and ratchet contract
+selectors with the resolved lockfile.
 Only committed inputs participate. Use `--package`, `--target` and `--filter`
 to select the affected consumer boundary. A selector must execute a passing test.
 For a change spanning multiple capabilities, pass their validation contract IDs.
@@ -170,8 +171,7 @@ Use the workflow's `capabilities` input for the same selection, one ID per line.
 The temporary source, lockfile and default build directory are reclaimed on exit.
 
 For shared evidence dispatch **Foundation consumer compatibility** on the consumer
-candidate ref with the full SDK commit SHA. Select the same package, target and filter as the local run. The default
-covers the protocol library. Record the selectors alongside the SHA pair. A baseline consumer
+candidate ref with the full SDK commit SHA. Use the same capabilities or explicit package, target and filter as the local run. Record the selectors alongside the SHA pair. A baseline consumer
 exercises compatibility with existing calls. Adoption evidence requires the selected
 consumer test to reach the new API through a committed adapter. Keep application
 IDs, historical wire vectors and rejection/retry assertions in the consumer.
