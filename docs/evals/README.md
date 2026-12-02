@@ -4,6 +4,8 @@ This directory contains maintained evaluation inputs, not generated reports or
 historical implementation reviews. Keep output under ignored `target/ai-eval/`
 or `tmp/`; put current guidance in its owning document.
 
+Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to start a bounded performance investigation. The first goal covers deployed post-office nodes.
+
 The [public discovery review prompt](prompts/public-discovery-review.md) defines
 live GEO discovery, branded-search and direct-retrieval checks. It records actual
 citations and claim accuracy separately; source-review model scores do not prove
