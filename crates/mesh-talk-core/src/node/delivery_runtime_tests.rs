@@ -10293,13 +10293,13 @@ async fn online_retry_delivers_parked_dm_on_recipient_return() {
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let aa = Account::generate();
-    let ba = Account::generate();
+    let bob_account = Account::generate();
     let al = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ap = Announce::new_with_account(&alice, &aa, "Alice", al.local_addr().unwrap().port());
-    let bp = Announce::new_with_account(&bob, &ba, "Bob", bl.local_addr().unwrap().port());
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
     let (a, _) = node(ad.path(), alice, aa, &bp);
-    let (b, mut received) = node(bd.path(), bob, ba, &ap);
+    let (b, mut received) = node(bd.path(), bob, bob_account, &ap);
     let id = a
         .enqueue_to_account(&b.account_id(), b"on return", None)
         .await

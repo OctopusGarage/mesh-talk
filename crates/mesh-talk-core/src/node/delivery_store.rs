@@ -3079,22 +3079,20 @@ impl DeliveryStore {
                     .messages
                     .get(&id)
                     .is_some_and(|m| m.conversation == conversation)
+                    && let Some(message) = self.messages.remove(&id)
                 {
-                    if let Some(message) = self.messages.remove(&id) {
-                        for d in message.destinations {
-                            self.ready_destinations.remove(&d.event.id);
-                        }
+                    for d in message.destinations {
+                        self.ready_destinations.remove(&d.event.id);
                     }
                 }
                 if self
                     .completed
                     .get(&id)
                     .is_some_and(|m| m.conversation == conversation)
+                    && let Some(message) = self.completed.remove(&id)
                 {
-                    if let Some(message) = self.completed.remove(&id) {
-                        for d in message.remaining {
-                            self.ready_destinations.remove(&d.event_id);
-                        }
+                    for d in message.remaining {
+                        self.ready_destinations.remove(&d.event_id);
                     }
                 }
                 let originals = self

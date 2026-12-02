@@ -17,7 +17,7 @@ pub(crate) mod legacy;
 
 enum Backend {
     Legacy(Box<legacy::LegacyEventLog>),
-    Indexed(EventRepository),
+    Indexed(Box<EventRepository>),
 }
 
 pub struct PersistentEventLog {
@@ -44,7 +44,7 @@ impl PersistentEventLog {
     ) -> Result<Self, LogError> {
         let repository = profile.participant_events(password)?;
         repository.initialize_selections()?;
-        Ok(Self::from_backend(Backend::Indexed(repository)))
+        Ok(Self::from_backend(Backend::Indexed(Box::new(repository))))
     }
     fn from_backend(backend: Backend) -> Self {
         Self {
@@ -609,7 +609,7 @@ mod tests {
                 })
                 .unwrap();
         }
-        let mut log = PersistentEventLog::from_backend(Backend::Indexed(repository));
+        let mut log = PersistentEventLog::from_backend(Backend::Indexed(Box::new(repository)));
         assert_eq!(
             log.compact_superseded_profiles(&conversations[0]).unwrap(),
             30
