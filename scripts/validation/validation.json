@@ -402,6 +402,7 @@
         ".github/workflows/ci.yml",
         ".github/workflows/foundation-consumer.yml",
         "scripts/ci/foundation-consumer.py",
+        "scripts/ci/foundation-select.mjs",
         ".github/workflows/linux-workspace-consumer.yml",
         "scripts/ci/linux-workspace.sh",
         ".github/workflows/check-health.yml",

@@ -76,14 +76,24 @@ def candidate(args, temp):
         if (not path.is_relative_to(sdk) or len(selected) != 1
                 or not selected[0].endswith(f"({path})")):
             raise ValueError(f"Cargo did not uniquely select the candidate {name}: {selected}")
-    command = cargo + ["test", "--locked", "-p", args.package]
-    command += ["--test", args.target] if args.target else ["--lib"]
-    if args.filter:
-        if args.filter.startswith("-"):
-            raise ValueError("expected a test name filter")
-        command.extend(["--", args.filter])
-    print("Running", " ".join(command), flush=True)
+    if args.capability:
+        selected = json.loads(subprocess.check_output(
+            ["node", "scripts/ci/foundation-select.mjs", *args.capability], cwd=app))
+    else:
+        selected = [(args.package or "mesh-talk-protocol", args.filter)]
     env = dict(os.environ, CARGO_TARGET_DIR=str(temp / "target"))
+    for package, test_filter in selected:
+        run_selected(cargo, app, env, package, args.target, test_filter)
+
+
+def run_selected(cargo, app, env, package, target, test_filter):
+    command = cargo + ["test", "--locked", "-p", package]
+    command += ["--test", target] if target else ["--lib"]
+    if test_filter:
+        if test_filter.startswith("-"):
+            raise ValueError("expected a test name filter")
+        command.extend(["--", test_filter])
+    print("Running", " ".join(command), flush=True)
     with subprocess.Popen(command, cwd=app, env=env, stdout=subprocess.PIPE, text=True) as tests:
         passed = False
         for line in tests.stdout:
@@ -97,10 +107,13 @@ def candidate(args, temp):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sdk", type=Path, help="test committed HEADs using this SDK checkout")
-    parser.add_argument("--package", default="mesh-talk-protocol")
+    parser.add_argument("--capability", action="append", help="select Rust tests by consumer validation contract ID (repeatable)")
+    parser.add_argument("--package", help="consumer package (default: mesh-talk-protocol)")
     parser.add_argument("--target", help="integration test target (default: library)")
     parser.add_argument("--filter", help="libtest filter (default: all tests in selected target)")
     args = parser.parse_args()
+    if args.capability and (not args.sdk or args.package or args.target or args.filter):
+        parser.error("--capability requires --sdk and selects its own package, target and filter")
     try:
         if args.sdk:
             with tempfile.TemporaryDirectory() as directory:

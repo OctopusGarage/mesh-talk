@@ -7,10 +7,12 @@ on:
         description: Full commit SHA in OctopusGarage/mesh-foundation
         required: true
         type: string
+      capabilities:
+        description: Consumer validation contract IDs, one per line (e.g. core-ratchet)
+        type: string
       package:
         description: Consumer Cargo package
-        default: mesh-talk-protocol
-        required: true
+        required: false
         type: string
       target:
         description: Optional integration test target (defaults to library tests)
@@ -25,7 +27,7 @@ permissions:
 jobs:
   protocol:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - name: Validate SDK revision
         env:
@@ -45,9 +47,16 @@ jobs:
       - name: Exercise the committed consumer
         working-directory: consumer
         env:
+          CAPABILITIES: ${{ inputs.capabilities }}
           TEST_PACKAGE: ${{ inputs.package }}
           TEST_TARGET: ${{ inputs.target }}
           TEST_FILTER: ${{ inputs.filter }}
         run: |
-          python3 scripts/ci/foundation-consumer.py --sdk ../foundation \
-            --package "$TEST_PACKAGE" --target "$TEST_TARGET" --filter "$TEST_FILTER"
+          args=()
+          while IFS= read -r capability; do
+            [[ -z "$capability" ]] || args+=(--capability "$capability")
+          done <<< "$CAPABILITIES"
+          [[ -z "$TEST_PACKAGE" ]] || args+=(--package "$TEST_PACKAGE")
+          [[ -z "$TEST_TARGET" ]] || args+=(--target "$TEST_TARGET")
+          [[ -z "$TEST_FILTER" ]] || args+=(--filter "$TEST_FILTER")
+          python3 scripts/ci/foundation-consumer.py --sdk ../foundation "${args[@]}"

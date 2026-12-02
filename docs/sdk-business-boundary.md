@@ -127,6 +127,17 @@ uses the SDK's patch generator, verifies Cargo selected each local package,
 and runs the consumer's protocol library suite with the resolved lockfile.
 Only committed inputs participate. Use `--package`, `--target` and `--filter`
 to select the affected consumer boundary. A selector must execute a passing test.
+For a change spanning multiple capabilities, pass their validation contract IDs.
+The candidate runner reads each owner's Rust selectors from the committed consumer
+and shares one build directory across them. Unknown owners, owners without Rust
+selectors and filters that execute zero passing tests fail the run. For example:
+
+```sh
+python3 scripts/ci/foundation-consumer.py --sdk ../mesh-foundation \
+  --capability core-transport --capability core-ratchet
+```
+
+Use the workflow's `capabilities` input for the same selection, one ID per line.
 The temporary source, lockfile and default build directory are reclaimed on exit.
 
 For shared evidence dispatch **Foundation consumer compatibility** on the consumer
