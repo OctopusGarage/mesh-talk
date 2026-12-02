@@ -98,6 +98,10 @@ pub(crate) struct Selection {
     admission_limit: usize,
 }
 impl Selection {
+    pub(crate) fn runtime_id(&self) -> [u8; 16] {
+        self.id
+    }
+
     pub(crate) fn range_index(&self, lane: u8) -> crate::eventlog::sync::range::sql::SqlIndex {
         crate::eventlog::sync::range::sql::SqlIndex::new(self.database.clone(), self.id, lane)
     }
@@ -360,14 +364,16 @@ impl EventRepository {
     }
 
     pub(crate) fn source_revision(&self) -> Result<i64, LogError> {
-        self.database.read(|c| {
-            nonnegative(
-                c.prepare_cached(
-                    "SELECT source_revision FROM event_domains WHERE domain=CAST(?1 AS BLOB)",
-                )?
-                .query_row([self.domain.0.as_slice()], |r| r.get(0))?,
-            )
-        })
+        self.database.read(|c| self.source_revision_on(c))
+    }
+
+    fn source_revision_on(&self, c: &Connection) -> Result<i64, LogError> {
+        nonnegative(
+            c.prepare_cached(
+                "SELECT source_revision FROM event_domains WHERE domain=CAST(?1 AS BLOB)",
+            )?
+            .query_row([self.domain.0.as_slice()], |r| r.get(0))?,
+        )
     }
     pub(crate) fn selected_have_page(
         &self,

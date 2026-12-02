@@ -1239,6 +1239,18 @@ impl AccountDocumentStore {
     ) -> Result<bool, LogError> {
         self.merge_record(meta, payload, None)
     }
+    pub(super) fn has_readable_custody_payload(
+        &self,
+        key: &AccountDocumentKey,
+        expected: &[u8],
+    ) -> bool {
+        matches!(key, AccountDocumentKey::ChannelCustody { .. })
+            && !self.incomplete.contains(key)
+            && self.get(key).is_ok_and(|document| {
+                document.is_some_and(|document| document.payload() == expected)
+            })
+    }
+
     pub(super) fn merge_local_group_control(
         &mut self,
         meta: AccountDocumentMeta,

@@ -1,6 +1,18 @@
 //! Authenticated indexed facts used without fetching plaintext at startup.
 use super::*;
 impl TranscriptRepository {
+    /// One indexed clock seek per transcript kind, including conversations with only old rows.
+    pub(in crate::node) fn has_history_since(
+        profile: &ProfileStorage,
+        conversation: ConversationId,
+        since_ms: u64,
+    ) -> Result<bool, LogError> {
+        profile.database().read(|c| {
+            Ok(c.prepare_cached("SELECT EXISTS(SELECT 1 FROM transcript_rows INDEXED BY transcript_history WHERE kind IN (?1,?2,?3) AND conversation=?4 AND clock>=?5)")?
+                .query_row(params![SENT, RECEIVED, FILES, conversation.as_bytes().as_slice(), since_ms.to_be_bytes().as_slice()], |r| r.get(0))?)
+        })
+    }
+
     pub(super) fn refresh_route_on(
         c: &Connection,
         kind: i64,
@@ -31,6 +43,31 @@ impl TranscriptRepository {
                 result.push((ConversationId::new(blob(row,0)?),route));
             }
             Ok(result)
+        })
+    }
+    pub(crate) fn populated_file_hosts(
+        &self,
+        conversations: &[ConversationId],
+    ) -> Result<Vec<ConversationId>, LogError> {
+        if self.kind != FILES || conversations.len() > MAX_PAGE_ROWS {
+            return Err(LogError::InvalidPageBudget);
+        }
+        if conversations.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.profile.database().read(|c| {
+            let parameters = std::iter::repeat_n("?", conversations.len()).collect::<Vec<_>>().join(",");
+            let sql = format!("SELECT conversation,record_count FROM transcript_conversations WHERE kind={FILES} AND conversation IN ({parameters})");
+            let mut statement = c.prepare_cached(&sql)?;
+            let mut rows = statement.query(rusqlite::params_from_iter(conversations.iter().map(|id| id.as_bytes().as_slice())))?;
+            let mut populated = Vec::new();
+            while let Some(row) = rows.next()? {
+                let count = u64::try_from(row.get::<_, i64>(1)?).map_err(|_| invalid("invalid transcript count"))?;
+                if count != 0 {
+                    populated.push(ConversationId::new(blob(row, 0)?));
+                }
+            }
+            Ok(populated)
         })
     }
     pub(crate) fn ordinal_for_key(

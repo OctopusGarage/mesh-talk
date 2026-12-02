@@ -264,7 +264,14 @@ impl IndexedFileMessageIdentities {
         self.source
             .profile()
             .database()
-            .read(|c| Ok(Self::binding_on(c, event)?.is_some_and(|key| key.0 == host)))
+            .read(|c| Self::contains_on(c, host, event))
+    }
+    pub(in crate::node) fn contains_on(
+        c: &Connection,
+        host: ConversationId,
+        event: EventId,
+    ) -> Result<bool, LogError> {
+        Ok(Self::binding_on(c, event)?.is_some_and(|key| key.0 == host))
     }
     pub(crate) fn logical(
         &self,

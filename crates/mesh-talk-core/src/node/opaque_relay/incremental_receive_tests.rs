@@ -2543,6 +2543,81 @@ async fn exchange_receive_result(
 }
 
 #[tokio::test]
+async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &remote.public());
+    let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+    let mut previous = None;
+    let mut hints = Vec::new();
+    for sequence in 1..=33 {
+        let event = Event::new(
+            &remote,
+            conversation,
+            sequence,
+            previous.into_iter().collect(),
+            sequence,
+            0,
+            EventKind::Message,
+            vec![7; 128],
+        );
+        previous = Some(event.id);
+        let wrapper = mailbox.wrap(&event).unwrap();
+        // The tail even has a stale hint, but its inner event is absent.
+        hints.push((wrapper.id, event.id));
+        office.ingest(wrapper).unwrap();
+        if sequence <= 32 {
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+    }
+    node.opaque_receive_cache
+        .lock()
+        .unwrap()
+        .remember(mailbox.id(), &hints);
+    let before = office.state.body_read_counts();
+    incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert!(node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
+    let after = office.state.body_read_counts();
+    assert_eq!(
+        after.0 - before.0,
+        1,
+        "only the new tail needs a relay body"
+    );
+    assert!(
+        incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get) <= 3,
+        "a retained page prefix must not enter the per-event receive path"
+    );
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert_eq!(office.state.body_read_counts(), after);
+}
+
+#[tokio::test]
 async fn incremental_receive_restart_preserves_child_pending_and_repairs_missing_inner() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     let directory = tempfile::tempdir().unwrap();

@@ -109,11 +109,13 @@ impl AccountDevices {
         public: &PublicIdentity,
         expected_account: &str,
     ) -> bool {
-        self.own_account_id == expected_account
-            && self
-                .by_user
-                .get(&public.user_id())
-                .is_some_and(|device| device.public == *public)
+        self.own_account_id == expected_account && self.certified_device(public).is_some()
+    }
+
+    pub(super) fn certified_device(&self, public: &PublicIdentity) -> Option<&AccountDevice> {
+        self.by_user
+            .get(&public.user_id())
+            .filter(|binding| binding.public == *public)
     }
 
     /// Deterministic content hint; validated membership and current policy remain separate.

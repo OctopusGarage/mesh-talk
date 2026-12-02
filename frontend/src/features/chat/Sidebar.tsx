@@ -33,6 +33,7 @@ import { usePrivacy } from "@/store/privacy";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
   conversationList,
+  onlineContactsFirst,
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
 import { ConversationSection } from "./sidebar/ConversationSection";
@@ -221,7 +222,7 @@ export function Sidebar() {
 
   const {
     pinnedRows,
-    accountRows,
+    accountRows: sourceAccountRows,
     channelRows,
     hiddenChannels,
     previousAccountRows,
@@ -230,6 +231,10 @@ export function Sidebar() {
     () =>
       conversationList(accounts, channels, favorites, t, myAccountId, ready),
     [accounts, channels, favorites, t, ready, myAccountId],
+  );
+  const accountRows = useMemo(
+    () => onlineContactsFirst(sourceAccountRows, presenceMap),
+    [sourceAccountRows, presenceMap],
   );
   const pinnedCount = pinnedRows.length;
   const {

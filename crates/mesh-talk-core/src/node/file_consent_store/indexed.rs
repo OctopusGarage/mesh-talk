@@ -216,6 +216,8 @@ pub(crate) struct IndexedFileConsentStore {
     verified_controls: RefCell<VerifiedControls>,
     #[cfg(test)]
     fail_writes: bool,
+    #[cfg(test)]
+    pub(in crate::node) decision_snapshot_reads: std::cell::Cell<usize>,
 }
 impl IndexedFileConsentStore {
     fn decode_control(
@@ -434,6 +436,8 @@ impl IndexedFileConsentStore {
             verified_controls: RefCell::default(),
             #[cfg(test)]
             fail_writes: false,
+            #[cfg(test)]
+            decision_snapshot_reads: Default::default(),
         };
         store.capture(true)?;
         Ok(store)
@@ -558,7 +562,7 @@ impl IndexedFileConsentStore {
         account: &str,
         id: EventId,
     ) -> Result<Option<[u8; 32]>, LogError> {
-        let mut statement=c.prepare("SELECT recipient FROM file_consent_received WHERE account=?1 AND manifest=?2 ORDER BY recipient LIMIT 2")?;
+        let mut statement=c.prepare_cached("SELECT recipient FROM file_consent_received WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) ORDER BY recipient LIMIT 2")?;
         let mut rows = statement.query(params![account, id.as_bytes().as_slice()])?;
         let first = rows
             .next()?
@@ -576,11 +580,15 @@ impl IndexedFileConsentStore {
             .transpose()
     }
     pub(crate) fn remote_decision(&self, id: EventId) -> Result<Option<ReceiveDecision>, LogError> {
-        self.source.profile().database().read(|c|{
-            let account=self.check_on(c)?.namespace();
-            let multiple:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM file_consent_received WHERE account=?1 AND manifest=?2 LIMIT 1 OFFSET 1)",params![account,id.as_bytes().as_slice()],|r|r.get(0))?;
-            if multiple{return Ok(None);}
-            decision_on(c,&account,id)?.map(|(value,_)|decision_value(value)).transpose()
+        self.source.profile().database().read(|c| {
+            let account = self.check_on(c)?.namespace();
+            let decision: Option<(i64, Option<i64>)> = c.prepare_cached(
+                "SELECT decision,direct_override FROM file_consent_decisions
+                 WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB)
+                 AND NOT EXISTS (SELECT 1 FROM file_consent_received
+                     WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) LIMIT 1 OFFSET 1)"
+            )?.query_row(params![account, id.as_bytes().as_slice()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+            decision.map(|(value, _)| decision_value(value)).transpose()
         })
     }
     fn received_decoded_on(
@@ -595,6 +603,7 @@ impl IndexedFileConsentStore {
             .map(|bytes| self.decode_control(&bytes, id, Some(recipient)))
             .transpose()
     }
+    #[cfg(test)]
     fn received_on(
         &self,
         c: &Connection,
@@ -608,6 +617,7 @@ impl IndexedFileConsentStore {
     }
     /// Reuse intrinsic verification from this exact selected row. This is not
     /// a cached policy grant: every call still checks publication and ownership.
+    #[cfg(test)]
     pub(crate) fn received_decision_for(
         &self,
         id: EventId,
@@ -622,6 +632,9 @@ impl IndexedFileConsentStore {
         id: EventId,
         recipient: &PublicIdentity,
     ) -> Result<Option<(EventId, Decision)>, LogError> {
+        #[cfg(test)]
+        self.decision_snapshot_reads
+            .set(self.decision_snapshot_reads.get() + 1);
         self.source.check_barrier()?;
         self.source.profile().database().read(|c| {
             let decoded = self.received_decoded_on(
@@ -639,15 +652,21 @@ impl IndexedFileConsentStore {
             Ok(decoded.map(|(event, decision)| (event.id, decision)))
         })
     }
-    pub(crate) fn received_control(&self, id: EventId) -> Result<Option<Event>, LogError> {
+    pub(crate) fn unique_received_decision(
+        &self,
+        id: EventId,
+    ) -> Result<Option<(Event, Decision)>, LogError> {
         self.source.check_barrier()?;
         self.source.profile().database().read(|c| {
             let account = self.check_on(c)?.namespace();
             match Self::unique_recipient_on(c, &account, id)? {
-                Some(recipient) => self.received_on(c, &account, id, &recipient),
+                Some(recipient) => self.received_decoded_on(c, &account, id, &recipient),
                 None => Ok(None),
             }
         })
+    }
+    pub(crate) fn received_control(&self, id: EventId) -> Result<Option<Event>, LogError> {
+        Ok(self.unique_received_decision(id)?.map(|(event, _)| event))
     }
     #[cfg(test)]
     pub(crate) fn received_control_for(

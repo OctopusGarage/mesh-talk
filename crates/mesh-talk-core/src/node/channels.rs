@@ -470,9 +470,19 @@ struct CustodyCertificateKey {
 
 type ChannelCustodyCounts = Vec<(Option<usize>, Option<usize>)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CustodyWitnessUse {
+    DisplayCount,
+    MemberRepair,
+}
+
+type RepairWitnessBindings = HashMap<([u8; 32], u32), (PublicIdentity, Option<String>)>;
+
 #[derive(Default)]
 pub(in crate::node) struct CustodyCertificateVerifier {
     verified: HashMap<CustodyCertificateKey, bool>,
+    // Only the background selector shares immutable bodies across rows of one page.
+    pub(in crate::node) repair_bindings: Option<RepairWitnessBindings>,
 }
 
 impl CustodyCertificateVerifier {
@@ -1146,7 +1156,7 @@ impl Node {
     // Independent subscriptions never consume the local recovery Notify permit.
     async fn channel_custody_work_input(self: &Arc<Self>) -> Result<[u8; 32], LogError> {
         use sha2::{Digest, Sha256};
-        let projection = self.observe_group_projection_revision().await?;
+        let projection = self.observe_channel_custody_revision().await?;
         let custody = self
             .channel_custody
             .lock()
@@ -1157,14 +1167,13 @@ impl Node {
             .roster
             .lock()
             .expect("roster mutex")
-            .peers()
-            .into_iter()
+            .peer_records()
             .map(|peer| {
                 let routes = peer.scheduling_endpoints();
                 let online = peer.presence_deadline(now).is_some_and(|at| at > now);
                 (
-                    peer.public,
-                    peer.account_id,
+                    peer.public.clone(),
+                    peer.account_id.clone(),
                     peer.post_office,
                     routes,
                     online,
@@ -1333,8 +1342,7 @@ impl Node {
             .roster
             .lock()
             .expect("roster mutex")
-            .peers()
-            .into_iter()
+            .peer_records()
             .map(|peer| {
                 let endpoints = peer.scheduling_endpoints();
                 let identity = (peer.public.ed25519_pub, peer.public.x25519_pub);
@@ -1349,8 +1357,8 @@ impl Node {
                 current_deadlines.insert(identity, deadline);
                 let online = deadline.is_some();
                 (
-                    peer.public,
-                    peer.account_id,
+                    peer.public.clone(),
+                    peer.account_id.clone(),
                     peer.post_office,
                     endpoints,
                     online,
@@ -1358,15 +1366,19 @@ impl Node {
             })
             .collect();
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-        let (mut routes, proof_revision) = self
+        let (routes, proof_revision) = self
             .privacy
             .state
             .read()
             .expect("privacy state")
             .as_ref()
-            .map(|state| (state.routes.routes(), Some(state.proofs.revision())))
+            .map(|state| {
+                (
+                    state.routes.scheduling_digest(),
+                    Some(state.proofs.revision()),
+                )
+            })
             .unwrap_or_default();
-        routes.sort_unstable_by_key(|(public, ip)| (public.ed25519_pub, public.x25519_pub, *ip));
         let bytes = bincode::serialize(&(
             peers,
             routes,
@@ -1788,8 +1800,9 @@ impl Node {
                     }
                     targets
                 };
-                let active = discovered || !targets.is_empty();
-                if active {
+                // Targeted queue activity does not make a failed broad repair
+                // healthy. Only a changed route or a clean sweep resets it.
+                if discovered {
                     backoff.reset();
                 }
                 #[cfg(test)]
@@ -1863,6 +1876,7 @@ impl Node {
                         delay
                     } else {
                         fallback_retry = false;
+                        backoff.reset();
                         CHANNEL_RECOVERY_QUIET_INTERVAL
                     };
                     fallback_at = tokio::time::Instant::now() + delay;
@@ -3468,6 +3482,24 @@ impl Node {
         id: EventId,
         verifier: &mut CustodyCertificateVerifier,
     ) -> Result<Option<usize>, NodeError> {
+        self.channel_custody_count_using(channel, id, || {
+            let (principals, unreadable) = self
+                .confirmed_channel_custody_principals_with_verifier(
+                    channel,
+                    id,
+                    verifier,
+                    CustodyWitnessUse::DisplayCount,
+                )?;
+            Ok((principals.len(), unreadable))
+        })
+    }
+
+    fn channel_custody_count_using(
+        &self,
+        channel: ConversationId,
+        id: EventId,
+        witness_count: impl FnOnce() -> Result<(usize, bool), NodeError>,
+    ) -> Result<Option<usize>, NodeError> {
         let physical_member = {
             let book = self.channels.lock().expect("channels mutex");
             book.state(&channel)
@@ -3496,13 +3528,14 @@ impl Node {
         let own_signed = author
             .as_ref()
             .is_some_and(|device| own_devices.contains(device));
-        let own_archived = self
-            .received
-            .lock()
-            .expect("received mutex")
-            .entry(id)?
-            .is_some_and(|row| row.conversation == channel && own_devices.contains(&row.from));
-        if !own_signed && !own_archived {
+        if !own_signed
+            && !self
+                .received
+                .lock()
+                .expect("received mutex")
+                .entry(id)?
+                .is_some_and(|row| row.conversation == channel && own_devices.contains(&row.from))
+        {
             return Ok(None);
         }
         let observations = self.channel_custody_observations(channel, id);
@@ -3526,13 +3559,8 @@ impl Node {
         if !own_local && observations.is_empty() {
             return Ok(None);
         }
-        let (principals, unreadable) =
-            self.confirmed_channel_custody_principals_with_verifier(channel, id, verifier)?;
-        if unreadable && principals.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(principals.len()))
-        }
+        let (count, unreadable) = witness_count()?;
+        Ok((count != 0 || !unreadable).then_some(count))
     }
 
     /// One verified principal rule owns display, retry budgets and recheck peers.
@@ -3638,6 +3666,7 @@ impl Node {
         channel: ConversationId,
         id: EventId,
         verifier: &mut CustodyCertificateVerifier,
+        purpose: CustodyWitnessUse,
     ) -> Result<(HashSet<String>, bool), NodeError> {
         let (confirmed, observations) = self.effective_channel_custody_observations(channel, id)?;
         let members = self
@@ -3647,8 +3676,9 @@ impl Node {
             .state(&channel)
             .map(|state| state.members().to_vec())
             .unwrap_or_default();
-        // One decision reads every positive witness once. This request-local
-        // value never bypasses the next observation's durable readability check.
+        // Member repair treats an unknown count and zero identically. A relay
+        // supplies no member principal, so only display needs its readability
+        // to distinguish an unknown zero. Each row selects its current document.
         let bindings: HashMap<_, _> = observations
             .iter()
             .filter(|meta| !meta.tombstone)
@@ -3658,6 +3688,9 @@ impl Node {
                 else {
                     return None;
                 };
+                if purpose == CustodyWitnessUse::MemberRepair && holder.starts_with("relay:") {
+                    return None;
+                }
                 Some((
                     holder.as_str(),
                     self.channel_custody_holder_binding_with_verifier(&meta.key, verifier),
@@ -4070,35 +4103,33 @@ impl Node {
         let mut active_channels = Vec::new();
         let result: Result<Option<(ConversationId, EventId, PeerRecord)>, NodeError> = async {
             let me = self.user_id();
-            let mut channels: Vec<_> = {
+            active_channels = {
                 let book = self.channels.lock().expect("channels mutex not poisoned");
                 book.channel_ids()
                     .into_iter()
                     .filter_map(|id| {
                         let state = book.state(&id)?;
-                        (state.is_member(&me) && !state.is_dissolved())
-                            .then(|| (id, state.members().to_vec()))
+                        (state.is_member(&me) && !state.is_dissolved()).then_some(id)
                     })
                     .collect()
             };
-            if channels.is_empty() {
+            if active_channels.is_empty() {
                 progress.quiet_complete = true;
                 return Ok(None);
             }
-            channels.sort_unstable_by_key(|(channel, _)| *channel.as_bytes());
-            active_channels.extend(channels.iter().map(|(id, _)| *id));
+            active_channels.sort_unstable_by_key(|channel| *channel.as_bytes());
             cursors.retain(|id, _| {
                 active_channels
                     .binary_search_by(|value| value.as_bytes().cmp(id.as_bytes()))
                     .is_ok()
             });
             let now = tokio::time::Instant::now();
-            let Some(channel) = channels
+            let Some(channel) = active_channels
                 .iter()
                 .cycle()
-                .skip(cursor % channels.len())
-                .take(channels.len())
-                .map(|(id, _)| *id)
+                .skip(cursor % active_channels.len())
+                .take(active_channels.len())
+                .copied()
                 .find(|id| {
                     cursors.get(id).is_none_or(|state| {
                         state.generation != generation
@@ -4148,8 +4179,28 @@ impl Node {
                     })
                 })
                 .collect();
+            // This page only schedules work. Route changes wake the owner and a
+            // selected transfer still resolves its exact member route below.
+            let mut eligible_principals = HashSet::new();
+            let mut reachable_members = Vec::new();
+            for member in &members {
+                if let Some(principal) =
+                    self.channel_custody_member_principal(channel, member, None)
+                {
+                    eligible_principals.insert(principal.clone());
+                    if let Some(peer) = self.routing_peer(&member.user_id())
+                        && peer.public == *member
+                    {
+                        reachable_members.push((principal, peer));
+                    }
+                }
+            }
+            let target = eligible_principals.len().min(2);
             let mut missing_report = None;
-            let mut verifier = CustodyCertificateVerifier::default();
+            let mut verifier = CustodyCertificateVerifier {
+                repair_bindings: Some(HashMap::new()),
+                ..Default::default()
+            };
             for key in candidates {
                 // Advance fair scheduling before any attempt, while retaining
                 // the generation's original boundary across quiet pages.
@@ -4157,7 +4208,8 @@ impl Node {
                 covered |= reached;
                 let event_id = key.1;
                 let (report_first, report_cycle) = custody_retry_order(cycle);
-                if missing_report.is_none()
+                if !report_peers.is_empty()
+                    && missing_report.is_none()
                     && self
                         .channel_custody_observations(channel, event_id)
                         .is_empty()
@@ -4165,38 +4217,42 @@ impl Node {
                     missing_report = select_custody_peer(report_peers.clone(), cycle)
                         .map(|peer| (channel, event_id, peer));
                 }
-                let target = members
+                if reachable_members.is_empty() {
+                    continue;
+                }
+                let (principals, unreadable) = self
+                    .confirmed_channel_custody_principals_with_verifier(
+                        channel,
+                        event_id,
+                        &mut verifier,
+                        CustodyWitnessUse::MemberRepair,
+                    )?;
+                let peers: Vec<_> = reachable_members
                     .iter()
-                    .filter_map(|member| {
-                        self.channel_custody_member_principal(channel, member, None)
-                    })
-                    .collect::<HashSet<_>>()
-                    .len()
-                    .min(2);
-                if target == 0
+                    .filter(|(principal, _)| !principals.contains(principal))
+                    .map(|(_, peer)| peer.clone())
+                    .collect();
+                // This page already selected locally authored messages/manifests.
+                // Current verified external holders can suppress a redundant repair
+                // without reading the payload. Report/display and actual transfers
+                // still have their own source and authority checks.
+                if peers.is_empty()
+                    || (principals.len() >= target
+                        && self
+                            .channels
+                            .lock()
+                            .expect("channels mutex")
+                            .state(&channel)
+                            .is_some_and(|state| self.channel_identity_matches_account(state)))
                     || self
-                        .channel_custody_count_with_verifier(channel, event_id, &mut verifier)?
+                        .channel_custody_count_using(channel, event_id, || {
+                            Ok((principals.len(), unreadable))
+                        })?
                         .unwrap_or(0)
                         >= target
                 {
                     continue;
                 }
-                let (principals, _) = self.confirmed_channel_custody_principals_with_verifier(
-                    channel,
-                    event_id,
-                    &mut verifier,
-                )?;
-                let peers = members
-                    .iter()
-                    .filter(|member| {
-                        self.channel_custody_member_principal(channel, member, None)
-                            .is_some_and(|principal| !principals.contains(&principal))
-                    })
-                    .filter_map(|member| {
-                        self.routing_peer(&member.user_id())
-                            .filter(|peer| peer.public == *member)
-                    })
-                    .collect();
                 let competing_report = missing_report
                     .as_ref()
                     .is_some_and(|(_, report_event, _)| *report_event == event_id);
@@ -4210,6 +4266,20 @@ impl Node {
                         return Ok(select_custody_peer(report_peers.clone(), report_cycle)
                             .map(|peer| (channel, event_id, peer)));
                     }
+                    // The page snapshot only rules out unneeded reads. Recheck
+                    // current replica policy and the route before selecting work.
+                    if self
+                        .channel_custody_member_principal(channel, &peer.public, None)
+                        .is_none_or(|principal| principals.contains(&principal))
+                    {
+                        continue;
+                    }
+                    let Some(peer) = self
+                        .routing_peer(&peer.public.user_id())
+                        .filter(|current| current.public == peer.public)
+                    else {
+                        continue;
+                    };
                     let _ = tokio::time::timeout(
                         CHANNEL_RECOVERY_PEER_TIMEOUT,
                         self.sync_and_confirm_custody(channel, event_id, &peer),
@@ -4220,7 +4290,7 @@ impl Node {
             }
             quiet_turn = missing_report.is_none();
             state.complete = quiet_turn && (short_page || covered);
-            progress.quiet_complete = channels.iter().all(|(id, _)| {
+            progress.quiet_complete = active_channels.iter().all(|id| {
                 cursors
                     .get(id)
                     .is_some_and(|state| state.generation == generation && state.complete)
@@ -4864,14 +4934,17 @@ impl Node {
                     node.trace_account_client(&peer.public, || {
                         "channel_recovery_reception_begin".into()
                     });
-                    if !received {
+                    // The local recovery pass already serviced retained work.
+                    // A clean, unchanged remote exchange owes no second scan.
+                    let needs_reception = !received && (applied > 0 || !clean);
+                    if needs_reception {
                         node.process_channel_reception(channel, "catch_up");
                     }
                     #[cfg(test)]
                     node.trace_account_client(&peer.public, || {
                         "channel_recovery_channel_reception_end".into()
                     });
-                    if !received {
+                    if needs_reception {
                         node.process_file_events_reception(channel, "catch_up");
                     }
                     #[cfg(test)]
@@ -8057,17 +8130,18 @@ mod fanout_tests {
             &proof,
         );
         node.set_post_office_enabled(false);
-        // The unadvertised second member keeps the target at two independent
-        // principals. Each row therefore exercises both count and below-target
-        // confirmed-principal selection without opening any retry connection.
+        // Unadvertised members keep the target at two independent
+        // principals. Each row already has the only reachable witness.
         let other = DeviceIdentity::generate();
+        let third = DeviceIdentity::generate();
         let channel = node
             .create_channel(
                 "multirow custody intrinsic reuse",
-                vec![holder.public(), other.public()],
+                vec![holder.public(), other.public(), third.public()],
             )
             .await
             .unwrap();
+        let relay = DeviceIdentity::generate();
         let mut ids = Vec::new();
         for body in [
             b"first".as_slice(),
@@ -8082,6 +8156,13 @@ mod fanout_tests {
             node.publish_channel_custody(channel, event, &holder.public(), true, false, false)
                 .unwrap();
             assert_eq!(node.channel_custody_count(channel, event).unwrap(), Some(1));
+            node.publish_channel_custody(channel, event, &relay.public(), true, false, true)
+                .unwrap();
+            assert_eq!(
+                node.channel_post_office_custody_count(channel, event)
+                    .unwrap(),
+                Some(1)
+            );
             ids.push(event);
         }
         let members = node.channel_custody_repair_members(channel);
@@ -8091,7 +8172,7 @@ mod fanout_tests {
                 .filter_map(|member| node.channel_custody_member_principal(channel, member, None))
                 .collect::<HashSet<_>>()
                 .len(),
-            2
+            3
         );
         let keys = node
             .log
@@ -8113,6 +8194,17 @@ mod fanout_tests {
             .unwrap()
             .source_revision()
             .unwrap();
+        let body_reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let before_reads = body_reads();
+        let witness_reads = || node.account_documents.lock().unwrap().body_read_count();
+        let before_witnesses = witness_reads();
         let database = node.storage.database();
         let changes = database.read(|c| Ok(c.total_changes())).unwrap();
         let commits = database.successful_write_commits();
@@ -8133,6 +8225,16 @@ mod fanout_tests {
                 .is_none()
         );
         *node.account_client_test_hook.lock().unwrap() = None;
+        assert_eq!(
+            body_reads(),
+            before_reads,
+            "an already witnessed reachable member needs no signed message body"
+        );
+        assert_eq!(
+            witness_reads() - before_witnesses,
+            1,
+            "the three signed rows reference one immutable member witness"
+        );
         let actual = verifies.load(Ordering::SeqCst);
         assert_eq!(
             cursors[&channel].after,
@@ -8159,6 +8261,55 @@ mod fanout_tests {
         assert_eq!(
             actual, 1,
             "one bounded custody retry turn must reuse identical certificate intrinsics across count and principal decisions"
+        );
+        // A third reachable member has no claim. Two independently witnessed
+        // holders already meet the target. Counting and peer selection must
+        // use the same two verified documents for this row.
+        for id in &ids {
+            node.publish_channel_custody(channel, *id, &other.public(), true, false, false)
+                .unwrap();
+            assert_eq!(node.channel_custody_count(channel, *id).unwrap(), Some(2));
+        }
+        node.roster.lock().unwrap().update(
+            &Announce::new_with_account(&third, &Account::generate(), "third", 9),
+            "127.0.0.1".parse().unwrap(),
+            &node.user_id(),
+        );
+        let witness_reads = || node.account_documents.lock().unwrap().body_read_count();
+        let before = witness_reads();
+        let before_bodies = body_reads();
+        let mut progress = CustodyRetryProgress::default();
+        assert!(
+            node.retry_channel_custody_turn(0, &mut HashMap::new(), 2, &mut progress)
+                .await
+                .is_none()
+        );
+        assert!(progress.quiet_complete);
+        assert_eq!(
+            body_reads(),
+            before_bodies,
+            "enough verified holders must not hydrate a message to skip repair"
+        );
+        assert_eq!(witness_reads() - before, 2);
+
+        let mut verifier = CustodyCertificateVerifier {
+            repair_bindings: Some(HashMap::new()),
+            ..Default::default()
+        };
+        let key = crate::node::account_documents::AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: hex::encode(ids[0].as_bytes()),
+            holder: holder.user_id(),
+        };
+        assert!(
+            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier)
+                .is_some()
+        );
+        node.publish_channel_custody(channel, ids[0], &holder.public(), false, false, false)
+            .unwrap();
+        assert!(
+            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier)
+                .is_none()
         );
     }
 

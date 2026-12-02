@@ -507,7 +507,7 @@ impl Node {
             .project_history(
                 conv,
                 account,
-                super::queries::HistorySelection::Recent(limit),
+                super::queries::HistorySelection::Recent(limit, None),
             )?
             .into_iter()
             .flat_map(|context| context.messages)

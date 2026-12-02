@@ -190,6 +190,16 @@ impl IndexedAccountProfileStore {
             Ok(names)
         })
     }
+    /// Read only the descriptive header installed by signed profile admission.
+    pub(crate) fn display_name(&self, account: &str) -> Result<Option<String>, LogError> {
+        self.source.profile().database().read(|c| {
+            Ok(c.prepare_cached(
+                "SELECT name FROM current_account_profile_headers WHERE account=?1",
+            )?
+            .query_row([account], |row| row.get(0))
+            .optional()?)
+        })
+    }
     /// Current revision metadata; no avatar or signed body is fetched.
     pub(crate) fn version(&self, account: &str) -> Result<Option<u64>, LogError> {
         self.source.profile().database().read(|c| {

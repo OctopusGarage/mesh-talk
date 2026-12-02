@@ -485,6 +485,26 @@ impl Node {
                 status_changed = true;
             }
         }
+        // Both custody owners depend on membership and unknown documents.
+        // Only message custody consumes holder reports.
+        if !matches!(
+            domain,
+            Some(
+                AccountDocumentDomain::Draft
+                    | AccountDocumentDomain::ReadReceipt
+                    | AccountDocumentDomain::CustomizationPack
+                    | AccountDocumentDomain::AvatarOverride
+                    | AccountDocumentDomain::DeviceHostname
+            )
+        ) {
+            self.channel_custody_document_revision
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+            if domain != Some(AccountDocumentDomain::ChannelCustody) {
+                self.group_file_delivery
+                    .document_revision
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
+        }
         self.account_document_updates
             .send_modify(|r| *r = r.wrapping_add(1));
         self.account_sync_notify.notify_one();

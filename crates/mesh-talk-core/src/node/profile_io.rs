@@ -218,11 +218,10 @@ impl Node {
             .lock()
             .expect("profiles mutex not poisoned")
             .version(&self.account_id())?;
-        let avatar = self
-            .account_profiles
-            .current()
-            .map(|profile| profile.updated_at);
-        Ok(card.into_iter().chain(avatar).max())
+        Ok(card
+            .into_iter()
+            .chain(self.account_profiles.current_revision())
+            .max())
     }
 
     /// Report whether direct reconciliation or relay publication completed, so
@@ -258,7 +257,7 @@ impl Node {
         let relay = async {
             tokio::time::timeout(
                 super::route_timing::MAX_CONTROL_DEADLINE,
-                self.observe_profile_relay(conv),
+                self.observe_profile_relay(&peer.public, conv),
             )
             .await
             .ok()
@@ -269,6 +268,18 @@ impl Node {
             ))
         };
         tokio::pin!(direct, relay);
+        // Give fast, recently observed routes a bounded head start. Unknown
+        // or penalized routes keep the concurrent relay path.
+        if let Some(cost) = self.sessions.routing_cost(&peer.public, peer.addr)
+            && cost <= std::time::Duration::from_millis(100)
+        {
+            let grace = (cost * 2).max(std::time::Duration::from_millis(20));
+            match tokio::time::timeout(grace, &mut direct).await {
+                Ok(true) => return ProfilePublicationOutcome::Complete,
+                Ok(false) => return profile_relay_outcome(self, relay.await),
+                Err(_) => {}
+            }
+        }
         // Either successful path completes this publication. Dropping the other
         // future closes its channel; retries reconstruct any round-local state.
         tokio::select! {
@@ -560,10 +571,10 @@ impl Node {
         // A causal repair keeps recovered Profile parents available until its
         // child has crossed admission. Serialize only the synchronous physical
         // compaction with lease acquisition; no database guard spans network I/O.
-        let leases = self.profile_compaction_leases.lock().map_err(|_| {
+        let mut leases = self.profile_compaction_leases.lock().map_err(|_| {
             LogError::CorruptFile("profile compaction lease owner unavailable".into())
         })?;
-        if *leases != 0 {
+        if leases.defer_if_active() {
             return Ok((None, cleanup_more));
         }
         self.log
@@ -666,12 +677,16 @@ impl Node {
         if let Some(deadline) = deadline {
             return Ok(ProfileTurn::Blocked(deadline));
         }
-        let leases = *self.profile_compaction_leases.lock().map_err(|_| {
-            NodeError::Log(LogError::CorruptFile(
-                "profile compaction lease owner unavailable".into(),
-            ))
-        })?;
-        if leases > 0 {
+        if self
+            .profile_compaction_leases
+            .lock()
+            .map_err(|_| {
+                NodeError::Log(LogError::CorruptFile(
+                    "profile compaction lease owner unavailable".into(),
+                ))
+            })?
+            .defer_if_active()
+        {
             return Ok(ProfileTurn::Blocked(
                 tokio::time::Instant::now() + PROFILE_REPAIR_INTERVAL,
             ));
@@ -1114,11 +1129,24 @@ mod compaction_lease_tests {
     async fn profile_owner_final_lease_release_retains_immediate_work() {
         let directory = tempfile::tempdir().unwrap();
         let node = owner_node(directory.path());
+        let mut maintenance = node.storage.database().subscribe_maintenance_changes();
+        for _ in 0..8 {
+            drop(node.acquire_profile_compaction_lease().unwrap());
+        }
+        assert!(
+            !maintenance.has_changed().unwrap(),
+            "unobserved leases woke maintenance"
+        );
         let lease = node.acquire_profile_compaction_lease().unwrap();
         let (owner, mut idle) = start_owner(&node);
+        let last = node.acquire_profile_compaction_lease().unwrap();
         let initial = wait_idle(&mut idle).await;
         let now = tokio::time::Instant::now();
+        let _ = maintenance.borrow_and_update();
         drop(lease);
+        assert!(!maintenance.has_changed().unwrap());
+        drop(last);
+        assert!(maintenance.has_changed().unwrap());
         let released = wait_idle(&mut idle).await;
         let clock = tokio::time::Instant::now();
         stop_owner(&node, owner).await;

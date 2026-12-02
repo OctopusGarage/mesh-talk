@@ -341,7 +341,8 @@ async fn run_profile_publisher(
     let mut roster_changes = node.subscribe_roster_changes();
     let mut network = node.network_changes.subscribe();
     let mut ui = node.subscribe_ui_changes();
-    let mut source = node.storage.database().subscribe_source_changes();
+    let mut own_profile = node.subscribe_own_account_profile_changes();
+    let mut avatar = node.account_profiles.subscribe_changes();
     let mut maintenance = node.storage.database().subscribe_maintenance_changes();
     let mut input = ProfilePublisherInput::default();
     let mut revision = None;
@@ -352,6 +353,7 @@ async fn run_profile_publisher(
     let mut initial = true;
     loop {
         let mut reconcile = initial;
+        let mut refresh_names = initial;
         if !initial {
             let now = std::time::Instant::now();
             let mut deadline = repair;
@@ -378,11 +380,15 @@ async fn run_profile_publisher(
                     in_flight.remove(&uid);
                     finish_profile_publication(&mut published, &uid, &owner, complete, std::time::Instant::now());
                 }
-                changed = roster_changes.changed() => { if changed.is_err() { return; } }
+                changed = roster_changes.changed() => {
+                    if changed.is_err() { return; }
+                    refresh_names = true;
+                }
                 changed = network.changed() => { if changed.is_err() { return; } }
                 changed = ui.changed() => { if changed.is_err() { return; } }
                 changed = maintenance.changed() => { if changed.is_err() { return; } }
-                changed = source.changed() => { if changed.is_err() { return; } dirty = true; }
+                changed = own_profile.changed() => { if changed.is_err() { return; } dirty = true; }
+                changed = avatar.changed() => { if changed.is_err() { return; } dirty = true; }
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => { reconcile = true; }
             }
         }
@@ -390,16 +396,18 @@ async fn run_profile_publisher(
         let now = std::time::Instant::now();
         if now >= repair {
             dirty = true;
+            refresh_names = true;
             repair = now + repair_interval;
         }
         let mut peers: Vec<PeerRecord> = {
             let r = roster.lock().expect("roster mutex not poisoned");
             r.peers()
         };
-        // Remember names independently of slow network exchanges.
-        {
+        peers.sort_by_key(|peer| peer.last_seen);
+        // Roster observations own peer names; other wakes only reconcile
+        // publication. The existing repair deadline also retries failed writes.
+        if refresh_names {
             let mut dir = names.lock().expect("names mutex not poisoned");
-            peers.sort_by_key(|peer| peer.last_seen);
             for p in &peers {
                 let _ = dir.record_peer_name(
                     &p.public.user_id(),
@@ -411,6 +419,9 @@ async fn run_profile_publisher(
                     &p.name,
                 );
             }
+            drop(dir);
+            #[cfg(test)]
+            node.trace_account_client(&node.identity.public(), || "profile_publisher_names".into());
         }
         let scope = profile_publication_scope(&node, &mut relay_observation, now);
         dirty |= input.observe(&peers, scope, now);
@@ -426,7 +437,8 @@ async fn run_profile_publisher(
             continue;
         }
         if dirty && read_retry.is_none_or(|at| at <= now) {
-            let _ = *source.borrow_and_update();
+            own_profile.borrow_and_update();
+            avatar.borrow_and_update();
             #[cfg(test)]
             node.trace_account_client(&node.identity.public(), || "profile_publisher_read".into());
             match node.public_profile_revision() {

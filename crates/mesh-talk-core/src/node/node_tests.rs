@@ -11982,6 +11982,17 @@ fn first_account_history_open_batches_candidate_writes() {
             .collect::<Vec<_>>()
     };
     let before = database.successful_write_commits();
+    assert!(
+        node.account_history_since(&peer, 500, Some(33))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        database.successful_write_commits(),
+        before,
+        "old-only fallback must not build canonical history"
+    );
+
     assert_eq!(read(), expected);
     let after = database.successful_write_commits();
     assert!(
@@ -11991,6 +12002,13 @@ fn first_account_history_open_batches_candidate_writes() {
     );
     assert_eq!(read(), expected);
     assert_eq!(database.successful_write_commits(), after);
+    let recent: Vec<_> = node
+        .account_history_since(&peer, 500, Some(31))
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.text)
+        .collect();
+    assert_eq!(recent, expected[30..]);
 }
 
 #[test]

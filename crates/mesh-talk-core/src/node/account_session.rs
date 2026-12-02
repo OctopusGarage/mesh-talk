@@ -76,8 +76,8 @@ pub(in crate::node) fn client_trace_outcome<T>(result: &Result<T, NodeError>) ->
 /// admitted. The outer negotiation deadline can include local waiting and must
 /// not qualify policy rejection, malformed responses or capacity backpressure.
 pub(in crate::node) fn account_dial_timed_out(error: &NodeError) -> bool {
-    matches!(error, NodeError::Session(super::session::SessionError::Transport(
-        TransportError::Noise(message))) if message == "dial timed out")
+    matches!(error, NodeError::Session(super::session::SessionError::Transport(error))
+        if super::session_pool::remote_dial_timed_out(error))
 }
 
 const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);

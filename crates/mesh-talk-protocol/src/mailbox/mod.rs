@@ -81,6 +81,48 @@ impl RelayMailbox {
         other: &PublicIdentity,
         relay: Option<&PublicIdentity>,
     ) -> Result<Self, MailboxError> {
+        let mut material = [0u8; 160];
+        Self::derive_material(me, other, relay, &mut material)?;
+        let id = Self::id_from_prefix(material[..32].try_into().unwrap(), relay.is_none());
+        let key = material[32..64].try_into().unwrap();
+        let nonce_key = material[64..96].try_into().unwrap();
+        let signer = DeviceIdentity::from_secret_bytes(
+            material[96..128].try_into().unwrap(),
+            material[128..160].try_into().unwrap(),
+        );
+        material.zeroize();
+        Ok(Self {
+            id,
+            key,
+            nonce_key,
+            signer,
+        })
+    }
+
+    /// Derive just the public mailbox locator for a watch subscription.
+    pub fn derive_id(
+        me: &DeviceIdentity,
+        other: &PublicIdentity,
+        relay: Option<&PublicIdentity>,
+    ) -> Result<ConversationId, MailboxError> {
+        let mut prefix = [0; 32];
+        Self::derive_material(me, other, relay, &mut prefix)?;
+        Ok(Self::id_from_prefix(prefix, relay.is_none()))
+    }
+
+    fn id_from_prefix(mut prefix: [u8; 32], federated: bool) -> ConversationId {
+        if federated {
+            prefix[..4].copy_from_slice(FEDERATED_ID_PREFIX);
+        }
+        ConversationId::new(prefix)
+    }
+
+    fn derive_material<const N: usize>(
+        me: &DeviceIdentity,
+        other: &PublicIdentity,
+        relay: Option<&PublicIdentity>,
+        material: &mut [u8; N],
+    ) -> Result<(), MailboxError> {
         let me_public = me.public();
         if me_public == *other {
             return Err(MailboxError::InvalidPeer);
@@ -115,27 +157,9 @@ impl RelayMailbox {
         }
         let hk = Hkdf::<Sha256>::new(Some(&context), &shared);
         shared.zeroize();
-        let mut material = [0u8; 160];
-        hk.expand(b"mailbox-keys", &mut material)
+        hk.expand(b"mailbox-keys", material)
             .expect("fixed HKDF output length");
-        let mut id_bytes: [u8; 32] = material[..32].try_into().unwrap();
-        if relay.is_none() {
-            id_bytes[..4].copy_from_slice(FEDERATED_ID_PREFIX);
-        }
-        let id = ConversationId::new(id_bytes);
-        let key = material[32..64].try_into().unwrap();
-        let nonce_key = material[64..96].try_into().unwrap();
-        let signer = DeviceIdentity::from_secret_bytes(
-            material[96..128].try_into().unwrap(),
-            material[128..160].try_into().unwrap(),
-        );
-        material.zeroize();
-        Ok(Self {
-            id,
-            key,
-            nonce_key,
-            signer,
-        })
+        Ok(())
     }
 
     pub fn id(&self) -> ConversationId {
@@ -364,6 +388,22 @@ mod tests {
         let other_relay = RelayMailbox::new(&alice, &bob.public(), &relay_b.public()).unwrap();
         let wrapped = alice_bob.wrap(&event).unwrap();
 
+        for relay in [Some(relay_a.public()), None] {
+            let full = if let Some(relay) = &relay {
+                RelayMailbox::new(&alice, &bob.public(), relay)
+            } else {
+                RelayMailbox::federated(&alice, &bob.public())
+            }
+            .unwrap();
+            assert_eq!(
+                RelayMailbox::derive_id(&bob, &alice.public(), relay.as_ref()).unwrap(),
+                full.id()
+            );
+            assert!(RelayMailbox::derive_id(&alice, &alice.public(), relay.as_ref()).is_err());
+            let mut invalid = bob.public();
+            invalid.x25519_pub = [0; 32];
+            assert!(RelayMailbox::derive_id(&alice, &invalid, relay.as_ref()).is_err());
+        }
         assert_eq!(alice_bob.id(), bob_alice.id());
         assert_ne!(alice_bob.id(), alice_carol.id());
         assert_ne!(alice_bob.id(), other_relay.id());

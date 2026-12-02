@@ -95,9 +95,10 @@ impl Node {
         store: &store::Store,
         scope: &Scope,
         targets: &[EventId],
+        checks: &mut sources::PresenceChecks,
     ) -> Result<Snapshot, NodeError> {
         use sha2::{Digest, Sha256};
-        let evidence = sources::Evidence::capture(self)?;
+        let evidence = sources::Evidence::capture(self, checks)?;
         let (epoch, authored) = store.source()?;
         let (through, destructive) = {
             let log = self.log.lock().expect("log mutex");
@@ -445,13 +446,17 @@ impl Node {
             }
             ready?;
         }
-        let snapshot = self.reaction_snapshot(&store, &scope, &targets)?;
+        let snapshot = self.reaction_snapshot(&store, &scope, &targets, &mut work.presence)?;
         let cursor = cursor.filter(|value| !value.starts_with("p:"));
         let (state, after) = store.begin(snapshot.query, &targets, cursor)?;
         work.retain_for(&scope, snapshot.decode, state.phase);
         if state.phase == 5 {
             let page = store.summaries(&state, after)?;
-            if self.reaction_snapshot(&store, &scope, &targets)?.query != snapshot.query {
+            if self
+                .reaction_snapshot(&store, &scope, &targets, &mut work.presence)?
+                .query
+                != snapshot.query
+            {
                 return Err(LogError::StaleCursor.into());
             }
             return Ok(page);
@@ -519,9 +524,21 @@ impl Node {
                             removed: payload.remove,
                         })
                         .collect::<Vec<_>>();
+                    let next_phase = if page.next.is_some() {
+                        2
+                    } else if store.has_selected_raw(
+                        &state,
+                        scope.conversation,
+                        snapshot.decode,
+                        snapshot.through,
+                    )? {
+                        3
+                    } else {
+                        4
+                    };
                     store.advance(
                         &state,
-                        if page.next.is_some() { 2 } else { 3 },
+                        next_phase,
                         page.next.unwrap_or(-1),
                         0,
                         None,
@@ -592,7 +609,11 @@ impl Node {
             }
             _ => return Err(LogError::StaleCursor.into()),
         }
-        if self.reaction_snapshot(&store, &scope, &targets)?.query != snapshot.query {
+        if self
+            .reaction_snapshot(&store, &scope, &targets, &mut work.presence)?
+            .query
+            != snapshot.query
+        {
             return Err(LogError::StaleCursor.into());
         }
         Ok(ReactionSummaryPage {

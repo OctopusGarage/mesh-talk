@@ -582,18 +582,69 @@ fn first_capability_append_invalidates_captured_network_view() {
 }
 
 #[test]
+fn history_stamp_reuses_only_current_conversation_binding() {
+    use std::sync::atomic::Ordering;
+    let (_dir, repo) = repo();
+    let signer = DeviceIdentity::generate();
+    let root = event(&signer, 1, vec![], 1, EventKind::Message);
+    let conv = root.conversation_id;
+    let absent = repo.history_sync_binding(&conv).unwrap();
+    repo.append(&root).unwrap();
+    let before = repo.scope_queries.load(Ordering::Relaxed);
+    let active = repo.history_sync_binding(&conv).unwrap();
+    assert_ne!(active, absent);
+    for _ in 0..15 {
+        assert_eq!(repo.history_sync_binding(&conv).unwrap(), active);
+    }
+    assert_eq!(
+        repo.scope_queries.load(Ordering::Relaxed) - before,
+        1,
+        "unchanged history stamp repeatedly queried retirement metadata"
+    );
+    assert_ne!(
+        repo.history_sync_binding(&ConversationId::new([8; 32]))
+            .unwrap(),
+        active
+    );
+    repo.begin_retirement(&conv).unwrap();
+    let retiring = repo.history_sync_binding(&conv).unwrap();
+    assert_ne!(retiring, active);
+    repo.database
+        .transaction(|c| {
+            c.execute("DELETE FROM event_retirement_jobs", [])?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        repo.history_sync_binding(&conv),
+        Err(LogError::CorruptFile(_))
+    ));
+}
+
+#[test]
 fn repeated_network_validation_reads_scope_once_without_headers_or_bodies() {
     use std::sync::atomic::Ordering;
     let (_dir, repository) = repo();
     let signer = DeviceIdentity::generate();
     let root = event(&signer, 1, vec![], 1, EventKind::Message);
     repository.append(&root).unwrap();
+    repository.scope_queries.store(0, Ordering::Relaxed);
     let view = repository.open_view(&root.conversation_id).unwrap();
+    assert_eq!(repository.scope_queries.load(Ordering::Relaxed), 1);
     repository.scope_queries.store(0, Ordering::Relaxed);
     for _ in 0..16 {
         repository.validate_view(&view).unwrap();
     }
-    assert_eq!(repository.scope_queries.load(Ordering::Relaxed), 16);
+    assert_eq!(
+        repository.scope_queries.load(Ordering::Relaxed),
+        1,
+        "unchanged network view repeatedly queried scope"
+    );
+    repository.begin_retirement(&root.conversation_id).unwrap();
+    assert!(matches!(
+        repository.validate_view(&view),
+        Err(LogError::StaleCursor)
+    ));
     assert_eq!(repository.network_header_fetches.load(Ordering::Relaxed), 0);
     assert_eq!(repository.body_fetches.load(Ordering::Relaxed), 0);
 }

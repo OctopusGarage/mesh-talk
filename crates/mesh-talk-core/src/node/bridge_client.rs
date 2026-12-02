@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::discovery::Announce;
-use crate::discovery::roster::{PeerRecord, RelayedRollback};
+use crate::discovery::roster::{PeerRecord, RelayedRollback, RouteSource};
 use crate::node::bridge_directory;
 use futures_util::{StreamExt, stream};
 use std::collections::{HashMap, HashSet};
@@ -443,20 +443,58 @@ impl Node {
             rollback: Vec::new(),
             generation: policy.directory,
         };
-        self.record_gateway(relay, &proofs, gateway);
-        {
+        let own_id = self.user_id();
+        let mut changed_route = false;
+        let snapshot = {
             let mut roster = self.roster.lock().expect("roster lock not poisoned");
+            let mut gateway_peer = None;
+            if let Some((id, port)) = gateway {
+                for proof in proofs.iter().filter(|p| p.post_office && p.user_id == id) {
+                    let addr = std::net::SocketAddr::new(relay.addr.ip(), port);
+                    let known = roster.get(&id).is_some_and(|peer| {
+                        peer.post_office
+                            && peer.public == proof.public()
+                            && peer.account_id == proof.account_id()
+                            && peer
+                                .routes
+                                .iter()
+                                .any(|r| r.source == RouteSource::Gateway && r.addr == addr)
+                    });
+                    if roster.update_gateway(proof, addr.ip(), port, &own_id)
+                        != crate::discovery::UpdateOutcome::Rejected
+                    {
+                        changed_route |= !known;
+                        gateway_peer = Some(id.clone());
+                    }
+                }
+            }
             for proof in proofs {
                 if proof.post_office || proof.public() == self.identity.public() {
                     continue;
                 }
-                if let Some(undo) = roster.stage_relayed(&proof, relay.addr, &self.user_id()) {
+                let known = roster.get(&proof.user_id).is_some_and(|peer| {
+                    peer.routes
+                        .iter()
+                        .any(|r| r.source == RouteSource::PostOffice && r.addr == relay.addr)
+                });
+                if let Some(undo) = roster.stage_relayed(&proof, relay.addr, &own_id) {
+                    changed_route |= !known;
                     staged.rollback.push(undo);
                     staged.peers.insert(proof.user_id, received);
                 }
             }
-        }
-        self.cached_peer_snapshot_async().await.ok()?;
+            // Only this response's accepted identities participate in its persistence barrier.
+            staged
+                .peers
+                .keys()
+                .chain(gateway_peer.iter())
+                .filter_map(|id| {
+                    let peer = roster.get(id)?;
+                    Some((roster.announcement(&peer.public)?.clone(), peer.clone()))
+                })
+                .unzip()
+        };
+        self.persist_captured_peers_async(snapshot).await.ok()?;
         let mut bridge_peers = self
             .bridge_dm_pull_peers
             .lock()
@@ -496,10 +534,17 @@ impl Node {
             }
         }
         let ids = staged.peers.keys().cloned().collect();
+        let newly_eligible = staged.peers.keys().any(|id| {
+            bridge_peers
+                .get(id)
+                .is_none_or(|seen| seen.elapsed() >= DIRECTORY_MEMBERSHIP_TTL)
+        });
         bridge_peers.extend(staged.peers.iter().map(|(id, seen)| (id.clone(), *seen)));
         staged.committed = true;
         drop(bridge_peers);
-        self.delivery_notify.notify_one();
+        if changed_route || newly_eligible {
+            self.delivery_notify.notify_one();
+        }
         Some(ids)
     }
 
@@ -603,21 +648,6 @@ impl Node {
             }
         }
         Err(QueryFailure::Invalid)
-    }
-
-    fn record_gateway(
-        &self,
-        relay: &PeerRecord,
-        proofs: &[Announce],
-        gateway: Option<(String, u16)>,
-    ) {
-        let Some((id, port)) = gateway else { return };
-        let mut roster = self.roster.lock().expect("roster lock not poisoned");
-        for proof in proofs {
-            if proof.post_office && proof.user_id == id {
-                roster.update_gateway(proof, relay.addr.ip(), port, &self.user_id());
-            }
-        }
     }
 }
 
@@ -1134,6 +1164,60 @@ mod tests {
         .unwrap();
         node.set_bridge_discovery_enabled(true);
         node
+    }
+
+    #[tokio::test]
+    async fn directory_renewals_only_wake_delivery_for_usable_changes() {
+        use futures_util::FutureExt;
+        let temp = tempfile::tempdir().unwrap();
+        let node = directory_client(temp.path());
+        let member = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&member, &Account::generate(), "member", 1);
+        let relay_id = DeviceIdentity::generate();
+        let relay_proof =
+            Announce::new_post_office_with_account(&relay_id, &Account::generate(), "relay", 47001);
+        let relay = {
+            let mut roster = node.roster.lock().unwrap();
+            roster.update(&relay_proof, Ipv4Addr::LOCALHOST.into(), &node.user_id());
+            roster.get(&relay_id.user_id()).unwrap().clone()
+        };
+        let policy = BridgePolicyStamp::capture(&node);
+        let woke = || node.delivery_notify.notified().now_or_never().is_some();
+        woke();
+        *node.peer_snapshot_hook.lock().unwrap() =
+            Some(Box::new(|| panic!("empty reply persisted peers")));
+        node.publish_bridge_response(&relay, vec![], None, Instant::now(), &policy)
+            .await
+            .unwrap();
+        assert!(!woke());
+        assert!(node.peer_snapshot_hook.lock().unwrap().take().is_some());
+        for (proofs, expected) in [(vec![proof.clone()], true), (vec![proof.clone()], false)] {
+            node.publish_bridge_response(&relay, proofs, None, Instant::now(), &policy)
+                .await
+                .unwrap();
+            assert_eq!(woke(), expected);
+        }
+        for (port, expected) in [(47003, true), (47003, false), (47004, true)] {
+            node.publish_bridge_response(
+                &relay,
+                vec![relay_proof.clone()],
+                Some((relay_id.user_id(), port)),
+                Instant::now(),
+                &policy,
+            )
+            .await
+            .unwrap();
+            assert_eq!(woke(), expected);
+        }
+        // A route that returns after recovery authorization expired is new work.
+        node.bridge_dm_pull_peers
+            .lock()
+            .unwrap()
+            .insert(member.user_id(), Instant::now() - DIRECTORY_MEMBERSHIP_TTL);
+        node.publish_bridge_response(&relay, vec![proof], None, Instant::now(), &policy)
+            .await
+            .unwrap();
+        assert!(woke());
     }
 
     #[tokio::test]

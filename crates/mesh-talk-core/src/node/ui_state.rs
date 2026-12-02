@@ -120,6 +120,13 @@ impl Node {
             .subscribe_changes()
     }
     pub(in crate::node) fn note_file_change(&self) {
+        self.group_file_changes
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+        self.note_file_progress_change();
+    }
+    /// Sender progress updates the UI and private delivery observers. It cannot
+    /// change which historical group manifests need custody.
+    pub(in crate::node) fn note_file_progress_change(&self) {
         self.file_changes
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }

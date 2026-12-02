@@ -223,7 +223,7 @@ impl Node {
             (PrivacyPolicy::open(&policy_path, password), None, None)
         };
         let policy = policy?;
-        visibility.initialize_public(!policy.snapshot().invisible)?;
+        visibility.initialize_public(!policy.invisible())?;
         visibility.initialize_physical_lan_only(self.physical_lan_only())?;
         let mut proofs = proofs.unwrap_or_else(open_proofs)?;
         proofs.record_own(own, &self.identity.public())?;
@@ -305,7 +305,7 @@ impl Node {
         let (visibility, previous) = {
             let state = self.privacy.state.read().map_err(|_| denied())?;
             let state = state.as_ref().ok_or_else(denied)?;
-            (state.visibility.clone(), state.policy.snapshot().invisible)
+            (state.visibility.clone(), state.policy.invisible())
         };
         if previous == invisible {
             return authorize(&mut || Ok(()));
@@ -849,7 +849,7 @@ impl Node {
         let Some(state) = state.as_ref() else {
             return true;
         };
-        if !state.policy.snapshot().invisible {
+        if !state.policy.invisible() {
             return true;
         }
         let account = state.proofs.account_for(public).or_else(|| {
@@ -860,6 +860,15 @@ impl Node {
         account.is_some_and(|a| a == self.account_id() || state.policy.allows(&a))
     }
     pub(in crate::node) fn group_member(&self, public: &PublicIdentity) -> Result<bool, LogError> {
+        self.visit_shared_group_members(|members| members.contains(public))
+    }
+
+    /// Visit each current local membership once, stopping when the caller has
+    /// resolved every requested peer. A partial scan cannot prove absence.
+    pub(in crate::node) fn visit_shared_group_members(
+        &self,
+        mut resolved: impl FnMut(&[PublicIdentity]) -> bool,
+    ) -> Result<bool, LogError> {
         let channel_ids = {
             let book = self.channels.lock().expect("channels lock not poisoned");
             book.channel_ids()
@@ -870,13 +879,13 @@ impl Node {
         let mut pending = false;
         let me = self.identity.public();
         for id in channel_ids {
-            let query = || -> Result<Option<bool>, LogError> {
+            let mut query = || -> Result<Option<bool>, LogError> {
                 // Retain the existing append/decision fence, but release it
                 // before preparation acquires its own channel/log guards.
                 let log = self.log.lock().expect("log lock not poisoned");
                 match self.channel_checkpoints.current_state(id)? {
                     Some(state) => Ok(Some(
-                        state.members().contains(public) && state.members().contains(&me),
+                        state.members().contains(&me) && resolved(state.members()),
                     )),
                     None => {
                         // A published non-local state cannot grant membership.
@@ -922,6 +931,16 @@ impl Node {
         book.departure_link(&self.user_id(), &public.user_id())
     }
     pub(in crate::node) fn known_account_allowed(&self, public: &PublicIdentity) -> bool {
+        if self
+            .privacy
+            .state
+            .read()
+            .expect("privacy lock not poisoned")
+            .as_ref()
+            .is_none_or(|state| !state.policy.invisible())
+        {
+            return true;
+        }
         let announce = self
             .roster
             .lock()
@@ -1034,7 +1053,7 @@ impl Node {
             .state
             .read()
             .expect("privacy lock not poisoned");
-        let Some(state) = state.as_ref().filter(|s| s.policy.snapshot().invisible) else {
+        let Some(state) = state.as_ref().filter(|s| s.policy.invisible()) else {
             return true;
         };
         let account = state.proofs.account_for(public).or_else(|| {
@@ -1125,7 +1144,7 @@ impl Node {
             return Err(TransportError::IdentityMismatch);
         }
         let direct_route_allowed = |state: &PrivacyState| {
-            !state.policy.snapshot().invisible
+            !state.policy.invisible()
                 || announce.account_id().is_some_and(|account| {
                     account == self.account_id() || state.policy.allows(&account)
                 })
@@ -1231,7 +1250,14 @@ impl Node {
     pub async fn cached_peer_snapshot_async(
         &self,
     ) -> io::Result<Vec<crate::discovery::PeerRecord>> {
-        let snapshot = self.discovery_snapshot();
+        self.persist_captured_peers_async(self.discovery_snapshot())
+            .await
+    }
+
+    pub(in crate::node) async fn persist_captured_peers_async(
+        &self,
+        snapshot: (Vec<Announce>, Vec<crate::discovery::PeerRecord>),
+    ) -> io::Result<Vec<crate::discovery::PeerRecord>> {
         let privacy = self.privacy.clone();
         let work = self
             .runtime_work
@@ -1287,7 +1313,7 @@ impl Node {
         for proof in proofs {
             let key = (proof.ed25519_pub, proof.x25519_pub, proof.account_id());
             if proof.account_id().is_none() {
-                if !state.policy.snapshot().invisible
+                if !state.policy.invisible()
                     && proof.valid_presence()
                     && state.proofs.by_author(&proof.ed25519_pub).is_none()
                 {

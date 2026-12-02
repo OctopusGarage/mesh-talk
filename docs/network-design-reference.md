@@ -587,6 +587,15 @@ not delay already qualified receipt relay custody. The receipt recovery tests
 retain exact wrapped-ack storage, no-holder failure, original Awaiting on custody,
 and eventual authenticated receipt recovery after both original peers stop.
 
+Retained original-message retries back off on an unchanged route when no
+eligible route exists, an admitted TCP/Noise dial times out, or the complete
+exchange reaches its deadline. Local admission failures retain their short
+retry policy. The first retry starts
+around one second later. Repeated failures can reach the five-minute repair
+interval. A change in demand, eligible endpoints or policy makes the peer
+eligible immediately. Local failures keep the ordinary short retry ceiling,
+and a partial transfer keeps its continuation.
+
 One eligible retained destination can own two direct scope exchanges, plus its existing
 relay alternative (at most two simultaneous offices from a four-candidate batch).
 The one verified-peer reconciliation owner polls two distinct direct scopes
@@ -1173,6 +1182,26 @@ source/cache guards; each subsequent attempt still checks current membership,
 retained offer, consent and runtime authority. Ready observations alone do not
 renew work. These scheduling fields remain runtime metadata, not custody proof.
 
+An admitted file transfer continues its next exchange on worker completion.
+Only a change to shared delivery work needs to wake the durable queue scanner.
+Private transfer progress and private consent changes wake the file observers.
+Group-file discovery has its own change subscription so these updates preserve
+the completed historical scan. Signed group consent and shared file changes
+continue to wake group delivery. Read receipts, drafts, decoration, device labels
+and channel custody witnesses do not invalidate completed group-file discovery.
+Group control and unclassified document changes still invalidate it.
+A private manifest can skip group-offer body
+validation when its parent has neither a local channel checkpoint nor retained
+membership events. Raw membership can precede a checkpoint and still requires
+the normal group history readiness check.
+
+Historical group-file refill pages through transcript metadata by ordinal. It
+selects locally authored file IDs without loading card bodies, and advances past
+other senders even when a page has no candidates. These IDs only identify work.
+Admission skips recipients already queued or durably settled. Before preparing group authority for a remaining
+recipient, it checks that the signed chunk source is still retained. The
+transfer owner rechecks live entitlement before exporting any payload.
+
 A failed retained authorization preparation is dependency-blocked, not productive
 continuation. Its existing view retains a nonrenewing five-minute repair deadline;
 other unfinished scopes remain eligible. Matching checkpoint publication clears
@@ -1190,7 +1219,9 @@ before work and rechecked at completion, retaining changes received before a
 waiter exists. A receiver becoming available at the same endpoint must progress
 without waiting for repair. Silent relay data loss is discovered by the fixed
 five-minute fallback, rather than a ten-second full reconciliation cycle.
-Consent waiting remains independent. No hold retains a socket, payload or
+A signed file decision wakes delivery on commit. The sender checks a parked
+consent hold once per file-change generation and retries a query-only peer after
+30 seconds. No hold retains a socket, payload or
 permission grant, renews itself on observation, or confirms recipient delivery.
 
 Private and group file sends can deposit recipient-encrypted chunk wrappers in
@@ -1234,6 +1265,10 @@ authorize a network dispatch. Missing ciphertext leaves the offer unsettled and
 waits for a valid source and the existing source-change/receiver-demand queue or
 bounded repair, without repeatedly verifying managed-export proofs. Restoring the
 original signed chunks can make the same retained offer eligible again.
+When a signed group completion returns, the sender compares the manifest chunk
+count and claimed final ID with the retained file scope in clock/ID order.
+This check uses the conversation count and an indexed tail lookup without reading
+chunk bodies, including when custody replays the same control.
 Its active index holds at most 10,000 jobs;
 bounded rotating scans of durable source rows refill it, including pre-upgrade
 sends and restarts. A pass launches at most two recipient jobs and races at most
@@ -1604,6 +1639,20 @@ sequenceDiagram
 
 The middle participant describes the appropriate feature transport; it is not a plaintext-reading intermediary. Offers, consent controls, manifests, chunks and completion have distinct validation rules. Approving one offer must not authorize another sender, file, recipient or superseded revision. A file card is not completed byte delivery. Chunk completion and saving/exporting to a user path remain separate operations.
 
+A retry can reuse the IDs from a completely examined receive queue while the
+leased database source epoch remains current. The per-owner cache holds eight
+pages of up to 128 IDs, keyed by conversation, purpose and both budgets.
+Each attempt still checks the account and retries each event with current keys
+and policy. Partial queues rotate durably and new commits resume discovery.
+
+The local DM receive queue derives its eligible device-pair scopes from the
+local and signed author Ed25519 keys before charging or loading a body. Messages
+also qualify for that pair's delivery-receipt scope. Private DM delete and reaction controls
+qualify only for the DM scope. An older pending ticket for a
+different scope retires during a bounded queue turn, leaving the retained event
+available to its owning group or file consumer. A matching event with missing
+proof or keys remains available for retry.
+
 Consent/completion controls can travel in encrypted mailboxes without a direct client listener. Decisions persist independently so a sender restart before approval can recover. Invalid controls, stale revisions, failed durable writes and interrupted transfers must preserve correct pending state. File chunks share recipient-aware relay alternatives and must recheck current permission before continued transfer. Folder packaging and safe export paths retain the file subsystem's own limits.
 
 ### F. Calls: live signaling and separate media
@@ -1760,7 +1809,9 @@ retryable without discarding an already accepted local action.
 Original document domains retain version-1 requests. DM control domains use
 version 2; an older source requires an upgrade for those domains while ordinary
 history continues. Known recalls exclude private message bodies and file cards
-from account archive export, including cached pages. Control revisions invalidate
+from account archive export, including cached pages. Archive continuations seek
+by the last returned tag and ID. Each selected conversation has one source
+binding captured before reading the page and rechecked before release. Control revisions invalidate
 stale exports; late original content also observes accepted recall state. Local
 hide/delete and conversation clearing do not become global recalls.
 
@@ -2841,6 +2892,15 @@ A deleted local record or recalled event does not recall already copied data fro
 
 ## 8. Resource budgets, compatibility and performance
 
+A bounded legacy probe may retire its transport before local inventory preparation
+finishes. The next authenticated connection may resume that local selection only
+under the same peer, direction, conversation, policy and source stamp. The shared
+prepared-view owner charges both memory and SQL storage and releases compaction
+leases while idle. Range synchronization and legacy preparation own separate
+incomplete selections. A resumed probe still completes the ordered fingerprint
+before advertising a count or matching a remote inventory.
+
+
 ### Enforced limits and scheduling
 
 | Concern                                   | Current implementation                                                                                                                                                                                                                                                                                                           | Interpretation                                                                                                                                                                                                                                 |
@@ -3042,12 +3102,55 @@ incarnation and a finite commit window. Ordinary appends in other mailboxes do
 not invalidate it. Idle comparison reads indexed metadata without loading
 historical event bodies or updating polling timestamps. Pages contain at most
 64 IDs; exact event requests obey the encrypted frame budget before fetching a
-body. The participant currently requests one body at a time. Retirement,
-expiry, replacement and destructive changes reset the cursor through the
+body. An incoming page can advance up to 16 consecutive IDs already backed by
+retained local events in one bounded lookup turn. A missing or unreadable hint,
+pending ID or active repair owner returns control to the existing per-event
+path. The exact retained-event lookup also checks its conversation lifecycle.
+Optional retained mapping inserts and their bounded counters share the
+transport-hint write scope. These writes preserve existing consent quiet
+evidence. The guard denies changes to the cache owner identity and any
+business tables. Unknown or ordinary durable writes still invalidate hints.
+
+Outbound history publishes optional retained hints in batches of up to 16
+acknowledgements. An interrupted page can lose its buffered hints and recover
+through ordinary reads. Local history validation reads the published order
+pointer and its job together and still checks it against current scope metadata
+and the captured generation after network waits. Ranked header reads share up to
+256 entries per repository. Reuse requires the same order job, rank and database
+source epoch. Each finite view applies its own commit cutoff.
+A standalone validation may reuse its own successful repository check on the
+same leased connection. Each repository retains the last conversation's
+scalar history binding, one published causal order and one set of network
+authority revisions. These observations require both
+the same committed MAIN file version and the same source epoch. Reads inside
+transactions inspect the current SQL rows. Runtime authorization, file consent
+and the exact relay custody probe still use their respective owners. The participant requests
+missing bodies one at a time. Retirement, expiry, replacement and destructive
+changes reset the cursor through the
 existing post-office policy owner; a cursor cannot extend retention.
 
+Paged fingerprint metadata keeps the newest admitted revision per principal,
+conversation and sync mode within the shared cache bound. Reuse still requires
+the exact fresh authority stamp. With no retired selection work, admission
+skips the separate guarded cleanup transaction. Outgoing history reads a
+wrapper hint only when its event reaches the next custody probe. Selected
+controls and history share up to 2,048 mailbox/inner/outer ID triples from
+authenticated mappings or accepted uploads. Both paths recheck current
+permission and relay custody. At capacity, inserting a new pair evicts the
+oldest pair. The mappings survive upload-view eviction and expire on node exit. Interrupted pages leave their remaining
+hints unread. File dispatch retains the last accepted row when a competing upload
+evicts its prepared view. It shares the existing 64-prefix limit with history
+publication. Resumption requires the same ready selection, source stamp and
+authenticated relay binding, with both relay progress counters at or above
+their saved floors. Replacement, rollback or a changed source restarts the scan. The target still requires an authenticated custody check. A missing or unreadable hint follows
+the existing authenticated send path.
+
 Outgoing history first compares an exact authorization-qualified source stamp.
-Unchanged completed views read no historical bodies. When export eligibility has no
+Unchanged completed views read no historical bodies. For a selected historical event with a cached
+wrapper ID, only one custody probe is needed per upload attempt. A negative
+answer leads to the authorized body read and upload. The current source and
+upload authority are still checked around network awaits, with the projection
+locked before the upload entry. When export eligibility has no
 peer-Have-dependent ancestor closure, changing the peer's Have only changes the
 read filter and cursor binding: it neither stages those IDs in SQL nor rebuilds
 completed export flags. Closure-dependent sibling/own exports retain exact-Have
@@ -3057,6 +3160,12 @@ finite canonical metadata prefix through the existing participant selection
 owner, retaining causal, privacy, sibling and file-consent checks. Ordinary
 appends extend a valid completed prefix; invalid authority or ordering rebuilds
 the selection. Incomplete cached views must also be revalidated before reuse.
+When competing publishers displace an unfinished upload, the cache keeps at
+most 64 publication cursors containing IDs, a rank and a source stamp. A
+returning publisher can continue from its cursor only after reacquiring the
+same prepared SQL selection under the same source stamp. Discarding the cursor
+or rebuilding the selection starts a fresh scan. These cursors hold no storage
+leases and provide no evidence of current custody.
 The channel checkpoint owner can prepare this captured prefix without publishing
 it as the current whole channel. Background and network preparation share
 immutable event/canonical-job graph answers; each caller still checks its own
@@ -3079,7 +3188,10 @@ history-publication intent on indexed relays.
 It probes fresh remote incarnation/destructive metadata and publishes authorized
 history plus identity supplements, without processing incoming IDs, resuming inbox
 repairs or republishing unrelated receive-consent sweeps for every file. Its fresh
-remote probe still returns one bounded metadata page. The
+remote probe still returns one bounded metadata page. Indexed private-file dispatch
+selects the account identity for its exact file and recipient manifest. A group-file
+dispatch has no private manifest identity to look up. The upload rechecks the
+selected identity against the current recipient projection. The
 participant runtime's independent mailbox drains import approvals, refusals and
 completion; custody callbacks still check their latest durable state before
 sending. A purpose-specific local hint key uses the same bounded owner and
@@ -3199,18 +3311,33 @@ This is not present custody: a finite relay can evict old history. It intentiona
 gives up automatic archival refill after eviction; the source retains history for
 direct receiver recovery and explicitly requested delivery work. A selected exact
 confirmation checks real current durable HAVE, and a missing target revalidates
-the existing export and uploads that target alone. The local history/authority
+the existing export and uploads that target alone. A successful explicit modern HAVE (including the HAVE after a repair upload)
+supplies the caller's exact custody answer on that same authenticated round.
+Legacy selection still requires a separate scope-matched custody request.
+For send-only background publication the signed mailbox checkpoint can also
+retain the logical-order job and last contiguous rank actually dispatched. A
+fresh remote binding and nonregressing floor qualify reuse across an ordinary
+local append. Selection gaps, replaced order jobs and missing checkpoints fall
+back to current authorized traversal. Skipping a dispatched prefix returns no
+selected IDs and cannot confirm an explicit target. The local history/authority
 stamp captured before target resolution must still match before and after HAVE
 and repair; unknown or changed evidence defers confirmation. Legacy negotiation
 retains its ordinary dispatch and separate custody check. Transport and storage failures
 remain failures, while unknown or changed local source/authority stamps retain
 normal preparation. Duplex incoming cursor reset and dependency repair are
 unchanged.
-Genuine queued group-file work uses a distinct send-only file-dispatch purpose:
+Queued private and group files use a distinct send-only file-dispatch purpose:
 it must recover all signed chunks for its current retained receiver demand, not
 reuse an archival dispatch watermark. Its local key remains in the bounded
 publication-hint class and cannot evict receive checkpoints. The owning durable
 file-demand settlement still controls whether this work can be scheduled.
+Group-file consent uses the same verified checkpoint state to establish event
+visibility and current membership. The active account, published order, pending
+recalls, acceptance root and event ancestry are checked under the connection
+guard before that state is used.
+Peer reconciliation drains each selected relay mailbox once per turn. DM and
+receipt projections both retry after that exchange. Direct sync still addresses
+each conversation separately.
 Authenticated cursor rejection and regression below the recorded revision/commit
 floors invalidate a qualification even when the incarnation fields still match.
 Partial pages use their authenticated window bounds for these comparisons.
@@ -3433,6 +3560,14 @@ The same opt-in owner keeps cumulative, saturating mailbox reason counters and
 at most 4,096 exact recent mailbox/outer-ID pairs in memory. IDs are never logged;
 a first observation does not prove a newly created wrapper. Hooks use `try_lock`
 and may drop observations under contention, so zero is not proof of absence.
+History authority checks, custody probes, negative custody responses and
+retained-prefix lookup turns are counted independently so an advancing repair can be distinguished from
+repeated reconciliation. Stale-view counters distinguish repository and policy
+rejection from changed roster proofs, file scopes, control revisions or
+membership. These counters add no storage reads or timers. The repository
+captures source revision, destructive revision and raw policy watermarks under
+one read guard per network observation. History binding uses the same
+validated retirement row for its lifecycle, epoch and revision.
 Receive classification, hint/GET, receipt reuse/rejection and upload-view/stamp
 reasons do not replace or repeat protocol authorization. Counter snapshots and
 cursor reservations release the observer guard before storage access or logging.

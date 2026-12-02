@@ -2115,7 +2115,12 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
     let root = tempfile::tempdir().unwrap();
     let (node, names) = profile_publisher_fixture(root.path());
     let (sent, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    let name_passes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_names = name_passes.clone();
     *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if phase == "profile_publisher_names" {
+            observed_names.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if phase == "profile_publisher_read" {
             let _ = sent.send(());
         }
@@ -2130,6 +2135,10 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
         .await
         .unwrap()
         .unwrap();
+    node.storage.database().transaction(|connection| {
+        connection.execute_batch("CREATE TABLE unrelated_profile_publisher_input (id INTEGER); INSERT INTO unrelated_profile_publisher_input VALUES (1)")?;
+        Ok(())
+    }).unwrap();
     // Isolated actual owner and real time: no incidental startup producers or paused-clock mismatch.
     let unexpected = tokio::time::timeout(Duration::from_secs(7), reads.recv())
         .await
@@ -2143,11 +2152,16 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
     let _ = owner.await;
     assert!(
         !unexpected,
-        "unchanged idle publisher must not query profile storage"
+        "an unrelated committed database write must not query profile storage"
     );
     assert!(
         source_woke,
         "profile source change must wake publisher without a roster mutation"
+    );
+    assert_eq!(
+        name_passes.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "a profile-only wake must not replay peer names"
     );
 }
 
@@ -2590,6 +2604,15 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         .prepare_current_profile_delivery(&peer)
         .unwrap()
         .unwrap();
+    // A previously fast route now closes during authentication. Its head
+    // start must still fall back to the real indexed relay.
+    node.sessions
+        .control_succeeded(&peer.public, peer.addr, Duration::from_millis(25));
+    assert!(
+        node.sessions
+            .routing_cost(&peer.public, peer.addr)
+            .is_some_and(|cost| cost <= Duration::from_millis(100))
+    );
     assert_eq!(
         Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
         super::super::profile_io::ProfilePublicationOutcome::Complete
@@ -2662,7 +2685,10 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         failed,
         super::super::opaque_relay::PublicationObservation::Deferred
     );
-    let observation = node.observe_profile_relay(conversation).await.unwrap();
+    let observation = node
+        .observe_profile_relay(&peer.public, conversation)
+        .await
+        .unwrap();
     assert_eq!(
         observation.0,
         super::super::opaque_relay::PublicationObservation::QualifiedUnchanged
@@ -2673,7 +2699,10 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         "permission revoked after captured proof cannot qualify"
     );
     node.set_post_office_permissions(true, true);
-    let observation = node.observe_profile_relay(conversation).await.unwrap();
+    let observation = node
+        .observe_profile_relay(&peer.public, conversation)
+        .await
+        .unwrap();
     node.set_profile_display_name("New source").unwrap();
     node.prepare_current_profile_delivery(&peer)
         .unwrap()
@@ -2697,7 +2726,10 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     );
     *node.roster.lock().unwrap() = Roster::default();
     assert_eq!(
-        node.observe_profile_relay(conversation).await.unwrap().0,
+        node.observe_profile_relay(&peer.public, conversation)
+            .await
+            .unwrap()
+            .0,
         super::super::opaque_relay::PublicationObservation::Deferred,
         "missing candidates never qualify"
     );

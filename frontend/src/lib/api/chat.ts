@@ -447,8 +447,18 @@ export const chat = {
       expiresAtMs,
       ...(protection ? { protection } : {}),
     }),
-  ownerHistory: (owner: string, account: string, limit: number) =>
-    invoke<HistoryItem[]>("owner_account_history", { owner, account, limit }),
+  ownerHistory: (
+    owner: string,
+    account: string,
+    limit: number,
+    sinceMs?: number,
+  ) =>
+    invoke<HistoryItem[]>("owner_account_history", {
+      owner,
+      account,
+      limit,
+      ...(sinceMs === undefined ? {} : { sinceMs }),
+    }),
   deliveryStatuses: (owner: string, account: string, ids: string[]) =>
     invoke<
       Array<{
@@ -672,8 +682,12 @@ export const chat = {
       applied: number;
       cursor: string | null;
     }>("fetch_channel_history_page", { channelId, cursor }),
-  channelHistory: (channelId: string, limit: number) =>
-    invoke<HistoryItem[]>("channel_history", { channelId, limit }),
+  channelHistory: (channelId: string, limit: number, sinceMs?: number) =>
+    invoke<HistoryItem[]>("channel_history", {
+      channelId,
+      limit,
+      ...(sinceMs === undefined ? {} : { sinceMs }),
+    }),
   reactChannel: (
     channelId: string,
     target: string,

@@ -1564,6 +1564,7 @@ async fn installed_sticker_header_export_refuses_unsupported_manifests_and_forei
         EventKind::Message,
         ciphertext,
     );
+    let parent = event.id;
     node.log.lock().unwrap().append_durable(event).unwrap();
     install(AnyManifest::V3(copied));
     assert!(
@@ -1571,6 +1572,33 @@ async fn installed_sticker_header_export_refuses_unsupported_manifests_and_forei
             .unwrap()
             .is_none(),
         "retaining another author's ciphertext does not let this node export it as its own signed proof"
+    );
+    let file = ConversationId::new([74; 32]);
+    let surplus = Event::new(
+        &foreign,
+        file,
+        2,
+        vec![parent],
+        2,
+        0,
+        EventKind::Message,
+        vec![1],
+    );
+    node.log.lock().unwrap().append_durable(surplus).unwrap();
+    let body_reads = || {
+        node.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts()
+    };
+    let before = body_reads();
+    assert!(node.sticker_chunk_proof(file).unwrap().is_none());
+    assert_eq!(
+        body_reads(),
+        before,
+        "a chain longer than the manifest must be rejected before reading chunk bodies"
     );
 }
 

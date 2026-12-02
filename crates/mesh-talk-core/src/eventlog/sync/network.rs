@@ -217,6 +217,20 @@ pub trait NetworkSyncStore {
     ) -> Result<Option<Self::View>, LogError> {
         Ok(None)
     }
+    /// Only the legacy preparation owner may resume this partial selection.
+    fn take_legacy_view(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<Self::View>, LogError> {
+        self.take_custody_view(conversation)
+    }
+
+    fn retain_legacy_preparation(
+        &mut self,
+        view: Self::View,
+    ) -> Result<Option<Self::View>, LogError> {
+        self.retain_range_view(view)
+    }
     /// Return ownership after an exact custody query and final validation, or
     /// after an ordinary Response and its terminal Have have both been sent,
     /// or after the requester's complete probe/followup exchange. This is one

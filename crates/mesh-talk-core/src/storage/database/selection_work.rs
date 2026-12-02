@@ -41,7 +41,7 @@ unsafe extern "C" fn authorize(
     context: *mut c_void,
     action: c_int,
     table: *const c_char,
-    _: *const c_char,
+    column: *const c_char,
     database: *const c_char,
     _: *const c_char,
 ) -> c_int {
@@ -69,6 +69,29 @@ unsafe extern "C" fn authorize(
                     CStr::from_ptr(database).to_bytes(),
                 )
             };
+            if database == b"main" && matches!(purpose, Purpose::TransportHint) {
+                if table == b"opaque_retained_hints" {
+                    return if action == ffi::SQLITE_INSERT {
+                        ffi::SQLITE_OK
+                    } else {
+                        ffi::SQLITE_DENY
+                    };
+                }
+                if table == b"opaque_hint_owner" {
+                    // The singleton also stores identity. Only usage counters
+                    // belong to optional retention, never the owner columns.
+                    return if action == ffi::SQLITE_UPDATE
+                        && !column.is_null()
+                        && matches!(
+                            unsafe { CStr::from_ptr(column).to_bytes() },
+                            b"records" | b"bytes"
+                        ) {
+                        ffi::SQLITE_OK
+                    } else {
+                        ffi::SQLITE_DENY
+                    };
+                }
+            }
             // TEMP scratch is not part of MAIN work evidence. Trigger writes
             // back into MAIN are authorized independently and remain fenced.
             let selection_scratch = database == b"participant_work"

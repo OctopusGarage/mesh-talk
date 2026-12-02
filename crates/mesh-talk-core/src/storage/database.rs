@@ -585,7 +585,7 @@ impl EncryptedDatabase {
     fn main_data_version(&self) -> Result<Option<u32>, LogError> {
         self.read(Self::main_data_version_on)
     }
-    fn main_data_version_on(connection: &Connection) -> Result<Option<u32>, LogError> {
+    pub(crate) fn main_data_version_on(connection: &Connection) -> Result<Option<u32>, LogError> {
         let mut version = 0u32;
         // SAFETY: read holds the connection mutex and its live handle;
         // "main" is static/NUL-terminated and this opcode writes exactly
@@ -678,7 +678,7 @@ impl EncryptedDatabase {
     }
     /// Optional protocol checkpoints/wrapper hints and their bounded usage only.
     /// These do not change consent authority, source history or current custody.
-    /// Trigger side effects and writes outside these three tables are denied.
+    /// Writes outside explicitly allowed hint tables and usage columns are denied.
     #[track_caller]
     pub(crate) fn transport_hint_transaction<T>(
         &self,
@@ -1145,6 +1145,36 @@ mod tests {
         assert_ne!(db.work_hint_stamp().unwrap(), Some(prior));
         assert_eq!(body(&db), "real change");
     }
+    #[test]
+    fn retained_transport_hints_preserve_work_stamp_and_cannot_change_identity() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = selection_fixture(&directory);
+        db.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE opaque_retained_hints(id INTEGER);
+                 CREATE TABLE opaque_hint_owner(identity TEXT,records INTEGER,bytes INTEGER);
+                 INSERT INTO opaque_hint_owner VALUES('original',0,0)",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let stamp = db.work_hint_stamp().unwrap();
+        db.transport_hint_transaction(|c| {
+            c.execute("INSERT INTO opaque_retained_hints VALUES(1)", [])?;
+            c.execute("UPDATE opaque_hint_owner SET records=1,bytes=64", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(db.work_hint_stamp().unwrap(), stamp);
+        assert!(
+            db.transport_hint_transaction(|c| {
+                c.execute("UPDATE opaque_hint_owner SET identity='replacement'", [])?;
+                Ok(())
+            })
+            .is_err()
+        );
+    }
+
     #[test]
     fn channel_scheduling_guard_preserves_business_owner_and_cross_purpose_fences() {
         let directory = tempfile::tempdir().unwrap();

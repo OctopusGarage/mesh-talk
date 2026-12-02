@@ -385,6 +385,7 @@ impl Node {
 
     pub(in crate::node) async fn observe_profile_relay(
         &self,
+        recipient: &crate::identity::device::PublicIdentity,
         conv: ConversationId,
     ) -> Result<
         (
@@ -393,14 +394,28 @@ impl Node {
         ),
         SessionError,
     > {
+        if !self
+            .post_office_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
+            || !self
+                .post_office_send_enabled
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Ok((
+                super::opaque_relay::PublicationObservation::Deferred,
+                Vec::new(),
+            ));
+        }
         let me = self.identity.public();
         let targets = self
-            .historical_dm_peers()
-            .into_iter()
-            .map(|proof| proof.public())
-            .filter(|recipient| {
-                conv == crate::node::conversation::dm_conversation_id(&me, recipient)
+            .historical_author(&recipient.ed25519_pub)
+            .filter(|proof| {
+                proof.public() == *recipient
+                    && self.historical_dm_peer_allowed(proof)
+                    && conv == crate::node::conversation::dm_conversation_id(&me, recipient)
             })
+            .map(|proof| proof.public())
+            .into_iter()
             .collect();
         let (_, observation, proofs) = self
             .replicate_profile_observing(conv, targets, None, None, true)
@@ -500,82 +515,39 @@ impl Node {
                 let result = if observe {
                     self.observe_history_publication(&mut channel, recipient, conv)
                         .await
+                        .map(|(events, observation, proofs)| (events, observation, proofs, false))
                 } else {
-                    self.opaque_history_publication_round_for(
-                        &mut channel,
-                        recipient,
-                        conv,
-                        confirm,
-                    )
-                    .await
-                    .map(|events| {
-                        (
-                            events,
-                            super::opaque_relay::PublicationObservation::Deferred,
-                            Vec::new(),
-                        )
-                    })
+                    self.publish_history_with_custody(&mut channel, recipient, conv, confirm)
+                        .await
+                        .map(|(events, held)| {
+                            (
+                                events,
+                                super::opaque_relay::PublicationObservation::Deferred,
+                                Vec::new(),
+                                held,
+                            )
+                        })
                 };
-                let Ok((events, observation, round_proofs)) = result else {
+                let Ok((events, observation, round_proofs, held)) = result else {
                     quiet = false;
                     continue;
                 };
                 proofs.extend(round_proofs);
                 quiet &=
                     observation == super::opaque_relay::PublicationObservation::QualifiedUnchanged;
-                // Sync completion is not durable custody. Probe the exact
-                // recipient-encrypted wrapper before publishing a relay copy.
-                if let Some(id) = confirm {
-                    let mut mailboxes = vec![
-                        crate::postoffice::opaque::RelayMailbox::new(
-                            &self.identity,
-                            recipient,
-                            &po.public,
-                        )
-                        .map_err(|error| SessionError::Serialization(error.to_string()))?,
-                    ];
-                    if self.bridge_directory_allowed() {
-                        mailboxes.push(
-                            crate::postoffice::opaque::RelayMailbox::federated(
-                                &self.identity,
-                                recipient,
-                            )
-                            .map_err(|error| SessionError::Serialization(error.to_string()))?,
-                        );
-                    }
-                    let mut held = false;
-                    for (_, outer) in events.iter().filter(|(inner, _)| *inner == id) {
-                        for mailbox in &mailboxes {
-                            if super::session::request_durable_have(
-                                &mut channel,
-                                mailbox.id(),
-                                *outer,
-                            )
-                            .await?
-                            {
-                                held = true;
-                                break;
-                            }
-                        }
-                        if held {
-                            break;
-                        }
-                    }
-                    if held {
-                        self.publish_channel_custody(conv, id, &po.public, true, false, true)
+                if let Some(id) = confirm.filter(|_| held) {
+                    self.publish_channel_custody(conv, id, &po.public, true, false, true)
+                        .map_err(|error| SessionError::Serialization(error.to_string()))?;
+                    let changed = {
+                        let mut store = self.channel_custody.lock().expect("channel custody lock");
+                        let before = store.revision();
+                        store
+                            .confirm(id, &format!("relay:{}", po.public.user_id()))
                             .map_err(|error| SessionError::Serialization(error.to_string()))?;
-                        let changed = {
-                            let mut store =
-                                self.channel_custody.lock().expect("channel custody lock");
-                            let before = store.revision();
-                            store
-                                .confirm(id, &format!("relay:{}", po.public.user_id()))
-                                .map_err(|error| SessionError::Serialization(error.to_string()))?;
-                            store.revision() != before
-                        };
-                        if changed {
-                            self.delivery_status_notify.notify_waiters();
-                        }
+                        store.revision() != before
+                    };
+                    if changed {
+                        self.delivery_status_notify.notify_waiters();
                     }
                 }
                 self.recycle_sync_channel(channel);
@@ -1690,21 +1662,23 @@ impl Node {
                             }
                         }
                         if self.file_progress(fc)?.is_some_and(|p| p.done >= p.total) {
-                            self.persist_media_if_complete(fc);
+                            let saved = self.persist_media_if_complete(fc);
                             let managed = self
                                 .files
                                 .lock()
                                 .expect("files lock not poisoned")
                                 .manifest(fc)?
                                 .as_ref().is_some_and(super::media_store::manifest_is_media);
-                            if !managed || self.local_media_recovery_complete(fc)?
-                            {
+                            let finished = !managed || self.local_media_recovery_complete(fc)?;
+                            if finished {
                                 self.files.lock().expect("files lock").finish_download(work)?;
                             }
                             // Incomplete durable completion retains this download
                             // for a real change or the bounded repair deadline;
                             // an unchanged failure must not wake its own retry.
-                            self.note_file_change();
+                            if saved || finished {
+                                self.note_file_change();
+                            }
                         }
                         Ok(())
                     }
@@ -2991,15 +2965,24 @@ impl Node {
                     .pending_receive_ids(conv, 128, 8 * 1024 * 1024)?
             };
             for id in candidates {
-                let Some(event) = self.log.lock().expect("log mutex not poisoned").get(&id)? else {
+                if delivery.receipt_waits_for_original(id) {
+                    continue;
+                }
+                let Some(event) = self
+                    .log
+                    .lock()
+                    .expect("log mutex not poisoned")
+                    .get_verified_retained(&id)?
+                else {
                     continue;
                 };
-                if let Some(proof) = self.historical_author(event.author.ed25519_pub()) {
+                let author = event.event().author.ed25519_pub();
+                if let Some(proof) = self.historical_author(author) {
                     let _ = self.accept_dm_event(&event, &proof, &mut delivery)?;
                 } else if let Some(device) = self
                     .linked_devices()
                     .into_iter()
-                    .find(|device| device.public.ed25519_pub == *event.author.ed25519_pub())
+                    .find(|device| device.public.ed25519_pub == *author)
                 {
                     let _ = self.accept_dm_event_with_author(
                         &event,

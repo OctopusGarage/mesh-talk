@@ -429,24 +429,21 @@ it("keeps repeated roster pages out of document and full group refreshes", async
     expect(commands).toContain("owner_roster_observation");
     expect(commands).not.toContain("list_accounts");
     expect(changes).toEqual(["roster", "roster", "roster"]);
-    kinds = undefined;
-    invoke.mockClear();
-    captured.current?.onReceptionWake(scope);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(invoke.mock.calls.map(([command]) => command)).toContain(
-      "list_channels",
-    );
-    expect(changes[changes.length - 1]).toBe("state");
-    for (const malformed of [
+    for (const broadHint of [
+      undefined,
+      ["state"],
       "roster",
       ["unknown"],
       { roster: true },
       Array(8).fill("roster"),
     ]) {
-      kinds = malformed;
+      kinds = broadHint;
       invoke.mockClear();
       captured.current?.onReceptionWake(scope);
       await vi.advanceTimersByTimeAsync(0);
+      expect(invoke.mock.calls.map(([command]) => command)).not.toContain(
+        "list_channels",
+      );
       expect(changes[changes.length - 1]).toBe("state");
     }
   } finally {
@@ -4618,6 +4615,48 @@ it("baselines inactive history then discovers only new external sibling imports"
   expect(useChat.getState().unread["channel:team"]).toBe(1);
 });
 
+it("parks fallback history on blur and bounds resumed reads to ten days", async () => {
+  let focused = false;
+  vi.stubGlobal("document", {
+    visibilityState: "visible",
+    hasFocus: () => focused,
+  });
+  const reads: number[] = [];
+  invoke.mockImplementation((command: string, args?: { sinceMs?: number }) => {
+    if (command === "owner_node_identity")
+      return Promise.resolve({
+        owner: "host",
+        device_id: "me",
+        account_id: "myacct",
+        history_revision: 1,
+      });
+    if (command === "list_accounts")
+      return Promise.resolve([
+        { account_id: "peer", names: [], device_count: 1 },
+      ]);
+    if (command === "owner_account_history") {
+      reads.push(args!.sinceMs!);
+      if (reads.length === 1) focused = false;
+    }
+    return Promise.resolve([]);
+  });
+  const before = Date.now() - 10 * 86400000;
+  await useChat.getState().refreshRoster();
+  expect(reads).toEqual([]);
+  focused = true;
+  await useChat.getState().refreshRoster();
+  expect(reads).toHaveLength(1);
+  expect(useChat.getState().historyScanBusy).toBe(false);
+  focused = true;
+  await useChat.getState().refreshRoster();
+  expect(useChat.getState().historyRevision).toBe(1);
+  expect(reads.length).toBeGreaterThan(1);
+  for (const since of reads) {
+    expect(since).toBeGreaterThanOrEqual(before);
+    expect(since).toBeLessThanOrEqual(Date.now() - 10 * 86400000);
+  }
+});
+
 it("bounds import scan work per poll and visits later conversations", async () => {
   invoke.mockImplementation((command: string) => {
     if (command === "owner_node_identity")
@@ -8067,12 +8106,13 @@ it.each(["documents", "sync_status", "read_receipts"])(
       expect(groupCalls()).toEqual({ groups: 0, members: 0, personal: 0 });
       expect(changes).toEqual(["state"]);
       expect(scopes).toEqual([domain]);
-      // A broad arrival in the same page must still refresh current authority.
+      // Broad events still read current personal authority. Group repair joins
+      // the existing roster lane and can reuse the recent group projection.
       invoke.mockClear();
       kinds = [domain, "state"];
       captured.current!.onReceptionWake(scope);
       await vi.advanceTimersByTimeAsync(0);
-      expect(groupCalls()).toEqual({ groups: 1, members: 2, personal: 1 });
+      expect(groupCalls()).toEqual({ groups: 0, members: 0, personal: 1 });
       // Future direct-event domains also retain conservative legacy recovery.
       invoke.mockClear();
       captured.current!.onStateChanged({
@@ -8080,7 +8120,7 @@ it.each(["documents", "sync_status", "read_receipts"])(
         kind: "unknown-future-domain",
       });
       await vi.advanceTimersByTimeAsync(0);
-      expect(groupCalls()).toEqual({ groups: 1, members: 2, personal: 1 });
+      expect(groupCalls()).toEqual({ groups: 0, members: 0, personal: 1 });
     } finally {
       stop();
       unsubscribe();

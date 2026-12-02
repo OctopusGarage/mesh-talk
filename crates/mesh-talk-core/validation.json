@@ -345,6 +345,7 @@
             "node::account_group::tests::owner_targets::legacy_owner_transfers_to_a_deterministic_accepted_target_device",
             "node::account_sync::",
             "node::channel_account_maintenance::tests::scheduling_input_waits_for_history_without_blocking_its_reactor",
+            "node::channel_account_maintenance::tests::unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions",
             "node::channels::fanout_tests::channel_custody_startup_continues_beyond_one_bounded_page_before_parking",
             "node::channels::fanout_tests::channel_custody_input_change_requires_complete_sweep_from_retained_cursor",
             "node::channels::fanout_tests::settled_channel_custody_waits_for_semantic_change_instead_of_three_second_scan",
@@ -435,6 +436,7 @@
             "node::node::tests::channel_member_recovers_missed_message_from_peer",
             "channel_custody_retry_skips_own_siblings_and_already_confirmed_account",
             "channel_custody_retry_turn_verifies_shared_certificate_once_across_rows",
+            "channel_custody_scheduling_tracks_group_rows_without_restarting_for_private_messages",
             "custody_retry_classes_each_rotate_through_all_competing_peers",
             "routed_offline_member_does_not_starve_sibling_custody_report_after_history_recovers",
             "custody_report_progresses_while_unrelated_channel_recovery_is_held",
@@ -456,7 +458,7 @@
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
           {
-            "name": "One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts. Member-count qualification reads each signed holder witness once within that decision; subsequent observations recheck durable readability. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error.",
+            "name": "One bounded status request or 128-row custody repair turn reuses only intrinsic verification under complete fixed-size certificate keys; document readability, holder binding, tombstones, membership and replica policy remain live per row. Status requests combine member and post-office counts. Count and route selection share each row's signed holder witnesses. Historical migration ignores read receipts and display-only changes. An identical local publication verifies the durable bytes and repairs missing payloads without advancing the signed head. Unknown counts stay distinct from zero and turn/request-local reuse expires on return or error. When the kind index is ready, small known group sets scope message and manifest scheduling revisions to those groups. A cold index or larger set retains conservative invalidation. Member repair reads member witnesses only. Display also checks positive relay witnesses when determining readability.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
@@ -620,6 +622,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
             "historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers",
             "node::privacy_routing::tests::",
@@ -774,7 +777,7 @@
             "reference": "docs/ARCHITECTURE.md"
           },
           {
-            "name": "Only the actual signed-receipt publication owner may finish its queue after a completed alternative establishes exact custody and cancel its unfinished alternative; original message custody remains Awaiting, and absent direct/relay custody retains the receipt.",
+            "name": "Only the actual signed-receipt publication owner may finish its queue after a completed alternative establishes exact custody and cancel its unfinished alternative; original message custody remains Awaiting, and absent direct/relay custody retains the receipt. A direct receipt publication processes its control conversation once and does not start a second exchange for the same scope after exact durable Have.",
             "reference": "docs/network-design-reference.md#state-and-concurrency-contract"
           },
           {
@@ -790,7 +793,7 @@
             "reference": "docs/network-design-reference.md#8-resource-budgets-compatibility-and-performance"
           },
           {
-            "name": "Repeated known routes validate full keys before cloning; discovery snapshots use bounded operation-local full Ed/X/account indexes, preserve peer order and current policy, and expose persistence failure without publishing uncommitted route changes.",
+            "name": "Repeated known routes validate full keys before cloning; channel scheduling reuses the historical endpoint digest across reads and invalidates it after a successful route save. Discovery snapshots use bounded operation-local full Ed/X/account indexes, preserve peer order and current policy, and expose persistence failure without publishing uncommitted route changes.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
           }
         ]
@@ -1517,7 +1520,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Opt-in work observations read at most sixty-four order metadata rows through a fenced indexed cursor and one Profile-maintenance job, including stale selection revisions and an opaque progress tag, without body hydration, writes, raw message identifiers or authority grants; default runtime operation performs no observation query.",
+            "name": "Incoming pages batch at most sixteen freshly validated retained IDs and fall back on missing evidence or pending repair. An ordinary append can reuse a hole-free dispatched prefix on the same order job and authenticated mailbox. Exact modern confirmation forwards the already validated durable HAVE to its caller. Legacy confirmation still checks exact custody. A cached historical wrapper without dispatch evidence issues one relay custody probe per attempt before repair; source authority is rechecked around network awaits. The network observation captures all repository authority revisions under one read guard and fails closed on unreadable or incomplete evidence. Opt-in work observations count stale-view reasons, authority checks, probes and misses and read at most sixty-four order metadata rows through a fenced indexed cursor and one Profile-maintenance job, including stale selection revisions and an opaque progress tag, without body hydration, writes, raw message identifiers or authority grants; default runtime operation performs no observation query.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
@@ -2518,7 +2521,7 @@
         "guide": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
         "invariants": [
           {
-            "name": "Pending sticker metadata is a read-only keyset projection with bounded selected rows, continuation through filtered pages, current receive eligibility and re-demand after source-cache eviction; nested policy traversal retains its existing cost.",
+            "name": "Pending sticker metadata is a read-only keyset projection with bounded selected rows, continuation through filtered pages, current receive eligibility and re-demand after source-cache eviction; nested policy traversal retains its existing cost. Indexed sticker proof export rejects a mismatched chunk count before body reads",
             "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
@@ -2828,11 +2831,13 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::group_file_delivery_tests::",
+            "count_and_last_id_matches_clock_order_without_body_reads",
             "node::serving::file_recovery_tests::",
             "node::group_file_delivery::authorization_tests::",
             "node::file_consent_tests::",
             "node::file_consent::",
             "node::file_consent_store::",
+            "node::filebook::indexed::tests::consent_offer_scan_reuses_small_author_window_and_observes_changes",
             "node::filebook::indexed::tests::group_custody_dispatch_",
             "node::files::channel_receive::tests::",
             "node::file_completion::",
@@ -2871,7 +2876,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "Group custody requires retained signed ciphertext and the self-authored final chunk header; managed plaintext may satisfy UI export/progress but never network dispatch. Missing ciphertext causes zero relay attempts and no false settlement, and restored original signed chunks can re-enter the owning queue.",
+            "name": "Signed group completions match the indexed retained count and clock/ID tail without loading chunk bodies. Group custody requires retained signed ciphertext and the self-authored final chunk header; managed plaintext may satisfy UI export/progress but never network dispatch. Missing ciphertext causes zero relay attempts and no false settlement, and restored original signed chunks can re-enter the owning queue.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
@@ -2887,7 +2892,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "Four heavy authorization views retain and advance finite pending work; failed preparation retains a nonrenewing five-minute repair hold, lets healthy scopes advance and resumes on matching checkpoint publication without lost wakes. Discovery and queued jobs retain held deadlines. Bounded job qualifications compare current nonmissing authority versions before unchanged retries, without replacing fresh offer, consent or exact custody checks. Consent discovery coalesces replayable cursor checkpoints while preserving bounded fair rotation, restart progress and exact owner fencing. Indexed ordinary-message, group-control and group-file custody publication has an explicit outgoing intent and local checkpoint namespace: it performs no incoming ID processing, pending repair or unrelated consent sweep, preserves old duplex receipt bytes, retains identity supplements and renews group-file custody after a fresh signed receiver request following remote replacement, and consumes approvals/refusals from independent runtime drains. Legacy duplex fallback and global receive policy remain unchanged.",
+            "name": "Four heavy authorization views retain and advance finite pending work; failed preparation retains a nonrenewing five-minute repair hold, lets healthy scopes advance and resumes on matching checkpoint publication without lost wakes. Discovery and queued jobs retain held deadlines. Bounded job qualifications compare current nonmissing authority versions before unchanged retries, without replacing fresh offer, consent or exact custody checks. Consent discovery coalesces replayable cursor checkpoints while preserving bounded fair rotation, restart progress and exact owner fencing. Indexed ordinary-message, group-control and group-file custody publication has an explicit outgoing intent and local checkpoint namespace: it performs no incoming ID processing, pending repair or unrelated consent sweep, preserves old duplex receipt bytes, retains the exact private-file identity supplement on file dispatch, avoids unrelated private identities on group-file dispatch, and renews group-file custody after a fresh signed receiver request following remote replacement, and consumes approvals/refusals from independent runtime drains. Legacy duplex fallback and global receive policy remain unchanged.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
@@ -2895,7 +2900,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "Private file failure reservations bind exact attempts and eligible routes, survive cancelled awaits, start bounded backoff at completion and cannot be evicted while active or cooling. Retained relay/consent holds gate admission before route preparation. Relay-held work uses fixed five-minute repair plus exact recipient/relay availability, policy and network changes; ordinary heartbeats never renew holds. Pre-work observations survive completion races, same-endpoint receiver recovery stays prompt and silent relay loss repairs without confirming recipient delivery. Consent expiry/Accepted release remains separate and due work revalidates authority. Quiet wakes preserve durable destinations; clean steps and route replacements retain progress, while failed retirement remains cooled.",
+            "name": "Private file failure reservations bind exact attempts and eligible routes, survive cancelled awaits, start bounded backoff at completion and cannot be evicted while active or cooling. Queued, running and held destinations skip duplicate admission before route preparation. An empty durable delivery queue stays parked across unrelated roster announcements and wakes on new durable demand. Repeated recovery reuses installed row ownership only for the same replay, device and account. Insertions qualify or invalidate that result and pending journal intents always undergo their own check. Relay-held work uses fixed five-minute repair plus exact recipient/relay availability, policy and network changes; ordinary heartbeats never renew holds. Pre-work observations survive completion races, same-endpoint receiver recovery stays prompt and silent relay loss repairs without confirming recipient delivery. Consent expiry/Accepted release remains separate and due work revalidates authority. Quiet wakes preserve durable destinations; clean steps and route replacements retain progress, while failed retirement remains cooled.",
             "reference": "docs/ARCHITECTURE.md"
           },
           {
@@ -3197,12 +3202,20 @@
             "node::search::tests::account_ever_history_",
             "node::conversation::tests::",
             "receipt_retirement",
+            "retained_receipt_waits_for_original_then_authenticates_again",
             "node::delivery_receipt::tests::",
             "node::transcript_repository::tests::",
             "node::delivery_runtime::lock_order_tests::",
             "node::account_sync::archive::lock_order_tests::",
             "node::account_file_repository::tests::",
             "runtime_metadata_",
+            "receive_retry_reuses_complete_ids_until_queue_evidence_changes",
+            "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
+            "published_generation_observes_committed_source_and_retirement",
+            "published_stub_checks_current_file_type_length_and_bytes",
+            "history_stamp_reuses_only_current_conversation_binding",
+            "group_file_offer_reads_one_visible_membership_state",
+            "participant_interleaved_index_pages_stay_resident_on_reopen",
             "selected_history_and_archive_wait_for_admitted_recall_before_body_reads",
             "retained_channel_without_checkpoint_cannot_publish_saved_plaintext",
             "indexed_runtime_recent_history_",
@@ -3285,7 +3298,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Settled ordinary and control receive callbacks and complete scoped unresolved pages preserve unchanged queue ordering without SQL mutations, committed writes or body reads. Bounded lookahead retains partial-page and oversized-attempt fairness; terminal rows retire and account fences remain current.",
+            "name": "DM discovery and bounded retry of older queues discard unrelated device-pair scopes using immutable signing keys before body admission. Settled ordinary and control receive callbacks and complete scoped unresolved pages preserve unchanged queue ordering without SQL mutations, committed writes or body reads. Bounded lookahead retains partial-page and oversized-attempt fairness; terminal rows retire and account fences remain current.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           }
         ]
@@ -3360,6 +3373,8 @@
     {
       "id": "core-incremental-opaque-mailbox",
       "paths": [
+        "crates/mesh-talk-core/src/eventlog/repository/policy.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/retirement.rs",
         "crates/mesh-talk-core/src/eventlog/repository/network.rs",
         "crates/mesh-talk-core/src/node/session/paged_tests.rs",
         "crates/mesh-talk-core/src/node/opaque_relay.rs",
@@ -3406,9 +3421,11 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "retained_prefix_reuses_active_scope_only_within_one_read",
             "eventlog::repository::network::tests::",
             "peer_known_export_ids_skip_sql_membership_and_preserve_unknown_authority",
             "hot_scalar_revision_statements_reuse_compilation_and_keep_values_fresh",
+            "retained_transport_hints_preserve_work_stamp_and_cannot_change_identity",
             "guarded_default_fingerprint_quiet_path_survives_unrelated_source_append",
             "guarded_pull_only_remote_subset_",
             "node::opaque_relay::",
@@ -3418,6 +3435,7 @@
             "postoffice::storage::role::delta::tests::",
             "participant_history_upload_",
             "active_views_defer_profile_compaction_and_idle_plans_release_it",
+            "absent_prepared_selection_does_not_observe_storage_authority",
             "ready_history_upload_owner_retirement_",
             "ready_history_retention_",
             "partial_followup_storage_failure_dispatches_already_durable_dm_reception",
@@ -3435,6 +3453,7 @@
             "participant_network_parent_retirement_",
             "participant_receive_repair_revision_",
             "participant_probe_metadata_",
+            "bounded_legacy_probe_resumes_across_authenticated_connections",
             "node::opaque_receive_cache::checkpoints::tests::",
             "node::opaque_receive_cache::tests::",
             "node::channel::checkpoint::",
@@ -3467,9 +3486,15 @@
             "storage::database::",
             "disposable_selection_prepare_export_and_drop_leave_main_storage_unchanged",
             "empty_selection_cleanup_preserves_cached_read_plans",
+            "history_wrapper_fifo_is_mailbox_scoped_and_duplicate_observations_are_bounded",
+            "outbound_wrapper_lookup_reuses_only_authenticated_mailbox_mapping",
+            "displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix",
             "node::session::mailbox_watch::",
             "node::serving::mailbox_watch::",
             "node::serving::post_office_drain_schedule_tests::",
+            "profile_publisher_",
+            "healthy_relay_receive_",
+            "receive_worker_",
             "modern_relay_receive_",
             "source_notifications_exclude_reads_rollbacks_and_derived_work",
             "parked_mailbox_watches_preserve_normal_capacity_and_release_on_drop",
@@ -3492,7 +3517,7 @@
             "reference": "docs/ARCHITECTURE.md#3-event-log--sync-eventlog"
           },
           {
-            "name": "Peer-known IDs skip export membership SQL and body hydration while preserving current view/owner validation, examined-row accounting and cursor progression; unknown IDs retain fresh outgoing authorization. Fixed hot revision SQL queries reuse bounded compiled statements without caching values, preserving fresh source/control/destructive revisions and corruption errors. One synchronous network-view validation executes scope/retirement checks once and combines current capability metadata with indexed control existence; it preserves owner/epoch precedence, retiring/corrupt rejection and capability escalation, and never reuses authority across operations or replaces final live session checks. Real Guarded default-progress quiet rounds use fingerprint-only exchange despite unrelated appends, and a shared append requires reconciliation.",
+            "name": "Peer-known IDs skip export membership SQL and body hydration while preserving current view/owner validation, examined-row accounting and cursor progression; unknown IDs retain fresh outgoing authorization. Fixed hot revision SQL queries reuse bounded compiled statements without caching values, preserving fresh source/control/destructive revisions and corruption errors. Opening or validating a network view reads the conversation epoch together with lifecycle under the same connection guard, executes scope/retirement checks once and combines current capability metadata with indexed control existence; it preserves owner/epoch precedence, retiring/corrupt rejection and capability escalation, and never reuses authority across operations or replaces final live session checks. Real Guarded default-progress quiet rounds use fingerprint-only exchange despite unrelated appends, and a shared append requires reconciliation.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
           },
           {
@@ -3500,11 +3525,11 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Rotating beyond four heavyweight views preserves bounded completed-upload qualifications; exact current authority and remote destructive identity qualify duplex custody skips. Send-only publication preserves past source dispatch across remote buffer retirement without claiming present custody; an explicit selected target requires fresh HAVE and selectively repairs only that missing event, while failures propagate and changed local source input remains eligible. A selection reconstructed solely for a finished exact confirmation retires after the validated lookup instead of occupying protected unfinished capacity; genuine partial preparation and preexisting incomplete uploads retain their progress protection without fabricated bulk completion. Repeated absent-target confirmations reuse at most 64 runtime-only facts under exact full scope and current completed local history/authority stamps, without warm SQL changes or commits. Each retained scope is at most 256 bytes; unknown versions, incomplete views, missing payloads and errors never establish absence, source changes retry normally, and no absence becomes custody, permission or a durable deletion marker. Genuine retained file requests use a distinct send-only publication-priority namespace and redispatch all signed chunks; receive traversal remains Duplex-only. Cancellation-safe cleanup retains exact admission until a newly ready temporary view retires, while genuine partial and preexisting preparation retain protection; four cancelled ready repairs cannot exhaust unrelated admission.",
+            "name": "A bounded FIFO of 2,048 exact mailbox and event mappings survives view eviction. History and selected controls reuse authenticated wrapper mappings while checking current selection, permissions and relay custody. Rotating beyond four heavyweight views preserves bounded completed-upload qualifications; exact current authority and remote destructive identity qualify duplex custody skips. Send-only publication preserves past source dispatch across remote buffer retirement without claiming present custody; an explicit selected target requires fresh HAVE and selectively repairs only that missing event, while failures propagate and changed local source input remains eligible. A selection reconstructed solely for a finished exact confirmation retires after the validated lookup instead of occupying protected unfinished capacity; genuine partial preparation and preexisting incomplete uploads retain their progress protection without fabricated bulk completion. Repeated absent-target confirmations reuse at most 64 runtime-only facts under exact full scope and current completed local history/authority stamps, without warm SQL changes or commits. Each retained scope is at most 256 bytes; unknown versions, incomplete views, missing payloads and errors never establish absence, source changes retry normally, and no absence becomes custody, permission or a durable deletion marker. Genuine retained file requests use a distinct send-only publication-priority namespace and redispatch all signed chunks; receive traversal remains Duplex-only. Cancellation-safe cleanup retains exact admission until a newly ready temporary view retires, while genuine partial and preexisting preparation retain protection; four cancelled ready repairs cannot exhaust unrelated admission.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Ready evicted history selections reuse the existing shared prepared-view cache only under exact full recipient, source, authority, mode and distinct protocol purpose; reducers are released, incomplete or failed plans do not qualify, and runtime closure fences checkout and publication. Mailbox progress and custody evidence remain independent, while parked and active selections retain their existing shared limits.",
+            "name": "Ready evicted history selections reuse the existing shared prepared-view cache only under exact full recipient, source, authority, mode and distinct protocol purpose; reducers are released, incomplete or failed plans do not qualify, and runtime closure fences checkout and publication. Mailbox progress and custody evidence remain independent, while parked and active selections retain their existing shared limits. Retained hints are flushed per bounded outgoing page, and published order pointers and jobs are read together while retaining the current generation fence. Read wrapper hints only for the current outgoing event so interrupted pages do not prefetch unused hints. Superseded fingerprint revisions replace their exact scope rather than evicting unrelated scopes. Empty selection cleanup stays read-only.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

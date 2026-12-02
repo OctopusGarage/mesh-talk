@@ -96,6 +96,7 @@ pub(super) struct Preparation {
     hash_pending: usize,
     hash_head: Option<EventId>,
     hash_eof: bool,
+    resume_parked_hash: bool,
     reload: bool,
     pub(super) replica_shared: bool,
     restricted: bool,
@@ -129,6 +130,7 @@ impl Default for Preparation {
             hash_pending: 0,
             hash_head: None,
             hash_eof: false,
+            resume_parked_hash: false,
             reload: false,
             replica_shared: true,
             restricted: false,
@@ -156,12 +158,15 @@ impl Preparation {
         }
         // Committed SQL selections remain readable without their reducers.
         // Partial preparation and failed saves still require checkpoint reload.
+        self.resume_parked_hash = !self.reload && self.phase == Phase::Hash && self.hash.is_some();
         self.reload = !self.ready();
         self.principal = None;
         self.policy_scopes = None;
         self.active = None;
         self.closing = None;
-        self.hash = None;
+        if !self.resume_parked_hash {
+            self.hash = None;
+        }
         true
     }
     pub(super) fn history_only(&self) -> bool {
@@ -680,6 +685,27 @@ impl Preparation {
             return Err(LogError::PageBudgetTooSmall { required: 32 });
         }
         while examined < limit {
+            // Once no invitation IDs remain to merge, hash an ordered page
+            // under the same row and byte allowance as the single-ID path.
+            if self.hash_pending == view.pending.len() && self.hash_head.is_none() && !self.hash_eof
+            {
+                let remaining = (limit - examined).min(256);
+                let ids = store
+                    .node
+                    .log
+                    .lock()
+                    .expect("log lock")
+                    .repository()?
+                    .selected_ids_page(self.selection()?, self.hash_after, remaining)?;
+                self.hash_eof = ids.len() < remaining;
+                examined += ids.len();
+                let hash = self.hash.as_mut().expect("hash initialized");
+                for id in ids {
+                    hash.update(id.as_bytes());
+                    self.hash_after = Some(id);
+                }
+                continue;
+            }
             if self.hash_head.is_none() && !self.hash_eof {
                 let ids = store
                     .node

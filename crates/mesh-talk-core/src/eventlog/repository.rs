@@ -73,6 +73,41 @@ pub(crate) enum GatedAppend<B> {
     Blocked(B),
 }
 
+/// An owned, immutable body from a visibility-, integrity- and signature-checked read.
+pub(crate) struct VerifiedRetainedEvent(Event);
+
+impl VerifiedRetainedEvent {
+    pub(crate) fn event(&self) -> &Event {
+        &self.0
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RankedHeader {
+    job: [u8; 16],
+    rank: i64,
+    source_epoch: u64,
+    commit: i64,
+    header: EventHeader,
+}
+
+/// Short-lived evidence from the single leased MAIN connection. The source
+/// epoch also invalidates ordinary writes that leave the file version unchanged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CommittedSource {
+    epoch: u64,
+    main_version: u32,
+}
+
+type NetworkAuthorityRevisions = (i64, i64, Option<[i64; 32]>);
+
+struct PublishedOrder {
+    source: CommittedSource,
+    conversation: ConversationId,
+    order: order::CausalOrder,
+    generation: order::OrderGeneration,
+}
+
 pub(crate) struct EventRepository {
     database: RepositoryOwner,
     domain: EventDomainId,
@@ -82,9 +117,11 @@ pub(crate) struct EventRepository {
     store_uuid: [u8; 16],
     selection_owner: [u8; 16],
     selection_admission: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    receive_owner: std::sync::OnceLock<
-        crate::storage::profile::participant::event_ownership::ParticipantEventOwner,
-    >,
+    network_revisions: std::sync::Mutex<Option<(CommittedSource, NetworkAuthorityRevisions)>>,
+    history_binding: std::sync::Mutex<Option<(CommittedSource, network::HistorySyncBinding)>>,
+    published_order: std::sync::Mutex<Option<PublishedOrder>>,
+    rank_headers: std::sync::Mutex<Vec<Option<RankedHeader>>>,
+    receive_owner: std::sync::OnceLock<receiving::ReceiveOwner>,
     #[cfg(test)]
     body_decodes: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -118,6 +155,17 @@ impl std::ops::Deref for RepositoryOwner {
     }
 }
 impl EventRepository {
+    fn committed_source_on(&self, c: &Connection) -> Result<Option<CommittedSource>, LogError> {
+        if !c.is_autocommit() {
+            return Ok(None);
+        }
+        Ok(
+            EncryptedDatabase::main_data_version_on(c)?.map(|main_version| CommittedSource {
+                epoch: self.database.source_epoch(),
+                main_version,
+            }),
+        )
+    }
     #[cfg(test)]
     pub(crate) fn ancestry_vertex_reads(&self) -> usize {
         self.ancestry_vertices
@@ -186,6 +234,10 @@ impl EventRepository {
             store_uuid,
             selection_owner: *uuid::Uuid::new_v4().as_bytes(),
             selection_admission: Default::default(),
+            network_revisions: Default::default(),
+            history_binding: Default::default(),
+            published_order: Default::default(),
+            rank_headers: Default::default(),
             receive_owner: Default::default(),
             #[cfg(test)]
             body_decodes: std::sync::atomic::AtomicUsize::new(0),
@@ -383,17 +435,40 @@ impl EventRepository {
     }
 
     fn has_on(&self, c: &Connection, id: &EventId) -> Result<bool, LogError> {
-        self.require_visible_id_on(c, id)?;
-        Ok(c.prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM retained_events WHERE domain=?1 AND id=?2)",
-        )?
-        .query_row(
-            params![self.domain.0.as_slice(), id.as_bytes().as_slice()],
-            |r| r.get(0),
-        )?)
+        self.visible_id_present_on(c, id)
     }
     pub(crate) fn has(&self, id: &EventId) -> Result<bool, LogError> {
         self.database.read(|c| self.has_on(c, id))
+    }
+
+    pub(crate) fn retained_prefix_len(&self, ids: &[EventId]) -> Result<usize, LogError> {
+        self.database.read(|c| {
+            // The exclusive connection guard covers the whole page. Consecutive
+            // IDs in one conversation share its current retirement check.
+            let mut active: Option<ConversationId> = None;
+            let mut retained = c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_ids WHERE domain=?1 AND conversation=?2 AND id=?3)",
+            )?;
+            for (index, id) in ids.iter().enumerate() {
+                if let Some(conv) = active {
+                    // A covering index proves the exact ID without touching the
+                    // signed body's table page. A miss may belong to another scope.
+                    let present: bool = retained.query_row(
+                        params![self.domain.0.as_slice(), conv.as_bytes().as_slice(), id.as_bytes().as_slice()],
+                        |row| row.get(0),
+                    )?;
+                    if present {
+                        continue;
+                    }
+                }
+                let Some(conv) = self.event_conversation_on(c, id)? else {
+                    return Ok(index);
+                };
+                self.require_active_on(c, &conv)?;
+                active = Some(conv);
+            }
+            Ok(ids.len())
+        })
     }
 
     /// Inherent allocation bound: one complete signed Event, including arbitrarily
@@ -401,6 +476,13 @@ impl EventRepository {
     pub(crate) fn get(&self, id: &EventId) -> Result<Option<Event>, LogError> {
         self.database.read(|c| self.get_on(c, id))
     }
+    pub(crate) fn get_verified(
+        &self,
+        id: &EventId,
+    ) -> Result<Option<VerifiedRetainedEvent>, LogError> {
+        self.get(id).map(|event| event.map(VerifiedRetainedEvent))
+    }
+
     /// Admit a selected body using the same conservative allocation charge as
     /// body pages. A legal oversized event remains retained and returns its
     /// required budget before SQLite copies the BLOB.
@@ -428,7 +510,6 @@ impl EventRepository {
         })
     }
     pub(crate) fn get_on(&self, c: &Connection, id: &EventId) -> Result<Option<Event>, LogError> {
-        self.require_visible_id_on(c, id)?;
         // End both SQL result lifetimes before deserializing. During the BLOB
         // copy SQLite and Rust each own encoded bytes; during decode only Rust
         // owns them. This keeps the documented three-copy estimate meaningful.
@@ -441,7 +522,7 @@ impl EventRepository {
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
-            let header = read_header(row)?;
+            let header = self.visible_header_on(c, row)?;
             if size(row, 12)? != header.stored_bytes {
                 return Err(corrupt("stored event length disagrees with body"));
             }
@@ -514,18 +595,26 @@ impl EventRepository {
         self.database.read(|c| self.header_on(c, id))
     }
     /// Reuse the retained-event owner inside a same-profile projection transaction.
+    fn visible_header_on(&self, c: &Connection, row: &Row<'_>) -> Result<EventHeader, LogError> {
+        // The selected row already identifies the scope. Check live retirement
+        // before interpreting its other metadata or fetching the encoded body.
+        self.require_active_on(c, &ConversationId::new(blob(row, 1)?))?;
+        read_header(row)
+    }
+
     pub(crate) fn header_on(
         &self,
         c: &Connection,
         id: &EventId,
     ) -> Result<Option<EventHeader>, LogError> {
-        self.require_visible_id_on(c, id)?;
         let mut statement = c.prepare_cached(&format!(
             "SELECT {HEADER_COLUMNS} FROM retained_events WHERE domain=?1 AND id=?2"
         ))?;
         let mut rows =
             statement.query(params![self.domain.0.as_slice(), id.as_bytes().as_slice()])?;
-        rows.next()?.map(read_header).transpose()
+        rows.next()?
+            .map(|row| self.visible_header_on(c, row))
+            .transpose()
     }
 }
 impl EventHeader {

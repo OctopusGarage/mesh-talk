@@ -19,7 +19,15 @@ use crate::{
 };
 use std::{path::Path, sync::Arc};
 
+struct EmptyIdentityScan {
+    peer_host: Option<ConversationId>,
+    personal_host: ConversationId,
+    stamp: crate::storage::database::WorkStamp,
+    next: Option<i64>,
+}
+
 pub(crate) struct ReceivedStore {
+    empty_identity_scans: std::collections::VecDeque<EmptyIdentityScan>,
     repository: TranscriptRepository,
     reception_owner: Option<ParticipantEventOwner>,
     #[cfg(test)]
@@ -107,6 +115,7 @@ impl ReceivedStore {
             }
         })?;
         Ok(Self {
+            empty_identity_scans: Default::default(),
             repository,
             reception_owner,
             #[cfg(test)]
@@ -492,6 +501,12 @@ impl ReceivedStore {
     ) -> Result<Option<TranscriptHeader>, LogError> {
         self.repository.lookup_header(conversation, id.as_bytes())
     }
+    pub(crate) fn populated_file_hosts(
+        &self,
+        hosts: &[ConversationId],
+    ) -> Result<Vec<ConversationId>, LogError> {
+        self.repository.populated_file_hosts(hosts)
+    }
     pub(crate) fn file_headers(
         &self,
         file: &ConversationId,
@@ -548,6 +563,98 @@ impl ReceivedStore {
         conversation: &ConversationId,
     ) -> Result<u64, LogError> {
         self.repository.conversation_revision(conversation)
+    }
+    pub(super) fn authored_manifest_page(
+        &self,
+        sender: &str,
+        after: Option<i64>,
+        limit: TranscriptPageLimit,
+    ) -> Result<TranscriptScanPage<(i64, EventId, ConversationId)>, LogError> {
+        self.repository.authored_manifest_page(sender, after, limit)
+    }
+    /// Advance across the original bounded archive page, including rows already
+    /// repaired. Only plausible missing identities need a manifest body.
+    pub(super) fn missing_file_identity_page(
+        &mut self,
+        peer_host: Option<&ConversationId>,
+        personal_host: ConversationId,
+        after: Option<i64>,
+        limit: TranscriptPageLimit,
+    ) -> Result<TranscriptScanPage<ReceivedEntry>, LogError> {
+        if self.repository.kind != FILES {
+            return Err(repository::invalid(
+                "identity repair requires file transcript",
+            ));
+        }
+        let stamp = self.repository.profile.database().work_hint_stamp()?;
+        let prior = self
+            .empty_identity_scans
+            .iter()
+            .position(|scan| {
+                scan.personal_host == personal_host && scan.peer_host.as_ref() == peer_host
+            })
+            .and_then(|index| self.empty_identity_scans.remove(index))
+            .filter(|scan| Some(scan.stamp) == stamp);
+        let contiguous = match prior {
+            Some(scan) if scan.next.is_none() => {
+                self.empty_identity_scans.push_back(scan);
+                return Ok(TranscriptScanPage {
+                    rows: Vec::new(),
+                    next: None,
+                });
+            }
+            Some(scan) => after.is_none() || scan.next == after,
+            None => after.is_none(),
+        };
+        let page = self.repository.profile.database().read(|c| {
+            let (headers, more) = self.repository.select_scan_on(c, None, after, limit)?;
+            let next = if more {
+                headers.last().map(|h| h.ordinal)
+            } else {
+                None
+            };
+            let mut rows = Vec::new();
+            for header in headers {
+                if header.file_conversation.is_none()
+                    || header.conversation == personal_host
+                    || peer_host.is_some_and(|target| header.conversation != *target)
+                {
+                    continue;
+                }
+                let id = EventId::new(
+                    header
+                        .key
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| repository::invalid("invalid received event id"))?,
+                );
+                if !super::file_message_identity::IndexedFileMessageIdentities::contains_on(
+                    c,
+                    header.conversation,
+                    id,
+                )? {
+                    rows.push(decode(self.repository.load_on(c, header)?)?);
+                }
+            }
+            Ok(TranscriptScanPage { rows, next })
+        })?;
+        // Only a contiguous empty prefix can qualify EOF. A page with a live
+        // candidate stays retryable even when the caller later rejects its body.
+        if contiguous
+            && page.rows.is_empty()
+            && let Some(stamp) = stamp
+        {
+            if self.empty_identity_scans.len() == 16 {
+                self.empty_identity_scans.pop_front();
+            }
+            self.empty_identity_scans.push_back(EmptyIdentityScan {
+                peer_host: peer_host.copied(),
+                personal_host,
+                stamp,
+                next: page.next,
+            });
+        }
+        Ok(page)
     }
     pub(crate) fn scan_page(
         &self,
@@ -607,6 +714,7 @@ impl ReceivedStore {
         self.repository
             .remove_where(|row| Ok(predicate(&decode(row)?)))
     }
+    #[cfg(test)]
     pub(crate) fn count(&self, conversation: Option<&ConversationId>) -> Result<usize, LogError> {
         self.repository.count(conversation)
     }

@@ -562,17 +562,34 @@ impl AccountAuthority {
             }
         }
         for key in keys {
-            if let Some(event) = history.get(LEGACY_SEEN, encode(&key)?)? {
+            // Both facts describe one member lifetime. Read them at one guarded
+            // source revision, releasing the connection between members.
+            let (seen, candidate) = history.profile.database().read(|c| {
+                history.guard_on(c)?;
+                let mut query = c.prepare_cached(
+                    "SELECT (SELECT value FROM channel_authority_facts
+                               WHERE job=?1 AND channel=?2 AND kind=?3 AND key=?4),
+                            CASE WHEN ?5 THEN EXISTS(SELECT 1 FROM channel_legacy_candidates
+                               WHERE job=?6 AND channel=?2 AND lifetime=?4) ELSE 0 END",
+                )?;
+                let (value, candidate): (Option<Vec<u8>>, bool) = query.query_row(
+                    params![
+                        history.job.as_slice(),
+                        history.channel.as_bytes().as_slice(),
+                        LEGACY_SEEN,
+                        encode(&key)?,
+                        enabled,
+                        history.source_job.as_slice()
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                Ok((value.as_deref().map(decode).transpose()?, candidate))
+            })?;
+            if let Some(event) = seen {
                 self.legacy_seen.insert(key, event);
             }
-            if enabled {
-                let exists:bool=history.profile.database().read(|c| {
-                    history.guard_on(c)?;
-                    c.query_row("SELECT EXISTS(SELECT 1 FROM channel_legacy_candidates WHERE job=?1 AND channel=?2 AND lifetime=?3)",params![history.source_job.as_slice(),history.channel.as_bytes().as_slice(),encode(&key)?],|r|r.get(0)).map_err(Into::into)
-                })?;
-                if exists {
-                    self.legacy_candidate_lifetimes.insert(key);
-                }
+            if candidate {
+                self.legacy_candidate_lifetimes.insert(key);
             }
         }
         Ok(())

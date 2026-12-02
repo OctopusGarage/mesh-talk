@@ -177,6 +177,15 @@ impl Node {
         channel: ConversationId,
         limit: usize,
     ) -> Result<Vec<HistoryEntry>, super::NodeError> {
+        self.channel_history_since(channel, limit, None)
+    }
+
+    pub fn channel_history_since(
+        &self,
+        channel: ConversationId,
+        limit: usize,
+        since_ms: Option<u64>,
+    ) -> Result<Vec<HistoryEntry>, super::NodeError> {
         // Signed channel identity is authoritative even before a restored
         // channel appears in presentation. The selected history path below
         // independently checks canonical/recall readiness before hydration.
@@ -190,7 +199,8 @@ impl Node {
         {
             return Ok(Vec::new());
         }
-        self.history(channel, limit)
+        self.project_history(channel, None, HistorySelection::Recent(limit, since_ms))
+            .map(|context| context.map_or_else(Vec::new, |context| context.messages))
     }
 
     /// The last `limit` messages of the DM with `peer`, both directions, in time
@@ -213,10 +223,19 @@ impl Node {
         peer_account_id: &str,
         limit: usize,
     ) -> Result<Vec<HistoryEntry>, super::NodeError> {
+        self.account_history_since(peer_account_id, limit, None)
+    }
+
+    pub fn account_history_since(
+        &self,
+        peer_account_id: &str,
+        limit: usize,
+        since_ms: Option<u64>,
+    ) -> Result<Vec<HistoryEntry>, super::NodeError> {
         self.project_history(
             account_conversation_id(&self.account.account_id(), peer_account_id),
             Some(peer_account_id),
-            HistorySelection::Recent(limit),
+            HistorySelection::Recent(limit, since_ms),
         )
         .map(|context| context.map_or_else(Vec::new, |context| context.messages))
     }
@@ -231,7 +250,7 @@ impl Node {
         conversation: ConversationId,
         limit: usize,
     ) -> Result<Vec<HistoryEntry>, super::NodeError> {
-        self.project_history(conversation, None, HistorySelection::Recent(limit))
+        self.project_history(conversation, None, HistorySelection::Recent(limit, None))
             .map(|context| context.map_or_else(Vec::new, |context| context.messages))
     }
 
@@ -302,6 +321,28 @@ impl Node {
         is_channel |= account.is_none()
             && repository.has_kind(&conversation, crate::eventlog::EventKind::MembershipChange)?;
         let read_source = self.capture_history_read_source(conversation)?;
+        if let HistorySelection::Recent(_, Some(since)) = selection
+            && !delivery
+                .pending_transactions()
+                .iter()
+                .any(|tx| match tx.body() {
+                    DeliveryTransaction::Outgoing { sent, .. }
+                    | DeliveryTransaction::ChannelOutgoing { sent, .. } => {
+                        sent.conversation == conversation && sent.wall_clock >= since
+                    }
+                    DeliveryTransaction::OutgoingManifest { received, .. } => {
+                        received.conversation == conversation && received.wall_clock >= since
+                    }
+                    _ => false,
+                })
+            && !super::transcript_repository::TranscriptRepository::has_history_since(
+                &self.storage,
+                conversation,
+                since,
+            )?
+        {
+            return Ok(None);
+        }
         let sent = self.sentlog.lock().expect("sent mutex");
         let recovered = self.recovered_sent_ids.lock().expect("recovered ids mutex");
         let received = self.received.lock().expect("received mutex");
@@ -651,7 +692,7 @@ impl Node {
             break;
         }
         let (start, end, newer) = match selection {
-            HistorySelection::Recent(limit) => {
+            HistorySelection::Recent(limit, _) => {
                 (generation.count.saturating_sub(limit), generation.count, 0)
             }
             HistorySelection::Selected(_) => (0, 0, 0),
@@ -688,17 +729,23 @@ impl Node {
         } else {
             let mut cursor = start;
             while cursor < end {
-                let page = repository.history_selectors(
+                let page_end = (cursor + 128).min(end);
+                let since = match selection {
+                    HistorySelection::Recent(_, since) => since,
+                    _ => None,
+                };
+                let page = repository.history_selectors_since(
                     generation.job,
                     cursor,
-                    (cursor + 128).min(end),
+                    page_end,
                     budget,
+                    since,
                 )?;
                 for row in page {
                     budget -= row.charged_bytes;
                     selectors.push((cursor, row));
-                    cursor += 1;
                 }
+                cursor = page_end;
             }
         }
         let mut messages = Vec::new();
@@ -869,7 +916,7 @@ impl Node {
 #[derive(Clone, Copy)]
 pub(in crate::node) enum HistorySelection<'a> {
     Selected(&'a [EventId]),
-    Recent(usize),
+    Recent(usize, Option<u64>),
     Context(EventId),
     Protected(EventId),
 }

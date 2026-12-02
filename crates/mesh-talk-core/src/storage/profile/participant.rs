@@ -303,6 +303,21 @@ pub(crate) fn binding(identity: &PublicIdentity) -> Vec<u8> {
     binding
 }
 
+// Interleaved custody, consent and history lookups share the participant's
+// one SQLCipher pager. This is a lazy connection-local suggestion in KiB.
+fn open_participant_database(
+    path: &Path,
+    password: &str,
+    binding: &[u8],
+) -> Result<EncryptedDatabase, LogError> {
+    let database = EncryptedDatabase::open(path, password, binding)?;
+    database.read(|c| {
+        c.pragma_update(Some("main"), "cache_size", -12288i64)?;
+        Ok(())
+    })?;
+    Ok(database)
+}
+
 pub(crate) fn open_existing(
     lease: &ProfileStorageLease,
     owner: &ParticipantOwner,
@@ -313,7 +328,7 @@ pub(crate) fn open_existing(
         require_absent_companions(lease.canonical_root())?;
         return Ok(None);
     }
-    let database = EncryptedDatabase::open(&path, password, &binding(&owner.identity))?;
+    let database = open_participant_database(&path, password, &binding(&owner.identity))?;
     validate(
         &database,
         &locators(lease.canonical_root(), &owner.paths),
@@ -399,7 +414,7 @@ pub(crate) fn bootstrap(
     publication_files::publish_absent(&candidate, &path)?;
     publication_files::sync_parent(&path)?;
     super::publication::cut("participant-after-publication")?;
-    EncryptedDatabase::open(&path, password, &binding)
+    open_participant_database(&path, password, &binding)
 }
 
 struct ParticipantControlRow {
@@ -587,4 +602,93 @@ pub(crate) fn finish_adoption(
         tx.execute("UPDATE participant_profile SET account=?1,next_account=NULL,phase=0,bootstrap_previous=NULL WHERE singleton=1", [loaded.ed25519_pub.as_slice()])?;
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod pager_tests {
+    use super::*;
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    use crate::storage::profile::context::ProfileStorage;
+
+    #[test]
+    fn participant_interleaved_index_pages_stay_resident_on_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let device = DeviceIdentity::generate().public();
+        let account = Account::generate().public();
+        let open = || {
+            ProfileStorage::open_participant(
+                ProfileStorageLease::acquire(root).unwrap(),
+                &device,
+                &account,
+                &root.join("messages.log"),
+                &root.join("sent.log"),
+                "pw",
+            )
+            .unwrap()
+        };
+        let profile = open();
+        profile.complete_participant("pw", None).unwrap();
+        let cache_size = |db: &EncryptedDatabase| {
+            db.read(|c| Ok(c.query_row("PRAGMA main.cache_size", [], |r| r.get::<_, i64>(0))?))
+                .unwrap()
+        };
+        let fresh = cache_size(profile.database());
+        drop(profile);
+        let profile = open();
+        assert_eq!(cache_size(profile.database()), fresh);
+        let db = profile.database();
+        db.transaction(|tx| {
+            tx.execute_batch(
+                "CREATE TABLE pager_probe(id INTEGER PRIMARY KEY, body BLOB NOT NULL)",
+            )?;
+            let mut insert = tx.prepare("INSERT INTO pager_probe VALUES(?1,zeroblob(3000))")?;
+            for id in 0..1531 {
+                insert.execute([id])?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        db.read(|c| {
+            fn misses(c: &rusqlite::Connection) -> i32 {
+                let (mut count, mut high) = (0, 0);
+                // SAFETY: the fixture owns the live connection and both output pointers.
+                assert_eq!(
+                    unsafe {
+                        rusqlite::ffi::sqlite3_db_status(
+                            c.handle(),
+                            rusqlite::ffi::SQLITE_DBSTATUS_CACHE_MISS,
+                            &mut count,
+                            &mut high,
+                            0,
+                        )
+                    },
+                    rusqlite::ffi::SQLITE_OK
+                );
+                count
+            }
+            c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory")?;
+            let mut select = c.prepare("SELECT length(body) FROM pager_probe WHERE id=?1")?;
+            let mut visit = || -> Result<(), LogError> {
+                for n in 0..1531 {
+                    let length: i64 = select.query_row([(n * 503) % 1531], |r| r.get(0))?;
+                    assert_eq!(length, 3000);
+                }
+                Ok(())
+            };
+            let cold = misses(c);
+            visit()?;
+            let warm = misses(c);
+            assert!(warm - cold >= 1500);
+            visit()?;
+            let repeated = misses(c) - warm;
+            assert!(
+                repeated <= 4,
+                "participant reread {repeated} encrypted working-set pages"
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(fresh, -12288);
+    }
 }

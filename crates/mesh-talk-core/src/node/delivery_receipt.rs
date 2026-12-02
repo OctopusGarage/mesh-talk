@@ -54,7 +54,11 @@ fn frame_receipt(sealed: Vec<u8>) -> Vec<u8> {
 /// Only Ed25519 keys determine scope, like the DM pair. Full Ed25519/X25519
 /// identities are independently bound inside the receipt and by signed proofs.
 pub(crate) fn delivery_conversation_id(a: &PublicIdentity, b: &PublicIdentity) -> ConversationId {
-    let mut pair = [a.ed25519_pub, b.ed25519_pub];
+    delivery_conversation_id_from_ed25519(&a.ed25519_pub, &b.ed25519_pub)
+}
+
+pub(super) fn delivery_conversation_id_from_ed25519(a: &[u8; 32], b: &[u8; 32]) -> ConversationId {
+    let mut pair = [*a, *b];
     pair.sort();
     let mut hash = Sha256::new();
     hash.update(DOMAIN);
@@ -322,6 +326,30 @@ impl OpenedReceipt {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::node) enum ReceiptSource<'a> {
+    Incoming(&'a Event),
+    Retained(&'a crate::eventlog::repository::VerifiedRetainedEvent),
+}
+
+impl<'a> ReceiptSource<'a> {
+    pub(in crate::node) fn event(self) -> &'a Event {
+        match self {
+            Self::Incoming(event) => event,
+            Self::Retained(retained) => retained.event(),
+        }
+    }
+
+    fn authenticated_body(self) -> bool {
+        match self {
+            Self::Incoming(event) => {
+                event.is_canonical() && event.verify_integrity() && event.verify_signature()
+            }
+            Self::Retained(_) => true,
+        }
+    }
+}
+
 /// The caller supplies its own actual account and a trusted historical/current
 /// target proof, and separately checks current privacy authorization. Full proof
 /// equality rejects account rebinding and X25519 substitution. A post office
@@ -332,25 +360,36 @@ pub(crate) fn open_receipt(
     target_proof: &Announce,
     event: &Event,
 ) -> Option<OpenedReceipt> {
-    if !valid_account(sender_account)
-        || !target_proof.verify()
-        || event.kind != EventKind::Message
-        || !valid_sealed_wire(&event.ciphertext)
+    open_receipt_source(
+        sender,
+        sender_account,
+        target_proof,
+        ReceiptSource::Incoming(event),
+    )
+}
+
+pub(in crate::node) fn open_receipt_source(
+    sender: &DeviceIdentity,
+    sender_account: &str,
+    target_proof: &Announce,
+    source: ReceiptSource<'_>,
+) -> Option<OpenedReceipt> {
+    let event = source.event();
+    let target = target_proof.public();
+    let own_device = sender.public();
+    if event.kind != EventKind::Message
+        || !valid_account(sender_account)
+        || event.author.ed25519_pub() != &target.ed25519_pub
         || event.parents.len() > MAX_PARENTS
-        || !event.is_canonical()
-        || !event.verify_integrity()
-        || !event.verify_signature()
+        || !valid_sealed_wire(&event.ciphertext)
+        || event.conversation_id != delivery_conversation_id(&own_device, &target)
+        || !target_proof.verify()
+        || !source.authenticated_body()
     {
         return None;
     }
     let target_account = target_proof.account_id()?;
-    let target = target_proof.public();
-    let own_device = sender.public();
-    if !valid_account(&target_account)
-        || target_account == sender_account
-        || event.author.ed25519_pub() != &target.ed25519_pub
-        || event.conversation_id != delivery_conversation_id(&own_device, &target)
-    {
+    if !valid_account(&target_account) || target_account == sender_account {
         return None;
     }
     let wire = event.ciphertext.strip_prefix(&RECEIPT_FRAME)?;

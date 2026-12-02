@@ -187,6 +187,9 @@ impl PrivacyPolicy {
                 .binary_search_by(|a| a.id.as_str().cmp(id))
                 .is_ok()
     }
+    pub(super) fn invisible(&self) -> bool {
+        self.snapshot.invisible
+    }
     pub(super) fn contacts_only(&self) -> bool {
         self.snapshot.contacts_only
     }

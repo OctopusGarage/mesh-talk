@@ -2165,11 +2165,17 @@ async fn archive_selectors_reuse_pages_and_scan_only_appends_but_invalidate_eras
     let public = receiver.identity.public();
     let (_, next, _) =
         source.export_sync_records(&public, None, true, false, AccountSyncVersion::V2);
+    assert!(next.is_some(), "fixture must resume a multi-page archive");
     let scanned = source.account_archive_cache.lock().unwrap().scanned_rows;
     source.export_sync_records(&public, next, true, false, AccountSyncVersion::V2);
     {
         let cache = source.account_archive_cache.lock().unwrap();
         assert_eq!(cache.builds, 1, "another page uses the same metadata index");
+        assert_eq!(
+            (cache.page_fullscan_steps, cache.page_source_checks),
+            (0, 1),
+            "archive continuation rescanned its prefix or repeated a conversation source check"
+        );
         assert_eq!(cache.scanned_rows, scanned);
     }
     source
@@ -6121,9 +6127,33 @@ async fn file_identity_repair_bounds_each_history_scan_and_advances_past_legacy_
             legacy.plaintext = b"unreadable legacy card".to_vec();
             rows.record_file_alias_durable(&legacy).unwrap();
         }
-        rows.record_file_alias_durable(&row).unwrap();
+        let mut unrelated = row.clone();
+        unrelated.conversation = ConversationId::new([73; 32]);
+        unrelated.event_id = EventId::new([74; 32]);
+        rows.record_file_alias_durable(&unrelated).unwrap();
     }
-    for _ in 0..16 {
+    sender
+        .file_message_identity_bundle(id)
+        .unwrap()
+        .expect("retained file identity");
+    assert!(
+        sender
+            .has_file_message_identity(row.conversation, id)
+            .unwrap()
+    );
+    let known_reads = sender.received_files.lock().unwrap().body_reads();
+    assert!(
+        sender
+            .pending_file_message_identities(&receiver.identity.public())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        sender.received_files.lock().unwrap().body_reads(),
+        known_reads,
+        "an indexed identity needs no archive body to establish that it is known"
+    );
+    for _ in 0..17 {
         let before = receiver.received_files.lock().unwrap().body_reads();
         assert!(
             receiver
@@ -6133,17 +6163,50 @@ async fn file_identity_repair_bounds_each_history_scan_and_advances_past_legacy_
             "each pass examines at most16 legacy rows before retaining its cursor"
         );
         let after = receiver.received_files.lock().unwrap().body_reads();
-        assert!(
-            after - before <= 16,
-            "selected bodies must respect the row budget"
+        assert_eq!(
+            after, before,
+            "non-manifest archive rows need no body reads"
         );
     }
+    let header_reads = super::super::transcript_repository::take_header_reads_for_test;
+    header_reads();
+    assert!(
+        receiver
+            .pending_file_message_identities(&sender.identity.public())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        header_reads(),
+        0,
+        "a completed unchanged scan should not reopen archive headers"
+    );
+    receiver
+        .received_files
+        .lock()
+        .unwrap()
+        .record_file_alias_durable(&row)
+        .unwrap();
+    for _ in 0..16 {
+        assert!(
+            receiver
+                .pending_file_message_identities(&sender.identity.public())
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let missing_reads = receiver.received_files.lock().unwrap().body_reads();
     assert_eq!(
         receiver
             .pending_file_message_identities(&sender.identity.public())
             .unwrap(),
         vec![(file, id)],
         "the next bounded pass reaches later metadata instead of restarting at old rows"
+    );
+    assert_eq!(
+        receiver.received_files.lock().unwrap().body_reads() - missing_reads,
+        1,
+        "only the missing identity in this peer's conversation needs its manifest"
     );
 }
 
@@ -6856,7 +6919,7 @@ async fn attachment_recall_context_is_shared_only_within_one_selection() {
 
 #[tokio::test]
 async fn attachment_recall_context_read_failure_is_not_empty_selection() {
-    let (_dir, source, _receiver, _) = manifest_only_attachment_fixture(1).await;
+    let (_dir, source, receiver, _) = manifest_only_attachment_fixture(1).await;
     // No host tasks run in this fixture. Fail the actual account-route SELECT,
     // then restore its table before assessing either outcome.
     source
@@ -6869,6 +6932,13 @@ async fn attachment_recall_context_read_failure_is_not_empty_selection() {
             Ok(())
         })
         .unwrap();
+    assert!(source.account_private_sibling_current(&receiver.identity.public()));
+    let absent =
+        source.attachment_for_sibling(ConversationId::new([97; 32]), &receiver.identity.public());
+    assert!(
+        matches!(absent, Ok(None)),
+        "a missing file must not enumerate account routes"
+    );
     let failed = source.select_sibling_attachment_page(None, HashSet::new(), false);
     source
         .storage

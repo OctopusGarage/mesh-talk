@@ -49,6 +49,25 @@ while messages arrive. Report P50/P95/P99 with sample counts, separating
 connection wait, SQL execution and durable commit time. After an acknowledged
 receive, restart and verify history, deduplication and sync resumption.
 
+For desktop idle scaling, hold the visible conversation, connected peers, pending
+work and expiry deadlines constant while increasing settled history tenfold.
+After catch-up, unchanged wakes must not walk successive pages of that history.
+Measure cumulative selected IDs, hydrated bodies, CPU and physical reads over the
+same idle interval. A per-query row limit and bounded cache size alone do not
+establish this property. Exercise a newly queued item, an old explicitly requested
+item and return to idle separately. For outgoing history, warm more authenticated
+relay/mailbox scopes than the active view cache can hold, append one message,
+and count exact custody requests on the wire. Previously dispatched contiguous
+ranks should add zero requests while the new message reaches each mailbox.
+Repeat with a reordered event and verify that it arrives.
+
+Roster-triggered desktop history reconciliation runs while the document is visible
+and focused. Preserve queued conversations across blur and recheck focus between
+native reads. Limit each turn to eight conversations and each lookup to the
+latest 500 ranks and a ten-day message window. An old-only conversation uses the
+transcript clock index before preparing history. Explicit archive navigation and
+exact recovery of a missing delivery have their own demand and admission rules.
+
 For a dedicated post office, overlap sustained custody admission with expiry.
 Record throughput, checkpoint duration, peak WAL size and physical writes
 through return to idle. A bounded vacuum slice can still trigger a checkpoint
@@ -155,6 +174,16 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Reconfirming an already-held relay copy is not new progress. Park unchanged
    successful reconciliation until sparse repair; keep authenticated recipient
    delivery and actual custody-loss recovery separate from that scheduling hint.
+   A file dispatch with a known manifest resolves its guarded identity once at
+   send admission. Queued controls recheck their bindings when selected.
+   Legacy file identity repair advances over at most 16 archive headers per turn.
+   Read a manifest body only when its header matches the repair scope and its
+   exact host and manifest still lack an identity. Preserve the page byte limit
+   and the cursor across skipped rows. Remember an empty sweep only after
+   contiguous coverage through EOF under one database work stamp and host scope.
+   Keep at most 16 scopes per store. Uncertain or changed evidence resumes selection.
+   Return healthy sync sessions after a complete consent reply through the
+   existing bounded pool, so other work can reuse the authenticated connection.
    A bounded historical scan must also become quiet after its complete sweep;
    preserve prompt unfinished pages and separate lightweight claim rechecks.
    Qualify scan completion against current source and semantic inputs, before
@@ -203,6 +232,9 @@ reproduction; never describe a passing correctness test as performance acceptanc
    Reuse identical intrinsic signature facts in a bounded metadata owner, keyed
    by every verification input and signature. Cache successful facts only; keep
    live identity, policy, revocation and freshness checks at their owning boundary.
+   A consumer of an immutable, repository-verified event may reuse its intrinsic
+   signature result while still checking its current peer, account and purpose.
+   Keep raw wire events on the full verification path.
    Contended or unavailable caches must not introduce a blocking dependency.
 
 2. **Use recovery deliberately.** Ordinary fallback maintenance should drain a
@@ -215,6 +247,13 @@ reproduction; never describe a passing correctness test as performance acceptanc
    until the actual worker finishes even if its observer is cancelled. Preserve
    independent deadlines for transport leases, active delivery and real expiry;
    trace dependencies before sharing a worker to avoid cross-lane wait cycles.
+   Keep an empty delivery queue parked across unrelated roster announcements.
+   Admit each file destination once while queued or running; the transfer owner
+   checks current authority before I/O. Preserve the missed-wake repair deadline.
+   Delivery recovery validates the installed outbox against the device and
+   account once per replay. Qualify new message and receipt rows on insertion
+   and pending journal intents on each recovery. Repeated idle recovery must
+   cost the same regardless of how many already-qualified rows remain.
    Serial execution bounds peaks; unchanged inputs must still avoid the work.
    Retire superseded producers when consolidating maintenance. Check the actual
    runtime wiring: an unchanged legacy timer can keep duplicating an otherwise
@@ -265,16 +304,42 @@ reproduction; never describe a passing correctness test as performance acceptanc
    pending keys before reading, decrypting, cloning or decoding bodies.
    Reject impossible attachment candidates before canonical history projection;
    selected candidates still require fresh protection and final eligibility.
+   A custody repair page can rule out a transfer when every reachable eligible
+   member already has a verified witness. Keep the report cursor moving and
+   recheck policy and route before sending. Read receipts and display-only
+   profile changes do not require restarting a custody sweep or historical witness
+   migration. For up to 16 known groups, use their indexed message and manifest
+   revisions to schedule custody work. Larger sets and incomplete indexes use
+   the conservative domain revision. Group authority and destructive changes
+   still invalidate the sweep. Member repair reads member witnesses, while
+   displayed counts also check the readability of applicable relay witnesses.
+   Count and route selection can share the same verified witnesses within one
+   row. Across one background repair page of at most 128 messages, recheck each
+   signed row and tombstone, and reuse at most 256 decoded holder bindings by
+   authenticated content hash and length. Discard them at the end of the page.
+   Display reads and subsequent repair pages check the stored bytes again.
+   An identical local publication still checks its durable bytes
+   and repairs a missing or unreadable payload. For sticker proofs,
+   compare the indexed chunk count with the manifest before opening chunk bodies.
+   During one group attachment admission pass, read the signed decision once per
+   recipient and verify the retained file source once per manifest. A decline or
+   completion ends admission before custody lookup. Each network attempt checks
+   current consent, retained bytes and group membership again.
    Paginate changes; drain available pages promptly in bounded batches. A slower fallback
    must not delay each already-available page by another interval.
    A memo that still hydrates its input on every wake is not an I/O optimization.
    Check idempotent updates against borrowed current records before cloning a
    directory or serializing a replacement. Within one bounded snapshot, index
    complete device/account bindings once instead of repeating pairwise searches.
+   A bridge directory reply persists only the identities it admitted. Renewing the
+   same eligible routes updates presence without waking delivery. New endpoints
+   and restored recovery eligibility wake the delivery owner immediately.
    Preserve fresh policy, exact-key checks and save-before-publication failures.
    Compute bounded metadata content digests at their mutation owner, lazily after
    invalidation, rather than cloning and sorting unchanged inputs on every query.
    Retain only the digest; include complete canonical content and owner identity.
+   For historical endpoints, share one digest of the full device keys and IP set
+   across scheduling consumers. Invalidate it only after the encrypted save succeeds.
    Keep lease/route notifications, current permission and source checks independent.
    Reject exact peer-known IDs before per-item export lookup or body hydration;
    still validate the current view/owner and charge examined rows/cursor progress.
@@ -285,6 +350,8 @@ reproduction; never describe a passing correctness test as performance acceptanc
    retirement state once and combine compatible indexed scalar observations.
    Repeat validation at the next operation and final live-authority boundary;
    transaction-local reuse must not become a cross-request permission cache.
+   Check for an exact prepared-plan candidate before acquiring its maintenance
+   lease or reading storage revisions. A miss uses normal fresh preparation.
    Place the cheap revision gate before routing filters, list hydration and
    authority projections. Mark a cycle settled only when every selected item
    has matching successful evidence; preserve continuation and retry deadlines.
@@ -295,6 +362,9 @@ reproduction; never describe a passing correctness test as performance acceptanc
    do not rescan account history for every missing attachment. Keep per-item
    reads and recall/eligibility checks current and build fresh context at final
    publication. A scheduling snapshot is not commit authority or a durable cache.
+   For cross-device attachment requests, look up the requested file's indexed
+   transcript headers first. Check only matching hosts against current account,
+   group, erasure and recall rules, including when reselecting a chunk.
    Keep this reuse inside the decision when metadata alone cannot establish
    that durable bytes still exist and pass integrity checks.
    Local selected/absent-target preparation may survive relay replacement under
@@ -699,6 +769,11 @@ Relay mailbox delta cutoffs use the mailbox's indexed maximum commit ordinal,
 not the event domain's global ordinal. An append to another mailbox therefore
 leaves a completed idle cursor unchanged without reading bodies or writing SQL.
 
+An interrupted archival upload resumes after the last acknowledged event in its
+validated selection page. Dropping and reopening a stream after fewer than one
+page of acknowledgements must allow later rows to progress. A changed view
+restarts selection. Explicit target confirmation still requires fresh custody.
+
 Ordinary signed-control replay also retains More/Limited in its existing pending
 sweep. Clean continuation uses 500 ms without spending failure backoff; blocked
 capacity uses sparse repair. A pass containing real failures keeps the existing
@@ -748,6 +823,19 @@ its in-memory reducers, but a subsequent no-op preparation must not serialize th
 compact shell over the persisted classified/legacy resume capsule. Restoring a
 parked owner reloads the committed capsule before extending its finite source cut.
 Failed saves remain unready and follow the existing fail-closed reload path.
+
+Group inventory and name-only UI lookups read the descriptive header installed
+by signed profile admission. Publishing a member name loads zero profile bodies
+regardless of avatar size. Bindings for those members and a known custody holder
+use exact identity lookups, preserving conflict and role checks as unrelated
+discovery history grows. Mailbox watch setup derives only the locator; file
+custody confirmation uses the ID of the exchange that supplied the outer event.
+
+An opened retained receipt whose original is absent can retain its three immutable
+IDs in the profile delivery owner (at most 128 entries). Receive turns consult
+current delivery indexes before loading the body again. Finding the original
+requires authentication again. Eviction or reopening resumes normal processing.
+Only a durable terminal outcome retires the pending receipt.
 
 Receipt collection can retain its authenticated stream across the same finite
 four-turn continuation batch. It releases the stream on completion, Limited,

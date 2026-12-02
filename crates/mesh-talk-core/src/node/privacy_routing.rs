@@ -8,6 +8,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static FULL_PROOF_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // Bound this producer's tasks as well as the shared historical socket budget.
 const MAX_ACTIVE_PRIVATE_PROBES: usize = 2;
 const MAX_PRIVATE_PROBES_PER_ROUND: usize = 8;
@@ -76,6 +81,8 @@ impl Node {
     /// Identity resolution has no endpoint requirement. Configured nodes use the
     /// durable signed binding; legacy SDK nodes retain only bounded memory history.
     pub(in crate::node) fn historical_peer_proofs(&self) -> Vec<crate::discovery::Announce> {
+        #[cfg(test)]
+        FULL_PROOF_READS.with(|count| count.set(count.get() + 1));
         let memory = self
             .roster
             .lock()
@@ -88,7 +95,7 @@ impl Node {
             .expect("privacy lock not poisoned");
         if let Some(state) = guard.as_ref() {
             let mut proofs = state.proofs.announcements();
-            if !state.policy.snapshot().invisible {
+            if !state.policy.invisible() {
                 proofs.extend(memory.into_iter().filter(|proof| {
                     proof.account_id().is_none()
                         && state.proofs.by_author(&proof.ed25519_pub).is_none()
@@ -98,6 +105,30 @@ impl Node {
         } else {
             memory
         }
+    }
+
+    /// Exact lookup in the same identity history used by participant inventories.
+    /// Resolving a record confers neither live presence nor routing authority.
+    pub(super) fn historical_identity_proof(&self, id: &str) -> Option<crate::discovery::Announce> {
+        let state = self
+            .privacy
+            .state
+            .read()
+            .expect("privacy lock not poisoned");
+        if let Some(state) = state.as_ref() {
+            if let Some(proof) = state.proofs.by_id(id) {
+                return Some(proof.clone());
+            }
+            if state.policy.invisible() {
+                return None;
+            }
+        }
+        self.roster
+            .lock()
+            .expect("roster lock not poisoned")
+            .historical_by_id(id)
+            .filter(|proof| state.is_none() || proof.account_cert.is_none())
+            .cloned()
     }
 
     pub(in crate::node) fn historical_author(
@@ -112,7 +143,7 @@ impl Node {
                 .expect("privacy lock not poisoned");
             if let Some(state) = state.as_ref() {
                 state.proofs.by_author(author).or_else(|| {
-                    if state.policy.snapshot().invisible {
+                    if state.policy.invisible() {
                         return None;
                     }
                     self.roster
@@ -158,18 +189,14 @@ impl Node {
         };
         let candidates: Vec<_> = state
             .routes
-            .routes()
-            .into_iter()
-            // Filter before proof hydration and unrelated group policy reads;
-            // the existing route iterator retains its exact multi-IP order.
-            .filter(|(public, _)| user_id.is_none_or(|id| public.user_id() == id))
+            .routes_for(user_id)
             .filter_map(|(public, ip)| {
                 let proof = state
                     .proofs
                     .by_author(&public.ed25519_pub)
                     .filter(|a| a.public() == public)?;
                 let account = proof.account_id()?;
-                let account_allowed = !state.policy.snapshot().invisible
+                let account_allowed = !state.policy.invisible()
                     || account == self.account_id()
                     || state.policy.allows(&account);
                 Some((

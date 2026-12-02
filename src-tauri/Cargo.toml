@@ -79,6 +79,10 @@ security-framework = { version = "3.6", features = ["OSX_10_15"] }
 security-framework-sys = "2.16"
 core-foundation = "0.10"
 
+# SHA-2 0.10 gates its runtime-dispatched ARM SHA instructions behind this feature.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { workspace = true, features = ["asm"] }
+
 # Inspect the real display backend; do not infer X11 from environment variables.
 [target.'cfg(target_os = "linux")'.dependencies]
 raw-window-handle = "0.6"

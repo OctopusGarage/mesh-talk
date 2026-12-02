@@ -796,15 +796,25 @@ impl Node {
                 }
             }
         }
+        let candidates: std::collections::HashMap<_, _> = self
+            .historical_dm_peers()
+            .into_iter()
+            .filter_map(|proof| proof.account_id())
+            .filter(|account| account != &own)
+            .map(|account| {
+                (
+                    super::conversation::account_conversation_id(&own, &account),
+                    account,
+                )
+            })
+            .collect();
+        let hosts: Vec<_> = candidates.keys().copied().collect();
         let files = self.received_files.lock().expect("files mutex");
-        for proof in self.historical_dm_peers() {
-            if let Some(account) = proof.account_id()
-                && account != own
-                && files.count(Some(&super::conversation::account_conversation_id(
-                    &own, &account,
-                )))? > 0
-            {
-                ids.insert(account);
+        for page in hosts.chunks(super::transcript_repository::MAX_PAGE_ROWS) {
+            for host in files.populated_file_hosts(page)? {
+                if let Some(account) = candidates.get(&host) {
+                    ids.insert(account.clone());
+                }
             }
         }
         Ok(ids.into_iter().collect())

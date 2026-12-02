@@ -41,10 +41,10 @@ impl Node {
     /// Best known presentation name for an account, including offline contacts.
     /// Names are descriptive and may be shared by different account identities.
     pub fn account_display_name(&self, account_id: &str) -> Result<Option<String>, LogError> {
-        if let Some(profile) = self.account_profile(account_id)?
-            && !profile.display_name.trim().is_empty()
+        if let Some(name) = self.profile_display_name(account_id)?
+            && !name.trim().is_empty()
         {
-            return Ok(Some(profile.display_name));
+            return Ok(Some(name));
         }
         let live = self
             .roster
@@ -82,11 +82,21 @@ impl Node {
             .subscribe_own_changes(self.account_id())
     }
 
-    pub fn account_profile(&self, account_id: &str) -> Result<Option<AccountProfile>, LogError> {
+    pub(in crate::node) fn profile_display_name(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<String>, LogError> {
         #[cfg(test)]
         if let Some(hook) = self.profile_read_hook.lock().unwrap().take() {
             hook();
         }
+        self.profiles
+            .lock()
+            .expect("profiles mutex not poisoned")
+            .display_name(account_id)
+    }
+
+    pub fn account_profile(&self, account_id: &str) -> Result<Option<AccountProfile>, LogError> {
         self.profiles
             .lock()
             .expect("profiles mutex not poisoned")

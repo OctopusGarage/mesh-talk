@@ -44,10 +44,14 @@ const RECENT_IDS: usize = 4096;
 struct ChurnObservation {
     counts: [u64; 32],
     queries: [u64; 28],
-    receive: [u64; 34],
+    receive: [u64; 47],
     recent: HashSet<(ConversationId, EventId)>,
     fifo: VecDeque<(ConversationId, EventId)>,
     repeats: u64,
+    // Opt-in only. Slot collisions evict observations and can undercount repeats.
+    custody_slots: Vec<Option<([u8; 32], ConversationId, EventId)>>,
+    custody_repeats: u64,
+    file_custody_probes: u64,
 }
 
 impl Default for ChurnObservation {
@@ -55,10 +59,13 @@ impl Default for ChurnObservation {
         Self {
             counts: [0; 32],
             queries: [0; 28],
-            receive: [0; 34],
+            receive: [0; 47],
             recent: HashSet::new(),
             fifo: VecDeque::new(),
             repeats: 0,
+            custody_slots: Vec::new(),
+            custody_repeats: 0,
+            file_custody_probes: 0,
         }
     }
 }
@@ -241,6 +248,19 @@ pub(in crate::node) mod reason {
     pub const CHANNEL_SYNC_TIMEOUT: usize = 91;
     pub const CHANNEL_SYNC_STORE_FAILED: usize = 92;
     pub const CHANNEL_SYNC_PROTOCOL_FAILED: usize = 93;
+    pub const HISTORY_AUTHORITY_CHECK: usize = 94;
+    pub const HISTORY_CUSTODY_PROBE: usize = 95;
+    pub const HISTORY_CUSTODY_MISS: usize = 96;
+    pub const RETAINED_PREFIX_BATCH: usize = 97;
+    pub const VIEW_REJECT_REPOSITORY: usize = 98;
+    pub const VIEW_REJECT_POLICY: usize = 99;
+    pub const VIEW_CHANGED_DESTRUCTIVE: usize = 100;
+    pub const VIEW_CHANGED_ROSTER: usize = 101;
+    pub const VIEW_CHANGED_PROOFS: usize = 102;
+    pub const VIEW_CHANGED_FILES: usize = 103;
+    pub const VIEW_CHANGED_CONTROLS: usize = 104;
+    pub const VIEW_CHANGED_RECEIPTS: usize = 105;
+    pub const VIEW_CHANGED_MEMBERS: usize = 106;
     pub const QUERY_STAMP_UNKNOWN: usize = 32;
     pub const QUERY_META_HIT: usize = 33;
     pub const QUERY_META_MISS: usize = 34;
@@ -317,6 +337,46 @@ impl Node {
         }
     }
 
+    pub(in crate::node) fn observe_history_custody_probe(
+        &self,
+        relay: [u8; 32],
+        mailbox: ConversationId,
+        outer: EventId,
+        file: bool,
+    ) {
+        let Some(slot) = &self.order_work_observation else {
+            return;
+        };
+        if let Ok(mut observer) = slot.try_lock() {
+            let churn = &mut observer.churn;
+            churn.record(reason::HISTORY_CUSTODY_PROBE, None);
+            if file {
+                churn.file_custody_probes = churn.file_custody_probes.saturating_add(1);
+            }
+            const SLOTS: usize = 1024;
+            if churn.custody_slots.is_empty() {
+                churn.custody_slots.resize(SLOTS, None);
+            }
+            let id = outer.as_bytes();
+            let index = usize::from(u16::from_be_bytes([id[0], id[1]])) % SLOTS;
+            let key = (relay, mailbox, outer);
+            if churn.custody_slots[index].replace(key) == Some(key) {
+                churn.custody_repeats = churn.custody_repeats.saturating_add(1);
+            }
+        }
+    }
+
+    pub(super) fn observe_mailbox_work_count(&self, class: usize, count: u64) {
+        let Some(slot) = &self.order_work_observation else {
+            return;
+        };
+        if let Ok(mut observer) = slot.try_lock()
+            && let Some(total) = observer.churn.counts.get_mut(class)
+        {
+            *total = total.saturating_add(count);
+        }
+    }
+
     pub(super) fn observe_distribution_origin(
         &self,
         origin: &'static std::panic::Location<'static>,
@@ -364,13 +424,15 @@ impl Node {
         let receive = observer.churn.receive;
         let repeats = observer.churn.repeats;
         let recent = observer.churn.recent.len();
+        let custody_repeats = observer.churn.custody_repeats;
+        let file_probes = observer.churn.file_custody_probes;
         let distribution_origins = observer.distribution_origins.clone();
         let distribution_origin_overflow = observer.distribution_origin_overflow;
         drop(observer);
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} distribution_origins={:?} distribution_origin_overflow={} age_ms={}",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={}",
                 receive,
                 counts,
                 queries,
@@ -852,14 +914,16 @@ mod tests {
         observation.record(reason::RECEIVE_DRAIN_START, None);
         observation.record(reason::RECEIVE_WATCH_ABORT, None);
         observation.record(reason::CHANNEL_SYNC_PROTOCOL_FAILED, None);
-        observation.record(100, None);
+        observation.record(reason::VIEW_CHANGED_MEMBERS, None);
+        observation.record(reason::VIEW_CHANGED_MEMBERS + 1, None);
         observation.record(usize::MAX, None);
         assert_eq!(observation.counts[0], 1);
         assert_eq!(observation.queries[1], 1);
         assert_eq!(observation.receive[0], 1);
         assert_eq!(observation.receive[19], 1);
         assert_eq!(observation.receive[33], 1);
-        assert_eq!(observation.receive.iter().sum::<u64>(), 3);
+        assert_eq!(observation.receive[reason::VIEW_CHANGED_MEMBERS - 60], 1);
+        assert_eq!(observation.receive.iter().sum::<u64>(), 4);
         observation.receive[0] = u64::MAX;
         observation.record(reason::RECEIVE_DRAIN_START, None);
         assert_eq!(observation.receive[0], u64::MAX);

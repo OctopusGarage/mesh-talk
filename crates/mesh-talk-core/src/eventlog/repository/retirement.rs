@@ -61,8 +61,8 @@ pub(crate) struct RetirementProgress {
 }
 pub(super) struct Scope {
     pub(super) lifecycle: i64,
-    epoch: i64,
-    revision: i64,
+    pub(super) epoch: i64,
+    pub(super) revision: i64,
     count: i64,
 }
 struct Job {
@@ -76,20 +76,67 @@ impl EventRepository {
         c: &Connection,
         conv: &ConversationId,
     ) -> Result<Option<Scope>, LogError> {
-        // Count actual scope query executions, including warm prepared statements.
+        self.scope_with_expected_epoch_on(c, conv, None)
+    }
+
+    pub(super) fn scope_with_expected_epoch_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        expected_epoch: Option<i64>,
+    ) -> Result<Option<Scope>, LogError> {
         #[cfg(test)]
         self.scope_queries
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let scope = c.prepare_cached("SELECT lifecycle,destructive_epoch,revision,event_count FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![self.domain.0.as_slice(),conv.as_bytes().as_slice()],|r|Ok(Scope{lifecycle:r.get(0)?,epoch:r.get(1)?,revision:r.get(2)?,count:r.get(3)?})).optional()?;
-        let job = self.retirement_job_on(c, conv, scope.as_ref())?;
+        // The one-row anchor also observes orphan jobs when the scope is absent.
+        // Most scopes have no job and need only these two indexed point probes.
+        let (scope, has_job) = {
+            let mut statement = c.prepare_cached(
+                "SELECT scope.domain IS NOT NULL,scope.lifecycle,scope.destructive_epoch,
+                        scope.revision,scope.event_count,
+                        EXISTS(SELECT 1 FROM event_retirement_jobs
+                               WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB))
+                 FROM (SELECT 1) LEFT JOIN event_conversations AS scope
+                 ON scope.domain=CAST(?1 AS BLOB) AND scope.conversation=CAST(?2 AS BLOB)",
+            )?;
+            let mut rows = statement.query(params![
+                self.domain.0.as_slice(),
+                conv.as_bytes().as_slice()
+            ])?;
+            let row = rows
+                .next()?
+                .ok_or_else(|| corrupt("missing scope observation"))?;
+            let present: bool = row.get(0)?;
+            let epoch = if present { row.get(2)? } else { 0 };
+            if let Some(expected) = expected_epoch
+                && nonnegative(epoch)? != expected
+            {
+                return Err(LogError::StaleCursor);
+            }
+            let scope = if present {
+                Some(Scope {
+                    lifecycle: row.get(1)?,
+                    epoch,
+                    revision: row.get(3)?,
+                    count: row.get(4)?,
+                })
+            } else {
+                None
+            };
+            (scope, row.get::<_, bool>(5)?)
+        };
+        if has_job {
+            self.retirement_job_on(c, conv, scope.as_ref())?
+                .ok_or_else(|| corrupt("observed retirement job disappeared"))?;
+        }
         if let Some(s) = &scope {
             nonnegative(s.epoch)?;
             nonnegative(s.revision)?;
             nonnegative(s.count)?;
-            if !(0..=1).contains(&s.lifecycle) || (s.lifecycle == 1) != job.is_some() {
+            if !(0..=1).contains(&s.lifecycle) || (s.lifecycle == 1) != has_job {
                 return Err(corrupt("conversation retirement authority disagrees"));
             }
-        } else if job.is_some() {
+        } else if has_job {
             return Err(corrupt("retirement job lacks conversation"));
         }
         Ok(scope)
@@ -100,6 +147,9 @@ impl EventRepository {
         conv: &ConversationId,
         scope: Option<&Scope>,
     ) -> Result<Option<Job>, LogError> {
+        #[cfg(test)]
+        self.scope_queries
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut stmt=c.prepare_cached("SELECT store_uuid,epoch,revision,phase,vertex,vertex_commit,auxiliary,edges,vertices,work_bytes,reclaimed_estimate,deleted_body_bytes,deleted_auxiliary,deleted_vertices FROM event_retirement_jobs WHERE domain=?1 AND conversation=?2")?;
         let mut rows = stmt.query(params![
             self.domain.0.as_slice(),
@@ -169,23 +219,19 @@ impl EventRepository {
         c: &Connection,
         id: &EventId,
     ) -> Result<(), LogError> {
-        let conv: Option<Vec<u8>> = c
-            .prepare_cached("SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2")?
-            .query_row(
-                params![self.domain.0.as_slice(), id.as_bytes().as_slice()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(conv) = conv {
-            self.require_active_on(
-                c,
-                &ConversationId::new(
-                    conv.try_into()
-                        .map_err(|_| corrupt("invalid event scope"))?,
-                ),
-            )?;
-        }
-        Ok(())
+        self.visible_id_present_on(c, id).map(|_| ())
+    }
+
+    pub(super) fn visible_id_present_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+    ) -> Result<bool, LogError> {
+        let Some(conv) = self.event_conversation_on(c, id)? else {
+            return Ok(false);
+        };
+        self.require_active_on(c, &conv)?;
+        Ok(true)
     }
     /// Physical charge only: partial retired graph summaries are not logical metadata.
     pub(crate) fn conversation_charge_on(

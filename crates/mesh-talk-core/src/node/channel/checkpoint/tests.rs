@@ -3283,7 +3283,13 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 projection_facts::SOURCE_REVISION_SQL,
             ]
             .into_iter()
-            .map(|sql| Ok(c.prepare_cached(sql)?.get_status(StatementStatus::Run)))
+            .map(|sql| {
+                let statement = c.prepare_cached(sql)?;
+                Ok((
+                    statement.get_status(StatementStatus::Run),
+                    statement.get_status(StatementStatus::RePrepare),
+                ))
+            })
             .collect::<Result<Vec<_>, LogError>>()
         })
         .unwrap();
@@ -3337,8 +3343,9 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
     // Report all owners together: uncached Connection::query_row leaves each
     // observer with a newly compiled, never-run VM (zero), rather than >=4.
     assert!(
-        runs.iter().all(|runs| *runs >= 4),
-        "hot owner VM run counts: {runs:?}"
+        runs.iter()
+            .all(|(executions, recompilations)| *executions >= 4 && *recompilations == 0),
+        "hot owner (VM executions, recompilations): {runs:?}"
     );
 }
 

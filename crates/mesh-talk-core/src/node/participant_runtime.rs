@@ -54,12 +54,14 @@ impl FilePullPeer {
 impl Node {
     pub(super) fn file_pull_peers(&self) -> Vec<FilePullPeer> {
         let now = std::time::Instant::now();
-        let peers = self.roster.lock().expect("roster lock").peers();
-        let mut snapshot: Vec<_> = peers
-            .into_iter()
-            .map(|peer| FilePullPeer::observe(&peer, now))
+        let mut snapshot: Vec<_> = self
+            .roster
+            .lock()
+            .expect("roster lock")
+            .peer_records()
+            .map(|peer| FilePullPeer::observe(peer, now))
             .collect();
-        snapshot.sort_unstable_by_key(|peer| peer.public.user_id());
+        snapshot.sort_unstable_by_key(|peer| (peer.public.ed25519_pub, peer.public.x25519_pub));
         snapshot
     }
 
@@ -487,7 +489,7 @@ impl PreparedParticipant {
                 let mut roster = node.subscribe_roster_changes();
                 let mut available = node.subscribe_sibling_availability();
                 let mut channels = node.subscribe_channel_changes();
-                let mut files = node.subscribe_file_changes();
+                let mut files = node.group_file_changes.subscribe();
                 let mut peers = node.file_pull_peers();
                 loop {
                     if node.runtime_work.is_closed() {

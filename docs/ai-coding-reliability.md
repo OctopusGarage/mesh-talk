@@ -535,6 +535,10 @@ Retained automatic recovery independently polls receipt-eligible originals,
 including manifest cards whose bytes still await recipient consent. Card receipt,
 download consent and complete-file custody remain distinct evidence.
 Distinguish the actual signed-receipt publication owner from original delivery.
+When the original range already is the receipt conversation, process its
+reception once. The two-node
+`actual_durable_receive_sends_control_receipt_without_chat_callback`
+regression observes an exact positive Have and counts subsequent requests.
 Completed custody of that immutable control can retire its publication queue
 without waiting for a stalled direct alternative; original custody still cannot
 establish recipient delivery. Select this behavior through the receipt worker's
@@ -633,7 +637,15 @@ admission likewise checks retained relay/consent holds before route and consent
 preparation; its owning scan handles expiry and accepted-consent release. The
 `file_scheduler_cooldown_skips_route_work_until_scan_releases_hold` regression in
 [delivery runtime](../crates/mesh-talk-core/src/node/delivery_runtime.rs) counts
-actual route preparation while preserving fresh checks after release.
+actual route preparation during holds, repeated queued and running selections,
+and fresh admission after release. An empty queue ignores unrelated roster
+changes; durable demand and its missed-wake repair still wake the owner.
+A successful ownership check over installed rows can survive deletion and
+matching insertions under the same store lock. Every insertion must extend or
+invalidate that proof; reopening starts with an unqualified store. Pending WAL
+intents retain their own recovery check. The delivery store regression
+`unchanged_outbox_owner_skips_rewalk_and_rechecks_foreign_rows_and_journal`
+counts full scans and exercises mismatched owners, rows and journal intents.
 When a completed subgoal installs a wait, retain its pre-work event baseline and
 compare current inputs before parking. An event already consumed while work was
 active must still cause follow-up, rather than become the new quiet baseline.
@@ -686,7 +698,10 @@ unrelated receive steps, unchanged
 old duplex receipt bytes, renewed custody after relay replacement, and refusal
 processing through the independent drain. Its history-publication intent retains
 identity supplements and fresh authority/remote checks under existing quotas;
-legacy duplex behavior remains separate. Prefer a purpose-specific local hint
+legacy duplex behavior remains separate. A private-file dispatch already has its
+manifest key; its regression `file_dispatch_sends_only_the_requested_manifest_identity`
+checks the receiver's mailbox with a second eligible file for the same recipient.
+Prefer a purpose-specific local hint
 namespace over letting an outgoing worker rewrite incoming runtime or repair
 bindings in a shared envelope.
 
@@ -706,6 +721,9 @@ restoration, offline grace/deletion and no account reload on unchanged heartbeat
 
 A producer revision gate must precede expensive routing filters and projection
 hydration. Computing that gate must not repeatedly materialize unchanged metadata.
+Use the admitted descriptive header when a projection needs just one field.
+The group inventory publication regression counts profile body reads while
+checking the actual member name and lock boundary.
 Keep a bounded canonical digest at the existing content owner, invalidate it with
 all successful semantic mutations, and preserve separate live-authority and route
 observations. The [roster](../crates/mesh-talk-core/src/discovery/roster.rs),
@@ -817,6 +835,13 @@ responder while retaining range continuation ownership. The
 [range session tests](../crates/mesh-talk-core/src/node/session/range_sync.rs)
 covers the authenticated handoff with a real participant store.
 
+Carry an exact positive custody answer through its enclosing publication call.
+A selected message ID alone cannot communicate whether the current exchange
+already obtained that answer. Keep dispatch progress scoped to the ordered
+source and authenticated mailbox. Test both the complete caller and an append
+after cache eviction by counting actual relay requests. See the
+[mailbox regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_tests.rs).
+
 A deferred cursor with no remote continuation still owns local work. Retain it
 in the scheduler queue beneath its exact retry deadline; retaining a timestamp
 in an unreachable checkpoint loses recovery. The account document contention
@@ -924,9 +949,10 @@ Settled maintenance needs an explicit outcome, distinct from unfinished pages,
 blocked dependencies and failed cleanup. Subscribe before the first pass and
 retire only observations captured before admitted work; changes during that work
 must remain pending. A finite retry sweep must admit a new bounded suffix when
-later discovery creates work beyond its cut. Final lease release, private proof
-or route commits and actual policy changes need retained wakes, including after
-partial persistence failure. Keep lease expiration and contended cleanup on their
+later discovery creates work beyond its cut. Arm a final-release wake under the
+same mutex that observes a blocking lease. A lease acquired and released between
+maintenance inspections creates no new work. Private proof or route commits and
+actual policy changes need retained wakes, including after partial persistence failure. Keep lease expiration and contended cleanup on their
 own deadlines. The `profile_owner_` regressions in the
 [Profile maintenance owner](../crates/mesh-talk-core/src/node/profile_io.rs)
 cover quietness, late discovery, blocked-prefix fairness, dependency recovery and
@@ -1031,6 +1057,9 @@ terminal deletion. The complete-page and partial-page regression in the
 checks fairness and SQL/commit/body-read costs together. The settled ordinary and
 control callback regression in [node tests](../crates/mesh-talk-core/src/node/node_tests.rs)
 checks SQL mutations, committed writes and body reads together.
+When both the scoped queue and its undiscovered commit suffix are empty, check
+the current owner and return through indexed reads. On the next wake, an append
+must enter bounded discovery even when the preceding poll found nothing.
 Within one operation, traverse a shared bounded source once rather than
 reconstructing its SQL iterator for every candidate peer. Retain only the
 already-bounded candidate metadata; do not collect historical scopes or turn
@@ -1053,7 +1082,11 @@ source appends, changed remote Have and revoked authority remain fresh. Model
 production lifetimes: keeping a fixture's adapter or socket alive can hide
 request-local or connection-local preparation churn. The requester regressions
 create fresh adapters and fresh authenticated sockets while the source stays
-unchanged. Node-owned indexes are checked out exclusively under complete version
+unchanged. Exercise budget exhaustion with a history that cannot fit in one
+connection. The bounded legacy probe regression in the same suite reconnects
+until the ordered selection and its fingerprint finish, then checks both against
+the original events. Count the preparation of the fingerprint within the budget.
+Node-owned indexes are checked out exclusively under complete version
 and authority qualification; parked indexes have a separate bounded budget and
 cannot consume or bypass active query admission. The selection-owner regression
 checks quiet park/reactivation, preserved capacity and rejection by another

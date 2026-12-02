@@ -960,6 +960,11 @@ pub(in crate::node) fn local_capacity_busy(error: &TransportError) -> bool {
         "peer authentication capacity busy" | "TCP connection capacity busy" | "historical route capacity busy" | "historical route retry deferred"))
 }
 
+/// Only the deadline around the admitted TCP/Noise exchange signals a remote timeout.
+pub(in crate::node) fn remote_dial_timed_out(error: &TransportError) -> bool {
+    matches!(error, TransportError::Noise(message) if message == "dial timed out")
+}
+
 pub(in crate::node) fn retryable_transport_error(error: &TransportError) -> bool {
     matches!(error, TransportError::Io(error) if matches!(error.kind(),
         std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset |

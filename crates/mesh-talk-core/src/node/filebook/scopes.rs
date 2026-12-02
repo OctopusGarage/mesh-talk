@@ -160,7 +160,7 @@ impl IndexedManifestScopes {
     pub(crate) fn revision(&self) -> Result<u64, LogError> {
         self.source.profile().database().read(|c| {
             self.check(c)?;
-            let value:i64=c.query_row("SELECT coalesce((SELECT revision FROM sent_file_scope_revision WHERE account=?1),0)",[self.account.as_slice()],|r|r.get(0))?;
+            let value: i64 = c.prepare_cached("SELECT coalesce((SELECT revision FROM sent_file_scope_revision WHERE account=?1),0)")?.query_row([self.account.as_slice()], |r| r.get(0))?;
             u64::try_from(value).map_err(|_|invalid("invalid file scope revision"))
         })
     }

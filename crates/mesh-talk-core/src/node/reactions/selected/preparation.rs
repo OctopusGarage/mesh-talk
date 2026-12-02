@@ -10,6 +10,7 @@ use crate::node::channel::{
 #[derive(Default)]
 pub(in crate::node) struct ReactionQueryWork {
     causal: Option<CausalReaction>,
+    pub(super) presence: sources::PresenceChecks,
 }
 struct CausalReaction {
     decode: [u8; 32],

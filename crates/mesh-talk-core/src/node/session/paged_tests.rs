@@ -6,6 +6,66 @@ use crate::storage::database::EncryptedDatabase;
 use std::sync::Arc;
 
 #[tokio::test]
+async fn bounded_legacy_probe_resumes_across_authenticated_connections() {
+    use crate::{discovery::Announce, identity::account::Account};
+    let directory = tempfile::tempdir().unwrap();
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+    let mut ids = Vec::new();
+    for seq in 1..=300 {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            seq,
+            vec![],
+            seq,
+            0,
+            EventKind::Message,
+            vec![7],
+        );
+        ids.push(event.id);
+        node.log.lock().unwrap().append_durable(event).unwrap();
+    }
+    while !node
+        .log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .prepare_kind_metadata_step(Default::default())
+        .unwrap()
+        .ready
+    {}
+    for attempt in 0..32 {
+        let owner = node.sync_store(&peer.public());
+        let backend = PagedNetworkBackend(&owner, None);
+        NetworkSyncStore::bind_session_peer(&mut *owner.lock().unwrap(), &peer.public());
+        match bounded_probe(&backend, &conversation).await {
+            Ok((metadata, _)) => {
+                assert!(attempt > 0, "exercise the budget boundary");
+                assert_eq!(metadata.count, ids.len() as u64);
+                assert_eq!(
+                    metadata.fingerprint,
+                    Some(crate::eventlog::sync::fingerprint(ids))
+                );
+                return;
+            }
+            Err(SessionError::ResourceUnavailable) => {}
+            _ => panic!("unexpected bounded probe result"),
+        }
+    }
+    panic!("unchanged history restarted at every connection budget boundary");
+}
+
+#[tokio::test]
 async fn metadata_query_does_not_dispatch_pending_file_reception() {
     use crate::{discovery::Announce, identity::account::Account};
     let directory = tempfile::tempdir().unwrap();

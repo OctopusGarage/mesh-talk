@@ -11,6 +11,12 @@ to locate the operation owner before instrumenting a new event.
 
 ## Choose the right kind of signal
 
+Broad desktop state invalidations refresh personal and roster state through
+the roster owner. That owner also admits full group-list repair through the
+existing visibility and cooldown checks. A scoped group change can still
+request immediate group refresh. Local personal deletion keeps its own
+publication invalidation so an older in-flight result cannot restore a row.
+
 | Kind | Meaning | Delivery contract | Examples |
 | --- | --- | --- | --- |
 | Durable fact | The owning transaction committed a business outcome | Read from the authoritative store or cursor. Consumers may replay and deduplicate within the supported window. | Message accepted, recipient receipt recorded, account document committed |

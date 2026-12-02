@@ -123,6 +123,31 @@ impl EventRepository {
     pub(crate) fn count(&self, conv: &ConversationId) -> Result<u64, LogError> {
         Ok(self.metadata(conv)?.map_or(0, |m| m.count))
     }
+    /// Tail in the same (Lamport clock, event ID) order as events_page.
+    pub(crate) fn count_and_last_id(
+        &self,
+        conv: &ConversationId,
+    ) -> Result<(u64, Option<EventId>), LogError> {
+        self.database.read(|c| {
+            let count = self.metadata_on(c, conv)?.map_or(0, |meta| meta.count);
+            let mut stmt = c.prepare_cached(
+                "SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2
+                 ORDER BY lamport DESC,id DESC LIMIT 1",
+            )?;
+            let mut rows = stmt.query(params![
+                self.domain.0.as_slice(),
+                conv.as_bytes().as_slice()
+            ])?;
+            let last = rows
+                .next()?
+                .map(|row| blob(row, 0).map(EventId::new))
+                .transpose()?;
+            if (count == 0) != last.is_none() {
+                return Err(corrupt("event count disagrees with retained tail"));
+            }
+            Ok((count, last))
+        })
+    }
     /// Optional sender provenance only. Missing/retired originals never qualify.
     pub(crate) fn profile_publication_id(
         &self,

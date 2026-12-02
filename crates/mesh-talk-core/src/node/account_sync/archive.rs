@@ -78,6 +78,10 @@ pub(in crate::node) struct ArchiveCache {
     pub(super) builds: usize,
     #[cfg(test)]
     pub(super) scanned_rows: usize,
+    #[cfg(test)]
+    pub(super) page_fullscan_steps: i32,
+    #[cfg(test)]
+    pub(super) page_source_checks: usize,
 }
 #[derive(Clone)]
 struct ArchiveRow {
@@ -237,17 +241,6 @@ impl Node {
         }
         scopes.sort_by_key(|scope| *scope.channel.as_bytes());
         Ok(scopes)
-    }
-
-    pub(super) fn account_private_archive_channels(
-        &self,
-        requester: &PublicIdentity,
-    ) -> Result<Vec<ConversationId>, NodeError> {
-        Ok(self
-            .account_private_archive_scopes(requester)?
-            .into_iter()
-            .map(|scope| scope.channel)
-            .collect())
     }
 
     pub(super) fn account_private_channel_export_scope(
@@ -660,21 +653,33 @@ impl Node {
             }
         }
         let (selected,more)=self.storage.database().read(|c|{
-            let mut statement=c.prepare("SELECT tag,id,kind,ordinal,conversation,peer,charge FROM account_archive_rows WHERE (?1 IS NULL OR (tag,id)>(?1,?2)) ORDER BY tag,id LIMIT ?3")?;
-            let mut rows=statement.query(params![after.map(|a|a.tag),after.as_ref().map(|a|a.id.as_slice()),RECORDS_PER_PAGE as i64+1])?;let mut selected=Vec::new();let mut bytes=0usize;let mut more=false;
-            while let Some(r)=rows.next()?{let charge=usize::try_from(r.get::<_,i64>(6)?).map_err(|_|LogError::InvalidPageBudget)?;if selected.len()==RECORDS_PER_PAGE||bytes.checked_add(charge).is_none_or(|n|n>8*1024*1024){if selected.is_empty(){return Err(LogError::PageBudgetTooSmall{required:charge});}more=true;break;}bytes+=charge;let id:Vec<u8>=r.get(1)?;let conv:Vec<u8>=r.get(4)?;selected.push(ArchiveRow{key:HistoryCursor{tag:r.get(0)?,id:id.try_into().map_err(|_|LogError::CorruptFile("invalid archive id".into()))?},kind:r.get(2)?,ordinal:r.get(3)?,conversation:ConversationId::new(conv.try_into().map_err(|_|LogError::CorruptFile("invalid archive host".into()))?),peer:r.get(5)?,charge});}Ok((selected,more))
+            let mut statement=c.prepare("SELECT tag,id,kind,ordinal,conversation,peer,charge FROM account_archive_rows WHERE (tag,id)>(?1,?2) ORDER BY tag,id LIMIT ?3")?;
+            let mut rows=statement.query(params![after.map_or(-1_i64, |key| i64::from(key.tag)), after.as_ref().map_or(&[][..], |key| key.id.as_slice()),RECORDS_PER_PAGE as i64+1])?;let mut selected=Vec::new();let mut bytes=0usize;let mut more=false;
+            while let Some(r)=rows.next()?{let charge=usize::try_from(r.get::<_,i64>(6)?).map_err(|_|LogError::InvalidPageBudget)?;if selected.len()==RECORDS_PER_PAGE||bytes.checked_add(charge).is_none_or(|n|n>8*1024*1024){if selected.is_empty(){return Err(LogError::PageBudgetTooSmall{required:charge});}more=true;break;}bytes+=charge;let id:Vec<u8>=r.get(1)?;let conv:Vec<u8>=r.get(4)?;selected.push(ArchiveRow{key:HistoryCursor{tag:r.get(0)?,id:id.try_into().map_err(|_|LogError::CorruptFile("invalid archive id".into()))?},kind:r.get(2)?,ordinal:r.get(3)?,conversation:ConversationId::new(conv.try_into().map_err(|_|LogError::CorruptFile("invalid archive host".into()))?),peer:r.get(5)?,charge});}
+            #[cfg(test)]
+            {
+                drop(rows);
+                cache.page_fullscan_steps = statement.get_status(rusqlite::StatementStatus::FullscanStep);
+            }
+            Ok((selected,more))
         })?;
         let next = more.then(|| selected.last().expect("nonempty bounded archive page").key);
         let read_sources = {
             let _log = self.log.lock().expect("log mutex");
+            let mut conversations = HashSet::new();
             selected
                 .iter()
+                .filter(|row| conversations.insert(row.conversation))
                 .map(|row| {
                     self.capture_history_read_source(row.conversation)
                         .map(|source| (row.conversation, source))
                 })
                 .collect::<Result<Vec<_>, _>>()?
         };
+        #[cfg(test)]
+        {
+            cache.page_source_checks = read_sources.len();
+        }
         let mut records = Vec::new();
         for row in selected.iter().take(RECORDS_PER_PAGE) {
             if let Some(record) = self.materialize_archive_row(row)? {

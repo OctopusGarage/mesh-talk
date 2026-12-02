@@ -29,6 +29,7 @@ impl Drop for RejectIdleCache {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Purpose {
     Ordinary,
+    LegacyPreparation,
     History,
 }
 
@@ -71,6 +72,10 @@ impl<T> PreparedCache<T> {
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.entries.len()
+    }
+
+    pub(super) fn contains_scope(&self, scope: &Scope) -> bool {
+        self.entries.iter().any(|entry| &entry.scope == scope)
     }
 
     pub(super) fn accepts_bytes(bytes: usize) -> bool {

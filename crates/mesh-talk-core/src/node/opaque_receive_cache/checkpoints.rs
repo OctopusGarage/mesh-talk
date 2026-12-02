@@ -293,6 +293,39 @@ impl OpaqueReceiveCache {
         self.selected_hints(mailbox, ids, log, false)
     }
 
+    /// Verify a bounded, consecutive prefix under fresh retained-log authority.
+    pub(in crate::node) fn retained_seen_prefix(
+        &self,
+        mailbox: ConversationId,
+        ids: &[EventId],
+        log: &PersistentEventLog,
+    ) -> Result<usize, LogError> {
+        let Some(source) = &self.source else {
+            return Ok(0);
+        };
+        let inner_ids = source.profile().database().read(|c| {
+            let mut statement = c.prepare_cached(
+                "SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2",
+            )?;
+            let mut inner_ids = Vec::with_capacity(ids.len());
+            for outer in ids {
+                let mut rows = statement.query(params![
+                    mailbox.as_bytes().as_slice(),
+                    outer.as_bytes().as_slice(),
+                ])?;
+                let Some(row) = rows.next()? else {
+                    break;
+                };
+                inner_ids.push(id(row, 0)?);
+            }
+            Ok(inner_ids)
+        })?;
+        if inner_ids.is_empty() {
+            return Ok(0);
+        }
+        log.retained_prefix_len(&inner_ids)
+    }
+
     fn selected_hints(
         &self,
         mailbox: ConversationId,

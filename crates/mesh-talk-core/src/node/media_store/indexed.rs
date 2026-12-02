@@ -185,10 +185,23 @@ impl MediaIndex {
         file: ConversationId,
         after: Option<&str>,
     ) -> std::io::Result<Vec<MediaEntry>> {
-        self.profile.database().read(|c|{
-   let mut query=c.prepare("SELECT name,file,legacy,partial,revision FROM media_files WHERE namespace=?1 AND file=?2 AND name>coalesce(?3,'') ORDER BY name LIMIT 32")?;
-   let mut rows=query.query(params![self.namespace,file.as_bytes().as_slice(),after])?;let mut page=Vec::new();while let Some(row)=rows.next()?{page.push(entry(row)?);}Ok(page)
-  }).map_err(io)
+        self.profile
+            .database()
+            .read(|c| {
+                let mut query = c.prepare_cached(
+                    "SELECT name,file,legacy,partial,revision FROM media_files
+                 WHERE namespace=CAST(?1 AS INTEGER) AND file=CAST(?2 AS BLOB)
+                 AND name>coalesce(?3,'') ORDER BY name LIMIT 32",
+                )?;
+                let mut rows =
+                    query.query(params![self.namespace, file.as_bytes().as_slice(), after])?;
+                let mut page = Vec::new();
+                while let Some(row) = rows.next()? {
+                    page.push(entry(row)?);
+                }
+                Ok(page)
+            })
+            .map_err(io)
     }
     pub(super) fn page(
         &self,

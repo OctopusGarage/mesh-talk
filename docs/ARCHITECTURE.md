@@ -1706,16 +1706,21 @@ then requires the same mode. Unsupported NONE/FULL modes fail without a full
 VACUUM, initialization over existing authority or an empty-store fallback.
 Authenticated legacy publication creates its new database with this policy.
 
-Connection policy disables mmap, keeps temporary data in memory, suggests a
-4 MiB page cache, and uses FULL synchronization with a 256-page automatic WAL
-checkpoint trigger and a 4 MiB retained-journal target. A connection also retains
+Connection policy disables mmap and uses FULL synchronization with a 256-page
+automatic WAL checkpoint trigger and a 4 MiB retained-journal target. The
+default MAIN pager budget is 4 MiB. Participant profiles request 12 MiB on
+their live connection so interleaved history, custody and consent lookups can
+share recently decrypted pages. The budget grows on demand. Both fresh and
+reopened profiles apply it. Relay-only and publication-staging connections
+keep the 4 MiB budget. General temporary data stays in memory. A connection also retains
 at most 64 prepared SQL statements. Relay inventory, session authority, maintenance,
 canonical source/owner guards, projection reads and network metadata selectors
 share this fixed cache; the former 16-entry bound
 recompiled warm queries as these paths displaced each other. Reused statements
 still execute every eligibility, readiness, expiry, revision, session and lifecycle
-check against the current transaction. Query results are
-not cached, and returned statements clear their bound values. These are connection budgets,
+check against the current transaction. Returned statements clear their bound
+values. Repository-level reuse of validated history observations follows the
+[network source contract](network-design-reference.md). These are connection budgets,
 not a global RAM or disk cap: query results, concurrent domain work, long readers
 and historical data require their own bounds. Failed commits, failed rollbacks
 and fatal storage errors invalidate the handle until reopening. Read failures
@@ -2794,6 +2799,11 @@ open a page-replacing inspector; subsequent pages never append an unbounded list
 An empty inline slice can still have a remainder and must retain its inspector.
 Read-only views preserve authorized summary inspection and paging while disabling
 reaction mutations.
+Pagination reuses intrinsic announcement verification while the complete signed
+proof list is identical. Each snapshot still checks live policy, ambiguity,
+transitions and source revisions. After decoding the finite source, a physical
+target query can skip raw reduction when indexed lookups prove that none of its
+selected targets has a decoded row. Account aliases keep their separate lookup.
 Reaction projection does not delay the existing history or read-ledger commit.
 
 The standalone legacy SDK's profile maintenance preserves referenced ancestors

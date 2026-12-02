@@ -47,8 +47,23 @@ async fn empty_delivery_worker_parks_until_new_durable_demand() {
     let mut next = observe_snapshot(&sender);
     let parked = tokio::time::timeout(Duration::from_millis(750), &mut next).await;
 
+    let unrelated = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&unrelated, &Account::generate(), "Nearby", 9);
+    sender.roster.lock().unwrap().update(
+        &proof,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        &sender.user_id(),
+    );
+    let roster_woke = if parked.is_err() {
+        tokio::time::timeout(Duration::from_millis(250), &mut next)
+            .await
+            .is_ok()
+    } else {
+        true
+    };
+
     // Publish through the exact edge used by new durable delivery intents.
-    let woke = if parked.is_err() {
+    let woke = if !roster_woke {
         sender.note_delivery_demand();
         Some(tokio::time::timeout(Duration::from_secs(2), next).await)
     } else {
@@ -61,6 +76,10 @@ async fn empty_delivery_worker_parks_until_new_durable_demand() {
     sender.close_profile().unwrap();
 
     assert!(parked.is_err(), "empty worker must not run the 500ms scan");
+    assert!(
+        !roster_woke,
+        "unrelated discovery must not reread the empty delivery queue"
+    );
     woke.unwrap()
         .expect("new work wakes delivery without waiting for idle repair")
         .unwrap();
@@ -1609,8 +1628,8 @@ async fn confirmed_relay_custody_does_not_park_another_prequeued_destination() {
                 .privacy_dial(relay_address, &relay_public)
                 .await
                 .unwrap();
-            let published = sender
-                .opaque_history_publication_round_for(&mut channel, &peer, conversation, None)
+            let (published, _) = sender
+                .publish_history_with_custody(&mut channel, &peer, conversation, None)
                 .await
                 .unwrap();
             drop(channel);
@@ -2344,7 +2363,11 @@ async fn certified_account_rekey_bounds_unadvertised_receipt_sync_without_claimi
         .event
         .clone();
     let control = receipt.conversation_id;
-    a.process_delivery_control(&receipt, &bp, &mut a.delivery.lock().unwrap());
+    a.process_delivery_control(
+        super::delivery_receipt::ReceiptSource::Incoming(&receipt),
+        &bp,
+        &mut a.delivery.lock().unwrap(),
+    );
     assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Delivered));
     let pending = a
         .enqueue_to_account(&b.account_id(), b"still awaiting at rekey", None)
@@ -8194,6 +8217,15 @@ async fn actual_durable_receive_sends_control_receipt_without_chat_callback() {
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
     let (a, mut arx) = node(ad.path(), alice, aa, &bp);
     let (b, mut brx) = node(bd.path(), bob, bob_account, &ap);
+    let ranges = Arc::new(Mutex::new((0usize, 0usize)));
+    let observed = ranges.clone();
+    *b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if phase.starts_with("delivery_range_have message=true held=true") {
+            observed.lock().unwrap().0 += 1;
+        } else if phase.starts_with("delivery_receipt_followup ") {
+            observed.lock().unwrap().1 += 1;
+        }
+    }));
     let at = tokio::spawn(a.clone().run_accept_loop(al));
     let bt = tokio::spawn(b.clone().run_accept_loop(bl));
     let id = a
@@ -8222,6 +8254,15 @@ async fn actual_durable_receive_sends_control_receipt_without_chat_callback() {
     assert!(
         b.delivery.lock().unwrap().retry_receipts(1).is_empty(),
         "qualified durable custody retires receipt work"
+    );
+    let (exact_holds, followups) = *ranges.lock().unwrap();
+    assert!(
+        exact_holds > 0,
+        "the receiver observed exact direct custody"
+    );
+    assert_eq!(
+        followups, 0,
+        "a receipt must not request its own control scope again"
     );
     assert!(arx.try_recv().is_err());
     at.abort();
@@ -12786,7 +12827,11 @@ async fn delivery_observation_authenticated_receipt_removes_pending_hint() {
         .destination
         .event
         .clone();
-    sender.process_delivery_control(&receipt, &bp, &mut sender.delivery.lock().unwrap());
+    sender.process_delivery_control(
+        super::delivery_receipt::ReceiptSource::Incoming(&receipt),
+        &bp,
+        &mut sender.delivery.lock().unwrap(),
+    );
     sender.finish_delivery_observation(token);
     let snapshot = sender.account_delivery_observations(&account, &[id]);
     assert_eq!(snapshot[0].1, DeliveryStatus::Delivered);
@@ -13780,6 +13825,13 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     for index in 0..12 {
         b.set_attachment_global_auto(index % 2 == 0).unwrap();
         tokio::time::sleep(Duration::from_millis(250)).await;
+        if index == 1 {
+            assert_eq!(
+                prepared.load(Ordering::SeqCst),
+                quiet,
+                "the first burst must leave the parked watch intact until the shared deadline",
+            );
+        }
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
     let after_churn = prepared.load(Ordering::SeqCst);
@@ -13836,12 +13888,12 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
 
 #[tokio::test]
 async fn authenticated_receipt_retirement_after_discovery_prevents_quiet_reopen() {
-    authenticated_receipt_retirement(false).await;
+    Box::pin(authenticated_receipt_retirement(false)).await;
 }
 
 #[tokio::test]
 async fn authenticated_receipt_retirement_before_discovery_prevents_quiet_reopen() {
-    authenticated_receipt_retirement(true).await;
+    Box::pin(authenticated_receipt_retirement(true)).await;
 }
 
 async fn authenticated_receipt_retirement(before_discovery: bool) {
@@ -13907,7 +13959,11 @@ async fn authenticated_receipt_retirement(before_discovery: bool) {
         }
     }));
     if before_discovery {
-        a.process_delivery_control(&receipt, &bp, &mut a.delivery.lock().unwrap());
+        a.process_delivery_control(
+            super::delivery_receipt::ReceiptSource::Incoming(&receipt),
+            &bp,
+            &mut a.delivery.lock().unwrap(),
+        );
     } else {
         a.emit_new_messages(control);
     }
@@ -14041,7 +14097,7 @@ impl ReceiptRetirementFixture {
     }
     pub(super) fn process(&self, event: &crate::eventlog::Event) {
         self.sender.process_delivery_control(
-            event,
+            super::delivery_receipt::ReceiptSource::Incoming(event),
             &self.recipient_proof,
             &mut self.sender.delivery.lock().unwrap(),
         );

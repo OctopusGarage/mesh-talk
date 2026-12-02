@@ -106,6 +106,11 @@ impl Node {
             if migration && previous.is_some() && !identical {
                 return Ok(());
             }
+            // A repeated local observation can retain its authenticated head.
+            // Check the actual stored bytes so a lost blob still takes the repair path.
+            if identical && held && store.has_readable_custody_payload(&key, &payload) {
+                return Ok(());
+            }
             let meta = if identical {
                 previous.expect("identical observation exists")
             } else {
@@ -131,7 +136,7 @@ impl Node {
             })?
         };
         if changed {
-            self.documents_changed();
+            self.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
             self.delivery_status_notify.notify_waiters();
         }
         Ok(())
@@ -170,11 +175,8 @@ impl Node {
                 if current {
                     let post_office = holder.starts_with("relay:");
                     let public = if let Some(device) = holder.strip_prefix("relay:") {
-                        self.historical_peer_proofs()
-                            .into_iter()
-                            .find(|proof| {
-                                proof.user_id == device && proof.post_office && proof.verify()
-                            })
+                        self.historical_identity_proof(device)
+                            .filter(|proof| proof.post_office && proof.verify())
                             .map(|proof| proof.public())
                     } else {
                         self.channels
@@ -222,7 +224,16 @@ impl Node {
         key: &AccountDocumentKey,
         verifier: &mut super::super::channels::CustodyCertificateVerifier,
     ) -> Option<(PublicIdentity, Option<String>)> {
-        let document = self.account_document(key).ok()??;
+        let document = {
+            let store = self.account_documents.lock().expect("documents mutex");
+            if let Some(bindings) = &verifier.repair_bindings {
+                let current = store.meta(key).filter(|meta| !meta.tombstone)?;
+                if let Some(binding) = bindings.get(&(current.content_hash, current.content_len)) {
+                    return Some(binding.clone());
+                }
+            }
+            store.get(key).ok()??
+        };
         let value: Observation = serde_json::from_slice(document.payload()).ok()?;
         let account = value
             .holder_certificate
@@ -231,7 +242,16 @@ impl Node {
                     && certificate.device_ed25519_pub == value.holder.ed25519_pub
             })
             .map(|certificate| certificate.account_id());
-        Some((value.holder, account))
+        let binding = (value.holder, account);
+        if let Some(bindings) = &mut verifier.repair_bindings
+            && bindings.len() < 256
+        {
+            bindings.insert(
+                (document.meta.content_hash, document.meta.content_len),
+                binding.clone(),
+            );
+        }
+        Some(binding)
     }
 
     pub(in crate::node) fn channel_custody_observations(

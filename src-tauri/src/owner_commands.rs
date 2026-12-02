@@ -612,6 +612,7 @@ pub async fn owner_account_history<R: tauri::Runtime>(
     owner: String,
     account: String,
     limit: usize,
+    since_ms: Option<u64>,
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<Vec<HistoryItem>, CommandError> {
@@ -620,7 +621,8 @@ pub async fn owner_account_history<R: tauri::Runtime>(
     let history = admission
         .with_runtime(|runtime| {
             Ok(runtime
-                .account_history(&account, limit.min(500))?
+                .handle()
+                .account_history_since(&account, limit.min(500), since_ms)?
                 .into_iter()
                 .map(HistoryItem::from)
                 .collect())

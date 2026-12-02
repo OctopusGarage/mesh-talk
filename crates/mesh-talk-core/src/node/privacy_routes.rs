@@ -70,6 +70,7 @@ pub(crate) struct RouteCache {
     salt: [u8; SALT_SIZE],
     key: EncryptionKey,
     routes: Vec<Route>,
+    scheduling_digest: std::sync::OnceLock<[u8; 32]>,
     first_route: Option<std::sync::Arc<tokio::sync::Notify>>,
 }
 impl RouteCache {
@@ -81,6 +82,7 @@ impl RouteCache {
                 salt,
                 key: EncryptionKey::from_password(password, &salt).map_err(bad)?,
                 routes: Vec::new(),
+                scheduling_digest: Default::default(),
                 first_route: None,
             };
             cache.save(&[])?;
@@ -152,6 +154,7 @@ impl RouteCache {
             salt,
             key,
             routes: snapshot.routes,
+            scheduling_digest: Default::default(),
             first_route: None,
         })
     }
@@ -202,20 +205,51 @@ impl RouteCache {
         self.save(&next)?;
         let was_empty = self.routes.is_empty();
         self.routes = next;
+        self.scheduling_digest.take();
         if was_empty && let Some(waker) = &self.first_route {
             waker.notify_one();
         }
         Ok(())
     }
+    /// Scheduling evidence for the endpoint set. Only a committed route change
+    /// invalidates it. Connection and eligibility checks still use live inputs.
+    pub(super) fn scheduling_digest(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        *self.scheduling_digest.get_or_init(|| {
+            if self.is_empty() {
+                return [0; 32];
+            }
+            let mut routes = self.routes();
+            routes
+                .sort_unstable_by_key(|(public, ip)| (public.ed25519_pub, public.x25519_pub, *ip));
+            let mut digest = Sha256::new();
+            bincode::serialize_into(&mut digest, &routes).expect("routing endpoints serialize");
+            digest.finalize().into()
+        })
+    }
     pub(crate) fn routes(&self) -> Vec<(PublicIdentity, IpAddr)> {
-        self.routes
+        self.routes_for(None).collect()
+    }
+    pub(super) fn routes_for(
+        &self,
+        user_id: Option<&str>,
+    ) -> impl Iterator<Item = (PublicIdentity, IpAddr)> + '_ {
+        let routes = match user_id {
+            None => self.routes.as_slice(),
+            Some(id) => self
+                .routes
+                .binary_search_by(|route| route.public.user_id().as_str().cmp(id))
+                .map(|index| &self.routes[index..=index])
+                .unwrap_or_default(),
+        };
+        routes
             .iter()
-            .flat_map(|r| r.ips.iter().map(|ip| (r.public.clone(), *ip)))
-            .collect()
+            .flat_map(|route| route.ips.iter().map(|ip| (route.public.clone(), *ip)))
     }
     pub(crate) fn contains(&self, public: &PublicIdentity, ip: IpAddr) -> bool {
+        let id = public.user_id();
         self.routes
-            .binary_search_by(|route| route.public.user_id().cmp(&public.user_id()))
+            .binary_search_by(|route| route.public.user_id().cmp(&id))
             .ok()
             .is_some_and(|index| {
                 self.routes[index].public == *public && self.routes[index].ips.contains(&ip)
@@ -322,10 +356,17 @@ mod tests {
                 .is_err()
         );
         assert_eq!(ROUTE_CLONES.with(|count| count.get()), 0);
+        let original = cache.scheduling_digest();
+        cache.record(&public, ip).unwrap();
+        assert_eq!(cache.scheduling_digest.get(), Some(&original));
         let next_ip = "127.0.0.2".parse().unwrap();
         cache.record(&public, next_ip).unwrap();
         assert_eq!(ROUTE_CLONES.with(|count| count.get()), 1024);
+        assert!(cache.scheduling_digest.get().is_none());
+        let changed = cache.scheduling_digest();
+        assert_ne!(changed, original);
         let reopened = RouteCache::open(&root.path().join("routes"), "pw").unwrap();
+        assert_eq!(reopened.scheduling_digest(), changed);
         assert_eq!(reopened.routes.len(), 1024);
         assert!(reopened.contains(&public, next_ip));
         assert!(reopened.contains(&public, ip));
@@ -344,10 +385,12 @@ mod tests {
             .map(|i| (public.clone(), IpAddr::from([127, 0, 0, i])))
             .collect();
         assert_eq!(cache.routes(), expected);
+        let original = cache.scheduling_digest();
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         let next = IpAddr::from([127, 0, 0, 10]);
         assert!(cache.record(&public, next).is_err());
+        assert_eq!(cache.scheduling_digest.get(), Some(&original));
         assert_eq!(cache.routes(), expected);
         fs::remove_dir(&path).unwrap();
         cache.record(&public, next).unwrap();

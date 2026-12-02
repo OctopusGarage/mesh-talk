@@ -253,18 +253,26 @@ impl Node {
             .map(|account| {
                 super::conversation::account_conversation_id(&self.account_id(), &account)
             });
+        let personal_host =
+            super::conversation::account_conversation_id(&self.account_id(), &self.account_id());
+        let host_filter = if sibling {
+            None
+        } else if let Some(host) = peer_host.as_ref() {
+            Some(host)
+        } else {
+            return Ok(Vec::new());
+        };
         let after = self.sessions.file_identity_scan_after(peer);
         let page = self
             .received_files
             .lock()
             .expect("received files lock")
-            .scan_page(
-                None,
+            .missing_file_identity_page(
+                host_filter,
+                personal_host,
                 after,
                 super::transcript_repository::TranscriptPageLimit::new(16, 8 * 1024 * 1024)?,
             )?;
-        let personal_host =
-            super::conversation::account_conversation_id(&self.account_id(), &self.account_id());
         let mut candidates = Vec::new();
         for row in page.rows {
             if !(sibling || row.from == peer.user_id() && Some(row.conversation) == peer_host)
@@ -1449,6 +1457,9 @@ impl SyncStore for GuardedSyncStore<'_> {
         {
             return Ok(None);
         }
+        #[cfg(test)]
+        self.node
+            .trace_account_client(&self.peer, || "guarded_file_identity_lookup".into());
         let Some(bundle) = self.node.verified_file_message_identity_bundle(*manifest)? else {
             return Ok(None);
         };

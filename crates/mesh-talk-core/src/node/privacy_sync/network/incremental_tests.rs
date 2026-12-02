@@ -6,6 +6,52 @@ use crate::{
 };
 
 #[test]
+fn absent_prepared_selection_does_not_observe_storage_authority() {
+    use crate::storage::profile::participant::event_ownership::CHECK_EVENT_OWNER_SQL;
+
+    let directory = tempfile::tempdir().unwrap();
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+    let (node, _, _) = super::super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let conversation = ConversationId::new([238; 32]);
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    let authority_reads = || {
+        node.storage
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(CHECK_EVENT_OWNER_SQL)?
+                    .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = authority_reads();
+    store.history_sync_stamp(&conversation).unwrap();
+    assert!(
+        authority_reads() > 0,
+        "the probe must observe real authority reads"
+    );
+    for purpose in [
+        Purpose::Ordinary,
+        Purpose::LegacyPreparation,
+        Purpose::History,
+    ] {
+        assert!(
+            store
+                .take_node_prepared_selection(&conversation, purpose)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(authority_reads(), 0, "empty prepared cache read storage");
+}
+
+#[test]
 fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     let directory = tempfile::tempdir().unwrap();
     let peer = DeviceIdentity::generate();
@@ -1806,7 +1852,7 @@ fn active_views_defer_profile_compaction_and_idle_plans_release_it() {
         if history {
             let upload = store.open_history_upload(&conversation).unwrap();
             prepare_upload(&store, &upload);
-            assert_eq!(*node.profile_compaction_leases.lock().unwrap(), 0);
+            assert_eq!(node.profile_compaction_leases.lock().unwrap().active, 0);
             let mut dropped = 0;
             for _ in 0..100 {
                 if let Some(count) = node.drain_profile_compaction().unwrap() {
@@ -1830,7 +1876,7 @@ fn active_views_defer_profile_compaction_and_idle_plans_release_it() {
                 2
             );
             store.retain_history_upload(fresh).unwrap();
-            assert_eq!(*node.profile_compaction_leases.lock().unwrap(), 0);
+            assert_eq!(node.profile_compaction_leases.lock().unwrap().active, 0);
             continue;
         } else {
             let view = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
@@ -1859,7 +1905,7 @@ fn active_views_defer_profile_compaction_and_idle_plans_release_it() {
             usize::from(node_cache)
         );
         assert_eq!(
-            *node.profile_compaction_leases.lock().unwrap(),
+            node.profile_compaction_leases.lock().unwrap().active,
             0,
             "idle plans must not pin physical Profile reclamation"
         );
@@ -1880,10 +1926,10 @@ fn active_views_defer_profile_compaction_and_idle_plans_release_it() {
                 .is_none()
         );
         let view = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
-        assert_eq!(*node.profile_compaction_leases.lock().unwrap(), 1);
+        assert_eq!(node.profile_compaction_leases.lock().unwrap().active, 1);
         drop(view);
         assert_eq!(
-            *node.profile_compaction_leases.lock().unwrap(),
+            node.profile_compaction_leases.lock().unwrap().active,
             0,
             "abandoned active views release their actual lease"
         );

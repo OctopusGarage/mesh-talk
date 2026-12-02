@@ -167,7 +167,7 @@ impl ChannelAccountMaintenance {
     // Watch generations and last-seen timestamps are deliberately excluded.
     async fn input(&self, node: &Arc<Node>) -> Result<[u8; 32], LogError> {
         use sha2::{Digest, Sha256};
-        let revision = node.observe_group_projection_revision().await?;
+        let revision = node.observe_account_channel_revision().await?;
         let consent = node
             .channel_migration
             .lock()
@@ -179,8 +179,7 @@ impl ChannelAccountMaintenance {
             .roster
             .lock()
             .expect("roster lock")
-            .peers()
-            .into_iter()
+            .peer_records()
             .map(|peer| {
                 let mut routes: Vec<_> = peer
                     .routes
@@ -190,21 +189,25 @@ impl ChannelAccountMaintenance {
                     .collect();
                 routes.sort_unstable();
                 routes.dedup();
-                (peer.public, peer.account_id, peer.post_office, routes)
+                (
+                    peer.public.clone(),
+                    peer.account_id.clone(),
+                    peer.post_office,
+                    routes,
+                )
             })
             .collect();
-        routes.sort_unstable_by_key(|peer| peer.0.user_id());
+        routes.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
         // Raw cached hints grant nothing. Calling routing_peers here would
         // evaluate shared-group authority before the producer gate.
-        let mut cached = node
+        let cached = node
             .privacy
             .state
             .read()
             .expect("privacy state lock")
             .as_ref()
-            .map(|state| state.routes.routes())
+            .map(|state| state.routes.scheduling_digest())
             .unwrap_or_default();
-        cached.sort_unstable_by_key(|(public, ip)| (public.ed25519_pub, public.x25519_pub, *ip));
         let capabilities: Vec<_> = self
             .peers
             .iter()
@@ -454,17 +457,26 @@ impl Node {
             // Capability maintenance serves existing group relationships and siblings,
             // not every discovery entry. Unrelated probes compete with ordinary DMs
             // and must not initiate a pull connection before contact authorization.
-            let mut selected = Vec::new();
-            for peer in peers {
-                if !peer.post_office
-                    && (peer.account_id.as_deref() == Some(self.account_id().as_str())
-                        || self.group_member(&peer.public)?
-                        || self.group_departure_peer(&peer.public))
-                {
-                    selected.push(peer);
-                }
+            peers.retain(|peer| !peer.post_office);
+            let account = self.account_id();
+            let mut unresolved: std::collections::HashSet<_> = peers
+                .iter()
+                .filter(|peer| peer.account_id.as_deref() != Some(account.as_str()))
+                .map(|peer| (peer.public.ed25519_pub, peer.public.x25519_pub))
+                .collect();
+            if !unresolved.is_empty() {
+                self.visit_shared_group_members(|members| {
+                    for member in members {
+                        unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
+                    }
+                    unresolved.is_empty()
+                })?;
+                peers.retain(|peer| {
+                    !unresolved.contains(&(peer.public.ed25519_pub, peer.public.x25519_pub))
+                        || peer.account_id.as_deref() == Some(account.as_str())
+                        || self.group_departure_peer(&peer.public)
+                });
             }
-            peers = selected;
             work.peers
                 .retain(|_, value| peers.iter().any(|peer| peer.public == value.public));
             peers.sort_unstable_by_key(|peer| peer.public.user_id());
@@ -1273,7 +1285,7 @@ mod tests {
             .await
             .unwrap();
         owner.stop().await;
-        assert!(node.observe_group_projection_revision().await.is_err());
+        assert!(node.observe_account_channel_revision().await.is_err());
         assert_eq!(
             observed, expected,
             "observation must retain its exact inputs"
@@ -2697,6 +2709,15 @@ mod tests {
         work.run_at = Some(Instant::now());
         let hydrations = node.channel_checkpoints.projection_hydrations();
         let before = (work.projection_reads, work.distribution_reads);
+        let display = node.group_projection_revision().unwrap();
+        let scheduled = work.input(node).await.unwrap();
+        node.set_device_hostname(Some("Office desktop")).unwrap();
+        assert_ne!(display, node.group_projection_revision().unwrap());
+        assert_eq!(
+            scheduled,
+            work.input(node).await.unwrap(),
+            "descriptive hostname reopened account membership maintenance"
+        );
         assert!(
             before.0 > 0,
             "fixture must execute the real projection owner"

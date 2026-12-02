@@ -737,13 +737,15 @@ pub async fn channel_history<R: tauri::Runtime>(
     state: tauri::State<'_, NodeState>,
     channel_id: String,
     limit: usize,
+    since_ms: Option<u64>,
 ) -> Result<Vec<HistoryItem>, CommandError> {
     let limit = limit.min(500);
     let id = parse_channel_id(&channel_id)?;
     let guard = state.0.read().await;
     let rt = guard.as_ref().ok_or_else(CommandError::not_started)?;
     let history = rt
-        .channel_history(id, limit)?
+        .handle()
+        .channel_history_since(id, limit, since_ms)?
         .into_iter()
         .map(HistoryItem::from)
         .collect();

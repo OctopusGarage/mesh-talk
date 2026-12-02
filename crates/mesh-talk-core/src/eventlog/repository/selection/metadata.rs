@@ -157,14 +157,110 @@ impl EventRepository {
     // Explicit BLOB expressions keep STAT4 from recompiling these fixed lookups
     // when the statement cache clears and rebinds the same typed domain.
     pub(crate) fn raw_policy_revisions(&self) -> Result<Option<[i64; 32]>, LogError> {
+        self.database.read(|c| self.raw_policy_revisions_on(c))
+    }
+
+    fn raw_policy_revisions_on(&self, c: &Connection) -> Result<Option<[i64; 32]>, LogError> {
+        let ready: bool = c.prepare_cached(
+            "SELECT s.ordinal>=d.next_commit-1 FROM participant_kind_scan s JOIN event_domains d ON d.domain=s.domain WHERE s.domain=CAST(?1 AS BLOB)"
+        )?.query_row([self.domain.0.as_slice()], |r| r.get(0))?;
+        if !ready {
+            return Ok(None);
+        }
+        let mut revisions = [-1; 32];
+        let mut stmt = c.prepare_cached(
+            "SELECT kind,ordinal FROM participant_policy_revisions WHERE domain=CAST(?1 AS BLOB) ORDER BY kind",
+        )?;
+        let mut rows = stmt.query([self.domain.0.as_slice()])?;
+        while let Some(row) = rows.next()? {
+            let kind = usize::try_from(row.get::<_, i64>(0)?)
+                .map_err(|_| corrupt("invalid policy kind revision"))?;
+            *revisions
+                .get_mut(kind)
+                .ok_or_else(|| corrupt("unsupported policy kind revision"))? =
+                nonnegative(row.get(1)?)?;
+        }
+        Ok(Some(revisions))
+    }
+
+    /// Capture the repository part of a network observation in one read guard.
+    /// A missing kind-index watermark is still unknown authorization evidence.
+    pub(crate) fn network_authority_revisions(
+        &self,
+    ) -> Result<(i64, i64, Option<[i64; 32]>), LogError> {
+        self.database.read(|c| self.authority_revisions_on(c))
+    }
+
+    fn authority_revisions_on(
+        &self,
+        c: &Connection,
+    ) -> Result<NetworkAuthorityRevisions, LogError> {
+        let committed = self.committed_source_on(c)?;
+        if let Some(committed) = committed
+            && let Ok(last) = self.network_revisions.try_lock()
+            && let Some((source, revisions)) = *last
+            && source == committed
+        {
+            return Ok(revisions);
+        }
+        let source = self.source_revision_on(c)?;
+        let (destructive, classified) = self.compaction_revisions_on(c)?;
+        let revisions = (
+            source,
+            destructive - classified,
+            self.raw_policy_revisions_on(c)?,
+        );
+        if let Some(committed) = committed
+            && let Ok(mut last) = self.network_revisions.try_lock()
+        {
+            *last = Some((committed, revisions));
+        }
+        Ok(revisions)
+    }
+
+    /// Scheduling only. Bound the number of primary-key lookups per wake.
+    /// Larger sets and cold indexes keep the existing conservative invalidation.
+    pub(crate) fn custody_work_revisions(
+        &self,
+        groups: &[ConversationId],
+    ) -> Result<(i64, i64, Option<[i64; 32]>), LogError> {
+        const MAX_SCOPED_GROUPS: usize = 16;
+        if groups.len() > MAX_SCOPED_GROUPS {
+            return self.network_authority_revisions();
+        }
         self.database.read(|c| {
-            let ready:bool=c.prepare_cached("SELECT s.ordinal>=d.next_commit-1 FROM participant_kind_scan s JOIN event_domains d ON d.domain=s.domain WHERE s.domain=CAST(?1 AS BLOB)")?.query_row([self.domain.0.as_slice()],|r|r.get(0))?;
-            if !ready{return Ok(None);}
-            let mut revisions=[-1;32];let mut stmt=c.prepare_cached("SELECT kind,ordinal FROM participant_policy_revisions WHERE domain=CAST(?1 AS BLOB) ORDER BY kind")?;let mut rows=stmt.query([self.domain.0.as_slice()])?;
-            while let Some(row)=rows.next()?{let kind=usize::try_from(row.get::<_,i64>(0)?).map_err(|_|corrupt("invalid policy kind revision"))?;*revisions.get_mut(kind).ok_or_else(||corrupt("unsupported policy kind revision"))?=nonnegative(row.get(1)?)?;}
-            Ok(Some(revisions))
+            let (source, destructive, mut controls) = self.authority_revisions_on(c)?;
+            if let Some(kinds) = &mut controls {
+                let message = EventKind::Message as usize;
+                let manifest = EventKind::FileManifest as usize;
+                kinds[message] = -1;
+                kinds[manifest] = -1;
+                let mut statement = c.prepare_cached(
+                    "SELECT kind = ?3, ordinal FROM participant_kind_revisions
+                     WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)",
+                )?;
+                for group in groups {
+                    let mut rows = statement.query(params![
+                        self.domain.0.as_slice(),
+                        group.as_bytes().as_slice(),
+                        message as i64,
+                        manifest as i64
+                    ])?;
+                    while let Some(row) = rows.next()? {
+                        let kind = if row.get::<_, bool>(0)? {
+                            message
+                        } else {
+                            manifest
+                        };
+                        let ordinal = nonnegative(row.get(1)?)?;
+                        kinds[kind] = kinds[kind].max(ordinal);
+                    }
+                }
+            }
+            Ok((source, destructive, controls))
         })
     }
+
     /// The fixed-int Event layout belongs to the repository codec. This bounded
     /// slice is a classification hint only; a matching control is still fetched
     /// and fully authenticated by get(). No ordinary message body is decoded.
@@ -249,6 +345,35 @@ mod tests {
                 .unwrap()[EventKind::Message as usize]
                 >= 0
         );
+        let revisions = repository.network_authority_revisions().unwrap();
+        let read_steps = || {
+            db.read(|c| {
+            let statement = c.prepare_cached("SELECT kind,ordinal FROM participant_policy_revisions WHERE domain=CAST(?1 AS BLOB) ORDER BY kind")?;
+            Ok(statement.get_status(rusqlite::StatementStatus::VmStep))
+        }).unwrap()
+        };
+        let first_steps = read_steps();
+        assert!(first_steps > 0);
+        for _ in 0..16 {
+            assert_eq!(repository.network_authority_revisions().unwrap(), revisions);
+        }
+        assert_eq!(
+            read_steps(),
+            first_steps,
+            "unchanged policy revisions reran the SQL query"
+        );
+        let other = ConversationId::new([2; 32]);
+        let message_slot = EventKind::Message as usize;
+        let work = |groups: &[ConversationId]| repository.custody_work_revisions(groups).unwrap().2;
+        assert_eq!(work(&[other]).unwrap()[message_slot], -1);
+        assert!(work(&[appended.conversation_id]).unwrap()[message_slot] >= 0);
+        let many: Vec<_> = (2..=18)
+            .map(|byte| ConversationId::new([byte; 32]))
+            .collect();
+        assert_eq!(
+            work(&many),
+            repository.network_authority_revisions().unwrap().2
+        );
         db.transaction(|c| {
             c.execute("DELETE FROM participant_kind_scan", [])?;
             Ok(())
@@ -263,6 +388,10 @@ mod tests {
             Ok(())
         })
         .unwrap();
+        assert!(
+            work(&[other]).is_none(),
+            "a cold index needs the source fallback"
+        );
         let recovered = repository.prepare_kind_metadata_step(budget).unwrap();
         assert!(recovered.ready);
         assert_eq!(recovered.rows, 1);

@@ -1619,8 +1619,9 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         rosterObservation: ticket,
       });
       if (kind === "state") {
+        // The roster refresh already admits group repair through the shared
+        // cooldown and visibility gate. Group-specific wakes still run directly.
         void refreshRoster(true);
-        void get().refreshChannels();
         void get().refreshStatuses(undefined, true);
       } else if (kind === "roster") void presenceRosterRefresh(ticket);
       else void get().refreshStatuses(undefined, true);

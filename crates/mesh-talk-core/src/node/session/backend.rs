@@ -70,6 +70,12 @@ pub(super) trait SessionBackend {
     ) -> Result<Option<Self::View>, LogError> {
         Ok(None)
     }
+    fn take_legacy_view(
+        &self,
+        conversation: &ConversationId,
+    ) -> Result<Option<Self::View>, LogError> {
+        self.take_custody_view(conversation)
+    }
     fn retain_custody_view(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         Ok(Some(view))
     }
@@ -448,7 +454,7 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
         if let Some(metadata) = store.probe_metadata(c)? {
             return Ok((Some(metadata), None));
         }
-        let view = match store.take_custody_view(c)? {
+        let view = match store.take_legacy_view(c)? {
             Some(view) => view,
             None => store.open_view(c)?,
         };
@@ -466,8 +472,17 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .expect("store mutex not poisoned")
             .take_custody_view(c)
     }
+    fn take_legacy_view(&self, c: &ConversationId) -> Result<Option<S::View>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .take_legacy_view(c)
+    }
     fn retain_limited_view(&self, view: S::View) -> Result<Option<S::View>, LogError> {
-        self.0.lock().expect("store lock").retain_range_view(view)
+        self.0
+            .lock()
+            .expect("store lock")
+            .retain_legacy_preparation(view)
     }
     fn retain_custody_view(&self, view: S::View) -> Result<Option<S::View>, LogError> {
         self.0
@@ -750,7 +765,7 @@ pub(super) async fn bounded_view<B: SessionBackend>(
     backend: &B,
     conversation: &ConversationId,
 ) -> Result<B::View, SessionError> {
-    let view = match backend.take_custody_view(conversation)? {
+    let view = match backend.take_legacy_view(conversation)? {
         Some(view) => view,
         None => backend.open_view(conversation)?,
     };

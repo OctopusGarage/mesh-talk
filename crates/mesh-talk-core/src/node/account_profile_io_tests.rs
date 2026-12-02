@@ -367,6 +367,8 @@ async fn group_inventory_releases_channels_before_profile_lookup() {
     // A bare node does not run the bounded directory preparation worker.
     // Finish this selected publication before inspecting its profile read hook.
     crate::node::test_support::settle_group_metadata(&node, channel);
+    crate::node::account_profile_data::reset_indexed_body_reads();
+    crate::node::privacy_routing::FULL_PROOF_READS.with(|count| count.set(0));
     for turn in 0..1024 {
         match node.try_publish_group_inventory_groups(&[channel]) {
             Ok(()) => break,
@@ -380,6 +382,16 @@ async fn group_inventory_releases_channels_before_profile_lookup() {
             "selected inventory preparation must settle"
         );
     }
+    assert_eq!(
+        crate::node::account_profile_data::indexed_body_reads(),
+        0,
+        "group directory names must not hydrate a member profile or avatar"
+    );
+    assert_eq!(
+        crate::node::privacy_routing::FULL_PROOF_READS.with(|count| count.get()),
+        0,
+        "publishing known members must not enumerate every historical discovery proof"
+    );
     assert!(checked.load(std::sync::atomic::Ordering::SeqCst));
     let references = node.group_inventory_references();
     let reference = references.get(&hex::encode(channel.as_bytes())).unwrap();

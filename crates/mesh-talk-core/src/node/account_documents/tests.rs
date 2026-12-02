@@ -103,8 +103,55 @@ pub(super) fn node_with_identity(
 
 pub(super) use super::super::test_support::settle_group_metadata;
 
-#[test]
-fn read_receipt_publication_only_invalidates_receipt_observers() {
+#[tokio::test]
+async fn channel_custody_scheduling_tracks_group_rows_without_restarting_for_private_messages() {
+    use crate::eventlog::{Author, ConversationId, Event, EventKind};
+    let dir = tempfile::tempdir().unwrap();
+    let node = node(dir.path(), &Account::generate());
+    let group = node.create_channel("Custody scope", vec![]).await.unwrap();
+    let private = ConversationId::new([0x82; 32]);
+    let append = |conversation: ConversationId, kind| {
+        let mut log = node.log.lock().unwrap();
+        let author = Author::from_ed25519(node.identity.public().ed25519_pub);
+        let (parents, lamport) = log.prepare(&conversation).unwrap();
+        let sequence = log.next_sequence(&conversation, &author).unwrap();
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            sequence,
+            parents,
+            lamport,
+            1,
+            kind,
+            vec![1],
+        );
+        log.append_durable(event).unwrap();
+    };
+    let observe = || node.channel_custody_projection_revision().unwrap();
+    let initial = observe();
+    append(private, EventKind::Message);
+    assert_eq!(
+        observe(),
+        initial,
+        "private message must not restart group custody"
+    );
+    append(private, EventKind::FileManifest);
+    assert_eq!(
+        observe(),
+        initial,
+        "private manifest must not restart group custody"
+    );
+    append(group, EventKind::Message);
+    let message = observe();
+    assert_ne!(message, initial);
+    append(group, EventKind::React);
+    assert_eq!(observe(), message);
+    append(group, EventKind::FileManifest);
+    assert_ne!(observe(), message);
+}
+
+#[tokio::test]
+async fn read_receipt_publication_only_invalidates_receipt_observers() {
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
     let node = node(dir.path(), &account);
@@ -114,6 +161,8 @@ fn read_receipt_publication_only_invalidates_receipt_observers() {
     let conversation = DocumentConversation::Account("a".repeat(32));
     let message = "b".repeat(64);
 
+    let custody = node.observe_channel_custody_revision().await.unwrap();
+    let file_authority = node.group_file_authority_revision().unwrap();
     let meta = node
         .mark_account_message_seen_if(conversation.clone(), message.clone(), |commit| commit())
         .unwrap();
@@ -135,12 +184,40 @@ fn read_receipt_publication_only_invalidates_receipt_observers() {
     assert!(!desktop.has_changed().unwrap());
     assert!(!documents.has_changed().unwrap());
 
+    assert_eq!(
+        node.group_file_authority_revision().unwrap(),
+        file_authority
+    );
     node.documents_imported_domain(Some(AccountDocumentDomain::ReadReceipt));
+    assert_eq!(
+        node.group_file_authority_revision().unwrap(),
+        file_authority
+    );
     let imported = *desktop.borrow_and_update();
     assert_eq!(imported.state, after.state);
     assert_eq!(imported.documents, after.documents);
     assert_eq!(imported.read_receipts, after.read_receipts + 1);
     assert!(documents.has_changed().unwrap());
+    assert_eq!(
+        node.observe_channel_custody_revision().await.unwrap(),
+        custody
+    );
+    node.documents_imported_domain(Some(AccountDocumentDomain::ChannelCustody));
+    let witnessed = node.observe_channel_custody_revision().await.unwrap();
+    assert_ne!(witnessed, custody);
+    assert_eq!(
+        node.group_file_authority_revision().unwrap(),
+        file_authority
+    );
+    node.documents_imported_domain(Some(AccountDocumentDomain::GroupControl));
+    assert_ne!(
+        node.observe_channel_custody_revision().await.unwrap(),
+        witnessed
+    );
+    let changed = node.group_file_authority_revision().unwrap();
+    assert_ne!(changed, file_authority);
+    node.documents_imported_domain(None);
+    assert_ne!(node.group_file_authority_revision().unwrap(), changed);
 }
 
 #[test]

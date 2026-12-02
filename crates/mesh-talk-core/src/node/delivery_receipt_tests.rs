@@ -331,6 +331,54 @@ fn authenticated_metadata_routes_lookup_but_only_exact_outbox_binding_confirms()
     assert!(payload.seal(&f.alice).is_err());
 }
 
+#[tokio::test]
+async fn retained_receipt_reuses_body_verification_and_checks_account_and_peer() {
+    use crate::eventlog::event::signature_observations;
+    let f = Fixture::new(true);
+    let event = f.event_for(&f.payload());
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _, _) = crate::node::test_support::node_with_files(
+        dir.path(),
+        f.alice,
+        f.alice_account,
+        &f.bob_proof,
+    );
+    let mut log = node.log.lock().unwrap();
+    log.append_durable(event.clone()).unwrap();
+    let retained = log.get_verified_retained(&event.id).unwrap().unwrap();
+    drop(log);
+    let account = node.account_id();
+    let open = |source| open_receipt_source(&node.identity, &account, &f.bob_proof, source);
+    let (receipt, verifies) =
+        signature_observations::observe(|| open(ReceiptSource::Retained(&retained)));
+    assert_eq!(verifies, 0);
+    assert_eq!(receipt.unwrap().logical_id(), f.message.logical_id);
+    assert!(
+        open_receipt_source(
+            &node.identity,
+            &f.bob_account.account_id(),
+            &f.bob_proof,
+            ReceiptSource::Retained(&retained)
+        )
+        .is_none()
+    );
+    assert!(
+        open_receipt_source(
+            &node.identity,
+            &account,
+            &f.alice_proof,
+            ReceiptSource::Retained(&retained)
+        )
+        .is_none()
+    );
+    let mut forged = event;
+    forged.sig[0] ^= 1;
+    let (receipt, verifies) =
+        signature_observations::observe(|| open(ReceiptSource::Incoming(&forged)));
+    assert!(receipt.is_none());
+    assert_eq!(verifies, 1);
+}
+
 #[test]
 fn actual_signed_sealed_receipt_binds_account_and_raw_device_messages() {
     for account_addressed in [true, false] {

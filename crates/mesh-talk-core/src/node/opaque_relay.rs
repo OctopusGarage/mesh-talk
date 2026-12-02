@@ -200,7 +200,8 @@ pub(in crate::node) struct PublicationProof {
     federated: bool,
 }
 struct PublicationRound {
-    confirmation_targets: Vec<(ConversationId, EventId)>,
+    confirmed: bool,
+    legacy_confirmation_targets: Vec<(ConversationId, EventId)>,
     selected: Vec<(EventId, EventId)>,
     quiet: bool,
     proofs: Vec<PublicationProof>,
@@ -232,6 +233,7 @@ pub(in crate::node) struct OpaqueMailboxProgress {
     mailbox: RelayMailbox,
     recipient: PublicIdentity,
     relay: PublicIdentity,
+    dispatch_identity: Option<(ConversationId, EventId)>,
     identity_controls: Option<Vec<Event>>,
     consent_offers: Option<Vec<(ConversationId, EventId)>>,
     conversation: Option<ConversationId>,
@@ -259,6 +261,7 @@ impl OpaqueMailboxProgress {
             mailbox,
             recipient: recipient.clone(),
             relay: relay.clone(),
+            dispatch_identity: None,
             identity_controls: None,
             consent_offers: None,
             conversation,
@@ -295,10 +298,16 @@ impl OpaqueMailboxProgress {
         recipient: &PublicIdentity,
         conversation: ConversationId,
         mailbox: RelayMailbox,
+        dispatch_identity: Option<(ConversationId, EventId)>,
     ) -> Self {
         let mut progress = Self::new(relay, recipient, Some(conversation), mailbox);
         progress.intent = MailboxIntent::FileDispatch;
+        progress.dispatch_identity = dispatch_identity;
         progress
+    }
+
+    pub(in crate::node) fn mailbox_id(&self) -> ConversationId {
+        self.mailbox.id()
     }
 
     pub(in crate::node) fn uploaded(&self) -> &[(EventId, EventId)] {
@@ -379,30 +388,50 @@ impl Node {
     }
 
     /// Publish history without making every outgoing scope drain the same inbox.
-    pub(in crate::node) async fn opaque_history_publication_round_for<IO>(
+    pub(in crate::node) async fn publish_history_with_custody<IO>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
         recipient: &PublicIdentity,
         conversation: ConversationId,
         confirm: Option<EventId>,
-    ) -> Result<Vec<(EventId, EventId)>, super::session::SessionError>
+    ) -> Result<(Vec<(EventId, EventId)>, bool), super::session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
     {
         if !self.relay_send_allowed(channel.peer_identity()) {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
-        self.opaque_relay_round_with_intent(
-            channel,
-            recipient,
-            Some(conversation),
-            confirm,
-            MailboxIntent::HistoryPublication,
-        )
-        .await
+        let privacy = self.privacy.generation.load(Ordering::SeqCst);
+        let bridge = self.bridge_generation.load(Ordering::SeqCst);
+        let publication = self
+            .opaque_relay_round_with_intent_observing(
+                channel,
+                recipient,
+                Some(conversation),
+                confirm,
+                MailboxIntent::HistoryPublication,
+                false,
+            )
+            .await?;
+        let mut held = publication.confirmed;
+        for (mailbox, outer) in publication.legacy_confirmation_targets {
+            if held {
+                break;
+            }
+            held = super::session::request_durable_have(channel, mailbox, outer).await?;
+        }
+        // The second mailbox may suspend after the first one has answered.
+        if held
+            && (!channel.io_admitted()
+                || !self.relay_send_allowed(channel.peer_identity())
+                || privacy != self.privacy.generation.load(Ordering::SeqCst)
+                || bridge != self.bridge_generation.load(Ordering::SeqCst))
+        {
+            return Err(super::session::SessionError::UnexpectedMessage);
+        }
+        Ok((publication.selected, held))
     }
 
-    /// Confirm the selected envelope in the scope that actually produced it.
     pub(super) async fn confirm_history_relay_custody<IO>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
@@ -413,25 +442,10 @@ impl Node {
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
     {
-        if !self.relay_send_allowed(channel.peer_identity()) {
-            return Ok(false);
-        }
-        let publication = self
-            .opaque_relay_round_with_intent_observing(
-                channel,
-                recipient,
-                Some(conversation),
-                Some(event),
-                MailboxIntent::HistoryPublication,
-                false,
-            )
-            .await?;
-        for (scope, envelope) in publication.confirmation_targets {
-            if super::session::request_durable_have(channel, scope, envelope).await? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(self
+            .publish_history_with_custody(channel, recipient, conversation, Some(event))
+            .await?
+            .1)
     }
 
     pub(in crate::node) fn publication_proofs_current(
@@ -538,7 +552,8 @@ impl Node {
         {
             return Ok(PublicationRound {
                 selected: Vec::new(),
-                confirmation_targets: Vec::new(),
+                confirmed: false,
+                legacy_confirmation_targets: Vec::new(),
                 quiet: false,
                 proofs: Vec::new(),
             });
@@ -572,9 +587,10 @@ impl Node {
                 .await?;
             uploaded.quiet &= next.quiet;
             uploaded.selected.extend(next.selected);
+            uploaded.confirmed |= next.confirmed;
             uploaded
-                .confirmation_targets
-                .extend(next.confirmation_targets);
+                .legacy_confirmation_targets
+                .extend(next.legacy_confirmation_targets);
             uploaded.proofs.extend(next.proofs);
         }
         Ok(uploaded)
@@ -662,10 +678,12 @@ impl Node {
                 recipient,
                 conversation.ok_or(super::session::SessionError::UnexpectedMessage)?,
                 mailbox,
+                None,
             ),
         };
         while !self.advance_opaque_mailbox(channel, &mut progress).await? {}
-        let mut confirmation_targets = Vec::new();
+        let mut confirmed = false;
+        let mut legacy_confirmation_targets = Vec::new();
         if let Some(inner) = confirm {
             if !channel.io_admitted() {
                 return Err(super::session::SessionError::UnexpectedMessage);
@@ -722,7 +740,15 @@ impl Node {
                 return Err(super::session::SessionError::UnexpectedMessage);
             }
             if let Some(outer) = outer {
-                confirmation_targets.push((progress.mailbox.id(), outer));
+                if intent == MailboxIntent::HistoryPublication {
+                    // Modern confirmation has already read durable HAVE on this
+                    // authenticated scope, including after a target repair.
+                    if modern_publication {
+                        confirmed = true;
+                    } else {
+                        legacy_confirmation_targets.push((progress.mailbox.id(), outer));
+                    }
+                }
                 if !progress.uploaded.contains(&(inner, outer)) {
                     if progress.uploaded.len() >= 64 {
                         progress.uploaded.remove(0);
@@ -756,7 +782,8 @@ impl Node {
         let quiet = !proofs.is_empty() && self.publication_proofs_current(&proofs)?;
         Ok(PublicationRound {
             selected: progress.uploaded,
-            confirmation_targets,
+            confirmed,
+            legacy_confirmation_targets,
             quiet,
             proofs,
         })

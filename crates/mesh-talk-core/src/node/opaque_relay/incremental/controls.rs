@@ -305,6 +305,54 @@ impl Node {
         Ok(())
     }
 
+    pub(super) fn next_incremental_control<F: Fn() -> bool + Sync>(
+        &self,
+        p: &mut OpaqueMailboxProgress,
+        current: &F,
+    ) -> Result<Option<(SelectedOpaqueControl, Event)>, LogError> {
+        if state(p).controls.is_none() {
+            if p.intent == MailboxIntent::FileDispatch {
+                // Dispatch already names its manifest. Resolve the live guarded
+                // binding once, at admission, with no deferred descriptor.
+                let mut control = None;
+                if self.upload_permitted(p, current)
+                    && let Some((file, manifest)) = p.dispatch_identity
+                    && let Some(event) = self
+                        .sync_store(&p.recipient)
+                        .lock()
+                        .expect("projection lock")
+                        .file_message_identity(&file, &manifest)?
+                {
+                    control = Some((
+                        SelectedOpaqueControl {
+                            id: event.id,
+                            kind: SelectedOpaqueControlKind::Identity(vec![(file, manifest)]),
+                        },
+                        event,
+                    ));
+                }
+                state_mut(p).controls_initially_empty = control.is_none();
+                state_mut(p).controls = Some(VecDeque::new());
+                return Ok(control);
+            }
+            state_mut(p).control_scope = self.consent_control_scope(p)?;
+            let selected = self
+                .opaque_controls(p, current)?
+                .values()
+                .map(SelectedOpaqueControl::from_event)
+                .collect::<Result<VecDeque<_>, _>>()?;
+            state_mut(p).controls_initially_empty = selected.is_empty();
+            state_mut(p).controls = Some(selected);
+        }
+        if let Some(selected) = state_mut(p).controls.as_mut().and_then(VecDeque::pop_front)
+            && self.upload_permitted(p, current)
+            && let Some(event) = self.selected_opaque_control(p, &selected, current)?
+        {
+            return Ok(Some((selected, event)));
+        }
+        Ok(None)
+    }
+
     pub(super) fn remember_quiet_consent(
         &self,
         p: &OpaqueMailboxProgress,

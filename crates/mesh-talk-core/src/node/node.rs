@@ -37,23 +37,41 @@ use tokio::sync::mpsc;
 /// ~9 GB; we cap at a conservative 4 GiB and reject only absurd sizes up front.
 pub(in crate::node) const MAX_FILE_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 
-/// A count-only maintenance lease. No mutex or database guard spans network I/O.
+#[derive(Default)]
+pub(in crate::node) struct ProfileCompactionLeases {
+    pub(in crate::node) active: usize,
+    waiting: bool,
+}
+
+impl ProfileCompactionLeases {
+    /// Inspect the count and arm its final release under the same lock.
+    pub(in crate::node) fn defer_if_active(&mut self) -> bool {
+        if self.active == 0 {
+            return false;
+        }
+        self.waiting = true;
+        true
+    }
+}
+
+/// A maintenance lease. No mutex or database guard spans network I/O.
 pub(in crate::node) struct ProfileCompactionLease {
-    active: Arc<Mutex<usize>>,
+    leases: Arc<Mutex<ProfileCompactionLeases>>,
     wake: crate::storage::database::MaintenanceWake,
 }
 
 impl Drop for ProfileCompactionLease {
     fn drop(&mut self) {
-        let mut active = self
-            .active
+        let mut leases = self
+            .leases
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        *active = active
+        leases.active = leases
+            .active
             .checked_sub(1)
             .expect("profile compaction lease count");
-        let released = *active == 0;
-        drop(active);
+        let released = leases.active == 0 && std::mem::take(&mut leases.waiting);
+        drop(leases);
         if released {
             self.wake.notify();
         }
@@ -341,6 +359,8 @@ pub struct Node {
     // Fields are `pub(in crate::node)` so the per-domain `impl Node` blocks in sibling
     // files (dm/channels/files/queries/linking/serving) can reach them; they stay
     // private to the `node` module (no wider exposure).
+    own_device_id: UserId,
+    own_account_id: String,
     pub(in crate::node) identity: DeviceIdentity,
     /// This node's cryptographic account (cross-device handle). A per-device account
     /// derived from the device key when opened via [`Node::open`]; the real shared
@@ -436,6 +456,7 @@ pub struct Node {
     pub(in crate::node) channel_senders: Mutex<ChannelSenderStore>,
     pub(in crate::node) channel_checkpoints: super::channel::checkpoint::ChannelCheckpointStore,
     /// Last confirmed durable holders of our own channel events.
+    pub(in crate::node) channel_custody_document_revision: std::sync::atomic::AtomicU64,
     pub(in crate::node) channel_custody: Mutex<ChannelCustodyStore>,
     #[cfg(test)]
     pub(in crate::node) channel_last_send: Mutex<Option<(usize, u64)>>,
@@ -454,6 +475,7 @@ pub struct Node {
     pub(in crate::node) relay_drain_cursor: Mutex<HashMap<String, usize>>,
     pub(in crate::node) ui_changes: super::ui_state::UiChanges,
     pub(in crate::node) file_changes: tokio::sync::watch::Sender<u64>,
+    pub(in crate::node) group_file_changes: tokio::sync::watch::Sender<u64>,
     /// Encrypted, account-local attachment receive preferences and exact offer decisions.
     pub(in crate::node) attachment_consent:
         Mutex<super::attachment_consent::IndexedAttachmentConsent>,
@@ -537,7 +559,7 @@ pub struct Node {
     /// Exact profile receive facts and bounded metadata discovery/retry.
     pub(in crate::node) profile_receive_work:
         Mutex<super::profile_receive_work::ProfileReceiveWork>,
-    pub(in crate::node) profile_compaction_leases: Arc<Mutex<usize>>,
+    pub(in crate::node) profile_compaction_leases: Arc<Mutex<ProfileCompactionLeases>>,
     pub(in crate::node) order_work_observation:
         Option<Mutex<super::work_observation::OrderWorkObserver>>,
     /// Durable latest local actions; outbound sealed reactions cannot be reopened by us.
@@ -583,16 +605,17 @@ impl Node {
     pub(in crate::node) fn acquire_profile_compaction_lease(
         &self,
     ) -> Result<ProfileCompactionLease, LogError> {
-        let active = Arc::clone(&self.profile_compaction_leases);
-        let mut count = active
+        let mut leases = self
+            .profile_compaction_leases
             .lock()
             .map_err(|_| LogError::CorruptFile("profile compaction lease owner poisoned".into()))?;
-        *count = count
+        leases.active = leases
+            .active
             .checked_add(1)
             .ok_or(LogError::RepositoryCounterExhausted)?;
-        drop(count);
+        drop(leases);
         Ok(ProfileCompactionLease {
-            active,
+            leases: Arc::clone(&self.profile_compaction_leases),
             wake: self.storage.database().maintenance_waker(),
         })
     }
@@ -1365,6 +1388,8 @@ impl Node {
             #[cfg(test)]
             account_channel_maintenance_test_hook: Mutex::new(None),
             privacy,
+            own_device_id: identity.user_id(),
+            own_account_id: account_id,
             identity,
             account,
             own_group_proof: std::sync::OnceLock::new(),
@@ -1408,7 +1433,7 @@ impl Node {
             call_signal_incoming: call_signal_tx,
             call_signal_rx: Mutex::new(call_signal_rx),
             profile_receive_work: Mutex::new(profile_receive_work),
-            profile_compaction_leases: Arc::new(Mutex::new(0)),
+            profile_compaction_leases: Default::default(),
             order_work_observation: super::work_observation::OrderWorkObserver::from_env(),
             pending_link: Mutex::new(None),
             log: Mutex::new(log),
@@ -1431,6 +1456,7 @@ impl Node {
             channel_migration: Mutex::new(channel_migration),
             channel_senders: Mutex::new(channel_senders),
             channel_checkpoints,
+            channel_custody_document_revision: Default::default(),
             channel_custody: Mutex::new(channel_custody),
             prepared_sync_views: Mutex::new(Default::default()),
             channel_projection_cache: Mutex::new(Default::default()),
@@ -1453,6 +1479,7 @@ impl Node {
             relay_drain_cursor: Mutex::new(HashMap::new()),
             ui_changes,
             file_changes: tokio::sync::watch::channel(0).0,
+            group_file_changes: tokio::sync::watch::channel(0).0,
             attachment_consent: Mutex::new(attachment_consent),
             file_consent: Mutex::new(file_consent),
             media,
@@ -1593,9 +1620,10 @@ impl Node {
             .lock()
             .expect("log mutex")
             .repository()?
-            .initialize_receiving(
+            .initialize_scoped_receiving(
                 crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub),
                 &node.account.public(),
+                super::conversation::receives_device_pair_event,
             )?;
         node.bootstrap_private_dm_controls().map_err(|error| {
             LogError::CorruptFile(format!("account control projection: {error}"))
@@ -1606,12 +1634,12 @@ impl Node {
 
     /// This node's own user-id fingerprint.
     pub fn user_id(&self) -> UserId {
-        self.identity.public().user_id()
+        self.own_device_id.clone()
     }
 
     /// This node's cryptographic account id (cross-device handle).
     pub fn account_id(&self) -> String {
-        self.account.account_id()
+        self.own_account_id.clone()
     }
 
     /// Certified devices known to share this account, including this device.

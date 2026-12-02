@@ -262,10 +262,7 @@ impl Event {
     /// hashes differently from its canonical equivalent (a phantom fork), so the
     /// store layer rejects non-canonical events on ingest.
     pub fn is_canonical(&self) -> bool {
-        let mut expected = self.parents.clone();
-        expected.sort();
-        expected.dedup();
-        self.parents == expected
+        self.parents.windows(2).all(|pair| pair[0] < pair[1])
     }
 }
 

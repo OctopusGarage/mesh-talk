@@ -140,6 +140,19 @@ export function conversationList(
   };
 }
 
+/** Preserve source order within each presence group and keep the self row first. */
+export function onlineContactsFirst(
+  rows: readonly ConversationListRow[],
+  presence: PresenceMap,
+) {
+  const priority: ConversationListRow[] = [];
+  const other: ConversationListRow[] = [];
+  for (const row of rows) {
+    (row.personal || presence[row.id]?.online ? priority : other).push(row);
+  }
+  return priority.concat(other);
+}
+
 /** Hidden people still prevent a misleading "stranded" prompt; relays never count. */
 export function sidebarPeopleCounts(
   peers: readonly PeerInfo[],

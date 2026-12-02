@@ -121,10 +121,17 @@ function snapshotPatch(
 
 const HISTORY_LIMIT = 200;
 
-function historyFor(c: Conversation, owner: string, limit = HISTORY_LIMIT) {
+const RECOVERY_HISTORY_AGE_MS = 10 * 24 * 60 * 60 * 1000;
+
+function historyFor(
+  c: Conversation,
+  owner: string,
+  limit = HISTORY_LIMIT,
+  sinceMs?: number,
+) {
   return c.kind === "account"
-    ? chat.ownerHistory(owner, c.id, limit)
-    : chat.channelHistory(c.id, limit);
+    ? chat.ownerHistory(owner, c.id, limit, sinceMs)
+    : chat.channelHistory(c.id, limit, sinceMs);
 }
 
 type AutomaticReloadRequest = {
@@ -444,7 +451,12 @@ export async function scanConversationHistory(
   durableReception = false,
 ) {
   const lease = captureChatOwner(get);
-  const current = () => lease.current() && stillCurrent();
+  const current = () =>
+    lease.current() &&
+    stillCurrent() &&
+    (typeof document === "undefined" ||
+      (document.visibilityState !== "hidden" &&
+        (document.hasFocus?.() ?? true)));
   const set: Set = (partial) => {
     if (current()) rawSet(partial);
   };
@@ -494,6 +506,7 @@ export async function scanConversationHistory(
     set({ historyScanBusy: true });
     try {
       for (const conversation of round) {
+        if (!current()) return;
         const key = convKey(conversation);
         const initialized = Object.prototype.hasOwnProperty.call(
           get().ledger,
@@ -501,7 +514,12 @@ export async function scanConversationHistory(
         );
         try {
           const rows = await readWithDeadline(() =>
-            historyFor(conversation, lease.owner!, 500),
+            historyFor(
+              conversation,
+              lease.owner!,
+              500,
+              Math.max(0, Date.now() - RECOVERY_HISTORY_AGE_MS),
+            ),
           );
           if (!current()) return;
           set((state) => ({

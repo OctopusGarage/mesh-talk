@@ -52,7 +52,7 @@ impl Node {
             store.merge(meta, payload).map_err(NodeError::Log)?
         };
         if changed {
-            self.documents_changed();
+            self.documents_changed_domain(Some(AccountDocumentDomain::DeviceHostname));
         }
         Ok(())
     }

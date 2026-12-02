@@ -12,6 +12,7 @@ use std::sync::{Mutex, MutexGuard};
 pub(super) struct AccountProfiles {
     account: Account,
     state: Mutex<State>,
+    changes: tokio::sync::watch::Sender<()>,
 }
 struct State {
     avatars: IndexedProfileStore,
@@ -23,6 +24,7 @@ impl AccountProfiles {
         Ok(Self {
             account: Account::from_secret_bytes(account.secret_bytes()),
             state: Mutex::new(State { avatars, current }),
+            changes: tokio::sync::watch::channel(()).0,
         })
     }
     fn reconstruct(
@@ -49,6 +51,15 @@ impl AccountProfiles {
     }
     pub fn current(&self) -> Option<ProfilePayload> {
         self.state().current.clone()
+    }
+    pub(super) fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.changes.subscribe()
+    }
+    pub(super) fn current_revision(&self) -> Option<u64> {
+        self.state()
+            .current
+            .as_ref()
+            .map(|profile| profile.updated_at)
     }
     pub fn avatar(&self, account: &str) -> Result<Option<Vec<u8>>, LogError> {
         self.state().avatars.avatar(account)
@@ -111,6 +122,7 @@ impl AccountProfiles {
             ));
         }
         state.current = Some(payload.clone());
+        self.changes.send_replace(());
         Ok(Some(payload))
     }
     fn next_avatar_revision(&self, state: &State) -> Result<u64, NodeError> {
@@ -134,7 +146,11 @@ impl AccountProfiles {
             .avatars
             .record(&account, payload.updated_at, payload.avatar.clone())?;
         if account == self.account.account_id() {
+            let previous = state.current.as_ref().map(|value| value.updated_at);
             state.current = Self::reconstruct(&self.account, &state.avatars)?;
+            if state.current.as_ref().map(|value| value.updated_at) != previous {
+                self.changes.send_replace(());
+            }
         }
         Ok(applied)
     }
@@ -148,7 +164,11 @@ impl AccountProfiles {
             .avatars
             .record(&account, card.revision, card.avatar.clone())?;
         if account == self.account.account_id() {
+            let previous = state.current.as_ref().map(|value| value.updated_at);
             state.current = Self::reconstruct(&self.account, &state.avatars)?;
+            if state.current.as_ref().map(|value| value.updated_at) != previous {
+                self.changes.send_replace(());
+            }
         }
         Ok(applied)
     }
@@ -165,7 +185,11 @@ impl AccountProfiles {
             .avatars
             .record(&account, profile.revision, profile.avatar.clone())?;
         if account == self.account.account_id() {
+            let previous = state.current.as_ref().map(|value| value.updated_at);
             state.current = Self::reconstruct(&self.account, &state.avatars)?;
+            if state.current.as_ref().map(|value| value.updated_at) != previous {
+                self.changes.send_replace(());
+            }
         }
         Ok(applied)
     }

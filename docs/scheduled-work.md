@@ -5,6 +5,25 @@ failure, or reconcile after missing an event. The [event-driven design
 guide](event-driven-design.md) owns event semantics and subscription rules.
 The [performance guide](performance-requirements.md) owns resource budgets.
 
+Once the profile publication owner has selected a recipient, the relay path
+revalidates that exact device and conversation against current signed
+discovery and privacy policy. Keep full roster reconciliation at the
+publication owner so individual attempts avoid enumerating unrelated peers.
+Peer-name projection runs on roster changes, startup and the existing repair
+deadline. A recently measured fast direct route gets a short head start of at
+most 200 ms for profile publication. A direct failure starts the relay path
+immediately, and unknown or slow routes use the existing concurrent paths.
+
+The profile publisher reads its own profile revision on committed signed-profile
+changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
+database commits supply no profile wake. A broad local mailbox source hint can
+unblock an unresolved parent, so the mailbox owner coalesces it for one second
+without extending the first deadline. An arriving relay change and explicit
+network or permission invalidation still use their existing immediate paths.
+Group recovery runs its local reception pass before the peer exchange and
+skips a second pass after a clean peer turn with no applied events. A targeted
+group wake does not reset the failure backoff of the broad repair sweep.
+
 ## Choose an existing owner
 
 | Work | Existing entry point or reference | When to use it |
@@ -101,6 +120,17 @@ durable work identity and the existing policy for eligible destinations.
    Keep first and second caller tests, and record the owning contract and
    measurements. Reuse timers within an owner before considering coordination
    across independent executors or processes.
+
+
+Group file discovery retains its existing cursor, wake subscriptions and
+repair deadline. Each bounded transcript page advances over all examined
+ordinals and loads bodies only for indexed manifest candidates. The scheduler
+still verifies the decoded manifest and current authorization before enqueueing.
+A blocked manifest retains the examined prefix for the next retry. Storage
+rewrites and changed discovery authority invalidate that prefix. With a ready kind
+index, ordinary message, reaction, read-marker and profile appends leave the
+scan position intact. Control changes, file-change signals and destructive
+revisions still reopen discovery. A cold index uses the full source revision.
 
 Renderer recovery registrations share one monotonic deadline timer and window
 lifecycle subscription per WebView. Use `useSerialPoll` for a serial snapshot

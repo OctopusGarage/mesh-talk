@@ -271,6 +271,17 @@ impl EventRepository {
         end: usize,
         bytes: usize,
     ) -> Result<Vec<HistorySelector>, LogError> {
+        self.history_selectors_since(job, start, end, bytes, None)
+    }
+
+    pub(crate) fn history_selectors_since(
+        &self,
+        job: [u8; 16],
+        start: usize,
+        end: usize,
+        bytes: usize,
+        since_ms: Option<u64>,
+    ) -> Result<Vec<HistorySelector>, LogError> {
         if end < start || end - start > 128 || bytes == 0 || bytes > 8 * 1024 * 1024 {
             return Err(LogError::InvalidPageBudget);
         }
@@ -298,6 +309,11 @@ impl EventRepository {
                 if row.get::<_, i64>(0)? != expected {
                     return Err(corrupt("incomplete history selector range"));
                 }
+                let clock = u64::from_be_bytes(blob(row, 2)?);
+                if since_ms.is_some_and(|since| clock < since) {
+                    expected = advance(expected)?;
+                    continue;
+                }
                 let cost = usize::try_from(nonnegative(row.get(7)?)?)
                     .map_err(|_| LogError::RepositoryCounterExhausted)?;
                 charged = charged.checked_add(cost).ok_or(LogError::RepositoryCounterExhausted)?;
@@ -306,7 +322,7 @@ impl EventRepository {
                 }
                 result.push(HistorySelector {
                     id: EventId::new(blob(row, 1)?),
-                    clock: u64::from_be_bytes(blob(row, 2)?),
+                    clock,
                     source_kind: row.get(3)?,
                     ordinal: row.get(4)?,
                     priority: row.get(5)?,

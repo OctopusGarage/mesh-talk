@@ -64,19 +64,26 @@ impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
             .map(|entry| entry.next.duration_since(now))
     }
     pub(super) fn finished(&mut self, key: K, routes: R, progress: bool, now: Instant) {
-        let failures = if progress {
-            0
+        if progress {
+            self.settled(key, routes, Duration::from_millis(500), now);
         } else {
-            self.entries
-                .get(&key)
-                .filter(|e| e.routes == routes)
-                .map_or(1, |e| e.failures.saturating_add(1))
-        };
-        let delay = if progress {
-            Duration::from_millis(500)
-        } else {
-            Self::failure_delay(&key, failures, self.failure_floor, self.failure_ceiling)
-        };
+            self.failed_with_ceiling(key, routes, self.failure_ceiling, now);
+        }
+    }
+
+    pub(super) fn failed_with_ceiling(
+        &mut self,
+        key: K,
+        routes: R,
+        ceiling: Duration,
+        now: Instant,
+    ) {
+        let failures = self
+            .entries
+            .get(&key)
+            .filter(|entry| entry.routes == routes)
+            .map_or(1, |entry| entry.failures.saturating_add(1));
+        let delay = Self::failure_delay(&key, failures, self.failure_floor, ceiling);
         self.record_completion(key, routes, failures, delay, now);
     }
 

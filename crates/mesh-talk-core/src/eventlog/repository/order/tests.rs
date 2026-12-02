@@ -141,6 +141,127 @@ fn exact_causal_generations_match_kahn_with_inverted_clocks_and_safe_tail() {
     );
 }
 #[test]
+fn published_generation_observes_committed_source_and_retirement() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let signer = DeviceIdentity::generate();
+    let first = event(&signer, 1, vec![], 1, EventKind::Message);
+    let conv = first.conversation_id;
+    repo.append(&first).unwrap();
+    finish(&repo, &conv, CausalOrder::Logical);
+    repo.scope_queries.store(0, Ordering::Relaxed);
+    let first_order = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap();
+    for _ in 0..15 {
+        assert_eq!(
+            repo.order_generation(&conv, CausalOrder::Logical).unwrap(),
+            Some(first_order)
+        );
+    }
+    assert_eq!(
+        repo.scope_queries.load(Ordering::Relaxed),
+        1,
+        "unchanged order repeatedly queried scope"
+    );
+    let second = event(&signer, 2, vec![first.id], 2, EventKind::Message);
+    repo.append(&second).unwrap();
+    let appended = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap();
+    assert_eq!(appended.job, first_order.job);
+    assert_eq!(appended.count, 2);
+    repo.begin_retirement(&conv).unwrap();
+    assert!(matches!(
+        repo.order_generation(&conv, CausalOrder::Logical),
+        Err(LogError::ConversationRetiring)
+    ));
+}
+
+#[test]
+fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let author = DeviceIdentity::generate();
+    let first = event(&author, 1, vec![], 1, EventKind::Message);
+    let conv = first.conversation_id;
+    repo.append(&first).unwrap();
+    let old_view = repo.open_view(&conv).unwrap();
+    let second = event(&author, 2, vec![first.id], 2, EventKind::Message);
+    repo.append(&second).unwrap();
+    repo.ensure_order(&conv, CausalOrder::Logical).unwrap();
+    finish(&repo, &conv, CausalOrder::Logical);
+    let job = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap()
+        .job;
+    let current = repo.open_view(&conv).unwrap();
+    let before = repo.network_header_fetches.load(Ordering::Relaxed);
+    for _ in 0..5 {
+        let header = repo
+            .selection_rank_header(&current, job, 1, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(header.id, second.id);
+    }
+    assert_eq!(
+        repo.network_header_fetches.load(Ordering::Relaxed) - before,
+        1,
+        "stable rank repeatedly loaded the retained event row"
+    );
+    assert!(matches!(
+        repo.selection_rank_header(&old_view, job, 1, true),
+        Err(LogError::StaleCursor)
+    ));
+    assert_eq!(
+        repo.selection_rank_header(&old_view, job, 1, false)
+            .unwrap()
+            .unwrap()
+            .id,
+        second.id
+    );
+    assert!(matches!(
+        repo.selection_rank_header(&current, [0; 16], 1, true),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(
+        repo.selection_rank_header(&current, job, 2, true)
+            .unwrap()
+            .is_none()
+    );
+    let other = Event::new(
+        &author,
+        ConversationId::new([9; 32]),
+        1,
+        vec![],
+        1,
+        1,
+        EventKind::Message,
+        vec![0; 8],
+    );
+    repo.append(&other).unwrap();
+    let before = repo.network_header_fetches.load(Ordering::Relaxed);
+    assert_eq!(
+        repo.selection_rank_header(&current, job, 1, true)
+            .unwrap()
+            .unwrap()
+            .id,
+        second.id
+    );
+    assert_eq!(
+        repo.network_header_fetches.load(Ordering::Relaxed) - before,
+        1,
+        "a durable source change must force a new header read"
+    );
+}
+
+#[test]
 fn safe_writers_do_not_restart_dirty_base_and_publish_current_order() {
     let dir = tempfile::tempdir().unwrap();
     let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
@@ -1232,6 +1353,16 @@ fn history_selectors_reject_retired_unready_and_incomplete_derived_ranges() {
     while !ready.ready {
         ready = repo.history_order_step(pending.job).unwrap();
     }
+    let recent = repo
+        .history_selectors_since(ready.job, 0, 3, 4, Some(2))
+        .unwrap();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].clock, 2);
+    assert!(
+        repo.history_selectors_since(ready.job, 0, 3, 1, Some(3))
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         repo.history_selectors(ready.job, 0, 3, 12).unwrap().len(),
         3

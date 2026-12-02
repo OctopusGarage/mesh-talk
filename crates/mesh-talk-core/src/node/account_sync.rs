@@ -1626,36 +1626,7 @@ impl Node {
         }
         let file_book = self.files.lock().expect("file book mutex").clone();
         let own = self.account_id();
-        let mut hosts: HashMap<_, Option<String>> = self
-            .known_account_ids()?
-            .into_iter()
-            .map(|peer| (account_conversation_id(&own, &peer), Some(peer)))
-            .collect();
-        hosts.insert(account_conversation_id(&own, &own), Some(own));
-        let mut channel_scopes = HashMap::new();
-        let channels = if let Some(selected) = exact {
-            vec![selected.row.conversation]
-        } else {
-            self.account_private_archive_channels(requester)?
-        };
-        for host in channels {
-            if let Some(scope) = self.account_private_channel_export_scope(host, requester)? {
-                hosts.insert(host, None);
-                channel_scopes.insert(host, scope);
-            }
-        }
-        hosts.retain(|host, _| {
-            self.personal_source_applied(
-                &self.personal_host_conversation(*host),
-                &self.identity.public(),
-            )
-        });
-        if let Some(selected) = exact
-            && (!hosts.contains_key(&selected.row.conversation)
-                || channel_scopes.get(&selected.row.conversation) != selected.scope.as_ref())
-        {
-            return Ok(None);
-        }
+        let mut account_hosts: Option<HashMap<ConversationId, String>> = None;
         let mut cursor = None;
         loop {
             let page = self
@@ -1675,8 +1646,50 @@ impl Node {
                 if !file_book.eligible_ordinal(header.ordinal)? {
                     continue;
                 }
-                let Some(peer) = hosts.get(&header.conversation) else {
+                let host = header.conversation;
+                if exact.is_some_and(|selected| selected.row.conversation != host)
+                    || !self.personal_source_applied(
+                        &self.personal_host_conversation(host),
+                        &self.identity.public(),
+                    )
+                {
                     continue;
+                }
+                // Initial selection admits only joined-book channels. Exact
+                // revalidation checks the original signed scope independently.
+                let check_channel = exact.is_some()
+                    || self
+                        .channels
+                        .lock()
+                        .expect("channels mutex")
+                        .state(&host)
+                        .is_some();
+                let scope = if check_channel {
+                    self.account_private_channel_export_scope(host, requester)?
+                } else {
+                    None
+                };
+                if exact.is_some_and(|selected| selected.scope != scope) {
+                    continue;
+                }
+                let peer = if scope.is_some() {
+                    None
+                } else if host == account_conversation_id(&own, &own) {
+                    Some(own.as_str())
+                } else {
+                    if account_hosts.is_none() {
+                        account_hosts = Some(
+                            self.known_account_ids()?
+                                .into_iter()
+                                .map(|peer| (account_conversation_id(&own, &peer), peer))
+                                .collect(),
+                        );
+                    }
+                    let Some(peer) = account_hosts.as_ref().and_then(|hosts| hosts.get(&host))
+                    else {
+                        continue;
+                    };
+                    Some(peer.as_str())
                 };
                 let Some(row) = self
                     .received_files
@@ -1713,7 +1726,7 @@ impl Node {
                 if self.message_recalled_selected(
                     row.conversation,
                     row.event_id,
-                    peer.as_deref(),
+                    peer,
                     author.as_deref(),
                 )? {
                     continue;
@@ -1727,7 +1740,7 @@ impl Node {
                     }
                     return Ok(Some(SelectedAttachment {
                         file,
-                        scope: channel_scopes.get(&row.conversation).cloned(),
+                        scope,
                         row,
                         manifest,
                     }));

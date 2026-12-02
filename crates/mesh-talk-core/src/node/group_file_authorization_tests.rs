@@ -969,8 +969,8 @@ async fn group_file_publisher_leaves_incoming_mailbox_to_dedicated_drain() {
         let mut receiving = node.privacy_dial(relay_addr, &relay_public).await.unwrap();
         node.opaque_relay_round(&mut receiving, &job.recipient, None).await.unwrap();
         node.recycle_sync_channel(receiving);
-        assert_eq!(node.group_file_dispatch_demand(fixture.file, fixture.manifest, &job.recipient).unwrap(),
-            Some(requested.id), "the real receive exchange must import the signed demand");
+        assert_eq!(node.group_file_custody_consent(fixture.file, fixture.manifest, &job.recipient).unwrap(),
+            CustodyConsent::Requested(requested.id), "the real receive exchange must import the signed demand");
         let superseding_request = Decision::open(&requested).unwrap().event(recipient, 2).unwrap();
         let changed_demand = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let changed = changed_demand.clone();
@@ -1182,7 +1182,28 @@ async fn group_file_queue_restarts_skip_queued_prefix_and_admit_all_five_recipie
     let file = fixture.file;
     let manifest = fixture.manifest;
     let before = node.received_files.lock().unwrap().body_reads();
+    let projections = node.channel_checkpoints.projection_hydrations();
+    let event_bodies = node
+        .log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .body_read_counts();
     node.queue_group_file_delivery(file, manifest).unwrap();
+    assert_eq!(
+        node.channel_checkpoints.projection_hydrations(),
+        projections
+    );
+    assert_eq!(
+        node.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .body_read_counts(),
+        event_bodies
+    );
     assert_eq!(
         node.received_files.lock().unwrap().body_reads(),
         before,
@@ -1353,6 +1374,25 @@ async fn group_file_queued_qualification_rechecks_appends_and_signed_departure()
     assert!(
         !settle_job(node, &job),
         "fresh membership still governs every use of a qualified job"
+    );
+}
+
+#[tokio::test]
+async fn group_file_offer_reads_one_visible_membership_state() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    crate::node::test_support::settle_group_metadata(node, fixture.channel);
+    let peer = fixture.peers.first().unwrap().public();
+    let before = node.channel_checkpoints.state_hydrations();
+    assert!(
+        node.group_file_offer(fixture.file, fixture.manifest, &peer)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        node.channel_checkpoints.state_hydrations() - before,
+        1,
+        "group file visibility and membership decoded the same checkpoint twice"
     );
 }
 
@@ -1538,16 +1578,83 @@ async fn group_file_no_relay_retries_cool_all_five_jobs_without_repeated_reads()
 }
 
 #[tokio::test]
+async fn group_file_admission_reads_one_signed_decision_per_new_recipient() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let recipient = node
+        .group_file_delivery
+        .authorization
+        .lock()
+        .unwrap()
+        .keys()
+        .find(|(channel, _, _)| *channel == *fixture.channel.as_bytes())
+        .expect("warm recipient scope")
+        .1;
+    let key = (fixture.manifest, recipient);
+    assert!(
+        node.group_file_delivery
+            .jobs
+            .lock()
+            .unwrap()
+            .remove(&key)
+            .is_some()
+    );
+    let reads = || {
+        node.file_consent
+            .lock()
+            .unwrap()
+            .decision_snapshot_reads
+            .get()
+    };
+    let before = reads();
+    node.queue_group_file_delivery(fixture.file, fixture.manifest)
+        .unwrap();
+    assert!(
+        node.group_file_delivery
+            .jobs
+            .lock()
+            .unwrap()
+            .contains_key(&key)
+    );
+    assert_eq!(reads() - before, 1);
+}
+
+#[tokio::test]
 async fn group_file_stable_refill_eof_skips_unchanged_rows() {
+    use crate::node::transcript_repository::take_header_reads_for_test as take_reads;
     let fixture = queued_fixture().await;
     let node = &fixture.node;
     node.refill_group_file_delivery().unwrap();
-    let before = node.received_files.lock().unwrap().body_reads();
+    take_reads();
     node.refill_group_file_delivery().unwrap();
     assert_eq!(
-        node.received_files.lock().unwrap().body_reads(),
-        before,
+        take_reads(),
+        0,
         "unchanged EOF must sleep until its repair deadline or source revision changes"
+    );
+    let progress = node.subscribe_file_changes();
+    let group = node.group_file_changes.subscribe();
+    node.note_file_progress_change();
+    assert!(progress.has_changed().unwrap());
+    assert!(!group.has_changed().unwrap());
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(take_reads(), 0);
+    let event = Event::new(
+        &node.identity,
+        ConversationId::new([197; 32]),
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![1],
+    );
+    node.log.lock().unwrap().append_durable(event).unwrap();
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        take_reads(),
+        0,
+        "an unrelated message append must preserve completed discovery"
     );
     {
         let mut scan = node.group_file_delivery.scan.lock().unwrap();
@@ -1557,18 +1664,18 @@ async fn group_file_stable_refill_eof_skips_unchanged_rows() {
     }
     node.refill_group_file_delivery().unwrap();
     assert_eq!(
-        node.received_files.lock().unwrap().body_reads(),
-        before,
+        take_reads(),
+        0,
         "an unrelated wake after 61 seconds must not rediscover unchanged historical offers"
     );
     node.group_file_delivery.scan.lock().unwrap().repair_after =
         Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
     node.refill_group_file_delivery().unwrap();
     assert!(
-        node.received_files.lock().unwrap().body_reads() > before,
+        take_reads() > 0,
         "periodic repair revisits eligibility without FILES appends"
     );
-    let before = node.received_files.lock().unwrap().body_reads();
+    take_reads();
     node.received_files
         .lock()
         .unwrap()
@@ -1576,32 +1683,33 @@ async fn group_file_stable_refill_eof_skips_unchanged_rows() {
         .unwrap();
     node.refill_group_file_delivery().unwrap();
     assert!(
-        node.received_files.lock().unwrap().body_reads() > before,
+        take_reads() > 0,
         "FILES append immediately reopens discovery"
     );
 }
 
 #[tokio::test]
 async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
+    use crate::node::transcript_repository::take_header_reads_for_test as take_reads;
     let fixture = queued_fixture().await;
     let node = &fixture.node;
     node.refill_group_file_delivery().unwrap();
-    let mut before = node.received_files.lock().unwrap().body_reads();
+    take_reads();
     node.set_network_cost(super::super::network_cost::NetworkCost::Restricted);
     node.refill_group_file_delivery().unwrap();
     assert!(
-        node.received_files.lock().unwrap().body_reads() > before,
+        take_reads() > 0,
         "sharing changes reopen discovery before sparse repair"
     );
-    before = node.received_files.lock().unwrap().body_reads();
+    take_reads();
     node.set_attachment_global_auto(!node.attachment_global_auto().unwrap())
         .unwrap();
     node.refill_group_file_delivery().unwrap();
     assert!(
-        node.received_files.lock().unwrap().body_reads() > before,
+        take_reads() > 0,
         "committed attachment policy changes reopen discovery"
     );
-    before = node.received_files.lock().unwrap().body_reads();
+    take_reads();
     node.set_channel_announcement_if(
         fixture.channel,
         Some("new signed metadata"),
@@ -1611,10 +1719,7 @@ async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
     .await
     .unwrap();
     node.refill_group_file_delivery().unwrap();
-    assert!(
-        node.received_files.lock().unwrap().body_reads() > before,
-        "signed group metadata reopens discovery"
-    );
+    assert!(take_reads() > 0, "signed group metadata reopens discovery");
     let (key, job) = node
         .group_file_delivery
         .jobs
@@ -1664,6 +1769,7 @@ async fn group_file_quiet_discovery_reopens_for_semantics_and_exact_request() {
 
 #[tokio::test]
 async fn group_file_discovery_does_not_acknowledge_a_concurrent_semantic_change() {
+    use crate::node::transcript_repository::take_header_reads_for_test as take_reads;
     let fixture = queued_fixture().await;
     let node = &fixture.node;
     let weak = Arc::downgrade(node);
@@ -1685,9 +1791,9 @@ async fn group_file_discovery_does_not_acknowledge_a_concurrent_semantic_change(
         "an older EOF cannot acknowledge a sharing change during discovery"
     );
     *node.account_client_test_hook.lock().unwrap() = None;
-    let before = node.received_files.lock().unwrap().body_reads();
+    take_reads();
     node.refill_group_file_delivery().unwrap();
-    assert!(node.received_files.lock().unwrap().body_reads() > before);
+    assert!(take_reads() > 0);
     assert!(
         node.group_file_delivery
             .scan
@@ -1775,14 +1881,24 @@ fn unrelated_file_row(index: u64) -> super::super::received_log::ReceivedEntry {
 async fn group_file_refill_failure_preserves_scan_and_attempts_independent_jobs() {
     let fixture = queued_fixture().await;
     let node = &fixture.node;
-    let row = unrelated_file_row(218);
+    let mut row = unrelated_file_row(218);
+    // Fault selected metadata. Discovery defers before recipient admission.
+    row.from = node.user_id();
+    row.plaintext = node
+        .received_files
+        .lock()
+        .unwrap()
+        .entry(fixture.manifest)
+        .unwrap()
+        .unwrap()
+        .plaintext;
     node.received_files
         .lock()
         .unwrap()
         .record_durable(&row)
         .unwrap();
     node.storage.database().transaction(|c| {
-        c.execute("DELETE FROM transcript_bodies WHERE ordinal IN (SELECT ordinal FROM transcript_rows WHERE kind=3 AND row_key=?1)", [row.event_id.as_bytes().as_slice()])?;
+        c.execute("UPDATE transcript_rows SET sequence=x'0000000000000001' WHERE kind=3 AND row_key=?1", [row.event_id.as_bytes().as_slice()])?;
         Ok(())
     }).unwrap();
     assert!(node.refill_group_file_delivery().is_err());
@@ -2479,6 +2595,9 @@ async fn group_file_deferred_discovery_without_jobs_resumes_on_checkpoint_public
     node.refill_group_file_delivery().unwrap();
     node.group_file_delivery.jobs.lock().unwrap().clear();
     append_history(node, fixture.channel, 1);
+    // The append leaves the checkpoint stale. An attachment change, rather
+    // than the ordinary message itself, requests discovery of that dependency.
+    node.note_file_change();
     assert!(matches!(
         node.refill_group_file_delivery(),
         Err(LogError::StaleCursor)
@@ -2526,11 +2645,15 @@ async fn group_file_deferred_discovery_without_jobs_resumes_on_checkpoint_public
 
 #[tokio::test]
 async fn group_file_expired_discovery_hold_is_consumed_before_source_error() {
+    use crate::node::transcript_repository::take_header_reads_for_test as take_reads;
     let fixture = queued_fixture().await;
     let node = &fixture.node;
     node.refill_group_file_delivery().unwrap();
     node.group_file_delivery.jobs.lock().unwrap().clear();
     append_history(node, fixture.channel, 1);
+    // The append leaves the checkpoint stale. An attachment change, rather
+    // than the ordinary message itself, requests discovery of that dependency.
+    node.note_file_change();
     assert!(matches!(
         node.refill_group_file_delivery(),
         Err(LogError::StaleCursor)
@@ -2600,7 +2723,7 @@ async fn group_file_expired_discovery_hold_is_consumed_before_source_error() {
         expected,
         "restoring the real source permits a fresh valid observation"
     );
-    let reads = node.received_files.lock().unwrap().body_reads();
+    take_reads();
     assert!(
         matches!(
             node.refill_group_file_delivery(),
@@ -2608,7 +2731,7 @@ async fn group_file_expired_discovery_hold_is_consumed_before_source_error() {
         ),
         "source recovery resumes the actual still-blocked checkpoint attempt"
     );
-    assert!(node.received_files.lock().unwrap().body_reads() > reads);
+    assert!(take_reads() > 0);
     assert!(
         node.group_file_retry_delay()
             .is_some_and(|delay| delay > std::time::Duration::ZERO)

@@ -41,6 +41,13 @@ dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the
 [storage design](ARCHITECTURE.md#local-storage-design).
 
+## Show online contacts first in the sidebar
+
+Within ordinary sidebar contacts, show accounts with the same online presence
+used by the row indicator before offline or unknown accounts. Preserve source
+order within each group, the pinned section, and the position of Message
+Yourself. Reorder from the existing presence store without new lookups or timers.
+
 ## Scope the first collaborative whiteboard to a direct call
 
 Two people can sketch while talking and explicitly send a PNG to their direct
@@ -270,3 +277,17 @@ Use separate process disk read and write budgets for a populated, converged
 post office. Keep the tighter controlled CPU target and use the field CPU
 threshold to trigger investigation. Record the effective workload alongside
 the OS counters. See [headless post-office nodes](performance-requirements.md#headless-post-office-nodes).
+
+
+## Reuse confirmed mailbox dispatch across ordinary appends
+
+Record the last contiguous dispatched rank under the repository's ordered
+generation and the authenticated mailbox checkpoint. Explicit custody requests
+still obtain a current answer. The calling layer can use the answer established
+in that exchange. Indexed private-file dispatch uses its known manifest to select
+the recipient's identity supplement. Peer-wide discovery stays with the shared
+reconciliation owner. See [incremental mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+A retained, authenticated receipt waiting for its original keeps a bounded hint
+in the profile delivery owner. When either delivery key appears, authenticate
+again before committing its outcome. See [desktop resource limits](performance-requirements.md).

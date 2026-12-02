@@ -22,7 +22,7 @@ use crate::eventlog::persist::PersistentEventLog;
 use crate::identity::device::PublicIdentity;
 use crate::storage::record_log::EncryptedRecordLog;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -156,6 +156,14 @@ pub(crate) struct OutgoingDelivery {
 }
 
 impl OutgoingDelivery {
+    fn belongs_to(&self, own: &PublicIdentity, account: &str) -> bool {
+        self.sender_account == account
+            && self
+                .destinations
+                .iter()
+                .all(|d| d.event.author.ed25519_pub() == &own.ed25519_pub)
+    }
+
     fn has_transport_work(&self) -> bool {
         !self.destinations.is_empty()
     }
@@ -168,6 +176,14 @@ pub(crate) struct ReceiptDelivery {
     pub(crate) conversation: ConversationId,
     pub(crate) wall_clock: u64,
     pub(crate) destination: DeliveryDestination,
+}
+
+impl ReceiptDelivery {
+    fn belongs_to(&self, own: &PublicIdentity) -> bool {
+        self.destination.event.author.ed25519_pub() == &own.ed25519_pub
+            && self.destination.event.conversation_id
+                == super::delivery_receipt::delivery_conversation_id(own, &self.destination.device)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -622,6 +638,14 @@ enum OutboxRecord {
     Request(RequestRecord),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SendTrigger {
+    Accepted,
+    PeerOnline,
+}
+
+const RETRY_WINDOW_MS: u64 = 10 * 24 * 60 * 60 * 1000;
+
 /// One owner per profile, protected by the Node's delivery transaction guard.
 /// The append-only outbox contains no plaintext or historical ratchet keys.
 /// Completing a transaction rewrites only the small secret journal, not the
@@ -637,6 +661,8 @@ pub(crate) struct DeliveryStore {
     requests: BTreeMap<[u8; 32], RequestRecord>,
     messages: BTreeMap<EventId, OutgoingDelivery>,
     completed: BTreeMap<EventId, CompletedDelivery>,
+    retry_by_device: BTreeSet<([u8; 32], u64, EventId)>,
+    ready_destinations: BTreeMap<EventId, SendTrigger>,
     active_work: BTreeSet<EventId>,
     work_events: BTreeMap<EventId, EventId>,
     destination_cursors: BTreeMap<EventId, EventId>,
@@ -656,6 +682,14 @@ pub(crate) struct DeliveryStore {
     outbox_records: usize,
     needs_sync: bool,
     deferred_profile_binding: bool,
+    // Authenticated retained receipts awaiting either of their immutable delivery keys.
+    deferred_receipts: VecDeque<(EventId, EventId, EventId)>,
+    // Covers only the installed messages and receipts of this in-memory replay.
+    // Insertions extend or invalidate it. Removals preserve it. WAL intents
+    // remain independently qualified before each recovery.
+    validated_outbox_owner: Option<(PublicIdentity, String)>,
+    #[cfg(test)]
+    outbox_owner_scans: usize,
     #[cfg(test)]
     record_validations: std::cell::Cell<usize>,
 }
@@ -858,25 +892,25 @@ impl DeliveryStore {
     /// Local replay is independent of current network permissions. Bind accepted
     /// state to this profile before installing any saved ratchet transition.
     pub(crate) fn validate_owner(
-        &self,
+        &mut self,
         own: &PublicIdentity,
         account: &str,
     ) -> Result<(), LogError> {
-        let message_ok = |m: &OutgoingDelivery| {
-            m.sender_account == account
-                && m.destinations
-                    .iter()
-                    .all(|d| d.event.author.ed25519_pub() == &own.ed25519_pub)
-        };
-        let receipt_ok = |r: &ReceiptDelivery| {
-            r.destination.event.author.ed25519_pub() == &own.ed25519_pub
-                && r.destination.event.conversation_id
-                    == super::delivery_receipt::delivery_conversation_id(own, &r.destination.device)
-        };
-        if self.messages.values().any(|m| !message_ok(m))
-            || self.receipts.values().any(|r| !receipt_ok(r))
+        if !self
+            .validated_outbox_owner
+            .as_ref()
+            .is_some_and(|(device, id)| device == own && id == account)
         {
-            return Err(invalid("delivery store belongs to another profile"));
+            #[cfg(test)]
+            {
+                self.outbox_owner_scans += 1;
+            }
+            if self.messages.values().any(|m| !m.belongs_to(own, account))
+                || self.receipts.values().any(|r| !r.belongs_to(own))
+            {
+                return Err(invalid("delivery store belongs to another profile"));
+            }
+            self.validated_outbox_owner = Some((own.clone(), account.to_owned()));
         }
         for tx in &self.pending {
             let valid = match tx.body() {
@@ -922,11 +956,11 @@ impl DeliveryStore {
                             .iter()
                             .all(|event| event.author.ed25519_pub() == &own.ed25519_pub)
                 }
-                DeliveryTransaction::Outgoing { message, .. } => message_ok(message),
+                DeliveryTransaction::Outgoing { message, .. } => message.belongs_to(own, account),
                 DeliveryTransaction::OutgoingManifest {
                     message, received, ..
                 } => {
-                    message_ok(message)
+                    message.belongs_to(own, account)
                         && (message.has_transport_work() || received.from == own.user_id())
                 }
                 DeliveryTransaction::Incoming {
@@ -948,7 +982,7 @@ impl DeliveryStore {
                     original.conversation_id == super::conversation::dm_conversation_id(own, sender)
                         && sender.ed25519_pub != own.ed25519_pub
                         && route_valid
-                        && receipt.as_ref().is_none_or(|r| receipt_ok(r))
+                        && receipt.as_ref().is_none_or(|r| r.belongs_to(own))
                 }
                 DeliveryTransaction::IncomingManifest {
                     sender,
@@ -960,7 +994,7 @@ impl DeliveryStore {
                     original.conversation_id == super::conversation::dm_conversation_id(own, sender)
                         && sender.ed25519_pub != own.ed25519_pub
                         && received.from == sender.user_id()
-                        && receipt.as_ref().is_none_or(|r| receipt_ok(r))
+                        && receipt.as_ref().is_none_or(|r| r.belongs_to(own))
                 }
             };
             let group_valid = tx.group_operation().is_none_or(|operation| {
@@ -1054,6 +1088,8 @@ impl DeliveryStore {
             requests: BTreeMap::new(),
             messages: BTreeMap::new(),
             completed: BTreeMap::new(),
+            retry_by_device: BTreeSet::new(),
+            ready_destinations: BTreeMap::new(),
             active_work: BTreeSet::new(),
             work_events: BTreeMap::new(),
             destination_cursors: BTreeMap::new(),
@@ -1073,6 +1109,10 @@ impl DeliveryStore {
             outbox_records: records.len(),
             needs_sync: false,
             deferred_profile_binding: false,
+            deferred_receipts: VecDeque::new(),
+            validated_outbox_owner: None,
+            #[cfg(test)]
+            outbox_owner_scans: 0,
             #[cfg(test)]
             record_validations: std::cell::Cell::new(0),
         };
@@ -1404,6 +1444,15 @@ impl DeliveryStore {
         if let Err(error) = reservation {
             self.pending.pop();
             return Err(error);
+        }
+        if let DeliveryTransaction::Outgoing { message, .. }
+        | DeliveryTransaction::OutgoingManifest { message, .. } =
+            self.pending.last().expect("accepted transaction").body()
+        {
+            for destination in &message.destinations {
+                self.ready_destinations
+                    .insert(destination.event.id, SendTrigger::Accepted);
+            }
         }
         if has_expiry {
             self.expiry_changes.send_replace(());
@@ -1989,6 +2038,48 @@ impl DeliveryStore {
         self.messages.get(&id)
     }
 
+    fn lacks_receipt_original(&self, logical: EventId, original: EventId) -> bool {
+        !self.messages.contains_key(&logical)
+            && !self.completed.contains_key(&logical)
+            && !self.work_events.contains_key(&original)
+    }
+
+    pub(super) fn defer_retained_receipt(
+        &mut self,
+        receipt: EventId,
+        logical: EventId,
+        original: EventId,
+    ) {
+        if self.lacks_receipt_original(logical, original)
+            && !self
+                .deferred_receipts
+                .iter()
+                .any(|entry| entry.0 == receipt)
+        {
+            if self.deferred_receipts.len() == 128 {
+                self.deferred_receipts.pop_front();
+            }
+            self.deferred_receipts
+                .push_back((receipt, logical, original));
+        }
+    }
+
+    pub(super) fn receipt_waits_for_original(&mut self, receipt: EventId) -> bool {
+        let Some(index) = self
+            .deferred_receipts
+            .iter()
+            .position(|entry| entry.0 == receipt)
+        else {
+            return false;
+        };
+        let (_, logical, original) = self.deferred_receipts[index];
+        if self.lacks_receipt_original(logical, original) {
+            return true;
+        }
+        self.deferred_receipts.remove(index);
+        false
+    }
+
     pub(crate) fn logical_for_original(&self, original: EventId) -> Option<EventId> {
         self.work_events.get(&original).copied()
     }
@@ -2350,6 +2441,70 @@ impl DeliveryStore {
         })
     }
 
+    pub(crate) fn queue_online_retries(&mut self, peers: &[PublicIdentity], now_ms: u64) {
+        let cutoff = now_ms.saturating_sub(RETRY_WINDOW_MS);
+        for peer in peers {
+            let key = peer.ed25519_pub;
+            let first = (key, cutoff, EventId::new([0; 32]));
+            let last = (key, u64::MAX, EventId::new([255; 32]));
+            for (_, _, event) in self.retry_by_device.range(first..=last) {
+                self.ready_destinations
+                    .entry(*event)
+                    .or_insert(SendTrigger::PeerOnline);
+            }
+        }
+    }
+
+    pub(crate) fn next_ready_destination(
+        &mut self,
+        cursor: Option<EventId>,
+        now_ms: u64,
+    ) -> Option<(EventId, DeliveryReference, SendTrigger)> {
+        if self.needs_sync || !self.pending.is_empty() {
+            return None;
+        }
+        let start = cursor.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
+        loop {
+            let (&event, &trigger) = self
+                .ready_destinations
+                .range((start, std::ops::Bound::Unbounded))
+                .next()
+                .or_else(|| self.ready_destinations.first_key_value())?;
+            if let Some(&id) = self.work_events.get(&event) {
+                let cutoff = now_ms.saturating_sub(RETRY_WINDOW_MS);
+                if let Some(m) = self.messages.get(&id).filter(|m| m.wall_clock >= cutoff)
+                    && let Some(d) = m.destinations.iter().find(|d| d.event.id == event)
+                {
+                    return Some((
+                        id,
+                        DeliveryReference {
+                            device: d.device.clone(),
+                            account: d.account.clone(),
+                            event_id: event,
+                            receipt_eligible: d.receipt_eligible,
+                        },
+                        trigger,
+                    ));
+                }
+                if let Some(m) = self.completed.get(&id).filter(|m| m.wall_clock >= cutoff)
+                    && let Some(d) = m.remaining.iter().find(|d| d.event_id == event)
+                {
+                    return Some((id, d.clone(), trigger));
+                }
+            }
+            self.ready_destinations.remove(&event);
+        }
+    }
+
+    pub(crate) fn claim_destination(&mut self, event: EventId, trigger: SendTrigger) -> bool {
+        if self.ready_destinations.get(&event) != Some(&trigger) {
+            return false;
+        }
+        self.ready_destinations.remove(&event);
+        true
+    }
+
+    #[cfg(test)]
     /// A single owned destination, selected by a stable two-dimensional cursor.
     /// This never copies the other ciphertexts in a fanout message.
     pub(crate) fn next_destination(
@@ -2631,11 +2786,15 @@ impl DeliveryStore {
         if let Some(id) = changed {
             if let Some(m) = self.messages.get(&id) {
                 for d in &m.destinations {
+                    self.retry_by_device
+                        .remove(&(d.device.ed25519_pub, m.wall_clock, d.event.id));
                     self.work_events.remove(&d.event.id);
                 }
             }
             if let Some(m) = self.completed.get(&id) {
                 for d in &m.remaining {
+                    self.retry_by_device
+                        .remove(&(d.device.ed25519_pub, m.wall_clock, d.event_id));
                     self.work_events.remove(&d.event_id);
                 }
             }
@@ -2716,6 +2875,13 @@ impl DeliveryStore {
                 if self.completed.contains_key(&message.logical_id) {
                     return Err(invalid("completed delivery cannot regress"));
                 }
+                if self
+                    .validated_outbox_owner
+                    .as_ref()
+                    .is_some_and(|(own, account)| !message.belongs_to(own, account))
+                {
+                    self.validated_outbox_owner = None;
+                }
                 self.messages.insert(message.logical_id, message);
             }
             OutboxRecord::Receipt(receipt) => {
@@ -2726,6 +2892,13 @@ impl DeliveryStore {
                 );
                 self.receipt_events
                     .insert(receipt.original_event_id, receipt.destination.event.id);
+                if self
+                    .validated_outbox_owner
+                    .as_ref()
+                    .is_some_and(|(own, _)| !receipt.belongs_to(own))
+                {
+                    self.validated_outbox_owner = None;
+                }
                 self.receipts.insert(receipt.destination.event.id, *receipt);
             }
             OutboxRecord::Delivered(completed) => {
@@ -2842,11 +3015,15 @@ impl DeliveryStore {
         if let Some(id) = changed {
             if let Some(m) = self.messages.get(&id) {
                 for d in &m.destinations {
+                    self.retry_by_device
+                        .insert((d.device.ed25519_pub, m.wall_clock, d.event.id));
                     self.work_events.insert(d.event.id, id);
                 }
             }
             if let Some(m) = self.completed.get(&id) {
                 for d in &m.remaining {
+                    self.retry_by_device
+                        .insert((d.device.ed25519_pub, m.wall_clock, d.event_id));
                     self.work_events.insert(d.event_id, id);
                 }
             }

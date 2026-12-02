@@ -128,19 +128,25 @@ impl Preparation {
         };
         self.active = progress.active;
         self.closing = progress.closing;
-        self.hash = None;
-        self.hash_after = None;
-        self.hash_pending = 0;
-        self.hash_head = None;
-        self.hash_eof = false;
-        // The optional wire fingerprint is restarted as bounded ID-only pages;
-        // SHA's transient partial block is never a second stored crypto format.
-        if self.phase == Phase::Hash && progress.hash_started {
-            self.metadata.count = self
-                .metadata
-                .count
-                .checked_sub(view.pending.len() as u64)
-                .ok_or_else(|| LogError::CorruptFile("invalid pending fingerprint count".into()))?;
+        // A parked, committed hash page keeps its fixed-size cursor in memory.
+        // Storage failure restores only durable progress and restarts the digest.
+        if !std::mem::take(&mut self.resume_parked_hash) {
+            self.hash = None;
+            self.hash_after = None;
+            self.hash_pending = 0;
+            self.hash_head = None;
+            self.hash_eof = false;
+            // The optional wire fingerprint is restarted as bounded ID-only pages;
+            // SHA's transient partial block is never a second stored crypto format.
+            if self.phase == Phase::Hash && progress.hash_started {
+                self.metadata.count = self
+                    .metadata
+                    .count
+                    .checked_sub(view.pending.len() as u64)
+                    .ok_or_else(|| {
+                        LogError::CorruptFile("invalid pending fingerprint count".into())
+                    })?;
+            }
         }
         self.replica_shared = progress.replica_shared;
         self.restricted = progress.restricted;

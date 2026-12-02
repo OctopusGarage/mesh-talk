@@ -27,9 +27,12 @@ impl EventRepository {
         rows: usize,
     ) -> Result<Option<Selection>, LogError> {
         crate::eventlog::sync::network::scan_limit(rows)?;
-        if self.database.selection_work_transaction(|c| {
-            cleanup_pending_on(c, self.domain, self.selection_owner, rows)
-        })? {
+        let pending = self.selection_cleanup_pending()?;
+        if pending
+            && self.database.selection_work_transaction(|c| {
+                cleanup_pending_on(c, self.domain, self.selection_owner, rows)
+            })?
+        {
             return Ok(None);
         }
         let admission = SelectionAdmission::acquire(&self.selection_admission, max_views)?;
@@ -136,17 +139,39 @@ impl EventRepository {
         self.database.read(|c| {
             self.validate_network_on(c,view)?;
             self.require_selection_order_on(c,view,job)?;
-            let columns=HEADER_COLUMNS.split(',').map(|name|format!("e.{name}")).collect::<Vec<_>>().join(",");
-            let mut stmt=c.prepare(&format!("SELECT {columns},e.commit_ordinal FROM event_order_rows r JOIN retained_events e ON e.domain=?1 AND e.id=r.id WHERE r.job=?2 AND r.rank=?3"))?;
-            let mut rows=stmt.query(params![self.domain.0.as_slice(),job.as_slice(),rank])?;
-            rows.next()?.map(|row| {
-                // A newly built order can include a lower-priority append made
-                // after capture. Such a row cannot displace the finite prefix.
-                if require_finite_prefix && nonnegative(row.get(12)?)? >= view.binding.cutoff {
-                    return Err(LogError::StaleCursor);
+            // This is a cache of raw headers only. Every caller first checks the
+            // live network view and order job, including retirement and capability.
+            const SLOTS: usize = 256;
+            let slot = (rank as usize ^ usize::from(job[0])) % SLOTS;
+            let epoch = self.database.source_epoch();
+            let cached = self.rank_headers.try_lock().ok()
+                .and_then(|slots| slots.get(slot).copied().flatten())
+                .filter(|entry| entry.job == job && entry.rank == rank && entry.source_epoch == epoch);
+            let entry = match cached {
+                Some(entry) => entry,
+                None => {
+                    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                        let columns = HEADER_COLUMNS.split(',').map(|name| format!("e.{name}")).collect::<Vec<_>>().join(",");
+                        format!("SELECT {columns},e.commit_ordinal FROM event_order_rows r JOIN retained_events e ON e.domain=?1 AND e.id=r.id WHERE r.job=?2 AND r.rank=?3")
+                    });
+                    let mut stmt = c.prepare_cached(&SQL)?;
+                    let mut rows = stmt.query(params![self.domain.0.as_slice(), job.as_slice(), rank])?;
+                    let Some(row) = rows.next()? else { return Ok(None); };
+                    #[cfg(test)]
+                    self.network_header_fetches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let entry = RankedHeader { job, rank, source_epoch: epoch, commit: nonnegative(row.get(12)?)?, header: read_header(row)? };
+                    if let Ok(mut slots) = self.rank_headers.try_lock() {
+                        if slots.is_empty() { slots.resize(SLOTS, None); }
+                        slots[slot] = Some(entry);
+                    }
+                    entry
                 }
-                read_header(row)
-            }).transpose()
+            };
+            // An old finite view may refer to the same safe-append order job.
+            if require_finite_prefix && entry.commit >= view.binding.cutoff {
+                return Err(LogError::StaleCursor);
+            }
+            Ok(Some(entry.header))
         })
     }
     fn require_selection_order_on(
@@ -155,7 +180,10 @@ impl EventRepository {
         view: &NetworkView,
         job: [u8; 16],
     ) -> Result<(), LogError> {
-        let valid:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM event_order_current o JOIN event_conversations e ON e.domain=o.domain AND e.conversation=o.conversation WHERE o.domain=?1 AND o.conversation=?2 AND o.order_kind=0 AND o.job=?3 AND o.source_revision=e.revision AND e.lifecycle=0)",params![self.domain.0.as_slice(),view.binding.conversation.as_bytes().as_slice(),job.as_slice()],|r|r.get(0))?;
+        let valid: bool = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM event_order_current o JOIN event_conversations e ON e.domain=o.domain AND e.conversation=o.conversation WHERE o.domain=?1 AND o.conversation=?2 AND o.order_kind=0 AND o.job=?3 AND o.source_revision=e.revision AND e.lifecycle=0)")?.query_row(
+            params![self.domain.0.as_slice(), view.binding.conversation.as_bytes().as_slice(), job.as_slice()],
+            |row| row.get(0),
+        )?;
         if !valid {
             return Err(LogError::StaleCursor);
         }

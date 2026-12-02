@@ -1,6 +1,6 @@
 //! Account ownership of participant event commit intervals. This is part of
 //! participant adoption, not a receive queue or an additional recovery journal.
-pub(crate) const CHECK_EVENT_OWNER_SQL: &str = "SELECT EXISTS(SELECT 1 FROM participant_profile p JOIN participant_event_ownership o ON o.singleton=p.singleton WHERE p.singleton=1 AND p.account=?1 AND p.bootstrap_previous IS NULL AND o.generation=?2)";
+pub(crate) const CHECK_EVENT_OWNER_SQL: &str = "SELECT EXISTS(SELECT 1 FROM participant_profile p JOIN participant_event_ownership o ON o.singleton=p.singleton WHERE p.singleton=1 AND p.account=CAST(?1 AS BLOB) AND p.bootstrap_previous IS NULL AND o.generation=CAST(?2 AS INTEGER))";
 use super::{AccountPublic, LogError, invalid};
 use rusqlite::{Connection, OptionalExtension, params};
 
