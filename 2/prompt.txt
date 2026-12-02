@@ -1,0 +1,17 @@
+基于requirements-work分析，目前的mesh-foundation sdk和项目的分工是否合理，所有的通信通道是不是都是使用mesh-foundation sdk的，底层没有另外再自己自定义东西吧，多方面客观分析清楚，analyze；，analyze；，analyze；，analyze；，analyze；，analyze；，analyze；，analyze；，analyze；
+
+---
+
+我希望分析一下四点：
+1、哪些功能应该迁移到mesh-foundation中，因为涉及底层以及后续其他项目可以复用；
+2、mesh-foundation sdk本身能力或功能不足时，是否足够灵活业务方可以自动简单使用SDK的相关API进行定制， 而不用业务方完全要自己实现，包括各种底层通用的功能，由于SDK的限制导致只能完全自己来实现；
+3、哪些功能可以现在业务这里积累，后续足够健壮和通用之后，再考虑迁移到SDK维护，
+4、目前整个项目是否内部已经足够模块化，方便后续持续维护，后续可以继续抽象出一些新模块到mesh-foundation
+
+希望整个app项目能建立这样一套机制，并且增加相应的规范说明，用于知道后续的AI编程等，逐步积累迭代完善
+
+analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你逐个仔细优化完善一下，sdk项目在这里：~/programming/OctopusGarage/mesh-foundation，mesh talk的修改直接在requirements-work分支上修改和提交就行； continue； continue； continue； continue； continue； continue；
