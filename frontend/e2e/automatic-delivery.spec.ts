@@ -68,6 +68,24 @@ async function observeLocalDelivery(page: Page) {
   });
 }
 
+async function notifyDeliveryChanged(page: Page) {
+  await page.evaluate(async () => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<object>;
+      };
+      __mockEmit(event: string, payload: unknown): void;
+    };
+    const identity = await host.__TAURI_INTERNALS__.invoke(
+      "owner_node_identity",
+      {
+        owner: "u_self",
+      },
+    );
+    host.__mockEmit("node-state-changed", { ...identity, kind: "delivery" });
+  });
+}
+
 for (const viewport of [
   { width: 1280, height: 800, theme: "dark" },
   { width: 760, height: 620, theme: "light" },
@@ -184,6 +202,7 @@ for (const viewport of [
         reason: "no_known_route",
       };
     });
+    await notifyDeliveryChanged(page);
     await trigger.focus();
     await trigger.press("Enter");
     await expect(details).toContainText(
@@ -206,6 +225,7 @@ for (const viewport of [
         }
       ).__deliveryDetailsFixture.observation = null;
     });
+    await notifyDeliveryChanged(page);
     await expect(details).toContainText(
       "No current local attempt details are available.",
     );
@@ -219,6 +239,7 @@ for (const viewport of [
         age_ms: 0,
       };
     });
+    await notifyDeliveryChanged(page);
     await expect
       .poll(() =>
         page.evaluate(
@@ -234,7 +255,7 @@ for (const viewport of [
     await expect(details).toContainText(
       "No current local attempt details are available.",
     );
-    await page.evaluate((account) => {
+    await page.evaluate(async (account) => {
       const scope = window as unknown as {
         __TAURI_INTERNALS__: {
           invoke: (
@@ -248,7 +269,7 @@ for (const viewport of [
           status: string,
         ) => void;
       };
-      void scope.__TAURI_INTERNALS__
+      await scope.__TAURI_INTERNALS__
         .invoke("owner_account_history", {
           owner: "u_self",
           account,
@@ -262,6 +283,7 @@ for (const viewport of [
           );
         });
     }, BOB.account);
+    await notifyDeliveryChanged(page);
     await expect(details).toBeHidden();
     await expect(trigger).toHaveCount(0);
     await expect(bubble.locator('[data-delivery="delivered"]')).toBeVisible();
