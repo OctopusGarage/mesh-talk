@@ -580,6 +580,16 @@ async fn durable_account_dm_recovers_after_a_fresh_handshake_failure() {
         for peer in &mut peers {
             peer.launch();
         }
+        sender
+            .roster
+            .lock()
+            .unwrap()
+            .forget(&recipient.identity.public());
+        sender.roster.lock().unwrap().update(
+            &recipient_proof,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &sender.user_id(),
+        );
         // No resend or manual flush: the application owns durable recovery.
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -10491,7 +10501,7 @@ async fn busy_delivery_slots_preserve_the_next_queued_destination_turn() {
         .delivery
         .lock()
         .unwrap()
-        .next_destination(None)
+        .next_ready_destination(None, super::node::now_millis())
         .unwrap()
         .1
         .event_id;
@@ -12957,16 +12967,21 @@ async fn delivery_observation_worker_reports_local_route_policy_and_clears_stale
         Account::generate(),
         &proof,
     );
-    let id = sender
-        .enqueue_to_account(&account.account_id(), b"recover locally", None)
-        .await
-        .unwrap();
-    sender.roster.lock().unwrap().forget(&remote.public());
     for (enabled, send, expected) in [
         (true, true, DeliveryRecoveryReason::NoKnownRoute),
         (false, true, DeliveryRecoveryReason::PostOfficeDisabled),
         (true, false, DeliveryRecoveryReason::PostOfficeDisabled),
     ] {
+        sender.roster.lock().unwrap().update(
+            &proof,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &sender.user_id(),
+        );
+        let id = sender
+            .enqueue_to_account(&account.account_id(), b"recover locally", None)
+            .await
+            .unwrap();
+        sender.roster.lock().unwrap().forget(&remote.public());
         sender.set_post_office_enabled(enabled);
         sender.set_post_office_permissions(send, true);
         let worker = tokio::spawn(sender.clone().run_delivery_loop());
@@ -12998,8 +13013,8 @@ async fn delivery_observation_worker_reports_local_route_policy_and_clears_stale
                 .2
                 .is_none()
         );
+        assert_eq!(sender.delivery_status(id), Some(DeliveryStatus::Awaiting));
     }
-    assert_eq!(sender.delivery_status(id), Some(DeliveryStatus::Awaiting));
 }
 
 #[tokio::test]
@@ -13202,8 +13217,13 @@ async fn external_recipient_delivery_after_sibling_archive(cached_prior_binding:
         b.accept_account_binding_change_guarded(&change, |commit| commit())
             .await
             .unwrap();
-        a.flush_delivery(id).await;
     }
+    // A restored TCP listener alone does not announce a recipient online.
+    a.roster.lock().unwrap().forget(&bp.public());
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&bp, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
     let delivered = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         recipient_messages.recv(),
