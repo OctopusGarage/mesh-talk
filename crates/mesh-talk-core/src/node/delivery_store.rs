@@ -2580,6 +2580,12 @@ impl DeliveryStore {
         }
     }
 
+    pub(crate) fn restore_interrupted_destination(&mut self, event: EventId, trigger: SendTrigger) {
+        if self.work_events.contains_key(&event) {
+            self.ready_destinations.entry(event).or_insert(trigger);
+        }
+    }
+
     pub(crate) fn claim_destination(&mut self, event: EventId, trigger: SendTrigger) -> bool {
         if self.ready_destinations.get(&event) != Some(&trigger) {
             return false;

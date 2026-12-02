@@ -587,6 +587,10 @@ not delay already qualified receipt relay custody. The receipt recovery tests
 retain exact wrapped-ack storage, no-holder failure, original Awaiting on custody,
 and eventual authenticated receipt recovery after both original peers stop.
 
+When a changed endpoint interrupts an active destination, the delivery worker restores
+its claimed send trigger if that exact event is still pending. A roster refresh
+with unchanged endpoints leaves the active attempt in place.
+
 Retained original-message retries back off on an unchanged route when no
 eligible route exists, an admitted TCP/Noise dial times out, or the complete
 exchange reaches its deadline. Local admission failures retain their short

@@ -187,6 +187,7 @@ struct ControlRoutes {
 }
 
 struct ActiveControl {
+    trigger: Option<SendTrigger>,
     task: tokio::task::AbortHandle,
     routes: ControlRoutes,
 }
@@ -198,9 +199,21 @@ struct ControlTaskOwners {
     owners: std::collections::HashMap<tokio::task::Id, ControlWork>,
 }
 impl ControlTaskOwners {
-    fn insert(&mut self, key: ControlWork, routes: ControlRoutes, task: tokio::task::AbortHandle) {
+    fn insert(
+        &mut self,
+        key: ControlWork,
+        routes: ControlRoutes,
+        task: tokio::task::AbortHandle,
+    ) -> &mut ActiveControl {
         self.owners.insert(task.id(), key.clone());
-        self.current.insert(key, ActiveControl { task, routes });
+        self.current
+            .entry(key)
+            .insert_entry(ActiveControl {
+                task,
+                routes,
+                trigger: None,
+            })
+            .into_mut()
     }
     fn finished(&mut self, task: tokio::task::Id) -> Option<(ControlWork, ControlRoutes)> {
         let key = self.owners.remove(&task)?;
@@ -2999,7 +3012,7 @@ impl Node {
         }
     }
 
-    fn cancel_changed_delivery_routes(&self, owners: &mut ControlTaskOwners) {
+    fn cancel_changed_delivery_routes(&self, owners: &mut ControlTaskOwners) -> bool {
         let changed: Vec<_> = owners
             .current
             .iter()
@@ -3008,13 +3021,20 @@ impl Node {
                 let current = self.control_routes(&routes.peer);
                 !routes.same_endpoints(&current)
             })
-            .map(|(key, _)| key.clone())
+            .map(|(key, active)| (key.clone(), active.trigger))
             .collect();
-        for key in changed {
+        let interrupted = !changed.is_empty();
+        for (key, trigger) in changed {
             owners.cancel(&key);
             // A completed-but-unjoined old task may have moved its observation
             // token out of its Drop guard. Remove only that exact destination.
             if let ControlWork::Destination(event) = key {
+                if let Some(trigger) = trigger {
+                    self.delivery
+                        .lock()
+                        .expect("delivery lock")
+                        .restore_interrupted_destination(event, trigger);
+                }
                 crate::transport::diagnostics::record_message(|metrics| {
                     metrics.route_restarts = metrics.route_restarts.saturating_add(1);
                 });
@@ -3025,6 +3045,7 @@ impl Node {
                 self.delivery_status_notify.notify_waiters();
             }
         }
+        interrupted
     }
 
     async fn finish_delivery_control(
@@ -3167,7 +3188,7 @@ impl Node {
                     if changed.is_ok() {
                         // An empty queue has no route-dependent destination. New
                         // durable intents and verified pull demand wake delivery_notify.
-                        if !file_scheduler.refresh_held(&self, std::time::Instant::now()) {
+                        if !file_scheduler.refresh_held(&self, std::time::Instant::now()) && !self.cancel_changed_delivery_routes(&mut control_owners) {
                             continue;
                         }
                     } else { roster_open = false; continue; }
@@ -3323,7 +3344,7 @@ impl Node {
                             let progress = node.collect_destination_receipt(id, &destination).await;
                             ControlCompletion::exchange(key, progress)
                         }));
-                        control_owners.insert(owner, routes, task);
+                        control_owners.insert(owner, routes, task).trigger = Some(trigger);
                     } else if !held || !destination.receipt_eligible {
                         let Some(work) = self.runtime_work.admit() else {
                             return;
@@ -3450,7 +3471,7 @@ impl Node {
                                 fresh_hold: progress,
                             }
                         }));
-                        control_owners.insert(owner, routes, task);
+                        control_owners.insert(owner, routes, task).trigger = Some(trigger);
                     }
                 }
             }
