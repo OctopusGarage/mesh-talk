@@ -6594,7 +6594,11 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
                 Ok(channels) => channels
                     .iter()
                     .any(|row| row.id == channel && row.pending_invite),
-                Err(NodeError::Log(LogError::StaleCursor)) => false,
+                Err(NodeError::Log(LogError::StaleCursor)) => {
+                    // The change that invalidated this read may already have been consumed.
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    continue;
+                }
                 Err(error) => panic!("invitee channel observation failed: {error}"),
             };
             if pending {
