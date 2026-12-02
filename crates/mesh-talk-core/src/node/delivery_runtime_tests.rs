@@ -8743,16 +8743,31 @@ async fn early_recipient_receipt_preserves_offline_own_fanout_across_sender_rest
         .lock()
         .unwrap()
         .update(&cp, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
-    let ct = tokio::spawn(c.clone().run_accept_loop(cl));
-    a.flush_delivery(id).await;
-    let received = tokio::time::timeout(std::time::Duration::from_secs(1), crx.recv()).await;
+    assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Delivered));
     assert!(
-        received.is_ok(),
-        "Delivered must retain unfinished own-device copy after restart"
+        a.delivery
+            .lock()
+            .unwrap()
+            .completed_work(id)
+            .unwrap()
+            .remaining
+            .iter()
+            .any(|copy| copy.device == c.identity.public()),
+        "the reopened outbox retains the unfinished own-device copy"
     );
+    let ct = tokio::spawn(c.clone().run_accept_loop(cl));
+    // The sibling's presence drives retained work after a restart.
+    let worker = tokio::spawn(a.clone().run_delivery_loop());
+    let received = tokio::time::timeout(std::time::Duration::from_secs(10), crx.recv())
+        .await
+        .expect("online sibling receives its retained copy")
+        .unwrap();
+    assert_eq!(received.text, b"fanout remains");
     assert!(c.delivery.lock().unwrap().retry_receipts(8).is_empty());
     a.runtime_work.close();
     c.runtime_work.close();
+    worker.abort();
+    let _ = worker.await;
     ct.abort();
     let _ = ct.await;
     a.sessions.clear();
