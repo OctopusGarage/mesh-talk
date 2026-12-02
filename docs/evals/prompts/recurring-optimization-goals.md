@@ -17,6 +17,23 @@ Set a goal to verify and, where measurements justify it, improve Mesh Talk post-
 
 The [headless performance checklist](../../performance-requirements.md#headless-post-office-nodes) also defines the tighter controlled-idle target. The [relay resource contract](../../post-office-federation.md#indexed-relay-runtime-and-resource-bounds) defines the behavior each optimization must preserve.
 
+## Mesh Foundation SDK and application boundaries
+
+Use this goal after an SDK upgrade, when a communication path changes, or during a periodic architecture review. Supply the previous review's revisions when available.
+
+```text
+Review how Mesh Talk on requirements-work uses Mesh Foundation. Follow docs/sdk-business-boundary.md and docs/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
+
+Trace each selected path from its production entry point through the application adapter to the released SDK operation or local implementation. Include discovery, direct sessions, relay and federation paths in the initial inventory. Identify what each layer owns. Distinguish active writers, historical readers and test fixtures. Answer four questions:
+
+1. What belongs in Foundation now? Identify the duplicated or exposed low-level operation, its invariant and failure behavior, and an independent consumer or neutral fixture that could exercise it.
+2. Can the application customize the released SDK through its public APIs? Trace one real adaptation through success and rejection or retry. Where composition fails, name the API tried, the work the caller must reproduce and the smallest compatible SDK change.
+3. What should mature in Mesh Talk first? Name the application owner, the unsettled behavior and a concrete trigger for reassessment. Identify enduring product policies separately.
+4. Can a maintainer change or extract the mechanism in isolation? Trace dependencies, authorization, resource limits and commit or cancellation ownership where relevant. Identify the smallest useful boundary change and the test that would detect a regression.
+
+Report findings in priority order with source locations, the ownership decision and the evidence for it. For a proposed transfer, name the affected compatibility and failure cases and the consumer test selector that reaches the operation. Follow the cross-repository acceptance procedure in the owning guide when validating a candidate. Distinguish executed checks from proposed checks. If the evidence supports the current division, record why and finish. Keep run-specific findings in the session or ignored evaluation output.
+```
+
 ## Template for future items
 
 ```text
