@@ -1,0 +1,122 @@
+将本地requirements-work的提交全推送，and then 
+
+make sure https://github.com/OctopusGarage/mesh-talk/pull/391 all CI passed
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on b036b0a:
+  - health / Portable checks (ubuntu-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/46828000775/job/143277897825
+  - macOS native Host https://github.com/OctopusGarage/mesh-talk/actions/runs/46828000760/job/143277862798
+  - health / Source and supply-chain checks https://github.com/OctopusGarage/mesh-talk/actions/runs/46828000775/job/143277897814
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on b036b0a:
+  - Linux native archive producer https://github.com/OctopusGarage/mesh-talk/actions/runs/46828000760/job/143277862508
+  - windows / Windows workspace build https://github.com/OctopusGarage/mesh-talk/actions/runs/46828000760/job/143277862742
+  - checks (ubuntu-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/46828000760/job/143279377960
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 3f7c529:
+  - health / Source and supply-chain checks https://github.com/OctopusGarage/mesh-talk/actions/runs/46828848061/job/143281050301
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/391?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/391#issuecomment-7164839878
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 3f7c529:
+  - Backend core (macos-26-intel) https://github.com/OctopusGarage/mesh-talk/actions/runs/46828847909/job/143280835424
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on ba79821:
+  - Backend core (windows-2022) https://github.com/OctopusGarage/mesh-talk/actions/runs/46830458569/job/143286272736
+  - Backend core (macos-26-intel) https://github.com/OctopusGarage/mesh-talk/actions/runs/46830458569/job/143286272897
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on ba79821:
+  - native-core / Real native UI (ubuntu-24.04) https://github.com/OctopusGarage/mesh-talk/actions/runs/46830458569/job/143286272980
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on ba79821:
+  - native-core / Real native UI (macos-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/46830458569/job/143286272923
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on ba79821:
+  - native-core / Real native UI (windows-2022) https://github.com/OctopusGarage/mesh-talk/actions/runs/46830458569/job/143286273008
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 56b6cd3:
+  - Linux native archive producer https://github.com/OctopusGarage/mesh-talk/actions/runs/46835213793/job/143302072680
+  - macOS native Host https://github.com/OctopusGarage/mesh-talk/actions/runs/46835213793/job/143302072627
+  - checks (ubuntu-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/46835213793/job/143304335644
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 56b6cd3:
+  - windows / Windows workspace build https://github.com/OctopusGarage/mesh-talk/actions/runs/46835213793/job/143302072829
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 3f2fc59:
+  - native-core / Real native UI (macos-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/46836679470/job/143307022856
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on f8c3f91:
+  - Backend core (macos-26-intel) https://github.com/OctopusGarage/mesh-talk/actions/runs/46840016386/job/143318180377
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on f8c3f91:
+  - ASan core shard (4/8) https://github.com/OctopusGarage/mesh-talk/actions/runs/46840016354/job/143329783146
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
