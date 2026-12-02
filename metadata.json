@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8TVCDS43K6ZPA8KG6NAWSPK",
+  "strategy": "manual-commit",
+  "branch": "requirements-work",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/mesh-talk-core/src/eventlog/repository.rs",
+    "crates/mesh-talk-core/src/eventlog/repository/policy.rs",
+    "crates/mesh-talk-core/src/eventlog/repository/tests.rs",
+    "crates/mesh-talk-core/src/node/bridge_client.rs",
+    "crates/mesh-talk-core/src/node/bridge_directory.rs",
+    "crates/mesh-talk-core/src/postoffice/federation/indexed.rs",
+    "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional.rs",
+    "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional/tail.rs",
+    "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional_tests.rs",
+    "crates/mesh-talk-core/src/postoffice/storage/federation/tests.rs",
+    "crates/mesh-talk-core/src/postoffice/storage/role/inventory/tests.rs",
+    "crates/mesh-talk-core/src/postoffice/storage/role/inventory/view.rs",
+    "crates/mesh-talk-core/src/postoffice/storage/role/maintenance/tests.rs",
+    "crates/mesh-talk-core/src/postoffice/storage/role/network.rs",
+    "crates/mesh-talk-core/src/postoffice/storage/role/policy.rs",
+    "crates/mesh-talk-core/validation.json",
+    "docs/ai-coding-reliability.md",
+    "docs/decisions.md",
+    "docs/network-design-reference.md",
+    "docs/post-office-federation.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1043,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 311808,
+    "output_tokens": 350,
+    "api_call_count": 3,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
