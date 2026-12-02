@@ -1028,10 +1028,16 @@ impl Node {
         {
             return Err(denied());
         }
-        let mut state = self.privacy.state.write().map_err(|_| denied())?;
-        if let Some(state) = state.as_mut() {
+        let mut guard = self.privacy.state.write().map_err(|_| denied())?;
+        if let Some(state) = guard.as_mut() {
             state.proofs.record_own(own, &self.identity.public())?;
-            state.own = own.clone();
+            if state.own != *own {
+                state.own = own.clone();
+                self.bridge_generation.fetch_add(1, Ordering::AcqRel);
+                drop(guard);
+                self.sessions.clear_directory();
+                self.bridge_notify.notify_one();
+            }
         }
         Ok(())
     }

@@ -136,6 +136,8 @@ including costs introduced in another process or on another device:
 | Idle            | With unchanged inputs, settle business producers and avoid business-data writes. Use scoped events and exact next deadlines; coalesce noncritical repair into the existing serial queue, normally at least five minutes apart. A heartbeat, read, empty reply or offline device must not restart historical work. Verify visible and hidden states, including renderer/helpers and remote work triggered by this client. |
 | Active business | Bound each query, decrypt, decode, transfer and rendering turn by items and bytes. Drain real available work promptly with backpressure and cancellation; user interaction and reception must remain responsive. Measure latency, peak CPU/memory and I/O for send/receive, catch-up, search, media and navigation as applicable, then prove resources settle when work finishes.                                        |
 
+For retained outgoing messages, query the addressed device and the ten-day send-time window on its online transition. Reject expired references before reading message bodies. Receipt processing has its own trigger.
+
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome
 and retain a bounded retry deadline. Successful reads, metadata comparisons and

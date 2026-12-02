@@ -139,6 +139,7 @@ pub(in crate::node) enum AuthenticationPriority {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum SessionProtocol {
+    Directory(u64),
     Sync,
     Account,
 }
@@ -527,6 +528,13 @@ impl SessionPool {
             .lock()
             .unwrap()
             .retain(|entry| entry.returned.elapsed() < IDLE_TTL && entry.channel.io_admitted());
+    }
+
+    pub(in crate::node) fn clear_directory(&self) {
+        self.idle
+            .lock()
+            .unwrap()
+            .retain(|entry| !matches!(entry.protocol, SessionProtocol::Directory(_)));
     }
 
     pub(in crate::node) fn clear(&self) {
@@ -985,7 +993,9 @@ impl Node {
         let public = channel.peer_identity();
         let identity_only = channel.peer_announcement().is_none();
         // Resolve durable membership before taking roster/privacy locks.
-        let certified = identity_only && self.certified_sibling(public);
+        let certified = identity_only
+            && !matches!(protocol, SessionProtocol::Directory(_))
+            && self.certified_sibling(public);
         if protocol == SessionProtocol::Sync && certified {
             return false;
         }
@@ -993,11 +1003,16 @@ impl Node {
             channel.peer_announcement().map_or_else(
                 || {
                     latest.public() == *public
-                        && !latest.post_office
                         && match protocol {
-                            SessionProtocol::Sync => latest.account_id().is_none(),
+                            SessionProtocol::Directory(_) => {
+                                latest.post_office && latest.valid_presence()
+                            }
+                            SessionProtocol::Sync => {
+                                !latest.post_office && latest.account_id().is_none()
+                            }
                             SessionProtocol::Account => {
-                                certified
+                                !latest.post_office
+                                    && certified
                                     && latest.valid_presence()
                                     && latest.account_id().as_deref()
                                         == Some(self.account_id().as_str())
@@ -1219,7 +1234,11 @@ impl Node {
         self.recycle_channel(SessionProtocol::Account, channel);
     }
 
-    fn recycle_channel(&self, protocol: SessionProtocol, channel: SecureChannel<TcpStream>) {
+    pub(in crate::node) fn recycle_channel(
+        &self,
+        protocol: SessionProtocol,
+        channel: SecureChannel<TcpStream>,
+    ) {
         let Some(generation) = channel.host_generation() else {
             return;
         };
@@ -1230,6 +1249,10 @@ impl Node {
             return;
         };
         let mut idle = self.sessions.idle.lock().unwrap();
+        if matches!(protocol, SessionProtocol::Directory(epoch) if epoch != self.bridge_generation.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return;
+        }
         // Keep at most one idle channel per exact identity/route. Do not keep
         // the final outbound slot idle while other work is awaiting capacity.
         if self.sessions.outbound.available_permits() == 0

@@ -243,38 +243,7 @@ async fn serve_relay_or_bridge_connection_with_trust<IO>(
     }
     if bridge_directory::is_request(&first) {
         if let Some(directory) = directory {
-            let response = {
-                let mut directory = directory
-                    .lock()
-                    .expect("bridge directory lock not poisoned");
-                let peers = directory.register(
-                    channel.peer_identity(),
-                    channel.peer_announcement(),
-                    channel.peer_publicly_visible(),
-                    std::time::Instant::now(),
-                );
-                peers.and_then(|peers| {
-                    if !directory.apply_origin_request(
-                        &first,
-                        channel.peer_identity(),
-                        origin_signer,
-                        crate::node::discovery_origin::unix_now(),
-                    ) {
-                        return None;
-                    }
-                    directory.encode_snapshot(&first, &peers)
-                })
-            };
-            if let Some(response) = response {
-                for page in response {
-                    if !matches!(
-                        tokio::time::timeout(RELAY_IDLE_TIMEOUT, channel.send(&page)).await,
-                        Ok(Ok(()))
-                    ) {
-                        break;
-                    }
-                }
-            }
+            let _ = bridge_directory::serve(&mut channel, &directory, &first, origin_signer).await;
         }
         return;
     }

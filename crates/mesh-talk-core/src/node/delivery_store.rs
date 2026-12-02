@@ -644,6 +644,13 @@ pub(crate) enum SendTrigger {
     PeerOnline,
 }
 
+type RetryIndexKey = ([u8; 32], [u8; 32], u64, EventId);
+
+struct OnlineRetryScan {
+    start: std::ops::Bound<RetryIndexKey>,
+    end: RetryIndexKey,
+}
+
 const RETRY_WINDOW_MS: u64 = 10 * 24 * 60 * 60 * 1000;
 
 /// One owner per profile, protected by the Node's delivery transaction guard.
@@ -661,10 +668,13 @@ pub(crate) struct DeliveryStore {
     requests: BTreeMap<[u8; 32], RequestRecord>,
     messages: BTreeMap<EventId, OutgoingDelivery>,
     completed: BTreeMap<EventId, CompletedDelivery>,
-    retry_by_device: BTreeSet<([u8; 32], u64, EventId)>,
+    retry_by_device: BTreeSet<RetryIndexKey>,
+    online_scans: VecDeque<OnlineRetryScan>,
     ready_destinations: BTreeMap<EventId, SendTrigger>,
+    #[cfg(test)]
     active_work: BTreeSet<EventId>,
     work_events: BTreeMap<EventId, EventId>,
+    #[cfg(test)]
     destination_cursors: BTreeMap<EventId, EventId>,
     completed_receipts: BTreeMap<EventId, CompletedReceipt>,
     completed_receipt_devices: BTreeMap<EventId, PublicIdentity>,
@@ -1089,9 +1099,12 @@ impl DeliveryStore {
             messages: BTreeMap::new(),
             completed: BTreeMap::new(),
             retry_by_device: BTreeSet::new(),
+            online_scans: VecDeque::new(),
             ready_destinations: BTreeMap::new(),
+            #[cfg(test)]
             active_work: BTreeSet::new(),
             work_events: BTreeMap::new(),
+            #[cfg(test)]
             destination_cursors: BTreeMap::new(),
             completed_receipts: BTreeMap::new(),
             completed_receipt_devices: BTreeMap::new(),
@@ -1130,6 +1143,7 @@ impl DeliveryStore {
                 return Err(invalid("duplicate delivery intent"));
             }
             store.pending.push(tx);
+            store.queue_accepted_transaction();
         }
         store.check_counts(None)?;
         Ok(store)
@@ -1445,15 +1459,7 @@ impl DeliveryStore {
             self.pending.pop();
             return Err(error);
         }
-        if let DeliveryTransaction::Outgoing { message, .. }
-        | DeliveryTransaction::OutgoingManifest { message, .. } =
-            self.pending.last().expect("accepted transaction").body()
-        {
-            for destination in &message.destinations {
-                self.ready_destinations
-                    .insert(destination.event.id, SendTrigger::Accepted);
-            }
-        }
+        self.queue_accepted_transaction();
         if has_expiry {
             self.expiry_changes.send_replace(());
         }
@@ -2441,16 +2447,93 @@ impl DeliveryStore {
         })
     }
 
-    pub(crate) fn queue_online_retries(&mut self, peers: &[PublicIdentity], now_ms: u64) {
-        let cutoff = now_ms.saturating_sub(RETRY_WINDOW_MS);
-        for peer in peers {
-            let key = peer.ed25519_pub;
-            let first = (key, cutoff, EventId::new([0; 32]));
-            let last = (key, u64::MAX, EventId::new([255; 32]));
-            for (_, _, event) in self.retry_by_device.range(first..=last) {
+    fn queue_accepted_transaction(&mut self) {
+        if let DeliveryTransaction::Outgoing { message, .. }
+        | DeliveryTransaction::OutgoingManifest { message, .. } =
+            self.pending.last().expect("accepted transaction").body()
+        {
+            for destination in &message.destinations {
                 self.ready_destinations
-                    .entry(*event)
+                    .insert(destination.event.id, SendTrigger::Accepted);
+            }
+        }
+    }
+
+    pub(crate) fn has_first_attempt(&self, id: EventId) -> bool {
+        self.messages.get(&id).is_some_and(|m| {
+            m.destinations
+                .iter()
+                .any(|d| self.ready_destinations.get(&d.event.id) == Some(&SendTrigger::Accepted))
+        }) || self.completed.get(&id).is_some_and(|m| {
+            m.remaining
+                .iter()
+                .any(|d| self.ready_destinations.get(&d.event_id) == Some(&SendTrigger::Accepted))
+        })
+    }
+
+    pub(crate) fn queue_online_retries(
+        &mut self,
+        peers: &[(PublicIdentity, u64)],
+        now_ms: u64,
+    ) -> bool {
+        use std::ops::Bound::Included;
+        let cutoff = now_ms.saturating_sub(RETRY_WINDOW_MS);
+        let mut scheduled = false;
+        for (peer, observed_ms) in peers {
+            if *observed_ms < cutoff {
+                continue;
+            }
+            let first = (
+                peer.ed25519_pub,
+                peer.x25519_pub,
+                cutoff,
+                EventId::new([0; 32]),
+            );
+            let last = (
+                peer.ed25519_pub,
+                peer.x25519_pub,
+                *observed_ms,
+                EventId::new([255; 32]),
+            );
+            if self.retry_by_device.range(first..=last).next().is_some() {
+                self.online_scans
+                    .retain(|scan| scan.end.0 != last.0 || scan.end.1 != last.1);
+                self.online_scans.push_back(OnlineRetryScan {
+                    start: Included(first),
+                    end: last,
+                });
+                scheduled = true;
+            }
+        }
+        scheduled
+    }
+
+    fn refill_online_retries(&mut self, cutoff: u64) {
+        use std::ops::Bound::{Excluded, Included};
+        while self.ready_destinations.is_empty()
+            && let Some(mut scan) = self.online_scans.pop_front()
+        {
+            let first = (scan.end.0, scan.end.1, cutoff, EventId::new([0; 32]));
+            if first > scan.end {
+                continue;
+            }
+            if matches!(scan.start, Included(key) | Excluded(key) if key < first) {
+                scan.start = Included(first);
+            }
+            let mut count = 0;
+            for key in self
+                .retry_by_device
+                .range((scan.start, Included(scan.end)))
+                .take(16)
+            {
+                self.ready_destinations
+                    .entry(key.3)
                     .or_insert(SendTrigger::PeerOnline);
+                scan.start = Excluded(*key);
+                count += 1;
+            }
+            if count == 16 {
+                self.online_scans.push_back(scan);
             }
         }
     }
@@ -2465,6 +2548,7 @@ impl DeliveryStore {
         }
         let start = cursor.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
         loop {
+            self.refill_online_retries(now_ms.saturating_sub(RETRY_WINDOW_MS));
             let (&event, &trigger) = self
                 .ready_destinations
                 .range((start, std::ops::Bound::Unbounded))
@@ -2786,18 +2870,27 @@ impl DeliveryStore {
         if let Some(id) = changed {
             if let Some(m) = self.messages.get(&id) {
                 for d in &m.destinations {
-                    self.retry_by_device
-                        .remove(&(d.device.ed25519_pub, m.wall_clock, d.event.id));
+                    self.retry_by_device.remove(&(
+                        d.device.ed25519_pub,
+                        d.device.x25519_pub,
+                        m.wall_clock,
+                        d.event.id,
+                    ));
                     self.work_events.remove(&d.event.id);
                 }
             }
             if let Some(m) = self.completed.get(&id) {
                 for d in &m.remaining {
-                    self.retry_by_device
-                        .remove(&(d.device.ed25519_pub, m.wall_clock, d.event_id));
+                    self.retry_by_device.remove(&(
+                        d.device.ed25519_pub,
+                        d.device.x25519_pub,
+                        m.wall_clock,
+                        d.event_id,
+                    ));
                     self.work_events.remove(&d.event_id);
                 }
             }
+            #[cfg(test)]
             self.active_work.remove(&id);
         }
         match record {
@@ -2916,6 +3009,17 @@ impl DeliveryStore {
                         return Err(invalid("conflicting completed delivery metadata"));
                     }
                 }
+                if let Some(message) = self.messages.get(&completed.logical_id) {
+                    for destination in &message.destinations {
+                        if !completed
+                            .remaining
+                            .iter()
+                            .any(|d| d.event_id == destination.event.id)
+                        {
+                            self.ready_destinations.remove(&destination.event.id);
+                        }
+                    }
+                }
                 self.messages.remove(&completed.logical_id);
                 self.completed.insert(completed.logical_id, completed);
             }
@@ -2924,6 +3028,7 @@ impl DeliveryStore {
                     .completed
                     .get_mut(&id)
                     .ok_or_else(|| invalid("unknown completed delivery"))?;
+                self.ready_destinations.remove(&event);
                 completed.remaining.retain(|d| d.event_id != event);
                 if completed.remaining.is_empty() {
                     completed.recipient_account = None;
@@ -2975,14 +3080,22 @@ impl DeliveryStore {
                     .get(&id)
                     .is_some_and(|m| m.conversation == conversation)
                 {
-                    self.messages.remove(&id);
+                    if let Some(message) = self.messages.remove(&id) {
+                        for d in message.destinations {
+                            self.ready_destinations.remove(&d.event.id);
+                        }
+                    }
                 }
                 if self
                     .completed
                     .get(&id)
                     .is_some_and(|m| m.conversation == conversation)
                 {
-                    self.completed.remove(&id);
+                    if let Some(message) = self.completed.remove(&id) {
+                        for d in message.remaining {
+                            self.ready_destinations.remove(&d.event_id);
+                        }
+                    }
                 }
                 let originals = self
                     .receipt_scopes
@@ -3015,18 +3128,27 @@ impl DeliveryStore {
         if let Some(id) = changed {
             if let Some(m) = self.messages.get(&id) {
                 for d in &m.destinations {
-                    self.retry_by_device
-                        .insert((d.device.ed25519_pub, m.wall_clock, d.event.id));
+                    self.retry_by_device.insert((
+                        d.device.ed25519_pub,
+                        d.device.x25519_pub,
+                        m.wall_clock,
+                        d.event.id,
+                    ));
                     self.work_events.insert(d.event.id, id);
                 }
             }
             if let Some(m) = self.completed.get(&id) {
                 for d in &m.remaining {
-                    self.retry_by_device
-                        .insert((d.device.ed25519_pub, m.wall_clock, d.event_id));
+                    self.retry_by_device.insert((
+                        d.device.ed25519_pub,
+                        d.device.x25519_pub,
+                        m.wall_clock,
+                        d.event_id,
+                    ));
                     self.work_events.insert(d.event_id, id);
                 }
             }
+            #[cfg(test)]
             if self
                 .messages
                 .get(&id)

@@ -4,7 +4,8 @@ use futures_util::{StreamExt, stream::FuturesUnordered};
 use mesh_talk_core::discovery::Roster;
 use mesh_talk_core::identity::device::{DeviceIdentity, PublicIdentity};
 use mesh_talk_core::postoffice::federation::{
-    FederationDirectory, IndexedRelayEndpoint, IndexedRelayError, MAX_MAILBOXES_PER_EXCHANGE,
+    FederationConnection, FederationDirectory, IndexedRelayEndpoint, IndexedRelayError,
+    MAX_MAILBOXES_PER_EXCHANGE,
 };
 use mesh_talk_core::postoffice::{IndexedPostOffice, network::RelayNetwork};
 use std::collections::{HashMap, HashSet};
@@ -19,6 +20,8 @@ const MAX_KNOWN_EDGES: usize = 2048;
 // Match discovery's bounded routes per identity; aliases do not own workers.
 const MAX_EDGE_ROUTES: usize = 8;
 const MAX_CONTINUATION_DELAY: Duration = Duration::from_secs(5);
+// A five-second registration renewal already refreshes every healthy edge.
+const RECENT_EXCHANGE_WINDOW: Duration = Duration::from_secs(6);
 type EdgeKey = ([u8; 32], [u8; 32]);
 
 struct EdgeRoute {
@@ -36,6 +39,7 @@ struct Edge {
     routes: HashMap<SocketAddr, EdgeRoute>,
     failures: u32,
     continuation_batches: u32,
+    last_success: Option<Instant>,
     retry_at: Instant,
     observed: Instant,
 }
@@ -116,7 +120,24 @@ impl Edge {
         route.retry_at = now;
     }
 
+    fn request_change(&mut self, mail: bool, presence_source: Option<&PublicIdentity>) {
+        if mail || presence_source != Some(&self.peer) {
+            self.pending = true;
+        }
+    }
+
+    fn request_fallback(&mut self, now: Instant) {
+        if !self.active
+            && self
+                .last_success
+                .is_none_or(|last| now.saturating_duration_since(last) >= RECENT_EXCHANGE_WINDOW)
+        {
+            self.pending = true;
+        }
+    }
+
     fn succeeded(&mut self, count: usize, now: Instant) {
+        self.last_success = Some(now);
         self.failures = 0;
         if count == MAX_MAILBOXES_PER_EXCHANGE {
             // A full batch is not proof that inventories are converging: a peer
@@ -191,6 +212,7 @@ fn observe_edge(edges: &mut HashMap<EdgeKey, Edge>, addr: SocketAddr, peer: Publ
             )]),
             failures: 0,
             continuation_batches: 0,
+            last_success: None,
             retry_at: Instant::now(),
             observed: Instant::now(),
         },
@@ -268,6 +290,8 @@ async fn run_federation_loop_inner(
 ) -> Result<(), IndexedRelayError> {
     let mut mail = store.subscribe_changes();
     let mut presence = directory.subscribe_changes();
+    let mut presence_baseline = *presence.borrow();
+    let mut mail_dirty = false;
     let mut routes = roster
         .lock()
         .expect("roster lock not poisoned")
@@ -295,6 +319,7 @@ async fn run_federation_loop_inner(
         .collect::<HashMap<_, _>>();
     let mut edges = HashMap::new();
     observe_roster(&roster, &trusted, &mut edges, network.is_some());
+    let mut idle_connections: HashMap<EdgeKey, (Instant, FederationConnection)> = HashMap::new();
     let mut exchanges = FuturesUnordered::new();
     let mut queries = FuturesUnordered::new();
     let mut edge_cursor = None;
@@ -313,6 +338,7 @@ async fn run_federation_loop_inner(
         // Snapshot fair due work before spawning. Pending/active state is owned
         // exclusively here; notifications cannot create duplicate workers.
         let now = Instant::now();
+        idle_connections.retain(|key, (deadline, _)| *deadline > now && edges.contains_key(key));
         let mut due = edges
             .iter()
             .filter(|(_, edge)| edge.pending && !edge.active && edge.ready_at() <= now)
@@ -333,14 +359,25 @@ async fn run_federation_loop_inner(
             let peer = edge.peer.clone();
             let identity = identity.clone();
             let endpoint = endpoint.clone();
+            let mut connection = idle_connections
+                .remove(&key)
+                .map(|(_, connection)| connection)
+                .unwrap_or_default();
+            // A new route takes a slot from the least-lived cached socket when
+            // all outbound slots are occupied; mailbox work never waits for idle expiry.
+            if idle_connections.len() + exchanges.len() == MAX_RELAY_SYNCS {
+                let oldest = *idle_connections
+                    .iter()
+                    .min_by_key(|(_, (expiry, _))| *expiry)
+                    .expect("dispatch has at least one non-active slot")
+                    .0;
+                idle_connections.remove(&oldest);
+            }
             exchanges.push(async move {
-                (
-                    key,
-                    addr,
-                    endpoint
-                        .sync_with_relay_checked(addr, &identity, &peer)
-                        .await,
-                )
+                let result = endpoint
+                    .sync_with_relay_reusing(addr, &identity, &peer, &mut connection)
+                    .await;
+                (key, addr, result, connection)
             });
         }
         let mut due = probes
@@ -407,18 +444,22 @@ async fn run_federation_loop_inner(
                     .filter(|probe| probe.pending && !probe.active && probe.retry_at > now)
                     .map(|probe| probe.retry_at),
             )
+            .chain(idle_connections.values().map(|(deadline, _)| *deadline))
             .min();
         let retry_at = next_retry.map(|next| {
             tokio::time::Instant::now() + next.saturating_duration_since(Instant::now())
         });
         tokio::select! {
             result = exchanges.next(), if !exchanges.is_empty() => {
-                let Some((key, addr, result)) = result else { return Ok(()); };
+                let Some((key, addr, result, connection)) = result else { return Ok(()); };
                 let edge = edges.get_mut(&key).expect("active edge remains installed");
                 edge.active = false;
                 edge.active_addr = None;
                 match result {
                     Ok(count) => {
+                        if let Some(deadline) = connection.idle_deadline() {
+                            idle_connections.insert(key, (deadline, connection));
+                        }
                         edge.route_succeeded(addr, Instant::now());
                         edge.succeeded(count, Instant::now());
                         #[cfg(test)]
@@ -462,6 +503,7 @@ async fn run_federation_loop_inner(
                 }
             }
             _ = mail.changed() => {
+                mail_dirty = true;
                 dirty_at.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_millis(100));
             }
             _ = presence.changed() => {
@@ -478,7 +520,13 @@ async fn run_federation_loop_inner(
                 // A new presence registration must shorten an old idle timer,
                 // otherwise its first propagated lease could expire before renewal.
                 fallback_at = fallback_at.min(tokio::time::Instant::now() + jittered_delay(5));
-                for edge in edges.values_mut() { edge.pending = true; }
+                let generation = *presence.borrow_and_update();
+                let source = directory.sole_import_source(presence_baseline, generation);
+                for edge in edges.values_mut() {
+                    edge.request_change(mail_dirty, source.as_ref());
+                }
+                presence_baseline = generation;
+                mail_dirty = false;
             }
             _ = tokio::time::sleep_until(retry_at.unwrap_or_else(tokio::time::Instant::now)), if retry_at.is_some() => {}
             _ = tokio::time::sleep_until(fallback_at), if fallback_enabled => {
@@ -486,7 +534,7 @@ async fn run_federation_loop_inner(
                 if let Some(control) = &control {
                     control.observations.send_modify(|observed| observed.fallback_turns += 1);
                 }
-                for edge in edges.values_mut() { edge.pending = true; }
+                for edge in edges.values_mut() { edge.request_fallback(Instant::now()); }
                 for probe in probes.values_mut() { probe.pending = true; }
                 let ceiling = if directory.has_live_presence() { 5 } else { 5u64.saturating_mul(1u64 << idle_rounds.min(4)).min(60) };
                 fallback_at = tokio::time::Instant::now() + jittered_delay(ceiling);
@@ -602,6 +650,48 @@ mod tests {
         edge.pending = true; // A mail wake received while the worker is active.
         edge.succeeded(0, now);
         assert!(edge.pending, "completion must retain a newer mail wake");
+    }
+
+    #[test]
+    fn live_renewals_satisfy_fallback_while_explicit_changes_and_repair_remain_due() {
+        let peer = DeviceIdentity::generate().public();
+        let addr = "127.0.0.1:47479".parse().unwrap();
+        let mut edges = HashMap::new();
+        observe_edge(&mut edges, addr, peer.clone());
+        let edge = edges.get_mut(&(peer.ed25519_pub, peer.x25519_pub)).unwrap();
+        let now = Instant::now();
+        edge.pending = false;
+        edge.active = true;
+        edge.request_fallback(now);
+        assert!(
+            !edge.pending,
+            "a timer during an exchange cannot queue a duplicate"
+        );
+        edge.active = false;
+        edge.succeeded(0, now);
+        edge.request_fallback(now + Duration::from_secs(5));
+        assert!(
+            !edge.pending,
+            "a recent renewal already reconciled this edge"
+        );
+        edge.request_change(false, Some(&peer));
+        assert!(!edge.pending, "do not echo a lease back to its source");
+        edge.request_change(false, Some(&DeviceIdentity::generate().public()));
+        assert!(
+            edge.pending,
+            "other relays must receive that lease immediately"
+        );
+        edge.pending = false;
+        edge.request_change(true, Some(&peer));
+        assert!(edge.pending, "new mail must still reach the lease source");
+        edge.request_fallback(now + Duration::from_secs(5));
+        assert!(edge.pending);
+        edge.pending = false;
+        edge.request_fallback(now + RECENT_EXCHANGE_WINDOW);
+        assert!(
+            edge.pending,
+            "a quiet edge must regain fallback eligibility"
+        );
     }
 
     #[test]

@@ -285,7 +285,7 @@ pub struct Roster {
     pub(crate) metadata_rebuilds: usize,
     changes: std::sync::Arc<Notify>,
     online_notify: std::sync::Arc<Notify>,
-    online_peers: HashMap<UserId, PublicIdentity>,
+    online_peers: HashMap<UserId, (PublicIdentity, std::time::SystemTime)>,
     observations: tokio::sync::watch::Sender<u64>,
 }
 
@@ -363,15 +363,15 @@ impl Roster {
         self.online_notify.clone()
     }
 
-    pub(crate) fn take_online_peers(&mut self) -> Vec<PublicIdentity> {
+    pub(crate) fn take_online_peers(&mut self) -> Vec<(PublicIdentity, std::time::SystemTime)> {
         let now = Instant::now();
         self.online_peers
             .drain()
-            .filter_map(|(id, public)| {
+            .filter_map(|(id, (public, observed))| {
                 self.peers
                     .get(&id)
                     .filter(|p| p.public == public && p.presence_deadline(now).is_some())
-                    .map(|_| public)
+                    .map(|_| (public, observed))
             })
             .collect()
     }
@@ -381,7 +381,10 @@ impl Roster {
             && let Some(peer) = self.peers.get(id)
             && peer.presence_deadline(now).is_some()
         {
-            self.online_peers.insert(id.to_owned(), peer.public.clone());
+            self.online_peers.insert(
+                id.to_owned(),
+                (peer.public.clone(), std::time::SystemTime::now()),
+            );
             self.online_notify.notify_one();
         }
     }
@@ -1545,13 +1548,27 @@ mod routed_tests {
             Instant::now() + PUBLIC_PRESENCE_TTL,
             100,
         );
-        assert_eq!(roster.take_online_peers(), vec![device.public()]);
+        assert_eq!(
+            roster
+                .take_online_peers()
+                .into_iter()
+                .map(|(peer, _)| peer)
+                .collect::<Vec<_>>(),
+            vec![device.public()]
+        );
         roster.update(&proof, relay.ip(), "self");
         assert!(roster.take_online_peers().is_empty());
         roster.forget(&device.public());
         roster.update(&proof, relay.ip(), "self");
         roster.update(&proof, relay.ip(), "self");
-        assert_eq!(roster.take_online_peers(), vec![device.public()]);
+        assert_eq!(
+            roster
+                .take_online_peers()
+                .into_iter()
+                .map(|(peer, _)| peer)
+                .collect::<Vec<_>>(),
+            vec![device.public()]
+        );
         roster.update(&proof, relay.ip(), "self");
         assert!(roster.take_online_peers().is_empty());
     }

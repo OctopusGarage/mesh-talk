@@ -27,6 +27,14 @@ point. A shared file keeps lookup and updates simple when the reader has little
 prior context. Revisit the organization if topic headings and search no longer
 make relevant decisions easy to find.
 
+## Retry unconfirmed outgoing messages when the recipient comes online
+
+After the initial send, a verified offline-to-online transition on the addressed
+device admits one automatic retry for messages up to ten days old. Opening the
+local window, periodic maintenance and repeated heartbeats do not admit a retry.
+Keep delivery evidence available for late authenticated receipts at any age.
+See the [delivery scheduling contract](scheduled-work.md).
+
 ## Keep SQLCipher for local participant and post-office storage
 
 Choose the same embedded engine for a new implementation of the current feature
@@ -291,3 +299,12 @@ reconciliation owner. See [incremental mailbox synchronization](network-design-r
 A retained, authenticated receipt waiting for its original keeps a bounded hint
 in the profile delivery owner. When either delivery key appears, authenticate
 again before committing its outcome. See [desktop resource limits](performance-requirements.md).
+
+## Reuse authenticated relay connections across completed control exchanges
+
+Negotiate sequential reuse separately for directory queries and federation.
+Keep the authenticated identity, endpoint and policy bound to each retained
+connection. Preserve independent round deadlines and the original presence lease.
+A participant reconciliation drains a pairwise relay mailbox once and updates
+both message and receipt projections from that exchange. See the
+[relay session contract](post-office-federation.md).

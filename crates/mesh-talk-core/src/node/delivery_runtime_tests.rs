@@ -10286,6 +10286,51 @@ fn expired_received_attachment_loses_readiness_after_cleanup() {
 }
 
 #[tokio::test]
+async fn online_retry_delivers_parked_dm_on_recipient_return() {
+    use std::time::Duration;
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let aa = Account::generate();
+    let ba = Account::generate();
+    let al = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", al.local_addr().unwrap().port());
+    let bp = Announce::new_with_account(&bob, &ba, "Bob", bl.local_addr().unwrap().port());
+    let (a, _) = node(ad.path(), alice, aa, &bp);
+    let (b, mut received) = node(bd.path(), bob, ba, &ap);
+    let id = a
+        .enqueue_to_account(&b.account_id(), b"on return", None)
+        .await
+        .unwrap();
+    // Exercise the ordinary first flush with neither a recipient nor a relay route.
+    a.roster.lock().unwrap().forget(&bp.public());
+    a.flush_delivery(id).await;
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(a.clone().run_accept_loop(al));
+    workers.spawn(b.clone().run_accept_loop(bl));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(650), received.recv())
+            .await
+            .is_err()
+    );
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&bp, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
+    let result = tokio::time::timeout(Duration::from_secs(8), async {
+        assert_eq!(received.recv().await.unwrap().text, b"on return");
+        while a.delivery_status(id) != Some(DeliveryStatus::Delivered) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    workers.shutdown().await;
+    result.expect("recipient return delivers the parked envelope and its authenticated receipt");
+}
+
+#[tokio::test]
 async fn delayed_routed_dm_retries_reach_recipient_and_confirm_without_manual_flush() {
     use std::time::Duration;
     let ad = tempfile::tempdir().unwrap();

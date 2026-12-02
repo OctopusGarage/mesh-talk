@@ -12,9 +12,7 @@ pub(super) const END: &[u8] = b"MTFI5E";
 const ACK: &[u8] = b"MTFI5A";
 const FINISH: &[u8] = b"MTFI5F";
 const MAX_PEERS: usize = 256;
-const CAPABILITY_RETRY: Duration = Duration::from_secs(60);
 type Stamp = [u8; 32];
-type PeerKey = ([u8; 32], [u8; 32]);
 type Pair = (Stamp, Stamp);
 struct Entry {
     proof: Option<Pair>,
@@ -135,9 +133,9 @@ pub(super) fn decode_flag(bytes: &[u8], prefix: &[u8]) -> Result<bool, IndexedRe
         _ => Err("invalid conditional completion frame".into()),
     }
 }
-async fn receive_supported<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+pub(super) async fn receive_acceptance<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     channel: &mut SecureChannel<IO>,
-) -> Result<(), IndexedRelayError> {
+) -> Result<Vec<u8>, IndexedRelayError> {
     let bytes = channel.recv().await.map_err(|error| {
         if matches!(&error, crate::transport::TransportError::Io(io)
             if matches!(io.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset)) {
@@ -147,10 +145,7 @@ async fn receive_supported<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     if bytes == DENIED {
         return Err("federation peer is not authorized".into());
     }
-    if bytes != SUPPORTED {
-        return Err("invalid conditional version acceptance".into());
-    }
-    Ok(())
+    Ok(bytes)
 }
 async fn receive_offer<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     channel: &mut SecureChannel<IO>,
@@ -193,22 +188,41 @@ impl IndexedRelayEndpoint {
         network: Option<&super::super::super::network::RelayNetwork>,
         started: Instant,
     ) -> Result<usize, IndexedRelayError> {
+        let owner = self.conditional_owner(expected, started)?;
+        let mut channel = connect_outbound(addr, identity, expected, network).await?;
+        send_frame(&mut channel, REQUEST_V5).await?;
+        if receive_acceptance(&mut channel).await? != SUPPORTED {
+            return Err("invalid conditional version acceptance".into());
+        }
+        self.sync_conditional_on(&mut channel, expected, started, owner)
+            .await
+    }
+    pub(super) fn conditional_owner(
+        &self,
+        expected: &PublicIdentity,
+        started: Instant,
+    ) -> Result<Option<SessionOwner>, IndexedRelayError> {
         // A known full exchange keeps the established fail-before-connect storage
         // boundary. Only an already proven local token may defer this allocation.
-        let owner = if self
+        if self
             .conditional
             .may_skip(expected, self.conditional_stamp()?)
         {
-            None
+            Ok(None)
         } else {
-            Some(self.begin_outbound(started)?)
-        };
-        let mut channel = connect_outbound(addr, identity, expected, network).await?;
-        send_frame(&mut channel, REQUEST_V5).await?;
-        receive_supported(&mut channel).await?;
+            self.begin_outbound(started).map(Some)
+        }
+    }
+    pub(super) async fn sync_conditional_on<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        channel: &mut SecureChannel<IO>,
+        expected: &PublicIdentity,
+        started: Instant,
+        owner: Option<SessionOwner>,
+    ) -> Result<usize, IndexedRelayError> {
         let local = self.conditional_stamp()?;
-        send_frame(&mut channel, &encode_offer(local)).await?;
-        let remote = receive_offer(&mut channel).await?;
+        send_frame(channel, &encode_offer(local)).await?;
+        let remote = receive_offer(channel).await?;
         let proof = ProofContext {
             peer: expected.clone(),
             local,
@@ -216,10 +230,10 @@ impl IndexedRelayEndpoint {
         };
         let candidate =
             owner.is_none() && self.conditional.matches(&proof) && self.stamp_matches(local)?;
-        send_frame(&mut channel, &decision(u8::from(candidate))).await?;
+        send_frame(channel, &decision(u8::from(candidate))).await?;
         match decode_decision(&channel.recv().await?)? {
             1 if candidate => {
-                self.fast_presence(&mut channel, &proof, true).await?;
+                self.fast_presence(channel, &proof, true).await?;
                 Ok(0)
             }
             1 => Err("unagreed conditional fast path".into()),
@@ -229,7 +243,7 @@ impl IndexedRelayEndpoint {
                     Some(owner) => owner,
                     None => self.begin_outbound(started)?,
                 };
-                self.sync_inventory_on(&mut channel, expected, REQUEST_V4, owner, Some(&proof))
+                self.sync_inventory_on(channel, expected, REQUEST_V4, owner, Some(&proof))
                     .await
             }
         }
@@ -239,9 +253,6 @@ impl IndexedRelayEndpoint {
         channel: &mut SecureChannel<IO>,
         started: Instant,
     ) -> Result<(), IndexedRelayError> {
-        // Positive capability is independent of storage readiness and is sent
-        // only after the caller has passed existing federation authorization.
-        send_frame(channel, SUPPORTED).await?;
         let remote = receive_offer(channel).await?;
         let local = self.conditional_stamp()?;
         send_frame(channel, &encode_offer(local)).await?;

@@ -322,5 +322,5 @@ fn actual_dedicated_callgraph_has_one_indexed_constructor_and_shared_endpoint() 
         .expect("federation source retains its explicit test-module boundary")
         .0;
     assert!(!federation.contains("Mutex<PostOffice>"));
-    assert!(federation.contains("sync_with_relay_checked"));
+    assert!(federation.contains("sync_with_relay_reusing"));
 }

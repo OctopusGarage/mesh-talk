@@ -2416,14 +2416,11 @@ impl Node {
                 log::warn!("delivery recovery deferred: {error}");
                 return;
             }
+            if !store.has_first_attempt(id) {
+                return;
+            }
             match self.immutable_delivery(&store, id) {
-                Ok(Some(mut message)) => {
-                    message
-                        .destinations
-                        .retain(|d| store.claim_destination(d.event.id, SendTrigger::Accepted));
-                    Some(message)
-                }
-                Ok(None) => None,
+                Ok(message) => message,
                 Err(error) => {
                     log::warn!("delivery flush lookup deferred: {error}");
                     return;
@@ -2436,6 +2433,14 @@ impl Node {
         let transfer =
             async {
                 for destination in message.destinations {
+                    if !self
+                        .delivery
+                        .lock()
+                        .expect("delivery lock")
+                        .claim_destination(destination.event.id, SendTrigger::Accepted)
+                    {
+                        continue;
+                    }
                     Box::pin(self.retry_one_destination(
                         &destination,
                         DeliveryAttemptContext::ImmediateFlush,
@@ -3072,7 +3077,6 @@ impl Node {
 
     fn read_delivery_snapshot(
         &self,
-        online_peers: &[PublicIdentity],
         destination_cursor: Option<Option<EventId>>,
         receipt_cursor: Option<Option<EventId>>,
         file_scan: FileScan,
@@ -3085,7 +3089,6 @@ impl Node {
         self.recover_delivery(&mut store)?;
         // Parked destinations need only a durable reference until retry admission.
         let now = super::node::now_millis();
-        store.queue_online_retries(online_peers, now);
         let destination =
             destination_cursor.and_then(|cursor| store.next_ready_destination(cursor, now));
         let receipt = receipt_cursor.and_then(|cursor| {
@@ -3129,7 +3132,6 @@ impl Node {
             .lock()
             .expect("roster lock")
             .online_notifications();
-        let mut online_peers = std::collections::BTreeMap::new();
         let mut roster_open = true;
         loop {
             tokio::select! {
@@ -3159,8 +3161,13 @@ impl Node {
                     }
                 } => {},
                 _ = online_notify.notified() => {
-                    for peer in self.roster.lock().expect("roster lock").take_online_peers() {
-                        online_peers.insert(peer.ed25519_pub, peer);
+                    let edges = self.roster.lock().expect("roster lock").take_online_peers();
+                    let peers: Vec<_> = edges.into_iter().map(|(peer, observed)| {
+                        let ms = observed.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                        (peer, ms)
+                    }).collect();
+                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) {
+                        continue;
                     }
                 },
                 _ = self.delivery_notify.notified() => {},
@@ -3220,11 +3227,9 @@ impl Node {
                 "file_delivery_snapshot_started".into()
             });
             let node = self.clone();
-            let peers: Vec<_> = online_peers.values().cloned().collect();
             let snapshot = work
                 .spawn_blocking(move || {
                     node.read_delivery_snapshot(
-                        &peers,
                         destination_capacity.then_some(destination_cursor),
                         receipt_capacity.then_some(receipt_cursor),
                         file_scan,
@@ -3250,7 +3255,6 @@ impl Node {
                     continue;
                 }
             };
-            online_peers.clear();
             let has_durable_work = destination.is_some() || receipt.is_some() || !files.is_empty();
             if let Some((id, destination, trigger)) = destination {
                 destination_cursor = Some(destination.event_id);

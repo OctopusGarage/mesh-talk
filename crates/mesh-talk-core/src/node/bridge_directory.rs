@@ -13,6 +13,13 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub(crate) const REQUEST_V7: &[u8] = b"MTBD7Q";
+const RESPONSE_V7: &[u8] = b"MTBD7R";
+// Each reservation is part of the existing listener connection budget.
+const MAX_REUSABLE_SESSIONS: usize = 16;
+const MAX_SESSION_ROUNDS: usize = 32;
+const DIRECTORY_IDLE_TIMEOUT: Duration = Duration::from_secs(15);
+const DIRECTORY_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 const REQUEST_V6: &[u8] = b"MTBD6Q";
 const RESPONSE_V6: &[u8] = b"MTBD6R";
 const REQUEST_V1: &[u8] = b"MTBD1Q";
@@ -74,6 +81,17 @@ pub(crate) fn origin_request(
     origin_request_at(identity, office, share, unix_now)
 }
 
+pub(crate) fn registration_request(
+    header: &[u8],
+    identity: &DeviceIdentity,
+    office: &PublicIdentity,
+    share: bool,
+) -> Vec<u8> {
+    let mut request = origin_request(identity, office, share);
+    request[..REQUEST_V6.len()].copy_from_slice(header);
+    request
+}
+
 fn origin_request_at(
     identity: &DeviceIdentity,
     office: &PublicIdentity,
@@ -110,7 +128,15 @@ fn valid_gateway_route(proofs: &[Announce], gateway: &(String, u16)) -> bool {
         })
 }
 
+struct ImportedChanges {
+    source: PublicIdentity,
+    before: u64,
+    through: u64,
+}
+
 pub struct BridgeDirectory {
+    latest_import: Option<ImportedChanges>,
+    reuse_slots: Arc<tokio::sync::Semaphore>,
     members: HashMap<String, (Announce, Instant)>,
     origins: HashMap<String, RegistrationOrigin>,
     office_name: Option<String>,
@@ -125,6 +151,7 @@ impl Default for BridgeDirectory {
     fn default() -> Self {
         Self {
             members: HashMap::new(),
+            reuse_slots: Arc::new(tokio::sync::Semaphore::new(MAX_REUSABLE_SESSIONS)),
             origins: HashMap::new(),
             office_name: None,
             office_public: None,
@@ -132,6 +159,7 @@ impl Default for BridgeDirectory {
             remote_hops: HashMap::new(),
             gateway: None,
             changes: tokio::sync::watch::channel(0).0,
+            latest_import: None,
         }
     }
 }
@@ -140,6 +168,7 @@ impl BridgeDirectory {
     pub fn with_gateway(gateway: Arc<Mutex<Option<GatewayProof>>>) -> Self {
         Self {
             members: HashMap::new(),
+            reuse_slots: Arc::new(tokio::sync::Semaphore::new(MAX_REUSABLE_SESSIONS)),
             origins: HashMap::new(),
             office_name: None,
             office_public: None,
@@ -147,6 +176,7 @@ impl BridgeDirectory {
             remote_hops: HashMap::new(),
             gateway: Some(gateway),
             changes: tokio::sync::watch::channel(0).0,
+            latest_import: None,
         }
     }
 
@@ -178,7 +208,7 @@ impl BridgeDirectory {
         }) {
             self.origins.remove(&id);
         }
-        let Some(body) = request.strip_prefix(REQUEST_V6) else {
+        let Some(body) = origin_body(request) else {
             return true;
         };
         let Ok(consent) = bincode::DefaultOptions::new()
@@ -295,6 +325,37 @@ impl BridgeDirectory {
         }
         self.origins
             .retain(|_, origin| origin.expires_at_secs() > unix_now);
+    }
+
+    // The directory mutex covers both the commit and its attribution. Keep only
+    // the latest contiguous run; older or mixed changes need normal fanout.
+    pub(crate) fn import_from(&mut self, source: &PublicIdentity, import: impl FnOnce(&mut Self)) {
+        let before = *self.changes.borrow();
+        import(self);
+        let through = *self.changes.borrow();
+        if through == before {
+            return;
+        }
+        if let Some(previous) = &mut self.latest_import
+            && previous.through == before
+            && previous.source == *source
+            && through > before
+        {
+            previous.through = through;
+        } else {
+            self.latest_import = Some(ImportedChanges {
+                source: source.clone(),
+                before,
+                through,
+            });
+        }
+    }
+
+    pub(crate) fn sole_import_source(&self, before: u64, through: u64) -> Option<PublicIdentity> {
+        self.latest_import
+            .as_ref()
+            .filter(|run| before < through && before >= run.before && through <= run.through)
+            .map(|run| run.source.clone())
     }
 
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
@@ -500,13 +561,85 @@ impl BridgeDirectory {
     }
 }
 
+fn origin_body(request: &[u8]) -> Option<&[u8]> {
+    request
+        .strip_prefix(REQUEST_V7)
+        .or_else(|| request.strip_prefix(REQUEST_V6))
+}
+
+/// Only V7 responses grant another V7 directory round. At capacity and on the
+/// final round a V6 snapshot completes the registration without parking TCP.
+pub(crate) async fn serve<IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    channel: &mut crate::transport::SecureChannel<IO>,
+    directory: &Arc<Mutex<BridgeDirectory>>,
+    first: &[u8],
+    signer: Option<&DeviceIdentity>,
+) -> Result<(), crate::transport::TransportError> {
+    let reservation = if first.starts_with(REQUEST_V7) {
+        directory
+            .lock()
+            .expect("directory lock")
+            .reuse_slots
+            .clone()
+            .try_acquire_owned()
+            .ok()
+    } else {
+        None
+    };
+    let mut request = first.to_vec();
+    for round in 1..=MAX_SESSION_ROUNDS {
+        let retain = reservation.is_some() && round < MAX_SESSION_ROUNDS;
+        if request.starts_with(REQUEST_V7) && !retain {
+            request[..REQUEST_V7.len()].copy_from_slice(REQUEST_V6);
+        }
+        let pages = {
+            let mut directory = directory.lock().expect("directory lock");
+            directory
+                .register(
+                    channel.peer_identity(),
+                    channel.peer_announcement(),
+                    channel.peer_publicly_visible(),
+                    Instant::now(),
+                )
+                .and_then(|peers| {
+                    directory
+                        .apply_origin_request(
+                            &request,
+                            channel.peer_identity(),
+                            signer,
+                            unix_seconds_now(),
+                        )
+                        .then(|| directory.encode_snapshot(&request, &peers))
+                        .flatten()
+                })
+        };
+        let Some(pages) = pages else { return Ok(()) };
+        tokio::time::timeout(DIRECTORY_RESPONSE_TIMEOUT, async {
+            for page in pages {
+                channel.send(&page).await?;
+            }
+            Ok::<_, crate::transport::TransportError>(())
+        })
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))??;
+        if !retain {
+            break;
+        }
+        match tokio::time::timeout(DIRECTORY_IDLE_TIMEOUT, channel.recv()).await {
+            Ok(Ok(next)) if next.starts_with(REQUEST_V7) && is_request(&next) => request = next,
+            _ => break,
+        }
+    }
+    Ok(())
+}
+
 pub fn is_request(bytes: &[u8]) -> bool {
     bytes == REQUEST_V1
         || bytes == REQUEST_V2
         || bytes == REQUEST_V3
         || bytes == REQUEST_V4
         || bytes == REQUEST_V5
-        || (bytes.starts_with(REQUEST_V6) && bytes.len() <= MAX_PLAINTEXT)
+        || (origin_body(bytes).is_some() && bytes.len() <= MAX_PLAINTEXT)
 }
 
 pub fn provenance_request() -> &'static [u8] {
@@ -524,7 +657,7 @@ impl BridgeDirectory {
         request: &[u8],
         proofs: &[Announce],
     ) -> Option<Vec<Vec<u8>>> {
-        if request.starts_with(REQUEST_V6) {
+        if origin_body(request).is_some() {
             let now = unix_seconds_now();
             let entries: HashMap<_, _> = self
                 .export_with_origins(Instant::now(), now)
@@ -548,7 +681,12 @@ impl BridgeDirectory {
                         })
                     })
                     .collect();
-                let mut bytes = RESPONSE_V6.to_vec();
+                let mut bytes = if request.starts_with(REQUEST_V7) {
+                    RESPONSE_V7
+                } else {
+                    RESPONSE_V6
+                }
+                .to_vec();
                 bytes.push(u8::from(last));
                 bytes.extend(
                     bincode::serialize(&(entries, gateway_on_page(selected, gateway.as_ref())))
@@ -798,11 +936,17 @@ impl DirectoryResponse {
         }
     }
 
+    pub(crate) fn negotiated_reuse(&self) -> bool {
+        self.finished && self.freshness_version == Some(7)
+    }
+
     pub(crate) fn add_page(&mut self, bytes: &[u8]) -> Option<DirectoryProgress> {
         if self.finished {
             return None;
         }
-        let version = if bytes.starts_with(RESPONSE_V6) {
+        let version = if bytes.starts_with(RESPONSE_V7) {
+            7
+        } else if bytes.starts_with(RESPONSE_V6) {
             6
         } else if bytes.starts_with(RESPONSE_V5) {
             5
@@ -817,7 +961,9 @@ impl DirectoryResponse {
         }
         self.freshness_version = Some(version);
         let decoded = if fresh {
-            let body = bytes.strip_prefix(if version == 6 {
+            let body = bytes.strip_prefix(if version == 7 {
+                RESPONSE_V7
+            } else if version == 6 {
                 RESPONSE_V6
             } else if version == 5 {
                 RESPONSE_V5
@@ -834,7 +980,7 @@ impl DirectoryResponse {
                     .reject_trailing_bytes()
             };
             let (entries, route): (Vec<FederatedPresenceWithOrigin>, Option<GatewayRoute>) =
-                if version == 6 {
+                if version >= 6 {
                     codec().deserialize(&body[1..]).ok()?
                 } else if version == 5 {
                     let (entries, route): (Vec<FederatedPresenceSource>, Option<GatewayRoute>) =
@@ -944,6 +1090,61 @@ mod tests {
     use super::*;
     use crate::identity::account::Account;
     use crate::identity::device::DeviceIdentity;
+
+    #[tokio::test]
+    async fn negotiated_directory_releases_after_round_limit_and_serves_one_shot_at_capacity() {
+        use crate::transport::SecureChannel;
+        let directory = Arc::new(Mutex::new(BridgeDirectory::default()));
+        let slots = directory.lock().unwrap().reuse_slots.clone();
+        let user = DeviceIdentity::generate();
+        let office = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&user, &Account::generate(), "participant", 47474);
+        for saturated in [false, true] {
+            let held = saturated.then(|| {
+                slots
+                    .clone()
+                    .try_acquire_many_owned(MAX_REUSABLE_SESSIONS as u32)
+                    .unwrap()
+            });
+            let (client, server) = tokio::io::duplex(65536);
+            let office_key = office.public();
+            let (client, server) = tokio::join!(
+                SecureChannel::connect_with_presence(
+                    client,
+                    &user,
+                    Some(&office_key),
+                    Some(&proof)
+                ),
+                SecureChannel::accept(server, &office)
+            );
+            let mut client = client.unwrap();
+            let mut server = server.unwrap();
+            let request = registration_request(REQUEST_V7, &user, &office_key, false);
+            let serving = async {
+                let first = server.recv().await.unwrap();
+                serve(&mut server, &directory, &first, Some(&office))
+                    .await
+                    .unwrap();
+                drop(server);
+            };
+            let querying = async {
+                let rounds = if saturated { 1 } else { MAX_SESSION_ROUNDS };
+                for round in 1..=rounds {
+                    client.send(&request).await.unwrap();
+                    let mut snapshot = DirectoryResponse::new(office_key.clone());
+                    assert!(matches!(
+                        snapshot.add_page(&client.recv().await.unwrap()),
+                        Some(DirectoryProgress::Complete(_))
+                    ));
+                    assert_eq!(snapshot.negotiated_reuse(), round < rounds);
+                }
+                assert!(client.recv().await.is_err());
+            };
+            tokio::join!(serving, querying);
+            drop(held);
+            assert_eq!(slots.available_permits(), MAX_REUSABLE_SESSIONS);
+        }
+    }
 
     #[tokio::test]
     async fn encrypted_directory_keeps_valid_presence_when_optional_origin_expires() {
@@ -1368,6 +1569,49 @@ mod tests {
             last.export_presence_sources(now + TTL, unix + TTL.as_secs())
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn only_contiguous_imports_from_one_peer_can_skip_echo() {
+        let mut directory = BridgeDirectory::default();
+        let first = DeviceIdentity::generate().public();
+        let second = DeviceIdentity::generate().public();
+        let member = DeviceIdentity::generate();
+        let local = DeviceIdentity::generate();
+        let account = Account::generate();
+        let now = unix_seconds_now();
+        let mut entry = FederatedPresence {
+            announce: Announce::new_with_account(&member, &account, "member", 47475),
+            expires_at_secs: now + 10,
+        };
+        for peer in [&first, &first, &second] {
+            directory.import_from(peer, |d| {
+                d.import_federated(std::slice::from_ref(&entry), now)
+            });
+            entry.expires_at_secs += 1;
+            if peer == &first {
+                assert_eq!(
+                    directory.sole_import_source(0, *directory.changes.borrow()),
+                    Some(first.clone())
+                );
+            }
+        }
+        assert_eq!(directory.sole_import_source(0, 3), None);
+        assert_eq!(directory.sole_import_source(2, 3), Some(second.clone()));
+        let announcement = Announce::new_with_account(&local, &account, "local", 47476);
+        directory
+            .register(&local.public(), Some(&announcement), true, Instant::now())
+            .unwrap();
+        directory.import_from(&second, |d| {
+            d.import_federated(std::slice::from_ref(&entry), now)
+        });
+        assert_eq!(*directory.changes.borrow(), 5);
+        assert_eq!(
+            directory.sole_import_source(3, 5),
+            None,
+            "a coalesced local registration must reach both relays"
+        );
+        assert_eq!(directory.sole_import_source(4, 5), Some(second));
     }
 
     #[test]

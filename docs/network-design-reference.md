@@ -3835,7 +3835,18 @@ affect this diagnostic. It includes no message or account identifiers. Capacity
 pressure is distinct from physical route latency and does not attribute a delay
 to a particular message or prove delivery.
 
-One-shot call, pairing and directory protocols keep their first-frame semantics by dialing fresh. A managed permit follows the connection lifetime. The accept loop reserves capacity before accepting and retains inbound handshake bounds. Opposite-direction progress must remain possible.
+Call, pairing and legacy directory exchanges dial fresh. An opt-in directory
+client may retain its authenticated channel after a complete `MTBD7R` snapshot.
+Each new round carries current origin consent. The relay reserves at most 16
+such sessions per shared directory, allows 15 seconds between rounds, and sends
+a one-shot V6 snapshot at capacity or on the 32nd round. The participant scopes
+reuse to the authenticated identity, endpoint, privacy and directory generations.
+Disabling directory discovery, changing the preferred office or changing the
+signed local announcement retires old directory channels.
+
+A managed permit follows the connection lifetime. The accept loop reserves
+capacity before accepting and retains inbound handshake bounds. Opposite-direction
+progress must remain possible.
 
 **There is no “exactly one connection per relay” guarantee.** Seeing 100 people does not require 100 simultaneous TCP connections; the shared budget remains eight. Different conversations can reconcile sequentially through retained relay connections, but parallel operations can use multiple slots for the same relay. Introducing true multiplexing would require explicit stream IDs, fairness, cancellation, backpressure and compatibility design rather than silently reusing the current sequential wire.
 

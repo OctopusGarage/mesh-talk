@@ -23,7 +23,9 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 mod indexed;
-pub use indexed::{IndexedRelayEndpoint, IndexedRelayError, IndexedRelayTrust};
+pub use indexed::{
+    FederationConnection, IndexedRelayEndpoint, IndexedRelayError, IndexedRelayTrust,
+};
 
 const REQUEST_V4: &[u8] = b"MTFI4Q";
 const PRESENCE_ORIGIN_FRAME: &[u8] = b"MTFP3D";
@@ -199,6 +201,14 @@ impl FederationDirectory {
             .lock()
             .expect("directory lock not poisoned")
             .subscribe_changes()
+    }
+
+    /// Authenticated relay that supplied every change in this watch interval.
+    pub fn sole_import_source(&self, before: u64, through: u64) -> Option<PublicIdentity> {
+        self.0
+            .lock()
+            .expect("directory lock not poisoned")
+            .sole_import_source(before, through)
     }
 
     pub fn has_live_presence(&self) -> bool {
@@ -447,7 +457,9 @@ where
             directory
                 .lock()
                 .map_err(|error| error.to_string())?
-                .import_with_origins(&proofs, unix_now());
+                .import_from(channel.peer_identity(), |d| {
+                    d.import_with_origins(&proofs, unix_now())
+                });
         }
         return Ok(());
     }
@@ -504,12 +516,14 @@ where
     }
     if let Some(directory) = directory {
         let mut directory = directory.lock().map_err(|e| e.to_string())?;
-        if routed {
-            directory.import_presence_sources(&proofs, unix_now());
-        } else {
-            let legacy: Vec<_> = proofs.into_iter().map(|entry| entry.presence).collect();
-            directory.import_federated(&legacy, unix_now());
-        }
+        directory.import_from(channel.peer_identity(), |directory| {
+            if routed {
+                directory.import_presence_sources(&proofs, unix_now());
+            } else {
+                let legacy: Vec<_> = proofs.into_iter().map(|entry| entry.presence).collect();
+                directory.import_federated(&legacy, unix_now());
+            }
+        });
     }
     Ok(())
 }
@@ -1446,6 +1460,12 @@ mod tests {
         let result = source.sync_with_relay(address, &a, &expected, &local).await;
         server.abort();
         result.expect("modern peers must negotiate a bounded presence snapshot above 128");
+        let imported = *target.subscribe_changes().borrow();
+        assert_eq!(
+            target.sole_import_source(0, imported),
+            Some(a.public()),
+            "every imported page must be attributed to the authenticated sending relay"
+        );
         assert_eq!(
             target
                 .0

@@ -1,6 +1,7 @@
 //! Bounded SQL federation over the existing authenticated relay protocol.
 use super::*;
 mod conditional;
+mod reusable;
 use crate::{
     node::session::{
         RemoteHaveBudget, Served, request_round_budgeted, serve_one_budgeted,
@@ -16,6 +17,11 @@ use crate::{
     },
 };
 use conditional::{ConditionalState, ProofContext, REQUEST_V5};
+pub use reusable::FederationConnection;
+use reusable::{REQUEST_V6, ReuseState};
+
+const CAPABILITY_RETRY: Duration = Duration::from_secs(60);
+type PeerKey = ([u8; 32], [u8; 32]);
 
 async fn connect_outbound(
     addr: SocketAddr,
@@ -149,6 +155,7 @@ pub struct IndexedRelayEndpoint {
     budget: RemoteHaveBudget,
     watch_permits: Arc<tokio::sync::Semaphore>,
     conditional: Arc<ConditionalState>,
+    reuse: Arc<ReuseState>,
 }
 impl IndexedRelayEndpoint {
     pub fn new(
@@ -163,6 +170,7 @@ impl IndexedRelayEndpoint {
             budget: RemoteHaveBudget::default(),
             watch_permits: Arc::new(tokio::sync::Semaphore::new(64)),
             conditional: Arc::new(ConditionalState::default()),
+            reuse: Arc::new(ReuseState::default()),
         }
     }
     /// Compatibility edge for existing SDK callers. Runtime uses checked methods.
@@ -214,36 +222,51 @@ impl IndexedRelayEndpoint {
     ) -> Result<usize, IndexedRelayError> {
         self.prepared()?;
         let started = Instant::now();
-        let network = match &self.trust {
-            Some(IndexedRelayTrust::Network(network)) => Some(network),
-            _ => None,
-        };
-        tokio::time::timeout(ROUND_TIMEOUT, async {
-            let modern = self.conditional.probe_version(expected);
-            let versions: &[&[u8]] = match (network.is_some(), modern) {
-                (true, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2],
-                (true, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2],
-                (false, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
-                (false, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
-            };
-            for request in versions {
-                match self
-                    .sync_version(addr, identity, expected, request, network, started)
-                    .await
-                {
-                    Err(IndexedRelayError::UnsupportedVersion) => {
-                        if *request == REQUEST_V5 {
-                            self.conditional.unsupported(expected);
-                        }
-                        continue;
-                    }
-                    result => return result,
-                }
-            }
-            Err("unsupported federation version".into())
-        })
+        tokio::time::timeout(
+            ROUND_TIMEOUT,
+            self.sync_versions(addr, identity, expected, started),
+        )
         .await
         .map_err(|_| "federation exchange deadline exceeded".to_string())?
+    }
+
+    fn network(&self) -> Option<&super::super::network::RelayNetwork> {
+        match &self.trust {
+            Some(IndexedRelayTrust::Network(network)) => Some(network),
+            _ => None,
+        }
+    }
+
+    async fn sync_versions(
+        &self,
+        addr: SocketAddr,
+        identity: &DeviceIdentity,
+        expected: &PublicIdentity,
+        started: Instant,
+    ) -> Result<usize, IndexedRelayError> {
+        let network = self.network();
+        let modern = self.conditional.probe_version(expected);
+        let versions: &[&[u8]] = match (network.is_some(), modern) {
+            (true, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2],
+            (true, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2],
+            (false, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
+            (false, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
+        };
+        for request in versions {
+            match self
+                .sync_version(addr, identity, expected, request, network, started)
+                .await
+            {
+                Err(IndexedRelayError::UnsupportedVersion) => {
+                    if *request == REQUEST_V5 {
+                        self.conditional.unsupported(expected);
+                    }
+                    continue;
+                }
+                result => return result,
+            }
+        }
+        Err("unsupported federation version".into())
     }
     async fn sync_version(
         &self,
@@ -452,19 +475,22 @@ impl IndexedRelayEndpoint {
                 .await
                 .map_err(|_| "federation authorization deadline exceeded".to_string())?
                 .map_err(IndexedRelayError::from)?;
-            if !is_inventory_request(&first) && first != REQUEST_V5 {
+            if !is_inventory_request(&first) && first != REQUEST_V5 && first != REQUEST_V6 {
                 return Err("expected authorized federation inventory request".into());
             }
             network_authorized = true;
         }
-        if is_inventory_request(&first) || first == REQUEST_V5 {
+        if is_inventory_request(&first) || first == REQUEST_V5 || first == REQUEST_V6 {
             if !network_authorized
                 && !matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&channel.peer_identity().user_id()))
             {
-                if first == REQUEST_V5 {
+                if first == REQUEST_V5 || first == REQUEST_V6 {
                     send_frame(&mut channel, conditional::DENIED).await?;
                 }
                 return Err("federation peer is not authorized".into());
+            }
+            if first == REQUEST_V6 {
+                return self.serve_reusing(&mut channel, started).await;
             }
             return tokio::time::timeout_at(
                 deadline,
@@ -538,6 +564,7 @@ impl IndexedRelayEndpoint {
         started: Instant,
     ) -> Result<(), IndexedRelayError> {
         if request == REQUEST_V5 {
+            send_frame(channel, conditional::SUPPORTED).await?;
             return self.serve_conditional(channel, started).await;
         }
         self.serve_inventory_on(channel, request, started, None)
@@ -608,35 +635,9 @@ impl IndexedRelayEndpoint {
         request: &[u8],
         origin_signer: Option<&DeviceIdentity>,
     ) -> Result<(), IndexedRelayError> {
-        let Some(directory) = self.directory() else {
-            return Ok(());
-        };
-        let response = {
-            let mut directory = directory
-                .lock()
-                .map_err(|e| IndexedRelayError::Protocol(e.to_string()))?;
-            let peers = directory.register(
-                channel.peer_identity(),
-                channel.peer_announcement(),
-                channel.peer_publicly_visible(),
-                Instant::now(),
-            );
-            peers.and_then(|peers| {
-                if !directory.apply_origin_request(
-                    request,
-                    channel.peer_identity(),
-                    origin_signer,
-                    unix_now(),
-                ) {
-                    return None;
-                }
-                directory.encode_snapshot(request, &peers)
-            })
-        };
-        if let Some(pages) = response {
-            for page in pages {
-                send_frame(channel, &page).await?;
-            }
+        if let Some(directory) = self.directory() {
+            crate::node::bridge_directory::serve(channel, directory, request, origin_signer)
+                .await?;
         }
         Ok(())
     }

@@ -213,9 +213,10 @@ relays. Receipt timestamps, policy generations and rollback prevent canceled,
 expired or obsolete results from being published. The ninth relay is no longer
 permanently skipped. Directory concurrency is a separate scheduling bound. A client Node also shares
 eight managed TCP slots across incoming/outgoing handshakes, active sessions and
-retained idle sync sessions (at most seven per direction). Sequential sync may
-reuse an exact-identity/route/policy session for up to 15 idle seconds; one-shot
-protocols dial fresh. This is not one busy socket per relay. OS backlog, WebRTC
+retained idle sessions (at most seven per direction). Sequential sync and negotiated
+directory queries can reuse an authenticated session for the same identity, route
+and privacy generation. Each directory query renews consent under current policy.
+Older peers continue to use one-shot directory requests. This is not one busy socket per relay. OS backlog, WebRTC
 media and other processes are outside the Node budget.
 New directory registrations use a 15-second origin lease; forwarding does not
 renew its expiry. Deployed 45-second origin metadata remains accepted for
@@ -345,6 +346,13 @@ sessions or staging/deleting inventory rows. Both sides revalidate their stamp
 before acknowledging success. Changes select the existing bounded full exchange;
 the current presence lease, logout bound, exchange deadline and retry policy
 remain unchanged. Older peers continue to incur full inventory costs.
+
+Negotiated V6 federation permits sequential inventory rounds on a bounded set
+of authenticated connections. Active and retained outbound federation work share
+eight slots. A socket expires after 60 idle seconds, five minutes of total life,
+or 64 rounds. Each round still checks trust and establishes its
+own inventory outcome. Cancelling a partial round discards its socket. A route
+change, idle expiry or retirement forces a new handshake.
 
 The runtime schedules one exchange per exact relay identity, retaining at most
 eight address candidates within its existing bounded identity inventory. Successful
