@@ -7,8 +7,16 @@ on:
         description: Full commit SHA in OctopusGarage/mesh-foundation
         required: true
         type: string
+      package:
+        description: Consumer Cargo package
+        default: mesh-talk-protocol
+        required: true
+        type: string
+      target:
+        description: Optional integration test target (defaults to library tests)
+        type: string
       filter:
-        description: Optional protocol library test filter
+        description: Optional test name filter
         type: string
 
 permissions:
@@ -37,5 +45,9 @@ jobs:
       - name: Exercise the committed consumer
         working-directory: consumer
         env:
+          TEST_PACKAGE: ${{ inputs.package }}
+          TEST_TARGET: ${{ inputs.target }}
           TEST_FILTER: ${{ inputs.filter }}
-        run: python3 scripts/ci/foundation-consumer.py --sdk ../foundation --filter "$TEST_FILTER"
+        run: |
+          python3 scripts/ci/foundation-consumer.py --sdk ../foundation \
+            --package "$TEST_PACKAGE" --target "$TEST_TARGET" --filter "$TEST_FILTER"

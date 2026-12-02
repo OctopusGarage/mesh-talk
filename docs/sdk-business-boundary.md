@@ -129,8 +129,8 @@ to select the affected consumer boundary. A selector must execute a passing test
 The temporary source, lockfile and default build directory are reclaimed on exit.
 
 For shared evidence dispatch **Foundation consumer compatibility** on the consumer
-candidate ref with the full SDK commit SHA. Its default covers the protocol library;
-record other affected consumer selectors alongside the SHA pair. A baseline consumer
+candidate ref with the full SDK commit SHA. Select the same package, target and filter as the local run. The default
+covers the protocol library. Record the selectors alongside the SHA pair. A baseline consumer
 exercises compatibility with existing calls. Adoption evidence requires the selected
 consumer test to reach the new API through a committed adapter. Keep application
 IDs, historical wire vectors and rejection/retry assertions in the consumer.
