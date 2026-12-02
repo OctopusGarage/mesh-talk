@@ -9,7 +9,6 @@ use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use bincode::Options;
 use hkdf::Hkdf;
 use sha2::Sha256;
-use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroize;
 
 const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";
@@ -127,14 +126,6 @@ impl RelayMailbox {
         if me_public == *other {
             return Err(MailboxError::InvalidPeer);
         }
-        let mut secret = me.secret_bytes().1;
-        let mut shared = StaticSecret::from(secret)
-            .diffie_hellman(&PublicKey::from(other.x25519_pub))
-            .to_bytes();
-        secret.zeroize();
-        if shared == [0; 32] {
-            return Err(MailboxError::InvalidPeer);
-        }
         let (first, second) = if (me_public.x25519_pub, me_public.ed25519_pub)
             < (other.x25519_pub, other.ed25519_pub)
         {
@@ -155,11 +146,9 @@ impl RelayMailbox {
         if let Some(relay) = relay {
             context.extend_from_slice(&relay.ed25519_pub);
         }
-        let hk = Hkdf::<Sha256>::new(Some(&context), &shared);
-        shared.zeroize();
-        hk.expand(b"mailbox-keys", material)
-            .expect("fixed HKDF output length");
-        Ok(())
+        me.foundation_identity()
+            .derive_peer_key(&other.x25519_pub, Some(&context), b"mailbox-keys", material)
+            .map_err(|_| MailboxError::InvalidPeer)
     }
 
     pub fn id(&self) -> ConversationId {

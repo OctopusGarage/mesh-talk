@@ -7,22 +7,15 @@
 use crate::eventlog::LogError;
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
 use crate::node::ratchet_sessions::RatchetSessions;
-use crate::ratchet::{Header, init_alice, init_bob};
-use hkdf::Hkdf;
+use crate::ratchet::{Header, init_alice};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
-use x25519_dalek::{PublicKey, StaticSecret};
 
 /// Derive the shared root secret from the two identities' X25519 keys (symmetric).
 fn shared_root(me: &DeviceIdentity, peer: &PublicIdentity) -> Result<[u8; 32], LogError> {
-    let my_secret = StaticSecret::from(me.secret_bytes().1); // x25519 secret (mirror dm.rs)
-    let dh = my_secret.diffie_hellman(&PublicKey::from(peer.x25519_pub));
-    if !dh.was_contributory() {
-        return Err(LogError::Serialization("invalid ratchet peer key".into()));
-    }
-    let hk = Hkdf::<Sha256>::new(None, dh.as_bytes());
-    let mut out = [0u8; 32];
-    hk.expand(b"MeshTalk-DM-Root", &mut out).expect("32 valid");
+    let mut out = [0; 32];
+    me.foundation_identity()
+        .derive_peer_key(&peer.x25519_pub, None, b"MeshTalk-DM-Root", &mut out)
+        .map_err(|_| LogError::Serialization("invalid ratchet peer key".into()))?;
     Ok(out)
 }
 
@@ -121,7 +114,9 @@ impl DmRatchet {
 
         let mut state = match self.sessions.get(&peer_id) {
             Some(s) => s,
-            None => init_bob(&shared_root(me, peer)?, me.secret_bytes().1),
+            None => me
+                .foundation_identity()
+                .init_ratchet_responder(&shared_root(me, peer)?),
         };
         let established_receiving_chain = state.has_receiving_chain();
         match state.ratchet_decrypt(&header, ct) {
@@ -134,7 +129,9 @@ impl DmRatchet {
                 // once. An established receiving chain must never be reset by an
                 // old ciphertext that still authenticates against fresh bootstrap.
                 if !established_receiving_chain && peer_id < me.public().user_id() {
-                    let mut fresh = init_bob(&shared_root(me, peer)?, me.secret_bytes().1);
+                    let mut fresh = me
+                        .foundation_identity()
+                        .init_ratchet_responder(&shared_root(me, peer)?);
                     let pt = fresh
                         .ratchet_decrypt(&header, ct)
                         .map_err(|_| LogError::Serialization("ratchet decrypt".into()))?;

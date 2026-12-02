@@ -55,6 +55,11 @@ impl DeviceIdentity {
         self.inner.secret_bytes()
     }
 
+    /// Foundation key owner for SDK operations that use this historical device identity.
+    pub fn foundation_identity(&self) -> &mesh_identity::device::DeviceIdentity {
+        &self.inner
+    }
+
     /// The shareable public identity.
     pub fn public(&self) -> PublicIdentity {
         let public = self.inner.public();
