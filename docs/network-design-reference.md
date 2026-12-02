@@ -3842,7 +3842,12 @@ such sessions per shared directory, allows 15 seconds between rounds, and sends
 a one-shot V6 snapshot at capacity or on the 32nd round. The participant scopes
 reuse to the authenticated identity, endpoint, privacy and directory generations.
 Disabling directory discovery, changing the preferred office or changing the
-signed local announcement retires old directory channels.
+signed local announcement retires old directory channels. Failed endpoints use
+jittered exponential retries up to 60 seconds and retain the previously negotiated
+version until its upgrade probe is due. Endpoint or network-generation changes
+admit discovery again. The relay verifies registration and optional consent
+before publishing the new lease and origin together. Each admitted snapshot row
+is encoded once and packed within the negotiated frame limit.
 
 A managed permit follows the connection lifetime. The accept loop reserves
 capacity before accepting and retains inbound handshake bounds. Opposite-direction

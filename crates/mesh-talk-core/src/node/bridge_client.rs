@@ -69,6 +69,27 @@ struct RelayQueryState {
     upgrade_at: Instant,
 }
 
+impl RelayQueryState {
+    fn after_failure(
+        endpoint: std::net::SocketAddr,
+        previous: Option<&Self>,
+        now: Instant,
+    ) -> Self {
+        let failures = previous.map_or(1, |old| old.failures.saturating_add(1));
+        let ceiling_ms = (1u64 << failures.min(6)).min(60) * 1000;
+        let jitter = uuid::Uuid::new_v4().as_u128() as u64 % (ceiling_ms / 5 + 1);
+        let retry_at = now + Duration::from_millis(ceiling_ms * 4 / 5 + jitter);
+        let known = previous.filter(|old| old.upgrade_at > now);
+        Self {
+            endpoint,
+            failures,
+            retry_at,
+            version: known.map_or(0, |old| old.version),
+            upgrade_at: known.map_or(now, |old| old.upgrade_at),
+        }
+    }
+}
+
 #[derive(Debug)]
 enum QueryFailure {
     Unavailable,
@@ -377,25 +398,12 @@ impl Node {
                     Some(response)
                 }
                 Err(_) => {
-                    let failures = refresh
+                    let previous = refresh
                         .relays
                         .get(&key)
-                        .filter(|old| old.endpoint == relay.addr)
-                        .map_or(1, |old| old.failures.saturating_add(1));
-                    let ceiling =
-                        (1u64 << failures.min(6)).min(DIRECTORY_REFRESH_INTERVAL.as_secs()) * 1000;
-                    let delay = ceiling * 4 / 5
-                        + (uuid::Uuid::new_v4().as_u128() as u64 % (ceiling / 5 + 1));
-                    refresh.relays.insert(
-                        key,
-                        RelayQueryState {
-                            endpoint: relay.addr,
-                            failures,
-                            retry_at: received + Duration::from_millis(delay),
-                            version: 0,
-                            upgrade_at: received,
-                        },
-                    );
+                        .filter(|old| old.endpoint == relay.addr);
+                    let next = RelayQueryState::after_failure(relay.addr, previous, received);
+                    refresh.relays.insert(key, next);
                     None
                 }
             };
@@ -1354,6 +1362,37 @@ mod tests {
                 .notified()
                 .now_or_never()
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn unavailable_directory_backs_off_and_preserves_negotiated_version_until_probe() {
+        let now = Instant::now();
+        let endpoint = "127.0.0.1:47479".parse().unwrap();
+        let mut state = RelayQueryState {
+            endpoint,
+            failures: 0,
+            retry_at: now,
+            version: 2,
+            upgrade_at: now + Duration::from_secs(60),
+        };
+        for ceiling in [2, 4, 8, 16, 32, 60, 60] {
+            state = RelayQueryState::after_failure(endpoint, Some(&state), now);
+            assert_eq!(state.version, 2);
+            let delay = state.retry_at.duration_since(now);
+            assert!(
+                (Duration::from_millis(ceiling * 800)..=Duration::from_secs(ceiling))
+                    .contains(&delay)
+            );
+        }
+        let later = now + Duration::from_secs(61);
+        assert_eq!(
+            RelayQueryState::after_failure(endpoint, Some(&state), later).version,
+            0
+        );
+        assert_eq!(
+            RelayQueryState::after_failure(endpoint, None, later).failures,
+            1
         );
     }
 

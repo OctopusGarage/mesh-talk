@@ -1,5 +1,7 @@
 //! Constant-size, authenticated no-change proofs. Cache eviction only costs a full round.
 use super::*;
+use crate::postoffice::storage::role::inventory::view::InventoryCheckpoint;
+mod tail;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -16,6 +18,7 @@ type Stamp = [u8; 32];
 type Pair = (Stamp, Stamp);
 struct Entry {
     proof: Option<Pair>,
+    checkpoint: Option<InventoryCheckpoint>,
     unsupported_until: Option<Instant>,
     used: Instant,
 }
@@ -44,7 +47,13 @@ impl ConditionalState {
                 .is_none_or(|until| until <= Instant::now())
         })
     }
-    fn put(&self, peer: &PublicIdentity, proof: Option<Pair>, unsupported_until: Option<Instant>) {
+    fn put(
+        &self,
+        peer: &PublicIdentity,
+        proof: Option<Pair>,
+        checkpoint: Option<InventoryCheckpoint>,
+        unsupported_until: Option<Instant>,
+    ) {
         let mut peers = self.peers.lock().expect("conditional peer cache");
         if peers.len() >= MAX_PEERS
             && !peers.contains_key(&key(peer))
@@ -59,13 +68,14 @@ impl ConditionalState {
             key(peer),
             Entry {
                 proof,
+                checkpoint,
                 unsupported_until,
                 used: Instant::now(),
             },
         );
     }
     pub(super) fn unsupported(&self, peer: &PublicIdentity) {
-        self.put(peer, None, Some(Instant::now() + CAPABILITY_RETRY));
+        self.put(peer, None, None, Some(Instant::now() + CAPABILITY_RETRY));
     }
     fn may_skip(&self, peer: &PublicIdentity, local: Option<Stamp>) -> bool {
         let Some(local) = local else {
@@ -89,14 +99,16 @@ impl ConditionalState {
     }
     fn remember(&self, proof: &ProofContext) {
         if let (Some(local), Some(remote)) = (proof.local, proof.remote) {
-            self.put(&proof.peer, Some((local, remote)), None);
+            self.put(&proof.peer, Some((local, remote)), proof.checkpoint, None);
         }
     }
 }
 pub(super) struct ProofContext {
     peer: PublicIdentity,
-    local: Option<Stamp>,
+    pub(super) local: Option<Stamp>,
     remote: Option<Stamp>,
+    checkpoint: Option<InventoryCheckpoint>,
+    pub(super) subset: Option<Vec<ConversationId>>,
 }
 fn encode_offer(stamp: Option<Stamp>) -> Vec<u8> {
     let mut bytes = OFFER.to_vec();
@@ -164,20 +176,27 @@ fn decode_decision(bytes: &[u8]) -> Result<u8, IndexedRelayError> {
     }
 }
 impl IndexedRelayEndpoint {
-    fn conditional_stamp(&self) -> Result<Option<Stamp>, IndexedRelayError> {
+    fn conditional_snapshot(
+        &self,
+    ) -> Result<Option<(Stamp, InventoryCheckpoint)>, IndexedRelayError> {
         Ok(self
             .office
             .state
-            .conditional_inventory_stamp_at(unix_now())?
-            .map(|stamp| {
+            .conditional_inventory_snapshot_at(unix_now())?
+            .map(|(stamp, checkpoint)| {
                 let mut hash = Sha256::new();
-                hash.update(b"mesh-talk-federation-runtime-stamp-v1");
+                hash.update(b"mesh-talk-federation-runtime-stamp-v2");
                 hash.update(self.conditional.nonce);
                 hash.update(stamp);
-                hash.finalize().into()
+                let mut token: Stamp = hash.finalize().into();
+                token[..tail::CAPABILITY.len()].copy_from_slice(tail::CAPABILITY);
+                (token, checkpoint)
             }))
     }
-    fn stamp_matches(&self, stamp: Option<Stamp>) -> Result<bool, IndexedRelayError> {
+    fn conditional_stamp(&self) -> Result<Option<Stamp>, IndexedRelayError> {
+        Ok(self.conditional_snapshot()?.map(|(stamp, _)| stamp))
+    }
+    pub(super) fn stamp_matches(&self, stamp: Option<Stamp>) -> Result<bool, IndexedRelayError> {
         Ok(stamp.is_some() && self.conditional_stamp()? == stamp)
     }
     pub(super) async fn sync_conditional(
@@ -203,10 +222,12 @@ impl IndexedRelayEndpoint {
         started: Instant,
     ) -> Result<Option<SessionOwner>, IndexedRelayError> {
         // A known full exchange keeps the established fail-before-connect storage
-        // boundary. Only an already proven local token may defer this allocation.
-        if self
-            .conditional
-            .may_skip(expected, self.conditional_stamp()?)
+        // boundary. A reusable proof or a complete bounded append tail can defer it.
+        let snapshot = self.conditional_snapshot()?;
+        if self.conditional.may_skip(expected, snapshot.map(|s| s.0))
+            || self
+                .append_offer(expected, snapshot.map(|s| s.1))?
+                .is_some()
         {
             Ok(None)
         } else {
@@ -220,18 +241,42 @@ impl IndexedRelayEndpoint {
         started: Instant,
         owner: Option<SessionOwner>,
     ) -> Result<usize, IndexedRelayError> {
-        let local = self.conditional_stamp()?;
+        let snapshot = self.conditional_snapshot()?;
+        let local = snapshot.map(|s| s.0);
         send_frame(channel, &encode_offer(local)).await?;
         let remote = receive_offer(channel).await?;
-        let proof = ProofContext {
+        let mut proof = ProofContext {
             peer: expected.clone(),
             local,
             remote,
+            checkpoint: snapshot.map(|s| s.1),
+            subset: None,
         };
         let candidate =
             owner.is_none() && self.conditional.matches(&proof) && self.stamp_matches(local)?;
-        send_frame(channel, &decision(u8::from(candidate))).await?;
-        match decode_decision(&channel.recv().await?)? {
+        let offer = if !candidate && tail::capable(remote) {
+            self.append_offer(expected, proof.checkpoint)?
+        } else {
+            None
+        };
+        let request = offer
+            .as_ref()
+            .map_or_else(|| decision(u8::from(candidate)), tail::encode);
+        send_frame(channel, &request).await?;
+        let response = channel.recv().await?;
+        let mode = if let Some(answer) = tail::decode(&response)? {
+            let offered = offer.as_ref().ok_or("unrequested inventory tail")?;
+            proof.subset = Some(tail::agreed(offered, &answer)?);
+            if proof.subset.as_ref().is_some_and(Vec::is_empty) {
+                self.fast_presence(channel, &proof, true).await?;
+                self.conditional.remember(&proof);
+                return Ok(0);
+            }
+            0
+        } else {
+            decode_decision(&response)?
+        };
+        match mode {
             1 if candidate => {
                 self.fast_presence(channel, &proof, true).await?;
                 Ok(0)
@@ -254,14 +299,26 @@ impl IndexedRelayEndpoint {
         started: Instant,
     ) -> Result<(), IndexedRelayError> {
         let remote = receive_offer(channel).await?;
-        let local = self.conditional_stamp()?;
+        let snapshot = self.conditional_snapshot()?;
+        let local = snapshot.map(|s| s.0);
         send_frame(channel, &encode_offer(local)).await?;
-        let proof = ProofContext {
+        let mut proof = ProofContext {
             peer: channel.peer_identity().clone(),
             local,
             remote,
+            checkpoint: snapshot.map(|s| s.1),
+            subset: None,
         };
-        let candidate = decode_decision(&channel.recv().await?)?;
+        let request = channel.recv().await?;
+        let offered = tail::decode(&request)?;
+        if offered.is_some() && (!tail::capable(remote) || local.is_none()) {
+            return Err("inventory tail requires current capable offers".into());
+        }
+        let candidate = if offered.is_some() {
+            0
+        } else {
+            decode_decision(&request)?
+        };
         if candidate == 2 {
             return Err("invalid requester retry decision".into());
         }
@@ -273,7 +330,24 @@ impl IndexedRelayEndpoint {
             }
             return Err(error);
         }
-        send_frame(channel, &decision(u8::from(fast))).await?;
+        let answer = if let Some(offered) = offered {
+            self.append_offer(&proof.peer, proof.checkpoint)?
+                .filter(|answer| offered.base == (answer.base.1, answer.base.0))
+                .map(|answer| (offered, answer))
+        } else {
+            None
+        };
+        if let Some((offered, answer)) = answer {
+            proof.subset = Some(tail::agreed(&offered, &answer)?);
+            send_frame(channel, &tail::encode(&answer)).await?;
+            if proof.subset.as_ref().is_some_and(Vec::is_empty) {
+                self.fast_presence(channel, &proof, false).await?;
+                self.conditional.remember(&proof);
+                return Ok(());
+            }
+        } else {
+            send_frame(channel, &decision(u8::from(fast))).await?;
+        }
         if fast {
             self.fast_presence(channel, &proof, false).await
         } else {
@@ -383,6 +457,8 @@ mod tests {
             },
             local: Some([3; 32]),
             remote: Some([4; 32]),
+            checkpoint: None,
+            subset: None,
         }
     }
     #[test]
@@ -447,6 +523,8 @@ mod tests {
                 peer: channel.peer_identity().clone(),
                 local: local_stamp,
                 remote: remote_stamp,
+                checkpoint: None,
+                subset: None,
             };
             assert!(remote.conditional.matches(&proof));
             send_frame(&mut channel, &encode_offer(local_stamp))

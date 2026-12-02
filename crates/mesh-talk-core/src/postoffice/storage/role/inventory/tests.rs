@@ -89,6 +89,17 @@ fn conditional_inventory_stamp_is_read_only_and_requires_preparation() {
             })
             .unwrap()
     };
+    let stamp_reprepares = || {
+        state
+            .profile
+            .database()
+            .read(|c| {
+                let statement = c.prepare_cached(view::SELECT_CONDITIONAL_STAMP)?;
+                Ok(statement.reset_status(rusqlite::StatementStatus::RePrepare))
+            })
+            .unwrap()
+    };
+    stamp_reprepares();
     let pages_before = page_writes();
     for _ in 0..32 {
         assert_eq!(
@@ -105,6 +116,7 @@ fn conditional_inventory_stamp_is_read_only_and_requires_preparation() {
         before
     );
     assert_eq!(page_writes(), pages_before);
+    assert_eq!(stamp_reprepares(), 0);
     state
         .record(&event(&identity, conversation(1), 2), 100, None)
         .unwrap();

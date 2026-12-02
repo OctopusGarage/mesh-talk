@@ -62,5 +62,20 @@ fn actual_role_selectors_bound_engine_steps_with_many_expired_rows() {
             )
             .unwrap();
         assert!(detail.contains(index), "{label}: {detail}");
+        if label == "next-after-cutoff" {
+            stmt.reset_status(StatementStatus::RePrepare);
+            for cutoff in [0u64, 1, u64::MAX] {
+                assert!(
+                    stmt.query_row(
+                        params![RELAY_ARRIVALS.as_slice(), cutoff.to_be_bytes().as_slice()],
+                        |row| row.get::<_, Vec<u8>>(0)
+                    )
+                    .optional()
+                    .unwrap()
+                    .is_none()
+                );
+            }
+            assert_eq!(stmt.get_status(StatementStatus::RePrepare), 0);
+        }
     }
 }

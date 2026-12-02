@@ -1743,7 +1743,10 @@ identity/cursor lookups, typed parameter expressions must preserve the owning
 BLOB/INTEGER comparisons and indexed query plan while avoiding that repeated
 work. Validate actual reprepare counts and `EXPLAIN QUERY PLAN`, alongside the
 existing revision, corruption and federation mismatch controls; retaining a VM
-alone does not prove compilation reuse.
+alone does not prove compilation reuse. When the caller already knows the event
+scope, check exact membership through the existing covering index while retaining
+the surrounding custody and expiry checks. The indexed plan and warmed statement
+regressions cover session-scoped and ordinary post-office reads.
 
 An idempotent update can still allocate an entire collection before returning
 unchanged. Perform borrowed no-op, identity and capacity checks before copying;

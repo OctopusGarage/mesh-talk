@@ -279,6 +279,14 @@ active transfers. Snapshots keep their existing restart ownership through
 retirement. Bridge directory renewals run only while registration is allowed.
 See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).
 
+## Scope federation comparison to proven mailbox changes
+
+After two post offices confirm equal inventories, consecutive committed appends
+can identify the complete set of affected federated mailboxes. Keep this proof
+in the endpoint lifetime and fall back to a full comparison on uncertain history
+or visibility. A local-only arrival can then avoid durable inventory staging.
+See [federation refreshes](post-office-federation.md#unchanged-federation-refreshes).
+
 ## Measure post-office idle storage over a full hour
 
 Use separate process disk read and write budgets for a populated, converged

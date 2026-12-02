@@ -94,10 +94,7 @@ impl IndexedRelayState {
             if self.eligible_on(c, conv, cutoff)?.is_none() {
                 return Ok(false);
             }
-            Ok(self
-                .repository
-                .event_conversation_on(c, id)?
-                .is_some_and(|scope| scope == *conv))
+            self.repository.retained_in_scope_on(c, conv, id)
         })
     }
     pub(crate) fn session_consent_at(

@@ -314,16 +314,19 @@ impl IndexedRelayEndpoint {
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_inventory(channel, &lease, &view).await?;
-        receive_inventory(channel, &lease).await.map_err(|error| {
-            if conditional.is_some() && matches!(error, IndexedRelayError::UnsupportedVersion) {
-                IndexedRelayError::Protocol(
-                    "conditional federation closed after negotiation".into(),
-                )
-            } else {
-                error
-            }
-        })?;
+        self.send_selected_inventory(channel, &lease, &view, conditional)
+            .await?;
+        receive_selected_inventory(channel, &lease, conditional)
+            .await
+            .map_err(|error| {
+                if conditional.is_some() && matches!(error, IndexedRelayError::UnsupportedVersion) {
+                    IndexedRelayError::Protocol(
+                        "conditional federation closed after negotiation".into(),
+                    )
+                } else {
+                    error
+                }
+            })?;
         self.correct_origins(&lease).await?;
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         self.office
@@ -387,6 +390,28 @@ impl IndexedRelayEndpoint {
             }
             tokio::task::yield_now().await;
         }
+    }
+    async fn send_selected_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        channel: &mut SecureChannel<IO>,
+        lease: &SessionLease,
+        view: &InventoryView,
+        proof: Option<&ProofContext>,
+    ) -> Result<(), IndexedRelayError> {
+        if let Some(proof) = proof
+            && let Some(ids) = &proof.subset
+        {
+            if !self.stamp_matches(proof.local)? {
+                return Err(LogError::StaleCursor.into());
+            }
+            let entries =
+                self.office
+                    .state
+                    .selected_inventory_subset_at(view, lease, ids, unix_now())?;
+            send_frame(channel, &encode_page(&entries, true)?).await?;
+            return Ok(());
+        }
+        self.send_inventory(channel, lease, view).await
     }
     /// Two bounded emitted page buffers at most. Raw empty/nonfederated slices
     /// are coalesced before frame accounting. One bounded lookahead determines
@@ -588,14 +613,15 @@ impl IndexedRelayEndpoint {
         let lease = owner.lease();
         let (limit, routed, origins) = inventory_presence_profile(request);
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
-        receive_inventory(channel, &lease).await?;
+        receive_selected_inventory(channel, &lease, conditional).await?;
         self.correct_origins(&lease).await?;
         let view = self
             .office
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_inventory(channel, &lease, &view).await?;
+        self.send_selected_inventory(channel, &lease, &view, conditional)
+            .await?;
         send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
         for _ in 0..10_000 {
@@ -641,6 +667,24 @@ impl IndexedRelayEndpoint {
         }
         Ok(())
     }
+}
+async fn receive_selected_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    channel: &mut SecureChannel<IO>,
+    lease: &SessionLease,
+    proof: Option<&ProofContext>,
+) -> Result<(), IndexedRelayError> {
+    if let Some(ids) = proof.and_then(|p| p.subset.as_deref()) {
+        let (entries, last) = decode_page(&channel.recv().await?)?;
+        if !last
+            || entries.len() > ids.len()
+            || entries.iter().any(|entry| !ids.contains(&entry.id))
+        {
+            return Err("inventory exceeded negotiated tail".into());
+        }
+        lease.receive_page(&entries, true, unix_now())?;
+        return Ok(());
+    }
+    receive_inventory(channel, lease).await
 }
 async fn receive_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     channel: &mut SecureChannel<IO>,

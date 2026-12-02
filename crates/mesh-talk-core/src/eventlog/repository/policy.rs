@@ -27,6 +27,23 @@ impl EventRepository {
         })
     }
 
+    /// Physical membership only. The caller checks current mailbox eligibility.
+    pub(crate) fn retained_in_scope_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        id: &EventId,
+    ) -> Result<bool, LogError> {
+        Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?.query_row(
+            params![
+                self.domain.0.as_slice(),
+                conv.as_bytes().as_slice(),
+                id.as_bytes().as_slice()
+            ],
+            |row| row.get(0),
+        )?)
+    }
+
     pub(crate) fn event_conversation_on(
         &self,
         c: &Connection,

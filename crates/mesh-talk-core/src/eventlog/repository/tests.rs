@@ -811,7 +811,9 @@ fn indexed_selectors_have_covering_id_plan_and_no_temporary_sort() {
     let db = database(&dir);
     EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
     db.read(|c| {
+        let scoped = format!("EXPLAIN QUERY PLAN {SELECT_SCOPED_RETAINED_ID}");
         for sql in [
+            scoped.as_str(),
             "EXPLAIN QUERY PLAN SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2 ORDER BY id",
             "EXPLAIN QUERY PLAN SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2 AND id>?3 ORDER BY id LIMIT 8",
         ] {

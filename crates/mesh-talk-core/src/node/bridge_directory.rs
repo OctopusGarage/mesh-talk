@@ -188,6 +188,52 @@ impl BridgeDirectory {
         self.office_name = super::discovery_origin::valid_name(name).then(|| name.to_owned());
     }
 
+    fn request_origin(
+        &self,
+        request: &[u8],
+        participant: &PublicIdentity,
+        office: Option<&DeviceIdentity>,
+        unix_now: u64,
+    ) -> Result<Option<RegistrationOrigin>, ()> {
+        let Some(body) = origin_body(request) else {
+            return Ok(None);
+        };
+        let consent = bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .with_limit(MAX_PLAINTEXT as u64)
+            .reject_trailing_bytes()
+            .deserialize::<Option<OriginConsent>>(body)
+            .map_err(|_| ())?;
+        let (Some(consent), Some(office), Some(name)) =
+            (consent, office, self.office_name.as_deref())
+        else {
+            return Ok(None);
+        };
+        let origin = RegistrationOrigin::new(office, name, consent).ok_or(())?;
+        origin
+            .valid_for(participant, unix_now)
+            .then_some(Some(origin))
+            .ok_or(())
+    }
+
+    fn commit_origin(
+        &mut self,
+        id: &str,
+        office: Option<&DeviceIdentity>,
+        origin: Option<RegistrationOrigin>,
+    ) {
+        let Some(office) = office else { return };
+        let public = office.public();
+        if let Some(origin) = origin {
+            self.origins.insert(id.to_owned(), origin);
+        } else if self.origins.get(id).is_some_and(|old| old.is_from(&public)) {
+            // A local opt-out can withdraw only this office's own attestation.
+            self.origins.remove(id);
+        }
+        self.set_office_public(public);
+    }
+
+    #[cfg(test)]
     pub(crate) fn apply_origin_request(
         &mut self,
         request: &[u8],
@@ -195,45 +241,14 @@ impl BridgeDirectory {
         office: Option<&DeviceIdentity>,
         unix_now: u64,
     ) -> bool {
-        if let Some(office) = office {
-            self.set_office_public(office.public());
-        }
-        // A local opt-out can withdraw only this office's own attestation.
-        // An unsigned omission cannot revoke another office's signed proof.
-        let id = participant.user_id();
-        if office.is_some_and(|office| {
-            self.origins
-                .get(&id)
-                .is_some_and(|origin| origin.is_from(&office.public()))
-        }) {
-            self.origins.remove(&id);
-        }
-        let Some(body) = origin_body(request) else {
-            return true;
-        };
-        let Ok(consent) = bincode::DefaultOptions::new()
-            .with_fixint_encoding()
-            .with_limit(MAX_PLAINTEXT as u64)
-            .reject_trailing_bytes()
-            .deserialize::<Option<OriginConsent>>(body)
-        else {
+        let Ok(origin) = self.request_origin(request, participant, office, unix_now) else {
             return false;
         };
-        if let Some(consent) = consent {
-            let (Some(office), Some(name)) = (office, self.office_name.as_deref()) else {
-                return true;
-            };
-            if !self.members.contains_key(&participant.user_id()) {
-                return false;
-            }
-            let Some(origin) = RegistrationOrigin::new(office, name, consent) else {
-                return false;
-            };
-            if !origin.valid_for(participant, unix_now) {
-                return false;
-            }
-            self.origins.insert(participant.user_id(), origin);
+        let id = participant.user_id();
+        if !self.members.contains_key(&id) {
+            return false;
         }
+        self.commit_origin(&id, office, origin);
         true
     }
 
@@ -364,6 +379,7 @@ impl BridgeDirectory {
 
     /// The caller's Noise-authenticated presence is the only admissible proof.
     /// A request body cannot nominate an identity or an address on its behalf.
+    #[cfg(test)]
     pub fn register(
         &mut self,
         public: &PublicIdentity,
@@ -371,10 +387,23 @@ impl BridgeDirectory {
         publicly_visible: bool,
         now: Instant,
     ) -> Option<Vec<Announce>> {
+        self.register_with_origin(public, presence, publicly_visible, now, None, None)
+    }
+
+    fn register_with_origin(
+        &mut self,
+        public: &PublicIdentity,
+        presence: Option<&Announce>,
+        publicly_visible: bool,
+        now: Instant,
+        office: Option<&DeviceIdentity>,
+        origin: Option<RegistrationOrigin>,
+    ) -> Option<Vec<Announce>> {
+        let unix_now = unix_seconds_now();
         self.members
             .retain(|_, (_, seen)| now.saturating_duration_since(*seen) < TTL);
         self.remote_members
-            .retain(|_, proof| proof.expires_at_secs > unix_seconds_now());
+            .retain(|_, proof| proof.expires_at_secs > unix_now);
         let proof = presence.filter(|proof| {
             publicly_visible
                 && !proof.post_office
@@ -385,9 +414,10 @@ impl BridgeDirectory {
             return None;
         }
         self.origins
-            .retain(|_, origin| origin.expires_at_secs() > unix_seconds_now());
+            .retain(|_, origin| origin.expires_at_secs() > unix_now);
         self.members
             .insert(proof.user_id.clone(), (proof.clone(), now));
+        self.commit_origin(&proof.user_id, office, origin);
         // A fresh origin registration renews its lease and must reach other relays.
         self.changes
             .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -594,24 +624,24 @@ pub(crate) async fn serve<IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unp
         }
         let pages = {
             let mut directory = directory.lock().expect("directory lock");
+            let Ok(origin) = directory.request_origin(
+                &request,
+                channel.peer_identity(),
+                signer,
+                unix_seconds_now(),
+            ) else {
+                return Ok(());
+            };
             directory
-                .register(
+                .register_with_origin(
                     channel.peer_identity(),
                     channel.peer_announcement(),
                     channel.peer_publicly_visible(),
                     Instant::now(),
+                    signer,
+                    origin,
                 )
-                .and_then(|peers| {
-                    directory
-                        .apply_origin_request(
-                            &request,
-                            channel.peer_identity(),
-                            signer,
-                            unix_seconds_now(),
-                        )
-                        .then(|| directory.encode_snapshot(&request, &peers))
-                        .flatten()
-                })
+                .and_then(|peers| directory.encode_snapshot(&request, &peers))
         };
         let Some(pages) = pages else { return Ok(()) };
         tokio::time::timeout(DIRECTORY_RESPONSE_TIMEOUT, async {
@@ -665,34 +695,27 @@ impl BridgeDirectory {
                 .map(|entry| (entry.presence.announce.user_id.clone(), entry))
                 .collect();
             let gateway = self.gateway_route();
-            return encode_pages(proofs, |selected, last| {
-                let entries: Vec<_> = selected
-                    .iter()
-                    .map(|proof| {
-                        entries.get(&proof.user_id).cloned().unwrap_or_else(|| {
-                            FederatedPresenceWithOrigin {
-                                presence: FederatedPresence {
-                                    announce: proof.clone(),
-                                    expires_at_secs: now,
-                                },
-                                origin: None,
-                                origin_hops: None,
-                            }
-                        })
-                    })
-                    .collect();
-                let mut bytes = if request.starts_with(REQUEST_V7) {
-                    RESPONSE_V7
+            let header = if request.starts_with(REQUEST_V7) {
+                RESPONSE_V7
+            } else {
+                RESPONSE_V6
+            };
+            return encode_pages(proofs, header, gateway.as_ref(), |bytes, proof| {
+                if let Some(entry) = entries.get(&proof.user_id) {
+                    bincode::serialize_into(bytes, entry)
                 } else {
-                    RESPONSE_V6
+                    bincode::serialize_into(
+                        bytes,
+                        &FederatedPresenceWithOrigin {
+                            presence: FederatedPresence {
+                                announce: proof.clone(),
+                                expires_at_secs: now,
+                            },
+                            origin: None,
+                            origin_hops: None,
+                        },
+                    )
                 }
-                .to_vec();
-                bytes.push(u8::from(last));
-                bytes.extend(
-                    bincode::serialize(&(entries, gateway_on_page(selected, gateway.as_ref())))
-                        .ok()?,
-                );
-                (bytes.len() <= MAX_PLAINTEXT).then_some(bytes)
             });
         }
         if request == REQUEST_V5 {
@@ -703,28 +726,21 @@ impl BridgeDirectory {
                 .map(|p| (p.presence.announce.user_id.clone(), p))
                 .collect();
             let gateway = self.gateway_route();
-            return encode_pages(proofs, |selected, last| {
-                let entries: Vec<_> = selected
-                    .iter()
-                    .map(|proof| {
-                        metadata.get(&proof.user_id).cloned().unwrap_or_else(|| {
-                            FederatedPresenceSource {
-                                presence: FederatedPresence {
-                                    announce: proof.clone(),
-                                    expires_at_secs: now,
-                                },
-                                origin_hops: None,
-                            }
-                        })
-                    })
-                    .collect();
-                let mut bytes = Vec::from(RESPONSE_V5);
-                bytes.push(u8::from(last));
-                bytes.extend_from_slice(
-                    &bincode::serialize(&(entries, gateway_on_page(selected, gateway.as_ref())))
-                        .ok()?,
-                );
-                (bytes.len() <= MAX_PLAINTEXT).then_some(bytes)
+            return encode_pages(proofs, RESPONSE_V5, gateway.as_ref(), |bytes, proof| {
+                if let Some(entry) = metadata.get(&proof.user_id) {
+                    bincode::serialize_into(bytes, entry)
+                } else {
+                    bincode::serialize_into(
+                        bytes,
+                        &FederatedPresenceSource {
+                            presence: FederatedPresence {
+                                announce: proof.clone(),
+                                expires_at_secs: now,
+                            },
+                            origin_hops: None,
+                        },
+                    )
+                }
             });
         }
         if request != REQUEST_V4 {
@@ -737,21 +753,9 @@ impl BridgeDirectory {
             .map(|p| (p.announce.user_id, p.expires_at_secs))
             .collect();
         let gateway = self.gateway_route();
-        encode_pages(proofs, |selected, last| {
-            let entries: Vec<_> = selected
-                .iter()
-                .map(|proof| FederatedPresence {
-                    announce: proof.clone(),
-                    expires_at_secs: expiry.get(&proof.user_id).copied().unwrap_or(now),
-                })
-                .collect();
-            let mut bytes = Vec::from(RESPONSE_V4);
-            bytes.push(u8::from(last));
-            bytes.extend_from_slice(
-                &bincode::serialize(&(entries, gateway_on_page(selected, gateway.as_ref())))
-                    .ok()?,
-            );
-            (bytes.len() <= MAX_PLAINTEXT).then_some(bytes)
+        encode_pages(proofs, RESPONSE_V4, gateway.as_ref(), |bytes, proof| {
+            let deadline = expiry.get(&proof.user_id).copied().unwrap_or(now);
+            bincode::serialize_into(bytes, &(proof, deadline))
         })
     }
 }
@@ -801,7 +805,9 @@ pub fn legacy_request() -> &'static [u8] {
 }
 
 pub fn encode_response(proofs: &[Announce]) -> Option<Vec<Vec<u8>>> {
-    encode_pages(proofs, frame)
+    encode_pages(proofs, RESPONSE, None, |bytes, proof| {
+        bincode::serialize_into(bytes, proof)
+    })
 }
 
 const RESPONSE_V2: &[u8] = b"MTBD2R";
@@ -816,45 +822,73 @@ pub fn encode_response_with_gateway(
     {
         return None;
     }
-    encode_pages(proofs, |selected, last| {
-        frame_v2(selected, gateway_on_page(selected, gateway.as_ref()), last)
+    encode_pages(proofs, RESPONSE_V2, gateway.as_ref(), |bytes, proof| {
+        bincode::serialize_into(bytes, proof)
     })
 }
 
 fn encode_pages(
     proofs: &[Announce],
-    frame_page: impl Fn(&[Announce], bool) -> Option<Vec<u8>>,
+    header: &[u8],
+    gateway: Option<&GatewayRoute>,
+    mut encode_entry: impl FnMut(&mut Vec<u8>, &Announce) -> bincode::Result<()>,
 ) -> Option<Vec<Vec<u8>>> {
     let mut ordered: Vec<_> = proofs
         .iter()
         .filter(|proof| valid_directory_proof(proof))
-        .cloned()
         .collect();
     ordered.sort_by(|a, b| a.user_id.cmp(&b.user_id));
+
+    // All versions use fixed-int bincode: a u64 row count followed by the
+    // concatenated entries. V2 and later append the page-local optional route.
+    let mut prefix = header.to_vec();
+    prefix.push(0);
+    let count_offset = prefix.len();
+    prefix.extend(0u64.to_le_bytes());
+    let no_route: &[u8] = if header == RESPONSE { &[] } else { &[0] };
+    let route = bincode::serialize(&gateway).ok()?;
     let mut pages = Vec::new();
-    let mut selected = Vec::new();
+    let mut page = prefix.clone();
+    let mut count = 0u64;
+    let mut suffix = no_route;
+    let mut entry = Vec::new();
     for proof in ordered {
-        selected.push(proof);
-        if frame_page(&selected, false).is_none() {
-            let overflow = selected.pop()?;
-            if selected.is_empty() {
+        entry.clear();
+        encode_entry(&mut entry, proof).ok()?;
+        let carries_route = gateway.is_some_and(|(id, _)| *id == proof.user_id);
+        let candidate_suffix = if carries_route {
+            route.as_slice()
+        } else {
+            suffix
+        };
+        if page.len() + entry.len() + candidate_suffix.len() > MAX_PLAINTEXT {
+            if count == 0 {
                 return None;
             }
-            pages.push(frame_page(&selected, false)?);
-            selected = vec![overflow];
+            page[count_offset..prefix.len()].copy_from_slice(&count.to_le_bytes());
+            page.extend_from_slice(suffix);
+            pages.push(page);
+            page = prefix.clone();
+            count = 0;
+            suffix = no_route;
         }
+        if carries_route {
+            suffix = &route;
+        }
+        if page.len() + entry.len() + suffix.len() > MAX_PLAINTEXT {
+            return None;
+        }
+        page.extend_from_slice(&entry);
+        count += 1;
     }
-    pages.push(frame_page(&selected, true)?);
+    page[header.len()] = 1;
+    page[count_offset..prefix.len()].copy_from_slice(&count.to_le_bytes());
+    page.extend_from_slice(suffix);
+    pages.push(page);
     Some(pages)
 }
 
-fn gateway_on_page<'a>(
-    proofs: &[Announce],
-    gateway: Option<&'a (String, u16)>,
-) -> Option<&'a (String, u16)> {
-    gateway.filter(|(id, _)| proofs.iter().any(|proof| &proof.user_id == id))
-}
-
+#[cfg(test)]
 fn frame_v2(proofs: &[Announce], gateway: Option<&(String, u16)>, last: bool) -> Option<Vec<u8>> {
     let mut bytes = Vec::from(RESPONSE_V2);
     bytes.push(u8::from(last));
@@ -882,13 +916,6 @@ pub fn decode_response_with_gateway(bytes: &[u8]) -> Option<DirectoryPage> {
         return None;
     }
     Some((proofs, gateway, body[0] == 1))
-}
-
-fn frame(proofs: &[Announce], last: bool) -> Option<Vec<u8>> {
-    let mut bytes = Vec::from(RESPONSE);
-    bytes.push(u8::from(last));
-    bytes.extend_from_slice(&bincode::serialize(proofs).ok()?);
-    (bytes.len() <= MAX_PLAINTEXT).then_some(bytes)
 }
 
 pub fn decode_response(bytes: &[u8]) -> Option<(Vec<Announce>, bool)> {
@@ -1143,6 +1170,65 @@ mod tests {
             tokio::join!(serving, querying);
             drop(held);
             assert_eq!(slots.available_permits(), MAX_REUSABLE_SESSIONS);
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_directory_registration_preserves_presence_origin_and_generation() {
+        use crate::transport::SecureChannel;
+        let directory = Arc::new(Mutex::new(BridgeDirectory::default()));
+        directory.lock().unwrap().set_office_name("Office");
+        let user = DeviceIdentity::generate();
+        let office = DeviceIdentity::generate();
+        let office_key = office.public();
+        let proof = Announce::new_with_account(&user, &Account::generate(), "participant", 47474);
+        let malformed = [REQUEST_V6, &[0, 0]].concat();
+        let wrong_user = origin_request(&DeviceIdentity::generate(), &office_key, true);
+        let mut previous_seen = None;
+        let mut previous_origin = None;
+        for (round, request) in [
+            malformed.clone(),
+            origin_request(&user, &office_key, true),
+            malformed,
+            wrong_user,
+            origin_request(&user, &office_key, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (outgoing, incoming) = tokio::io::duplex(MAX_PLAINTEXT * 2);
+            let (client, server) = tokio::join!(
+                SecureChannel::connect_with_presence(
+                    outgoing,
+                    &user,
+                    Some(&office_key),
+                    Some(&proof)
+                ),
+                SecureChannel::accept(incoming, &office)
+            );
+            let mut client = client.unwrap();
+            let mut server = server.unwrap();
+            client.send(&request).await.unwrap();
+            let first = server.recv().await.unwrap();
+            serve(&mut server, &directory, &first, Some(&office))
+                .await
+                .unwrap();
+            drop(server);
+            let accepted = round == 1 || round == 4;
+            assert_eq!(client.recv().await.is_ok(), accepted);
+            let directory = directory.lock().unwrap();
+            let seen = directory.members.get(&proof.user_id).map(|member| member.1);
+            let origin = directory.origins.get(&proof.user_id).cloned();
+            assert_eq!(*directory.changes.borrow(), [0, 1, 1, 1, 2][round]);
+            if accepted {
+                assert!(seen.is_some());
+                assert_eq!(origin.is_some(), round == 1);
+            } else {
+                assert_eq!(seen, previous_seen);
+                assert_eq!(origin, previous_origin);
+            }
+            previous_seen = seen;
+            previous_origin = origin;
         }
     }
 
@@ -2089,8 +2175,21 @@ mod tests {
         let pages = encode_response_with_gateway(&proofs, Some(route.clone())).unwrap();
         assert!(pages.len() > 1);
         let mut found = Vec::new();
+        let mut previous_entries: Vec<Announce> = Vec::new();
         for page in pages {
-            let (entries, gateway, _) = decode_response_with_gateway(&page).unwrap();
+            let (entries, gateway, last) = decode_response_with_gateway(&page).unwrap();
+            assert_eq!(page, frame_v2(&entries, gateway.as_ref(), last).unwrap());
+            if let Some(first) = entries.first()
+                && !previous_entries.is_empty()
+            {
+                previous_entries.push(first.clone());
+                let previous_route = previous_entries
+                    .iter()
+                    .any(|p| p.user_id == route.0)
+                    .then_some(&route);
+                assert!(frame_v2(&previous_entries, previous_route, false).is_none());
+            }
+            previous_entries = entries.clone();
             if let Some(gateway) = gateway {
                 assert_eq!(gateway, route);
                 assert!(entries.iter().any(|entry| entry.user_id == hub.user_id()));
@@ -2144,7 +2243,13 @@ mod tests {
                 )
             })
             .collect();
-        let pages = encode_response(&proofs).unwrap();
+        let mut encoded_entries = 0;
+        let pages = encode_pages(&proofs, RESPONSE, None, |bytes, proof| {
+            encoded_entries += 1;
+            bincode::serialize_into(bytes, proof)
+        })
+        .unwrap();
+        assert_eq!(encoded_entries, MAX_MEMBERS);
         assert!(pages.len() > 1);
         let mut decoded = Vec::new();
         for (i, page) in pages.iter().enumerate() {
