@@ -1,0 +1,3 @@
+Act as the research sub-agent for this task.
+
+Research issue 396 using first-party sources (e.g. Excalidraw integration and local group sync docs). Write short English research note tmp/issue-396-research.md with sources, recommendations and limits. No production changes. Return concise findings.
