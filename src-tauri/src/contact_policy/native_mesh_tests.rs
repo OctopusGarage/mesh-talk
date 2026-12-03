@@ -352,6 +352,14 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
         bob_rx.recv_timeout(Duration::from_secs(15)).unwrap().text,
         b"outbound while hidden"
     );
+    // Observe delivery to both devices before the second device replies.
+    assert_eq!(
+        bob_two_rx
+            .recv_timeout(Duration::from_secs(15))
+            .unwrap()
+            .text,
+        b"outbound while hidden"
+    );
     send(
         &bob_two.handle(),
         &alice_account,
@@ -360,13 +368,6 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     let second_received = alice_rx.recv_timeout(Duration::from_secs(15)).unwrap();
     assert_eq!(second_received.from, bob_two.user_id());
     assert_eq!(second_received.text, b"second device inbound while hidden");
-    assert_eq!(
-        bob_two_rx
-            .recv_timeout(Duration::from_secs(15))
-            .unwrap()
-            .text,
-        b"outbound while hidden"
-    );
     until("durable account history contains both directions", || {
         let history = alice_handle.account_history(&bob_account, 20).unwrap();
         history

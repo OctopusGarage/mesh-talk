@@ -4520,12 +4520,15 @@ async fn certified_sibling_session_ready_ignores_unrelated_held_history() {
     }
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    client.roster.lock().unwrap().update(
+    // Resolve the signed endpoint for the explicit exchange. Publishing it in
+    // the live roster would also schedule unsolicited sibling exchanges.
+    let mut routes = crate::discovery::Roster::default();
+    routes.update(
         &source.signed_announce("Source", address.port()),
         address.ip(),
         &client.user_id(),
     );
-    let peer = client.routing_peer(&source.user_id()).unwrap();
+    let peer = routes.get(&source.user_id()).unwrap().clone();
     let mut owner = IndependentPeerRuntime::start_multithreaded(source.clone(), listener).await;
     owner.launch();
     let client_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
