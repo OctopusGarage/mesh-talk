@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8XKSR481FMGJJYFNSBSG9P1",
+  "session_id": "01a23a5f-9389-7792-ae8e-78d588d7b661",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-03T09:29:39.561043Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/CUSTOMIZATION_PACKS.md",
+    "docs/decisions.md",
+    "src-tauri/Cargo.toml",
+    "src-tauri/src/app_icon.rs",
+    "src-tauri/validation.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "bc2d3a89a1fb",
+  "checkpoint_transcript_start": 1259,
+  "transcript_lines_at_start": 1259,
+  "compact_transcript_start": 211,
+  "token_usage": {
+    "input_tokens": 745,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 402432,
+    "output_tokens": 204,
+    "api_call_count": 2,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 32,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 32,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 26
+  }
+}
