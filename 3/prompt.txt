@@ -1,0 +1,14 @@
+基于requirements-work分析，目前
+
+检查调查一下业界所有主流的项目，看看热门成熟的桌面项目，CI怎么做的，为什么我现在这个项目又慢又不稳定
+另外别人的项目是怎么平衡本地门禁和CI的，在哪里跑合适
+
+全面结合项目调研和分析清楚，research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze;
+
+---
+
+全面优化，修复，和验证，analyze；analyze；analyze；
+
+---
+
+直接在requirements-work修改和提交，直接使用https://github.com/OctopusGarage/mesh-talk/pull/391 来测试验证，continue；continue；continue；continue；continue；continue；continue；

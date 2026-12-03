@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8X6H0XD2RTFVF4RDH503RBA",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 4,
+  "checkpoints_count": 5,
   "files_touched": [
     "docs/sdk-business-boundary.md"
   ],
@@ -28,14 +28,21 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 18700,
+    "input_tokens": 121574,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 13467904,
-    "output_tokens": 7339,
-    "api_call_count": 64
+    "cache_read_tokens": 17787392,
+    "output_tokens": 23247,
+    "api_call_count": 121
   },
   "redaction": {
     "replacements": 441800,
