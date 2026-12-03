@@ -1,9 +1,8 @@
 ## Mesh-Talk `__TAG__`
 
-End-to-end-encrypted LAN messenger (Rust + Tauri 2 + React). No central server or
-sign-up — peers on the same local network discover each other through signed UDP multicast announcements and chat
-directly with forward secrecy. Includes 1:1 DMs, group channels, file sharing, reactions,
-replies, @mentions, search, and multi-device.
+Mesh-Talk is an end-to-end-encrypted desktop messenger for direct messages,
+group conversations and file sharing. Devices can discover each other on the
+LAN. Optional post offices support offline delivery.
 
 ### Downloads
 
@@ -19,7 +18,7 @@ On Mac, choose Apple Silicon for M-series chips or Intel for older Intel-based M
 | Linux | x64 (Intel / AMD) | [Download ZIP](https://github.com/__REPOSITORY__/releases/download/__TAG__/mesh-talk___TAG___linux_x86_64.zip) |
 | Linux | ARM64 | [Download ZIP](https://github.com/__REPOSITORY__/releases/download/__TAG__/mesh-talk___TAG___linux_aarch64.zip) |
 
-Each platform has one desktop package. The app starts without optional avatar, theme, or sticker packs and retains light, dark, and OLED themes. Install packs from the marketplace or a local ZIP. Built-in Noto stickers show emoji fallbacks until their artwork pack is installed. Upgrading preserves packs already installed on the device.
+Each platform has one desktop package. The app starts without optional avatar, theme, or sticker packs and retains light, dark, and OLED themes. Install packs from the marketplace or a local ZIP. Upgrading preserves packs already installed on the device.
 
 __RELEASE_HIGHLIGHTS__
 
@@ -78,7 +77,8 @@ authenticate both manifests; update payloads are not duplicated in the installer
 These builds are **not signed by a commercial CA** (free distribution), but every artifact is
 independently verifiable. Replace `<os>_<arch>` with your platform (e.g. `macos_arm64`).
 
-**1. Checksum** — unzip, then in the extracted folder:
+**1. Checksum** — unzip the archive and open the extracted `release/` directory.
+Run the check there, alongside `SHA256SUMS`:
 
 - macOS / Linux: `shasum -a 256 -c SHA256SUMS`
 - Windows (PowerShell): `Get-FileHash .\<file> -Algorithm SHA256` and compare to `SHA256SUMS`
@@ -127,6 +127,6 @@ The post office stores encrypted event wrappers. It needs routing metadata to
 deliver them, and connection timing can reveal communication patterns. See the
 [relay metadata privacy guide](https://github.com/__REPOSITORY__/blob/__TAG__/docs/post-office-metadata-privacy.md).
 
-Full documentation: [README](https://github.com/__REPOSITORY__#readme) ·
+Full documentation: [README](https://github.com/__REPOSITORY__/blob/__TAG__/README.md) ·
 [ARCHITECTURE](https://github.com/__REPOSITORY__/blob/__TAG__/docs/ARCHITECTURE.md) ·
 [SECURITY](https://github.com/__REPOSITORY__/blob/main/SECURITY.md)

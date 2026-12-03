@@ -24,7 +24,7 @@ test -s docs/post-office-release.md
 
 mkdir -p release_zips
 archive="$(pwd)/release_zips/mesh-talk-post-office_${tag}_${platform}.zip"
-temporary="$(mktemp -d)"
+temporary="$(mktemp -d "$(pwd)/release_zips/.post-office.XXXXXXXX")"
 trap 'rm -rf -- "$temporary"' EXIT
 mkdir -p "$temporary/release"
 cp "$source_binary" "$temporary/release/$binary"
@@ -47,7 +47,8 @@ fi
 )
 (
   cd "$temporary"
-  zip -q "$archive" release/*
+  zip -q package.zip release/*
 )
-test -s "$archive"
+test -s "$temporary/package.zip"
+mv -f "$temporary/package.zip" "$archive"
 printf '%s\n' "$archive"

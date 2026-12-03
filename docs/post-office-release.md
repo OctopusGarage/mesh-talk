@@ -42,33 +42,44 @@ archives. Its entrypoint enables `--post-office`. It contains no keystore,
 relay queue, or password. The tag is
 published only after the verified release gate; use the exact version tag in production.
 
-On a **Linux Docker Engine host** on the same LAN, create a persistent private
-directory and password file. The container runs as UID/GID 10001 and requires
-the password file to have mode `0600`:
+On a **Linux Docker Engine host**, initialize an unused data directory once.
+The command stops if the directory already exists. When updating or restoring a
+relay, keep its original directory, password and keystore together. If the password
+is missing, recover the original from backup before starting the container.
 
 ```bash
-sudo install -d -m 700 -o 10001 -g 10001 /srv/mesh-talk-post-office
-sudo sh -c 'openssl rand -base64 32 > /srv/mesh-talk-post-office/password'
-sudo chown 10001:10001 /srv/mesh-talk-post-office/password
-sudo chmod 600 /srv/mesh-talk-post-office/password
+sudo sh -eu -c '
+  umask 077
+  mkdir /srv/mesh-talk-post-office
+  cd /srv/mesh-talk-post-office
+  openssl rand -base64 32 > password
+  chown 10001:10001 password .
+'
+```
+
+Set `RELAY_TAG` to the verified Stable tag for this installation. Start the
+container with its persistent directory mounted and the relay on the host network:
+
+```bash
 docker run -d --name mesh-talk-post-office --restart unless-stopped \
   --network host \
   --mount type=bind,src=/srv/mesh-talk-post-office,dst=/var/lib/mesh-talk \
-  ghcr.io/octopusgarage/mesh-talk-post-office:<tag> \
+  "ghcr.io/octopusgarage/mesh-talk-post-office:${RELAY_TAG:?Set RELAY_TAG to the verified Stable tag}" \
   --keystore /var/lib/mesh-talk/identity.keystore \
   --password-file /var/lib/mesh-talk/password \
   --name post-office --port 47479 --discovery-port 47478 --lan-announce-port 47474
 ```
 
-Replace `<tag>` with the release tag, for example `v0.4.0`. Back up the
-directory, including its password and keystore, if queued custody matters.
+The container runs as UID/GID 10001. Keep the directory private (mode `0700`)
+and its password file accessible only to that user (mode `0600`).
 Check startup with `docker logs mesh-talk-post-office` and confirm clients
 discover its signed post-office announcement. Allow LAN TCP 47479 and signed
 UDP multicast discovery on 47474 and dedicated UDP queries on 47478 through the host firewall. The container
 must use `--network host` so the relay can join the LAN multicast group and
 advertise an address peers can reach. Docker Desktop's host network has
 different network semantics, so use the native relay package on macOS and
-Windows. Other relays do not replicate this container's queue.
+Windows. This standalone configuration has no federation peers. To exchange eligible
+mailboxes between relays, follow the [federation deployment guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md).
 
 The owner may need to set the GHCR package visibility to public before
 anonymous `docker pull` works. Private package pulls require registry
