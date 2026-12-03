@@ -9946,7 +9946,7 @@ async fn account_sticker_send_preserves_deadline_and_host_authority() {
     let peer = crate::identity::account::Account::generate();
     let proof =
         crate::discovery::Announce::new_with_account(&DeviceIdentity::generate(), &peer, "peer", 1);
-    let (node, _, _) = super::test_support::node_with_files(
+    let (node, _, _) = crate::node::test_support::node_with_files(
         dir.path(),
         DeviceIdentity::generate(),
         crate::identity::account::Account::generate(),
