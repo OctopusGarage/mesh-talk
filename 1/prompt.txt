@@ -1,0 +1,14 @@
+基于requirements-work分析，
+现在如果基于纯网络消息分析，以及邮局节点收到的数据和信息分析，是否可以追溯找到对应消息来源哪个ip和机器等，群消息好像不可避免，重点是DM私信的情况是否可以被发现是谁，比如
+账号加密，ip加密，
+之类的，我这样问的重点目标是这个app的匿名性做得如何，安全性做得如何，是否安全可靠等，
+
+analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+相关文档已经说明清楚了是吧，是否清晰准确。文档层面是否需要优化和对齐，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你优化对齐并修改提交到`requirements-work` 分支，continue；continue；continue；continue；
