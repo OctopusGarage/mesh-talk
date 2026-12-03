@@ -76,7 +76,9 @@ future work.
   for completed work, remaining evidence and additive semantic selections.
 - During feature development, run affected tests only: `make test-focused
 TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
-  tests; add `TEST_TARGET=bridge_cross_lan` to select one integration target.
+  tests. To run an integration target, use
+  `make test-focused TEST_PACKAGE=mesh-talk-core TEST_TARGET=decoder_smoke`.
+  An optional `TEST_FILTER` then selects matching tests within that target.
   `cd frontend && npm test -- src/features/chat/settingsDialogSession.test.ts`
   selects a frontend unit file. `make test` runs the full workspace suite
   (`cargo test --workspace`) for pre-PR and CI gates;
