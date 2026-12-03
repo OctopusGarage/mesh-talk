@@ -2787,3 +2787,99 @@ fn profile_publication_quiet_retains_recovery_and_rejects_stale_owner() {
         "stale quiet cannot park the replacement"
     );
 }
+
+#[tokio::test]
+async fn profile_publisher_recovers_third_device_after_foreground_budget() {
+    use crate::discovery::Announce;
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    use crate::node::test_support::node_with_files;
+    use tokio::net::TcpListener;
+
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let slow1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fast = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proof = |listener: &TcpListener, device: &DeviceIdentity, account: &Account| {
+        Announce::new_with_account(
+            device,
+            account,
+            "Peer",
+            listener.local_addr().unwrap().port(),
+        )
+    };
+    let first = proof(&slow1, &DeviceIdentity::generate(), &Account::generate());
+    let second = proof(&slow2, &DeviceIdentity::generate(), &Account::generate());
+    let bob = DeviceIdentity::generate();
+    let ba = Account::generate();
+    let third = proof(&fast, &bob, &ba);
+    let (a, _, _) = node_with_files(
+        src.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &first,
+    );
+    let alice = Announce::new_with_account(&a.identity, &a.account, "Alice", 9);
+    let (b, _, _) = node_with_files(dst.path(), bob, ba, &alice);
+    for remote in [&second, &third] {
+        a.roster
+            .lock()
+            .unwrap()
+            .update(remote, fast.local_addr().unwrap().ip(), &a.user_id());
+    }
+    a.set_profile_display_name("Original").unwrap();
+    let expected = a.account_profile(&a.account_id()).unwrap().unwrap();
+    let targets = [&first, &second, &third].map(|remote| {
+        let peer = a
+            .roster
+            .lock()
+            .unwrap()
+            .get(&remote.user_id)
+            .unwrap()
+            .clone();
+        let conv = a.prepare_current_profile_delivery(&peer).unwrap().unwrap();
+        (peer, conv)
+    });
+    let flush = tokio::spawn({
+        let a = a.clone();
+        async move { a.flush_published_profile(targets.into()).await }
+    });
+    let held = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::try_join!(slow1.accept(), slow2.accept()).unwrap()
+    })
+    .await
+    .unwrap();
+    let server = tokio::spawn(b.clone().run_accept_loop(fast));
+    assert!(b.account_profile(&a.account_id()).unwrap().is_none());
+    tokio::time::pause();
+    tokio::time::advance(super::super::route_timing::MAX_CONTROL_DEADLINE + Duration::from_secs(1))
+        .await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(2), flush)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(b.account_profile(&a.account_id()).unwrap().is_none());
+    drop((held, slow1, slow2));
+    let names = Arc::new(Mutex::new(
+        NameDirectory::open(&src.path().join("names.log"), "pw").unwrap(),
+    ));
+    let owner = tokio::spawn(run_profile_publisher(
+        a.clone(),
+        a.roster.clone(),
+        names,
+        Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
+    ));
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while b.account_profile(&a.account_id()).unwrap().as_ref() != Some(&expected) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect(
+        "the publisher must deliver the original signed revision without an edit or rediscovery",
+    );
+    owner.abort();
+    server.abort();
+    let _ = tokio::join!(owner, server);
+}

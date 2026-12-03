@@ -2510,6 +2510,10 @@ impl DeliveryStore {
         })
     }
 
+    pub(super) fn destination_limit_reached(&self, message: &OutgoingDelivery) -> bool {
+        message.destinations.len() >= self.limits.destinations
+    }
+
     pub(super) fn next_account_retry(
         &self,
         account: &str,

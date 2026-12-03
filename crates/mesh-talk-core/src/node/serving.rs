@@ -311,7 +311,7 @@ impl Node {
                     self.adaptive_control_timeout(&peer.public, self.deliver_direct(&peer, conv)),
                     tokio::time::timeout(
                         super::route_timing::MAX_CONTROL_DEADLINE,
-                        self.replicate_to_post_office(conv),
+                        self.replicate_published_device_to_office(&peer.public, conv),
                     )
                 );
             })
@@ -401,6 +401,7 @@ impl Node {
     /// retained or reused and do not imply newly uploaded bytes. `Ok(false)`
     /// includes qualified unchanged history and missing or unfinished rounds.
     /// Neither result proves durable custody.
+    #[cfg(test)]
     pub(in crate::node) async fn replicate_to_post_office(
         &self,
         conv: ConversationId,
@@ -419,6 +420,41 @@ impl Node {
         self.replicate_to_post_office_targets(conv, targets).await
     }
 
+    fn published_office_targets(
+        &self,
+        recipient: &crate::identity::device::PublicIdentity,
+        conv: ConversationId,
+    ) -> Vec<crate::identity::device::PublicIdentity> {
+        if !self
+            .post_office_enabled
+            .load(std::sync::atomic::Ordering::Acquire)
+            || !self
+                .post_office_send_enabled
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Vec::new();
+        }
+        let me = self.identity.public();
+        self.historical_author(&recipient.ed25519_pub)
+            .filter(|proof| {
+                proof.public() == *recipient
+                    && self.historical_dm_peer_allowed(proof)
+                    && conv == crate::node::conversation::dm_conversation_id(&me, recipient)
+            })
+            .map(|proof| proof.public())
+            .into_iter()
+            .collect()
+    }
+
+    pub(super) async fn replicate_published_device_to_office(
+        &self,
+        recipient: &crate::identity::device::PublicIdentity,
+        conv: ConversationId,
+    ) -> Result<bool, SessionError> {
+        self.replicate_to_post_office_targets(conv, self.published_office_targets(recipient, conv))
+            .await
+    }
+
     pub(in crate::node) async fn observe_profile_relay(
         &self,
         recipient: &crate::identity::device::PublicIdentity,
@@ -430,29 +466,7 @@ impl Node {
         ),
         SessionError,
     > {
-        if !self
-            .post_office_enabled
-            .load(std::sync::atomic::Ordering::Acquire)
-            || !self
-                .post_office_send_enabled
-                .load(std::sync::atomic::Ordering::Acquire)
-        {
-            return Ok((
-                super::opaque_relay::PublicationObservation::Deferred,
-                Vec::new(),
-            ));
-        }
-        let me = self.identity.public();
-        let targets = self
-            .historical_author(&recipient.ed25519_pub)
-            .filter(|proof| {
-                proof.public() == *recipient
-                    && self.historical_dm_peer_allowed(proof)
-                    && conv == crate::node::conversation::dm_conversation_id(&me, recipient)
-            })
-            .map(|proof| proof.public())
-            .into_iter()
-            .collect();
+        let targets = self.published_office_targets(recipient, conv);
         let (_, observation, proofs) = self
             .replicate_profile_observing(conv, targets, None, None, true)
             .await?;
@@ -4482,6 +4496,89 @@ mod custody_notification_tests {
     };
     use futures_util::FutureExt;
     use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn published_device_office_lookup_is_targeted_and_rechecks_permission() {
+        use crate::node::privacy_routing::FULL_PROOF_READS;
+        let root = tempfile::tempdir().unwrap();
+        let peers: Vec<_> = (0..8)
+            .map(|_| {
+                Announce::new_with_account(
+                    &DeviceIdentity::generate(),
+                    &Account::generate(),
+                    "Peer",
+                    9,
+                )
+            })
+            .collect();
+        let (source, _, _) = node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peers[0],
+        );
+        for proof in &peers[1..] {
+            source.roster.lock().unwrap().update(
+                proof,
+                "127.0.0.1".parse().unwrap(),
+                &source.user_id(),
+            );
+        }
+        source.set_post_office_enabled(true);
+        source.set_post_office_permissions(true, true);
+        let pairs: Vec<_> = peers
+            .iter()
+            .take(2)
+            .map(|p| {
+                let recipient = p.public();
+                let conv = super::super::conversation::dm_conversation_id(
+                    &source.identity.public(),
+                    &recipient,
+                );
+                (recipient, conv)
+            })
+            .collect();
+        FULL_PROOF_READS.with(|reads| reads.set(0));
+        for (_, conv) in &pairs {
+            source.replicate_to_post_office(*conv).await.unwrap();
+        }
+        assert_eq!(FULL_PROOF_READS.with(|reads| reads.replace(0)), 2);
+        for (peer, conv) in &pairs {
+            assert_eq!(
+                source.published_office_targets(peer, *conv),
+                vec![peer.clone()]
+            );
+            source
+                .replicate_published_device_to_office(peer, *conv)
+                .await
+                .unwrap();
+        }
+        assert_eq!(FULL_PROOF_READS.with(|reads| reads.get()), 0);
+        assert!(
+            source
+                .published_office_targets(&pairs[0].0, pairs[1].1)
+                .is_empty()
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let relay = Announce::new_post_office(&DeviceIdentity::generate(), "Office", addr.port());
+        source
+            .roster
+            .lock()
+            .unwrap()
+            .update(&relay, addr.ip(), &source.user_id());
+        source.set_post_office_permissions(false, true);
+        for (peer, conv) in pairs {
+            assert!(source.published_office_targets(&peer, conv).is_empty());
+            assert!(
+                !source
+                    .replicate_published_device_to_office(&peer, conv)
+                    .await
+                    .unwrap()
+            );
+        }
+        assert!(listener.accept().now_or_never().is_none());
+    }
 
     #[tokio::test]
     async fn channel_custody_noop_relay_confirmation_does_not_notify_delivery_status() {

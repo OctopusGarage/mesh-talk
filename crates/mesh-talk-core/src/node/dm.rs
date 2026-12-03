@@ -489,6 +489,13 @@ impl Node {
         if m.destinations.iter().any(|d| d.device == *peer) {
             return Ok(Some(key));
         }
+        if store.destination_limit_reached(m) {
+            log::debug!(
+                "skipping full destination list for pending account message {}",
+                m.logical_id.to_hex()
+            );
+            return Ok(Some(key));
+        }
         let Some(sent) = self
             .sentlog
             .lock()

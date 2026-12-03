@@ -44,6 +44,8 @@ device receives a separately encrypted copy with the original logical ID and
 send time. A device-addressed SDK send stays bound to its original device. Opening the
 local window, periodic maintenance and repeated heartbeats do not admit a retry.
 A transient local scan failure retains the same device and cursor for a delayed retry.
+A full destination list skips that single message and advances the scan without
+changing its original devices or receipt evidence.
 Keep delivery evidence available for late authenticated receipts at any age.
 See the [delivery scheduling contract](scheduled-work.md).
 

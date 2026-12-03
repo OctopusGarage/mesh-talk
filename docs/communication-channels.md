@@ -49,6 +49,8 @@ and delegates attempts and recovery to the existing operation owner.
 A newly verified recipient device can rearm an eligible pending account DM within
 the retry window. A transient local failure retains that device’s scan position
 and retries after three seconds, with fresh identity and eligibility checks.
+A message already at its destination limit keeps its original destinations.
+The same online edge can still rearm later messages with room for the device.
 
 A recipient, a source of data and a network hop can be three different parties.
 A group member or sibling can supply data only under the operation's source
@@ -74,8 +76,10 @@ own [network contracts](network-design-reference.md#module-inventory-and-contrac
   and admits the signed event. Direct and office sync for these controls and
   foreground profile edits share a two-recipient foreground flush. Each admitted
   recipient gets independent, time-bounded direct and office attempts. A profile
-  edit bounds the entire network wait to one control deadline (60 seconds);
-  retained profile revisions remain eligible for the existing publisher. Controls
+  edit bounds the entire network wait to one control deadline (60 seconds).
+  The existing publisher can deliver the retained revision to devices beyond
+  that foreground batch. Office attempts revalidate the selected device, DM
+  conversation and current policy through an exact identity lookup. Controls
   attempt every accepted device in bounded batches. See the [outbound sync owner](../crates/mesh-talk-core/src/node/serving.rs).
 - For new work, extend the typed entry point with matching authority, durability
   and recovery semantics. Keep routing, per-device crypto and office selection

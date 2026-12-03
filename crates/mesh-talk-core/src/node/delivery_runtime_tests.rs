@@ -14505,3 +14505,85 @@ async fn settle_delivery_pull_fixture(
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     }
 }
+
+#[tokio::test]
+async fn online_retry_skips_full_message_and_confirms_next_on_same_device_edge() {
+    use super::delivery_store::{DeliveryLimits, DeliveryStore};
+    use std::time::Duration;
+
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let aa = Account::generate();
+    let ba = Account::generate();
+    let al = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", al.local_addr().unwrap().port());
+    let bp = Announce::new_with_account(&bob, &ba, "Bob", bl.local_addr().unwrap().port());
+    let old = Announce::new_with_account(&DeviceIdentity::generate(), &ba, "Old", 9);
+    let extra = Announce::new_with_account(&DeviceIdentity::generate(), &ba, "Desktop", 9);
+    let (a, _) = node(ad.path(), alice, aa, &old);
+    let (b, mut inbox) = node(bd.path(), bob, ba, &ap);
+    let mut store = DeliveryStore::open_with_limits(
+        &ad.path().join("tight"),
+        "pw",
+        DeliveryLimits {
+            destinations: 2,
+            ..DeliveryLimits::default()
+        },
+    )
+    .unwrap();
+    store
+        .bind_profile(
+            &ad.path().join("events.log"),
+            "pw",
+            &a.identity.public(),
+            &a.account_id(),
+        )
+        .unwrap();
+    *a.delivery.lock().unwrap() = store;
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    a.roster.lock().unwrap().update(&extra, ip, &a.user_id());
+    let full = a
+        .enqueue_to_account(&b.account_id(), b"full", None)
+        .await
+        .unwrap();
+    let original = a.delivery.lock().unwrap().message(full).unwrap().clone();
+    assert_eq!(original.destinations.len(), 2);
+    a.roster.lock().unwrap().forget(&extra.public());
+    // Establish strict ordering in the (wall clock, event ID) scan index.
+    while super::node::now_millis() <= original.wall_clock {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let next = a
+        .enqueue_to_account(&b.account_id(), b"next", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        a.delivery
+            .lock()
+            .unwrap()
+            .message(next)
+            .unwrap()
+            .destinations
+            .len(),
+        1
+    );
+    a.roster.lock().unwrap().forget(&old.public());
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(a.clone().run_accept_loop(al));
+    workers.spawn(b.clone().run_accept_loop(bl));
+    a.roster.lock().unwrap().update(&bp, ip, &a.user_id());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        assert_eq!(inbox.recv().await.unwrap().message_id, Some(next));
+        while a.delivery_status(next) != Some(DeliveryStatus::Delivered) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("one online edge must advance beyond a full message");
+    assert!(a.delivery.lock().unwrap().message(full).unwrap() == &original);
+    assert_ne!(a.delivery_status(full), Some(DeliveryStatus::Delivered));
+    workers.shutdown().await;
+}

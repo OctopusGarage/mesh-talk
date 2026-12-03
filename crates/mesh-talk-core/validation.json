@@ -39,6 +39,9 @@
           "package": "mesh-talk-core",
           "filters": [
             "foreground_profile_flush_isolates_slow_device_and_bounds_total_wait",
+            "profile_publisher_recovers_third_device_after_foreground_budget",
+            "published_device_office_lookup_is_targeted_and_rechecks_permission",
+            "online_retry_skips_full_message_and_confirms_next_on_same_device_edge",
             "online_retry_delivers_to_previously_unknown_device_of_recipient_account",
             "control_dispatch_requires_a_successful_single_use_commit",
             "setting_an_avatar_propagates_to_a_peer_account_over_loopback",
