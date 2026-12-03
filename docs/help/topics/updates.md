@@ -7,8 +7,9 @@ Check for updates on demand. Eligible installations can update and restart; a ma
 1. Open **More → About**.
 2. Choose an **Update channel**: **Stable** is the default; **Nightly** lets you try recent changes that may contain bugs. The choice is saved on this device.
 3. Choose **Check for updates**. Selecting a channel alone does not check or download anything.
-4. Review the release notes. If **Update and restart** is available, choose it to download and verify the signed update. If a call or transfer delays installation, finish it and choose **Restart to update** when ready.
-5. For a manual update, choose **Download update**, wait for size and SHA-256 verification, then choose **Show in Downloads**. If native installation fails, use **Download manually** to open the release page.
+4. Review the release notes and use the action offered for your installation:
+   - **Update and restart** downloads and verifies the signed update. If a call or transfer delays installation, finish it and choose **Restart to update** when ready. **Download manually** opens the release page if you prefer a manual installation or need to retry after an installer error.
+   - **Download update** downloads the release ZIP and verifies its size and SHA-256 digest. Choose **Show in Downloads**, then follow the manual steps below.
 
 Switching back to Stable changes future checks; it does not automatically downgrade a Nightly installation. **Download Stable manually** opens the official Stable download if you want to return manually. Keep a backup before doing so. Stable and Nightly use the same local data directory.
 
