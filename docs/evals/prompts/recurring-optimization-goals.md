@@ -17,6 +17,22 @@ Set a goal to verify and, where measurements justify it, improve Mesh Talk post-
 
 The [headless performance checklist](../../performance-requirements.md#headless-post-office-nodes) also defines the tighter controlled-idle target. The [relay resource contract](../../post-office-federation.md#indexed-relay-runtime-and-resource-bounds) defines the behavior each optimization must preserve.
 
+## Desktop app performance
+
+Use this goal after a desktop or SDK change, when a user reports battery drain, disk activity or sluggish interaction, or for a periodic check on installed builds.
+
+```text
+Set a goal to keep the installed Mesh Talk desktop app responsive during use and inexpensive at idle on requirements-work. Use the deployed macOS, Windows and Ubuntu desktops in scope. Follow docs/performance-requirements.md for the controlled reference fixture, resource budgets and desktop acceptance policy.
+
+1. Identify the running release-build commit and binary on each target. Record hardware, native or virtualized environment, profile size, connected peers and window state. Use a signed-in, populated profile. Distinguish startup, catch-up, visible idle, hidden idle and return to idle after activity.
+2. For the deployed idle check, let the app settle, warm up for five minutes, then sample one continuous 15-minute window in a recorded window state. Target average CPU ≤5% of one logical core and process-attributable disk reads ≤0.8 MiB/min per desktop. Include the Rust host and its renderer, GPU and network helpers. Report the three five-minute intervals and identify which process contributed each spike. Use OS disk counters and record their scope, including guest accounting on WSL2. Report missing counters, process restarts or user activity as gaps and retain the affected window. Evaluate the tighter visible and hidden reference-fixture targets separately.
+3. Trace the largest repeatable cost to a business operation and the event, timer or query that woke it. Use existing counters first. Change one variable per comparison. Coalesce duplicate work at its owner, suspend invisible rendering, or use the existing scheduler for bounded retries when the trace supports it. For a cache or history-window change, measure reads, retained memory and work on unchanged history together.
+4. Exercise the affected user path on the baseline and candidate under comparable conditions. For example, time the first actionable conversation, send and receive a message during catch-up, or reopen an attachment and return to idle. Verify delivery, history and recovery where affected. Check for costs shifted into latency, memory growth, writes, wakeups or network traffic. Follow the owning guide's observation period for any hourly claim.
+5. Report per-platform before/after measurements, revisions, process attribution, focused test results and evidence links. Finish with the verified baseline if it meets the targets and no material waste is evident. For a missed target, identify the remaining gap and the next discriminating measurement. Keep individual runs in evaluation artifacts.
+```
+
+See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../event-driven-design.md) and [scheduled work](../../scheduled-work.md).
+
 ## Mesh Foundation SDK and application boundaries
 
 Use this goal after an SDK upgrade, when a communication path changes, or during a periodic architecture review. Supply the previous review's revisions when available.
