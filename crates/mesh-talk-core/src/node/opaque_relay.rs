@@ -879,14 +879,20 @@ impl Node {
                 let Some(event) = event else {
                     continue;
                 };
-                let wrapper = progress
+                let wrapper = match progress
                     .wrappers
                     .lock()
                     .expect("wrapper cache lock not poisoned")
                     .wrap(&progress.mailbox, &event)
-                    .map_err(|error| {
-                        super::session::SessionError::Serialization(error.to_string())
-                    })?;
+                {
+                    Ok(wrapper) => wrapper,
+                    Err(crate::postoffice::opaque::MailboxError::TooLarge) => continue,
+                    Err(error) => {
+                        return Err(super::session::SessionError::Serialization(
+                            error.to_string(),
+                        ));
+                    }
+                };
                 progress.wrapper_ids.insert(inner, wrapper.id);
                 wrapper.id
             };

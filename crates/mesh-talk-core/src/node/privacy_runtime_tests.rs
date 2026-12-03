@@ -1364,6 +1364,22 @@ async fn account_dm_recovers_when_only_the_mailbox_returns() {
         .update(&a, addr.ip(), &bob.user_id());
     alice.replace_verified_dm_pull_peers(vec![bob.user_id()]);
     bob.replace_verified_dm_pull_peers(vec![alice.user_id()]);
+    // Earlier history can have arrived through a different transport. An event
+    // too large for a mailbox envelope must not pin all subsequent DM uploads.
+    let conv = super::conversation::dm_conversation_id(&a.public(), &b.public());
+    let old = crate::eventlog::Event::new(
+        &alice.identity,
+        conv,
+        0,
+        vec![],
+        0,
+        0,
+        crate::eventlog::EventKind::Message,
+        vec![0; 65_000],
+    );
+    for node in [&alice, &bob] {
+        node.log.lock().unwrap().append(old.clone()).unwrap();
+    }
     let id = alice
         .enqueue_to_account(&bob.account_id(), b"original", None)
         .await
@@ -1386,8 +1402,15 @@ async fn account_dm_recovers_when_only_the_mailbox_returns() {
             .unwrap()
             .update(&office, addr.ip(), &node.user_id());
     }
-    let conv = super::conversation::dm_conversation_id(&a.public(), &b.public());
-    let event = alice.log.lock().unwrap().events(&conv).unwrap()[0].clone();
+    let event = alice
+        .log
+        .lock()
+        .unwrap()
+        .events(&conv)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.id != old.id)
+        .unwrap();
     let mailbox = crate::postoffice::opaque::RelayMailbox::new(
         &alice.identity,
         &b.public(),

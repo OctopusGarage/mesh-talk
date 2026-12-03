@@ -526,6 +526,12 @@ account document/history controls require retained digests, pending demand and
 recovery without a false sync error. The same module retains bounded saturation,
 cancellation and priority-fairness controls.
 
+When an owner streams retained history through a smaller transport envelope,
+handle permanently unrepresentable records separately from retryable storage
+errors. The mailbox-only DM recovery test seeds both participants with an older
+oversized record and requires exact relay custody and recipient confirmation
+for the subsequent message.
+
 The participant relay owner distinguishes local resource deferral and a stale
 store cursor from relay failure. These outcomes preserve the relay's existing
 health and stay under the operation's retry pacing. Route failures still

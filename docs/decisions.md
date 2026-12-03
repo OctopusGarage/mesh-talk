@@ -24,7 +24,9 @@ A recipient can stay online throughout a post-office outage. The sender retains
 mailbox retry eligibility for the original recipient envelope until exact
 custody, delivery, cancellation or expiry of the retry window. Use the existing
 [delivery scheduler](scheduled-work.md) and its bounded network lanes. A receipt
-from the intended recipient remains the completion criterion.
+from the intended recipient remains the completion criterion. When replaying
+history, advance past records outside the mailbox envelope size limit so
+subsequent representable DMs can acquire custody independently.
 
 ## One shared decision log
 

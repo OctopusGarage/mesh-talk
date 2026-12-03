@@ -15,7 +15,8 @@ const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";
 const FEDERATED_DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v3";
 const FEDERATED_ID_PREFIX: &[u8; 4] = b"MTF3";
 const BUCKETS: [usize; 6] = [512, 2048, 8192, 32768, 57344, 61440];
-const MAX_INNER_BYTES: usize = BUCKETS[5] - 4;
+/// Largest serialized signed event representable in a deployed mailbox envelope.
+pub const MAX_INNER_BYTES: usize = BUCKETS[5] - 4;
 const LEGACY_MAX_PLAINTEXT: usize = 65_519;
 const _: () = assert!(BUCKETS[5] + 28 + 1024 < LEGACY_MAX_PLAINTEXT);
 

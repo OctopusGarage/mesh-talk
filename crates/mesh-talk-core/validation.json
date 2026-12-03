@@ -3576,6 +3576,7 @@
             "retained_transport_hints_preserve_work_stamp_and_cannot_change_identity",
             "guarded_default_fingerprint_quiet_path_survives_unrelated_source_append",
             "guarded_pull_only_remote_subset_",
+            "account_dm_recovers_when_only_the_mailbox_returns",
             "node::opaque_relay::",
             "node::session::mailbox::tests::",
             "requester_have_selection_reuse_loopback",

@@ -571,6 +571,12 @@ that pull on its authenticated stream immediately after positive Have. An
 unavailable continuation falls back to the existing bounded control pull.
 Immediate best-effort flush retains payload-custody-before-control ordering,
 including file offers: a failed payload cannot start a receipt-control exchange.
+An opaque mailbox can carry a signed inner event of at most 61,436 encoded
+bytes. During history publication, an older record above that limit has no
+mailbox wrapper. Continue scanning subsequent ranks and withhold custody and
+contiguous dispatch evidence for the oversized record. Recipient ingestion
+still enforces the original event's ancestry.
+
 Retained automatic recovery independently polls all receipt-eligible originals,
 including genuine manifest cards with unavailable bytes and pending consent.
 Own-account copies and receipt transfers do not add a parallel receipt query.

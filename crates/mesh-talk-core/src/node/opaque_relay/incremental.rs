@@ -83,7 +83,7 @@ const MAX_UNSELECTED_TARGETS: usize = 64;
 const MAX_UNSELECTED_SCOPE_BYTES: usize = 256;
 // Six entry owners, IDs only; independent of the 16-KiB receipt envelope.
 const MAX_REPAIR_HINT_BYTES: usize = 2 * 1024 * 1024;
-const PAGE_BYTES: usize = crate::transport::MAX_PLAINTEXT - 2048;
+use mesh_talk_protocol::mailbox::MAX_INNER_BYTES;
 
 #[cfg(test)]
 thread_local! {
@@ -2398,7 +2398,7 @@ impl Node {
                     if !self.upload_permitted(p, current) {
                         return Err(session::SessionError::UnexpectedMessage);
                     }
-                    outer
+                    Some(outer)
                 } else {
                     self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
                     self.upload_history_event(channel, p, inner, current)
@@ -2408,7 +2408,13 @@ impl Node {
                 self.upload_history_event(channel, p, inner, current)
                     .await?
             };
-            self.record_mailbox_result(p, inner, outer);
+            if let Some(outer) = outer {
+                self.record_mailbox_result(p, inner, outer);
+            } else {
+                // This rank cannot fit the deployed envelope. Continue with later
+                // records without claiming custody or a contiguous dispatch prefix.
+                state_mut(p).dense_page = None;
+            }
             state_mut(p).history_ids.pop_front();
         }
         if state(p).history_ids.is_empty() {
@@ -2436,17 +2442,25 @@ impl Node {
         p: &mut OpaqueMailboxProgress,
         id: EventId,
         current: &F,
-    ) -> Result<EventId, session::SessionError> {
+    ) -> Result<Option<EventId>, session::SessionError> {
         let event = {
             let owner = self.sync_store(&p.recipient);
             let store = owner.lock().expect("projection");
             let e = state(p).lease.0.lock().expect("upload entry");
-            store
-                .history_upload_event(e.view.as_ref().expect("upload view"), id, PAGE_BYTES)?
-                .ok_or(LogError::StaleCursor)?
+            match store.history_upload_event(
+                e.view.as_ref().expect("upload view"),
+                id,
+                MAX_INNER_BYTES,
+            ) {
+                Ok(Some(event)) => event,
+                Ok(None) => return Err(LogError::StaleCursor.into()),
+                Err(LogError::PageBudgetTooSmall { .. }) => return Ok(None),
+                Err(error) => return Err(error.into()),
+            }
         };
         self.upload_mailbox_event(channel, p, event, current, true)
             .await
+            .map(Some)
     }
 }
 
