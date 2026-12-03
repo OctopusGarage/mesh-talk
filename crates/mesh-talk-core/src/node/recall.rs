@@ -295,26 +295,19 @@ impl Node {
         .encode();
         let mut deliveries = Vec::new();
         authorize(&mut || {
-            for peer in self.account_fanout_targets(target_account_id) {
-                let Ok(sealed) =
-                    crate::dm::seal(&self.identity, &peer.public.x25519_pub, &envelope)
-                else {
-                    continue;
-                };
-                let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-                if self.append_event(conv, EventKind::Delete, sealed).is_ok() {
-                    deliveries.push((peer, conv));
-                }
-            }
+            let targets = self.account_fanout_targets(target_account_id);
+            let _ = self.append_account_controls(
+                &targets,
+                EventKind::Delete,
+                &envelope,
+                &mut deliveries,
+            );
             // Account recalls retain their best-effort fanout contract, including
             // a durable local recall when every destination is currently unavailable.
             self.record_my_recall(acct_conv, target, wall)?;
             self.publish_own_account_recall(target_account_id, target, wall)
         })?;
-        for (peer, conv) in deliveries {
-            self.deliver_direct(&peer, conv).await.ok();
-            self.replicate_to_post_office(conv).await.ok();
-        }
+        self.deliver_account_controls(deliveries).await;
         Ok(())
     }
 

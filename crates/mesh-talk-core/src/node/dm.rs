@@ -5,7 +5,7 @@ use super::node::{now_millis, random_msg_id};
 use super::sentlog::SentEntry;
 use super::*;
 use crate::discovery::roster::PeerRecord;
-use crate::eventlog::event::{Author, Event, EventId, EventKind};
+use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 
 impl Node {
     pub(in crate::node) fn account_fanout_targets(
@@ -13,6 +13,40 @@ impl Node {
         target_account_id: &str,
     ) -> Vec<PeerRecord> {
         self.select_account_fanout_targets(target_account_id, self.routing_peers())
+    }
+
+    /// Append each sealed control inside the caller's authorization boundary.
+    /// The caller owns the local effect and decides how to handle append failures.
+    pub(super) fn append_account_controls(
+        &self,
+        targets: &[PeerRecord],
+        kind: EventKind,
+        envelope: &[u8],
+        accepted: &mut Vec<(PeerRecord, ConversationId)>,
+    ) -> Option<NodeError> {
+        let own = self.identity.public();
+        let mut last_error = None;
+        for peer in targets {
+            let conv = dm_conversation_id(&own, &peer.public);
+            let result = crate::dm::seal(&self.identity, &peer.public.x25519_pub, envelope)
+                .map_err(NodeError::Seal)
+                .and_then(|wire| self.append_event(conv, kind, wire));
+            match result {
+                Ok(_) => accepted.push((peer.clone(), conv)),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        last_error
+    }
+
+    pub(super) async fn deliver_account_controls(
+        self: &std::sync::Arc<Self>,
+        accepted: Vec<(PeerRecord, ConversationId)>,
+    ) {
+        for (peer, conv) in accepted {
+            self.deliver_direct(&peer, conv).await.ok();
+            self.replicate_to_post_office(conv).await.ok();
+        }
     }
 
     fn select_account_fanout_targets(

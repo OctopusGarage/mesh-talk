@@ -107,22 +107,8 @@ impl Node {
         let acct_conv = account_conversation_id(&my_account, target_account_id);
         let mut deliveries = Vec::new();
         authorize(&mut || {
-            let mut failure = None;
-            for peer in &dests {
-                let sealed =
-                    match crate::dm::seal(&self.identity, &peer.public.x25519_pub, &envelope) {
-                        Ok(sealed) => sealed,
-                        Err(error) => {
-                            failure = Some(NodeError::Seal(error));
-                            continue;
-                        }
-                    };
-                let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-                match self.append_event(conv, EventKind::React, sealed) {
-                    Ok(_) => deliveries.push(peer.clone()),
-                    Err(error) => failure = Some(error),
-                }
-            }
+            let failure =
+                self.append_account_controls(&dests, EventKind::React, &envelope, &mut deliveries);
             if deliveries.is_empty()
                 && let Some(error) = failure
             {
@@ -137,11 +123,7 @@ impl Node {
             self.record_my_reaction(acct_conv, wall, payload.clone())?;
             self.publish_own_account_reaction(target_account_id, wall, &payload)
         })?;
-        for peer in &deliveries {
-            let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-            self.deliver_direct(peer, conv).await.ok();
-            self.replicate_to_post_office(conv).await.ok();
-        }
+        self.deliver_account_controls(deliveries).await;
         Ok(())
     }
 
@@ -727,6 +709,27 @@ mod acceptance_tests {
                 Err(NodeError::Log(crate::eventlog::LogError::ClockExhausted))
             ));
             assert_eq!(node.my_dm_reactions.lock().unwrap().len(), 0);
+
+            if account_level {
+                let targets = node.account_fanout_targets(&peer_account.account_id());
+                assert_eq!(targets.len(), 1);
+                let mut healthy = targets[0].clone();
+                healthy.public = DeviceIdentity::generate().public();
+                let expected = dm_conversation_id(&node.identity.public(), &healthy.public);
+                let mut accepted = Vec::new();
+                let error = node.append_account_controls(
+                    &[targets[0].clone(), healthy],
+                    EventKind::React,
+                    b"control",
+                    &mut accepted,
+                );
+                assert!(matches!(
+                    error,
+                    Some(NodeError::Log(crate::eventlog::LogError::ClockExhausted))
+                ));
+                assert_eq!(accepted.len(), 1);
+                assert_eq!(accepted[0].1, expected);
+            }
         }
     }
 }
