@@ -543,7 +543,8 @@ mod windows_taskbar {
         let Some(window) = app.get_webview_window("main") else {
             return Ok(());
         };
-        let Some(icon) = icon.or_else(|| app.default_window_icon().cloned()) else {
+        let Some(icon) = icon.or_else(|| app.default_window_icon().cloned().map(Image::to_owned))
+        else {
             return Ok(());
         };
         let (tx, rx) = tokio::sync::oneshot::channel();

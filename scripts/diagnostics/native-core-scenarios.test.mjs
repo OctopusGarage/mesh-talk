@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Writable } from "node:stream";
 import { runInNewContext } from "node:vm";
-import { writeChildCommand } from "./native-core-scenarios.mjs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { retireNativeAppGroup, writeChildCommand } from "./native-core-scenarios.mjs";
 function linuxKeyFixture() {
   const host = {}, listeners = new Map(), body = {};
   const document = {
@@ -878,4 +880,17 @@ test("profile geometry waits for actual pointer hit after a closing modal", asyn
   assert.equal((await profileLayout(c)).topEdgeHit, true);
   assert.equal(opened, true);
   await assert.rejects(profileLayout({ ...c, execute: async () => ({ topEdgeHit: false }), until: async (_label, poll) => { assert.equal(await poll(), false); throw new Error("pointer remains blocked"); } }), /pointer remains blocked/);
+});
+
+test("native group retirement closes inherited output after the host exits", { skip: process.platform === "win32", timeout: 15000 }, async t => {
+  const worker = "process.on('SIGTERM', () => {}); console.log('ready'); setInterval(() => {}, 1000)";
+  const host = spawn(process.execPath, ["-e", `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(worker)}], {stdio:'inherit'}).unref()`],
+    { detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => { try { process.kill(-host.pid, "SIGKILL"); } catch (error) { if (error.code !== "ESRCH") throw error; } });
+  const closed = once(host, "close");
+  await Promise.all([once(host, "exit"), once(host.stdout, "data")]);
+  assert.equal(host.stdout.destroyed, false);
+  await retireNativeAppGroup(host.pid, 150);
+  await closed;
+  assert.equal(host.stdout.destroyed, true);
 });
