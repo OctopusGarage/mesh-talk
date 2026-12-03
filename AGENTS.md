@@ -36,6 +36,11 @@ future work.
   existing rule or add a distinct rule with its owner and regression evidence.
   Maintain the owning contract and test selectors; keep incident logs out of the guide.
 
+- Before adding or changing a log statement, diagnostic event or support export,
+  consult the [operational logging contract](docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+  Check which host receives the record and which fields it may retain or export.
+  For SDK instrumentation, also consult [Receiving SDK diagnostics](docs/sdk-business-boundary.md#receiving-sdk-diagnostics).
+
 ## Project Structure & Module Organization
 
 - Rust workspace. `crates/mesh-talk-protocol/` owns the application-specific compatibility formats. `crates/mesh-talk-core/` is the UI-free protocol core (lib
