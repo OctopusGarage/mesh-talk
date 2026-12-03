@@ -523,8 +523,10 @@ mod windows_taskbar {
         let mut resource = vec![40, width, height * 2, 1 | (32 << 16), 0, 0, 0, 0, 0, 0];
         for row in image.rgba().chunks_exact(row_bytes).rev() {
             resource.extend(
-                row.chunks_exact(4)
-                    .map(|pixel| u32::from_le_bytes([pixel[2], pixel[1], pixel[0], pixel[3]])),
+                row.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|&[r, g, b, a]| u32::from_le_bytes([b, g, r, a])),
             );
         }
         resource.resize(resource.len() + mask_words_per_row * height as usize, 0);
