@@ -150,12 +150,10 @@ member/post-office copy confirmations remain separate observations.
 The owner can open **Members → Group settings** and change **History for new members**.
 Other members can view this setting. Pending invitees and closed channels cannot change it.
 
-| Setting                        | Earlier text messages included                                         |
-| ------------------------------ | ---------------------------------------------------------------------- |
-| Off                            | None                                                                   |
-| Last 10 messages               | Up to 10 retained text messages                                        |
-| Last 3 days                    | Text messages authored in the preceding 3 days, within transfer limits |
-| Last 10 messages within 3 days | Up to 10 text messages from the preceding 3 days                       |
+- **Off** — None.
+- **Last 10 messages** — Up to 10 retained text messages.
+- **Last 3 days** — Text messages authored in the preceding 3 days, within transfer limits.
+- **Last 10 messages within 3 days** — Up to 10 text messages from the preceding 3 days.
 
 New invitation-based groups default to **Last 10 messages within 3 days**. Existing
 channels without a signed policy remain **Off**. The policy and selection are frozen

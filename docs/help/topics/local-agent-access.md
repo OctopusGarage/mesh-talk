@@ -4,12 +4,9 @@ Use your signed-in Mesh-Talk account for updates requested through an agent on
 this computer. You do not need a bot account, MCP setup or a CLI download.
 
 1. Open **More → Settings → Agent access**.
-2. Under **Local agent access**, select the contacts or joined groups the agent
-   may send to. You can select up to 16 conversations.
-3. Choose **One hour** for temporary access, or explicitly choose **Until I turn it off**
-   for ongoing automation. Turn on **Local agent access** and check its status.
-4. Expand **View agent instructions**, then choose **Copy instructions** to give
-   the short help URL hint to another agent.
+2. Under **Local agent access**, select the contacts or joined groups the agent may send to. You can select up to 16 conversations.
+3. Choose **One hour** for temporary access, or explicitly choose **Until I turn it off** for ongoing automation. Turn on **Local agent access** and check its status.
+4. Expand **View agent instructions**, then choose **Copy instructions** to give the short help URL hint to another agent.
 
 Enabling access or adding conversations asks you to verify your identity.
 Turning access off or removing conversations does not need an additional

@@ -6,10 +6,8 @@ Create an encrypted archive and keep its recovery key separately.
 
 1. Open **More → Settings → History & backup → Create encrypted backup**.
 2. Choose **Google Drive** or **Local file** as the destination.
-3. On first use, save the recovery key separately, such as in a password manager,
-   and confirm that you saved it. This is a one-time setup.
-4. Choose **Back up now**. For a local backup, choose a new `.mtbackup` file.
-   Complete the identity verification prompt and wait for the success message.
+3. On first use, save the recovery key separately, such as in a password manager, and confirm that you saved it. This is a one-time setup.
+4. Choose **Back up now**. For a local backup, choose a new `.mtbackup` file. Complete the identity verification prompt and wait for the success message.
 
 Later backups reuse the same key, protected in this local user's encrypted storage.
 You can view it again in the backup dialog. Keep a separate copy for recovery after

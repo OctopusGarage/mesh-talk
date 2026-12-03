@@ -17,6 +17,21 @@ test("authored help links remain clickable in the shared article renderer", asyn
   }
 });
 
+test("help articles preserve numbered steps and display no raw table rows", async () => {
+  const { topics } = await loadHelp();
+  for (const { id, body } of topics) {
+    for (const block of body.split(/\n\s*\n/)) {
+      if (!/^1\. /.test(block)) continue;
+      const html = renderMarkdown(block);
+      const steps = block.match(/^\d+\. /gm).length;
+      assert.equal(html.match(/<ol>/g)?.length, 1, id);
+      assert.equal(html.match(/<li>/g)?.length, steps, id);
+      assert.doesNotMatch(html, /<p>/, id);
+    }
+    assert.doesNotMatch(renderMarkdown(body), /<p>\|[^<]*\|/, id);
+  }
+});
+
 test("canonical corpus loads and every settings target exists in frontend source", async (t) => {
   const data = await loadHelp();
   assert.ok(data.topics.length >= 15);

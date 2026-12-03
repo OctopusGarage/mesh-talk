@@ -53,9 +53,7 @@ it does not reproduce the original document layout.
 
 Right-click an enlarged ordinary image to open the app's image menu:
 
-- **Copy image** copies the whole decoded image as PNG, independent of zoom or pan.
-  This action appears when the platform provides image clipboard support. If the
-  clipboard refuses access, the app reports the failure; use **Save as…** instead.
+- **Copy image** copies the whole decoded image as PNG, independent of zoom or pan. This action appears when the platform provides image clipboard support. If the clipboard refuses access, the app reports the failure; use **Save as…** instead.
 - **Save as…** uses the app's file-saving dialog. Cancelling creates no saved file.
 - **Reveal** appears after saving and opens the file's location.
 - **Share image…** appears only when the platform reports file-sharing support.

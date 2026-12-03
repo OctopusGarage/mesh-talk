@@ -29,18 +29,16 @@ Hover over the screenshot entry or an editor icon to see its current shortcut.
 Capture bindings are saved only on this device. Without a writable conversation,
 activation shows the app and asks you to select a conversation first.
 
-| Editor action | Key |
-| --- | --- |
-| Select an area | V |
-| Rectangle | R |
-| Ellipse | O |
-| Arrow | A |
-| Draw | P |
-| Mosaic | M |
-| Text | T |
-| Undo annotation | Ctrl+Z / Command+Z |
-| Confirm into the composer | Enter |
-| Cancel | Esc |
+- **Select an area** — `V`
+- **Rectangle** — `R`
+- **Ellipse** — `O`
+- **Arrow** — `A`
+- **Draw** — `P`
+- **Mosaic** — `M`
+- **Text** — `T`
+- **Undo annotation** — `Ctrl+Z` / `Command+Z`
+- **Confirm into the composer** — `Enter`
+- **Cancel** — `Esc`
 
 Drawing tools require a selected area. Typing in a text annotation keeps normal
 text editing; tool keys and annotation undo do not intercept that input. Open
