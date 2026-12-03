@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8X54MPD1S4QSHV4FHZ923WH",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 3,
+  "checkpoints_count": 7,
   "files_touched": [
     "docs/sdk-business-boundary.md"
   ],
@@ -21,24 +21,31 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 18734,
+    "input_tokens": 248447,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 10990976,
-    "output_tokens": 8055,
-    "api_call_count": 57
+    "cache_read_tokens": 20048512,
+    "output_tokens": 17206,
+    "api_call_count": 103
   },
   "redaction": {
-    "replacements": 441647,
+    "replacements": 441800,
     "layers": {
-      "betterleaks": 258,
+      "betterleaks": 278,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 18,
+      "credential_value": 79,
       "credentialed_uri": 0,
-      "entropy": 441818,
+      "entropy": 441892,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0
