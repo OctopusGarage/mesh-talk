@@ -24,6 +24,32 @@
       ]
     },
     {
+      "id": "core-communication-channel-contracts",
+      "paths": [
+        "docs/communication-channels.md",
+        "crates/mesh-talk-core/src/node/message_actions.rs",
+        "crates/mesh-talk-core/src/node/call.rs",
+        "crates/mesh-talk-core/src/node/dm.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "control_dispatch_requires_a_successful_single_use_commit",
+            "sibling_queries_reuse_admitted_certificates_and_preserve_full_device_identity",
+            "sibling_history_policy_retains_ciphertext_and_replays_without_network",
+            "account_history_deduplicates_direct_and_linked_copies_by_message_id",
+            "removed_member_cannot_receive_updates_until_reinvitation_is_accepted",
+            "nonowner_controls_are_ignored_and_publication_payload_is_encrypted",
+            "authenticated_own_account_copy_never_mints_or_confirms_delivery",
+            "same_ciphertext_signed_by_wrong_chunk_author_cannot_create_completion_or_prune",
+            "send_call_signal_to_unknown_peer_errors",
+            "two_nodes_exchange_a_call_signal_and_bind_from_to_the_authenticated_peer"
+          ]
+        }
+      ]
+    },
+    {
       "id": "core-account-send-admission",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",

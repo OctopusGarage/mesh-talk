@@ -203,6 +203,27 @@ pub(in crate::node) fn validate_self_payload(
     Ok(())
 }
 
+/// Dispatch requires evidence that the host executed the local commit.
+pub(super) fn commit_control_if(
+    authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    commit: impl FnOnce() -> Result<(), NodeError>,
+) -> Result<(), NodeError> {
+    let mut commit = Some(commit);
+    let mut committed = false;
+    authorize(&mut || {
+        let apply = commit
+            .take()
+            .ok_or_else(|| NodeError::Authorization("control commit is single-use".into()))?;
+        apply()?;
+        committed = true;
+        Ok(())
+    })?;
+    if !committed {
+        return Err(NodeError::Authorization("control was not committed".into()));
+    }
+    Ok(())
+}
+
 /// Controls published by the device-scoped group APIs.
 pub(super) enum ChannelControl {
     Reaction(ReactionPayload),
@@ -237,7 +258,7 @@ impl Node {
         };
         let sealed = SealedPayload::seal(&self.identity, &members, &plaintext)
             .map_err(|error| NodeError::Channel(format!("{label} seal failed: {error}")))?;
-        authorize(&mut || {
+        commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -360,6 +381,37 @@ mod tests {
             kind,
             vec![],
         )
+    }
+
+    #[test]
+    fn control_dispatch_requires_a_successful_single_use_commit() {
+        assert!(matches!(
+            commit_control_if(|_| Ok(()), || panic!("skipped commit was executed")),
+            Err(NodeError::Authorization(_))
+        ));
+        assert!(
+            commit_control_if(
+                |commit| {
+                    let _ = commit();
+                    Ok(())
+                },
+                || Err(NodeError::InvalidInput("rejected".into()))
+            )
+            .is_err()
+        );
+        let mut writes = 0;
+        let result = commit_control_if(
+            |commit| {
+                commit()?;
+                commit()
+            },
+            || {
+                writes += 1;
+                Ok(())
+            },
+        );
+        assert!(matches!(result, Err(NodeError::Authorization(_))));
+        assert_eq!(writes, 1);
     }
 
     #[test]

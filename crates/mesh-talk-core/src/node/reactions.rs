@@ -43,28 +43,16 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
         + Send,
     ) -> Result<(), NodeError> {
-        let peer = self
-            .roster
-            .lock()
-            .expect("roster mutex not poisoned")
-            .get(recipient)
-            .cloned()
-            .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
-        let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-        let payload = ReactionPayload {
-            target,
-            emoji: emoji.to_string(),
-            remove,
-        };
-        let sealed = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &payload.encode())
-            .map_err(NodeError::Seal)?;
-        authorize(&mut || {
-            self.append_event(conv, EventKind::React, sealed.clone())?;
-            self.record_my_reaction(conv, now_millis(), payload.clone())?;
-            Ok(())
-        })?;
-        self.deliver_dm_controls([(peer, conv)]).await;
-        Ok(())
+        self.publish_device_reaction(
+            recipient,
+            ReactionPayload {
+                target,
+                emoji: emoji.to_string(),
+                remove,
+            },
+            authorize,
+        )
+        .await
     }
 
     /// React to an account message (toggle off with `remove = true`). `target` is the
@@ -92,7 +80,6 @@ impl Node {
         + Send,
     ) -> Result<(), NodeError> {
         let my_account = self.account.account_id();
-        let dests = self.account_fanout_targets(target_account_id);
         let control = super::dm::AccountControl::Reaction(ReactionEnvelope::new(
             my_account.clone(),
             target_account_id.to_string(),
@@ -100,17 +87,8 @@ impl Node {
             emoji.to_string(),
             remove,
         ));
-        // Account reactions retain best-effort device fanout. Reject failed
-        // local persistence, but do not stop other destinations on a send failure.
         let acct_conv = account_conversation_id(&my_account, target_account_id);
-        let mut deliveries = Vec::new();
-        authorize(&mut || {
-            let failure = self.append_account_controls(&dests, &control, &mut deliveries);
-            if deliveries.is_empty()
-                && let Some(error) = failure
-            {
-                return Err(error);
-            }
+        self.publish_account_control(control, authorize, || {
             let wall = now_millis();
             let payload = ReactionPayload {
                 target,
@@ -119,9 +97,8 @@ impl Node {
             };
             self.record_my_reaction(acct_conv, wall, payload.clone())?;
             self.publish_own_account_reaction(target_account_id, wall, &payload)
-        })?;
-        self.deliver_dm_controls(deliveries).await;
-        Ok(())
+        })
+        .await
     }
 
     /// Aggregated reactions for the account conversation with `peer_account_id`. Scans
@@ -509,7 +486,7 @@ impl Node {
     /// Persist our own sealed-to-peer reaction for selected summary queries. SQL
     /// retains the latest action per `(conversation, target, emoji)`, with a remove
     /// winning an exact clock tie. Repeated toggles replace the same current row.
-    fn record_my_reaction(
+    pub(super) fn record_my_reaction(
         &self,
         conv: ConversationId,
         wall: u64,

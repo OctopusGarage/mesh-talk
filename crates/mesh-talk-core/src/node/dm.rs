@@ -21,6 +21,63 @@ impl Node {
         self.select_account_fanout_targets(target_account_id, self.routing_peers())
     }
 
+    pub(super) async fn publish_device_reaction(
+        self: &std::sync::Arc<Self>,
+        recipient: &str,
+        payload: ReactionPayload,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
+        + Send,
+    ) -> Result<(), NodeError> {
+        let peer = self
+            .roster
+            .lock()
+            .expect("roster mutex not poisoned")
+            .get(recipient)
+            .cloned()
+            .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
+        let conv = dm_conversation_id(&self.identity.public(), &peer.public);
+        let sealed = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &payload.encode())
+            .map_err(NodeError::Seal)?;
+        super::message_actions::commit_control_if(authorize, || {
+            self.append_event(conv, EventKind::React, sealed)?;
+            self.record_my_reaction(conv, now_millis(), payload)
+        })?;
+        self.deliver_dm_controls([(peer, conv)]).await;
+        Ok(())
+    }
+
+    pub(super) async fn publish_account_control(
+        self: &std::sync::Arc<Self>,
+        control: AccountControl,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
+        + Send,
+        commit_effect: impl FnOnce() -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        // Sample reaction destinations before host admission. Recalls sample
+        // inside the commit and retain their local tombstone on fanout failure.
+        let route = match &control {
+            AccountControl::Reaction(action) => &action.route,
+            AccountControl::Recall(action) => &action.route,
+        };
+        let select_targets = || self.account_fanout_targets(&route.recipient_account);
+        let is_reaction = matches!(control, AccountControl::Reaction(_));
+        let reaction_targets = is_reaction.then(select_targets);
+        let mut accepted = Vec::new();
+        super::message_actions::commit_control_if(authorize, || {
+            let targets = reaction_targets.unwrap_or_else(select_targets);
+            let failure = self.append_account_controls(&targets, &control, &mut accepted);
+            if is_reaction
+                && accepted.is_empty()
+                && let Some(error) = failure
+            {
+                return Err(error);
+            }
+            commit_effect()
+        })?;
+        self.deliver_dm_controls(accepted).await;
+        Ok(())
+    }
+
     /// Append each sealed control inside the caller's authorization boundary.
     /// The caller owns the local effect and decides how to handle append failures.
     pub(super) fn append_account_controls(
@@ -48,7 +105,7 @@ impl Node {
         last_error
     }
 
-    pub(super) async fn deliver_dm_controls(
+    async fn deliver_dm_controls(
         self: &std::sync::Arc<Self>,
         accepted: impl IntoIterator<Item = (PeerRecord, ConversationId)>,
     ) {

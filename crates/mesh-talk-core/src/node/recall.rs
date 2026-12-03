@@ -294,17 +294,11 @@ impl Node {
             target_account_id.to_string(),
             *target.as_bytes(),
         ));
-        let mut deliveries = Vec::new();
-        authorize(&mut || {
-            let targets = self.account_fanout_targets(target_account_id);
-            let _ = self.append_account_controls(&targets, &control, &mut deliveries);
-            // Account recalls retain their best-effort fanout contract, including
-            // a durable local recall when every destination is currently unavailable.
+        self.publish_account_control(control, authorize, || {
             self.record_my_recall(acct_conv, target, wall)?;
             self.publish_own_account_recall(target_account_id, target, wall)
-        })?;
-        self.deliver_dm_controls(deliveries).await;
-        Ok(())
+        })
+        .await
     }
 
     /// Recall (unsend) one of OUR OWN channel messages by its event id. Fails if the message
