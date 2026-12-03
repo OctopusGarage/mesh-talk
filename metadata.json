@@ -3,8 +3,11 @@
   "checkpoint_id": "01M8XCVW4QJA72XB2AKTKGDM35",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 1,
-  "files_touched": null,
+  "checkpoints_count": 3,
+  "files_touched": [
+    "scripts/diagnostics/ci-docs-scope.test.mjs",
+    "scripts/validation/validation.json"
+  ],
   "sessions": [
     {
       "metadata": "/0/metadata.json",
@@ -12,24 +15,31 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 932,
+    "input_tokens": 7383,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 505856,
-    "output_tokens": 349,
-    "api_call_count": 3
+    "cache_read_tokens": 2116224,
+    "output_tokens": 2734,
+    "api_call_count": 15
   },
   "redaction": {
-    "replacements": 130329,
+    "replacements": 130344,
     "layers": {
-      "betterleaks": 257,
+      "betterleaks": 263,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 19,
       "credentialed_uri": 0,
-      "entropy": 130079,
+      "entropy": 130088,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0
