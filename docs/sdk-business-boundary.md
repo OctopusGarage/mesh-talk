@@ -19,11 +19,7 @@ profiles must never reinterpret existing application bytes.
 No existing identity, encrypted record or wire frame is silently reinterpreted
 under the SDK's neutral profiles.
 
-Protocol regression tests retain old behavior and independent golden vectors.
-The new crate participates in the actual Rust package inventory and validation
-contracts. The application remains on its existing development branch; this is
-source migration, not a new application or registry release.
-
+Protocol regression tests pin these formats with independent golden vectors.
 
 ## Choosing an owner for new or changed mechanisms
 
