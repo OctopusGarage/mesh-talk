@@ -3,7 +3,7 @@
 Mesh Foundation supplies generic authenticated byte sessions, opaque replication,
 cryptographic state machines, encrypted records, mailbox quota mechanisms and
 verified blob transfer. It does not own chat events, group permissions or App
-lifecycle. The consumer pins the coordinated SDK packages to `=0.1.0-alpha.5` on crates.io;
+lifecycle. The consumer pins the coordinated SDK packages to `=0.1.0-alpha.6` on crates.io;
 Cargo.lock records their registry checksums.
 
 `mesh-talk-protocol` is application-owned and not published. It preserves the
@@ -62,7 +62,12 @@ Foundation owns scoped device-key agreement in
 [relay mailbox envelopes](../crates/mesh-talk-protocol/src/mailbox/mod.rs).
 The adapters supply separate historical domain inputs and output lengths. DM
 responder bootstrap uses the identity crate’s optional ratchet-responder feature
-to initialize the SDK state machine with the device-owned X25519 key. The application also maintains the following historical sealing profile.
+to initialize the SDK state machine with the device-owned X25519 key. The transport adapter starts both roles of the historical empty-prologue Noise XX
+handshake through Foundation's device-handshake feature. The device key owner
+supplies X25519 key material to Noise. Mesh Talk owns early peer pinning,
+presence proofs and admission before releasing its authenticated identity.
+
+The application also maintains the following historical sealing profile.
 
 ### v1 recipient-sealed writes
 

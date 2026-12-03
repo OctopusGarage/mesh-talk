@@ -121,8 +121,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
         transitions: &[AccountBindingTransition],
     ) -> Result<Self, TransportError> {
         presence_auth::validate_own(identity, presence)?;
-        let x_secret = identity.secret_bytes().1;
-        let mut hs = Handshake::initiator(&x_secret)?;
+        let mut hs = Handshake::device_initiator(identity.foundation_identity())?;
 
         // XX: -> e ; <- e, ee, s, es ; -> s, se
         let m1 = hs.write_message()?;
@@ -248,8 +247,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
         F: FnOnce(&VerifiedPeer) -> bool,
     {
         presence_auth::validate_own(identity, presence)?;
-        let x_secret = identity.secret_bytes().1;
-        let mut hs = Handshake::responder(&x_secret)?;
+        let mut hs = Handshake::device_responder(identity.foundation_identity())?;
 
         let m1 = read_frame(&mut stream).await?;
         hs.read_message(&m1)?;
