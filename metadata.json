@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8X8FEJ8SAR7TWBCVXP7XD00",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": null,
   "sessions": [
     {
@@ -12,19 +12,26 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 242771,
+    "input_tokens": 305707,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 7657472,
-    "output_tokens": 4712,
-    "api_call_count": 35
+    "cache_read_tokens": 8865024,
+    "output_tokens": 10155,
+    "api_call_count": 61
   },
   "redaction": {
-    "replacements": 127964,
+    "replacements": 127966,
     "layers": {
-      "betterleaks": 256,
+      "betterleaks": 258,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 17,
