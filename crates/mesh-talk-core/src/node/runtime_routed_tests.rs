@@ -2811,8 +2811,8 @@ async fn profile_publisher_recovers_third_device_after_foreground_budget() {
     let first = proof(&slow1, &DeviceIdentity::generate(), &Account::generate());
     let second = proof(&slow2, &DeviceIdentity::generate(), &Account::generate());
     let bob = DeviceIdentity::generate();
-    let ba = Account::generate();
-    let third = proof(&fast, &bob, &ba);
+    let bob_account = Account::generate();
+    let third = proof(&fast, &bob, &bob_account);
     let (a, _, _) = node_with_files(
         src.path(),
         DeviceIdentity::generate(),
@@ -2820,7 +2820,7 @@ async fn profile_publisher_recovers_third_device_after_foreground_budget() {
         &first,
     );
     let alice = Announce::new_with_account(&a.identity, &a.account, "Alice", 9);
-    let (b, _, _) = node_with_files(dst.path(), bob, ba, &alice);
+    let (b, _, _) = node_with_files(dst.path(), bob, bob_account, &alice);
     for remote in [&second, &third] {
         a.roster
             .lock()
