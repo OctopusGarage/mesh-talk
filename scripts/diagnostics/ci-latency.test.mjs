@@ -771,7 +771,7 @@ test("macOS full-scope readiness rejects every unsuccessful native, producer or 
 });
 
 
-test("macOS archives separate transient binaries from strict current-attempt evidence", () => {
+test("macOS archives bind transient binaries and shard receipts to their producing jobs", () => {
   const ci = read("ci.yml");
   const producer = workflowJob(ci, "macos-remaining-build");
   const consumers = workflowJob(ci, "macos-remaining-tests");
@@ -792,10 +792,15 @@ test("macOS archives separate transient binaries from strict current-attempt evi
   assert.match(receipts, /if: \$\{\{ always\(\) \}\}/u);
   assert.match(receipts, /path: \$\{\{ runner\.temp \}\}\/macos-remaining-results\//u);
   assert.doesNotMatch(receipts, /target\/|dSYM|workspace\.tar/u);
-  for (const block of [producer, consumers, collector]) {
+  for (const block of [producer, consumers]) {
     for (const artifact of block.matchAll(/^          name: macos-remaining-.*$/gmu)) assert.ok(artifact[0].includes("${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}"), artifact[0]);
     assert.doesNotMatch(block, /^        run:.*\$\{\{ needs\./mu, "trusted outputs must enter shell through environment");
   }
+  for (const role of ["binariesId", "metadataId"]) {
+    assert.ok(consumers.includes(`artifact-ids: ${"$"}{{ needs.macos-remaining-build.outputs.${role} }}`));
+  }
+  assert.ok(collector.includes("node scripts/ci/windows-coverage.mjs resolve-macos-attempts"));
+  for (const shard of [1, 2]) assert.ok(collector.includes(`env.MESH_MACOS_SHARD_${shard}_ATTEMPT || github.run_attempt`));
   assert.equal((collector.match(/uses: actions\/download-artifact@/gu) ?? []).length, 3);
 });
 

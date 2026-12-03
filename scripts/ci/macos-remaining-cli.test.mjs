@@ -472,7 +472,11 @@ test(
     const results = [];
     for (const shard of [1, 2]) {
       const output = path.join(temporary, `result-${shard}`);
-      const result = cli(shard, output, { ...env, CARGO_HOME: freshHome });
+      const executionAttempt = shard === 1 ? "3" : env.GITHUB_RUN_ATTEMPT;
+      const result = cli(shard, output, {
+        ...env, CARGO_HOME: freshHome, GITHUB_RUN_ATTEMPT: executionAttempt,
+        MESH_MACOS_PRODUCER_ATTEMPT: env.GITHUB_RUN_ATTEMPT,
+      });
       assert.doesNotMatch(
         result.stderr,
         /^\s*(?:Compiling|Checking) /mu,
@@ -482,6 +486,7 @@ test(
       const receipt = JSON.parse(
         readFileSync(path.join(output, "receipt.json"), "utf8"),
       );
+      assert.equal(receipt.executionAttempt, executionAttempt);
       assert.equal("coverage" in receipt, false);
       results.push(output);
       renameSync(
@@ -497,6 +502,7 @@ test(
       sourceSha: env.GITHUB_SHA,
       runId: env.GITHUB_RUN_ID,
       runAttempt: env.GITHUB_RUN_ATTEMPT,
+      executionAttempts: ["3", "2"],
       jobResults: {
         native: "success",
         producer: "success",

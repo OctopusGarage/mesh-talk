@@ -21,7 +21,8 @@ import {
   verifyExecution,
   validateLcov,
   verifyIdentity,
-  windowsProducerAttempt,
+  archiveProducerAttempt,
+  macShardAttempts,
   verifyTargets,
   validateProfilePath,
   verifyLayout,
@@ -656,6 +657,7 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
       sourceSha: identity.sourceSha,
       runId: "1",
       runAttempt: "2",
+      executionAttempt: "2",
       shard: index + 1,
       archiveSha256,
       manifestSha256,
@@ -684,6 +686,10 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
   assert.equal(
     (await collectMacRemaining(root, outputs, trusted)).executedTests,
     4,
+  );
+  await assert.rejects(
+    collectMacRemaining(root, outputs, { ...trusted, executionAttempts: ["2", "3"] }),
+    /Wrong shard execution attempt/u,
   );
   for (const field of [
     "manifestSha256",
@@ -772,9 +778,9 @@ test("Mac debug bundles follow exactly selected executable metadata, including e
 });
 
 test("Windows shard reruns retain the trusted producer attempt and reject future provenance", () => {
-  assert.equal(windowsProducerAttempt({ GITHUB_RUN_ATTEMPT: "1" }), "1");
+  assert.equal(archiveProducerAttempt({ GITHUB_RUN_ATTEMPT: "1" }), "1");
   assert.equal(
-    windowsProducerAttempt({
+    archiveProducerAttempt({
       GITHUB_RUN_ATTEMPT: "2",
       MESH_WINDOWS_PRODUCER_ATTEMPT: "1",
     }),
@@ -782,13 +788,13 @@ test("Windows shard reruns retain the trusted producer attempt and reject future
   );
   for (const producer of ["", "0", "invalid", "3"])
     assert.throws(() =>
-      windowsProducerAttempt({
+      archiveProducerAttempt({
         GITHUB_RUN_ATTEMPT: "2",
         MESH_WINDOWS_PRODUCER_ATTEMPT: producer,
       }),
     );
   assert.throws(() =>
-    windowsProducerAttempt({ GITHUB_RUN_ATTEMPT: "invalid" }),
+    archiveProducerAttempt({ GITHUB_RUN_ATTEMPT: "invalid" }),
   );
   const workflow = readFileSync(
     new URL("../../.github/workflows/windows-workspace.yml", import.meta.url),
@@ -802,4 +808,25 @@ test("Windows shard reruns retain the trusted producer attempt and reject future
     workflow,
     /MESH_WINDOWS_PRODUCER_ATTEMPT: \$\{\{ needs\.build\.outputs\.producer_attempt \}\}/u,
   );
+});
+
+test("partial macOS reruns select only each shard's latest successful execution", () => {
+  const env = { GITHUB_RUN_ATTEMPT: "3", MESH_MACOS_PRODUCER_ATTEMPT: "2" };
+  const job = (shard, run_attempt, conclusion = "success") => ({
+    name: `macOS remaining tests (${shard}/2)`, run_attempt, conclusion,
+    runner_id: shard, started_at: `2026-12-03T10:0${run_attempt}:00Z`,
+    completed_at: `2026-12-03T10:0${run_attempt}:30Z`,
+  });
+  const first = [job(1, 2, "cancelled"), job(2, 2)];
+  const resolve = jobs => macShardAttempts([{ jobs: first }, { jobs }], env);
+  assert.deepEqual(resolve([job(1, 3)]), ["3", "2"]);
+  const carried = { ...job(2, 2), run_attempt: 3 };
+  assert.deepEqual(resolve([job(1, 3), carried]), ["3", "2"]);
+  assert.throws(() => resolve([job(1, 3), { ...carried, runner_id: 0 }]));
+  assert.throws(() => macShardAttempts([{ jobs: [job(2, 1), { ...job(2, 1), run_attempt: 3 }, job(1, 3)] }], env));
+  for (const newer of [[job(1, 3, "failure")], [job(1, 3), job(1, 3)], [job(1, 4)], []]) {
+    assert.throws(() => resolve(newer));
+  }
+  assert.throws(() => macShardAttempts([{ jobs: [job(1, 1), job(2, 3)] }], env));
+  assert.throws(() => macShardAttempts([{ jobs: [job(1, 3)] }], env));
 });

@@ -99,10 +99,8 @@ impl QuietRepairCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        eventlog::{ConversationId, EventId},
-        postoffice::MailboxCursor,
-    };
+    use crate::eventlog::{ConversationId, EventId};
+    use mesh_talk_protocol::mailbox::rpc::MailboxCursor;
     fn repair() -> Repair {
         let conversation = ConversationId::new([1; 32]);
         let captured = MailboxCursor {

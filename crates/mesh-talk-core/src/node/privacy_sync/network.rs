@@ -1201,7 +1201,8 @@ impl GuardedSyncStore<'_> {
         // unversioned old full-counter hash must never alias a later value of
         // the classified authority counter after a real destructive change.
         let mut hash = Sha256::new();
-        hash.update(b"MeshTalkHistorySyncAuthorityV2\0");
+        // Older publication certificates could skip records above a single envelope.
+        hash.update(b"MeshTalkHistorySyncAuthorityV3\0");
         hash.update(bytes);
         Ok(Some(HistorySyncStamp {
             fingerprint: hash.finalize().into(),

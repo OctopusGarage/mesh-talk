@@ -18,6 +18,17 @@ verification when they affect future work.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Recover an accepted account DM when its mailbox becomes available
+
+A recipient can stay online throughout a post-office outage. The sender retains
+mailbox retry eligibility for the original recipient envelope until exact
+custody, delivery, cancellation or expiry of the retry window. Use the existing
+[delivery scheduler](scheduled-work.md) and its bounded network lanes. A receipt
+from the intended recipient remains the completion criterion. When replaying
+history, use bounded two-record publication for direct-frame-sized events above the
+single-envelope limit on incremental mailboxes. Preserve the signed original
+so recipients can admit dependent messages through the ordinary ancestry checks.
+
 ## One shared decision log
 
 Use this file as the shared location for concise decisions from discussions,
@@ -355,3 +366,18 @@ Support summaries contain fixed fields and counts. The raw local preview remains
 available for deeper investigation. Managed macOS relay output rotates in the
 node that owns the file descriptor. Both paths reclaim space on writes without
 an idle maintenance timer. See [operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
+## Offline contact timestamps survive desktop restarts
+
+Persist the local observation time for known contacts so offline labels include
+time spent outside the app. Fresh discovery still owns every online indication.
+See the [network design reference](network-design-reference.md).
+
+## Mailbox protocol and post-office ownership
+
+Keep the desktop and dual-role headless CLI on the shared core library. The
+application protocol package owns mailbox RPC and watch frame bytes, including
+the watch token. The indexed post office adapts its storage to the existing
+mailbox service port. Participant sessions own request policy and response
+validation. Preserve connection-scoped negotiation, resource admission and
+legacy fallback when changing either side.

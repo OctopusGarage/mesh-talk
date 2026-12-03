@@ -2,17 +2,9 @@
 use super::*;
 use mesh_talk_protocol::mailbox::delta::{DeltaError, DeltaSelection};
 
-pub(crate) use mesh_talk_protocol::mailbox::rpc::{MailboxCursor, MailboxDeltaPage};
+use mesh_talk_protocol::mailbox::rpc::{MailboxCursor, MailboxDeltaPage};
 
-/// Read-only invalidation hint; never a delivery checkpoint or receipt.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct MailboxWatchToken {
-    pub store_uuid: [u8; 16],
-    pub conversation: ConversationId,
-    pub epoch: i64,
-    pub first_seen: Option<u64>,
-    pub revision: i64,
-}
+use mesh_talk_protocol::mailbox::watch::MailboxWatchToken;
 
 const SELECT_DELTA: &str = "SELECT commit_ordinal,id FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2 AND commit_ordinal>=?3 AND commit_ordinal<?4 ORDER BY commit_ordinal,id LIMIT ?5";
 

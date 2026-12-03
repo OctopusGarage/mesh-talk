@@ -100,7 +100,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
         if: ${{ steps.scope.outputs.full == 'true' }}
       - name: Download every Linux coverage shard
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -200,7 +202,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
       - uses: actions/download-artifact@v8
         with:
           pattern: playwright-ui-*
@@ -236,7 +240,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Verify desktop build has no bundled packs
         run: npm run build && node ../scripts/release/check-variant-assets.mjs
       - name: Check JavaScript for macOS 12 WKWebView
@@ -272,7 +278,9 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Prepare pinned WebKit within its setup budget
         run: node ../scripts/ci/ui-runner.mjs --install-browser=webkit
       - name: Run real React portable workflows (mocked IPC boundary)
@@ -365,7 +373,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Prepare Ubuntu archive source
         if: runner.os == 'Linux'
         shell: bash
@@ -416,7 +426,9 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
+      - name: Install dependencies
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
       - name: Prepare Ubuntu archive source
         if: runner.os == 'Linux'
         shell: bash

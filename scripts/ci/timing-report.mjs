@@ -19,12 +19,18 @@ export function percentile(values, fraction) {
   return values.length ? [...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1] : null;
 }
 
+function cancelledBeforeAllocation(job) {
+  return job.conclusion === "cancelled" && job.runner_id === 0 && job.runner_name === "" &&
+    Array.isArray(job.steps) && job.steps.length === 0;
+}
+
 export function summarizeRun(run) {
   const jobs = unique(run.jobs ?? []).map(job => ({
     id: job.id, name: job.name, status: job.status, conclusion: job.conclusion,
     createdAt: job.created_at, startedAt: job.started_at, completedAt: job.completed_at,
-    dispatchSeconds: job.conclusion === "skipped" ? null : seconds(job.created_at, job.started_at),
-    executionSeconds: job.status === "completed" && job.conclusion !== "skipped" ? seconds(job.started_at, job.completed_at) : null,
+    dispatchSeconds: job.conclusion === "skipped" ? null : seconds(job.created_at, cancelledBeforeAllocation(job) ? job.completed_at : job.started_at),
+    unallocated: cancelledBeforeAllocation(job),
+    executionSeconds: job.status === "completed" && job.conclusion !== "skipped" && !cancelledBeforeAllocation(job) ? seconds(job.started_at, job.completed_at) : null,
   }));
   const counts = { success: 0, failure: 0, skipped: 0, incomplete: 0, other: 0 };
   for (const job of jobs) {
@@ -34,7 +40,7 @@ export function summarizeRun(run) {
     else if (["failure", "timed_out", "cancelled", "action_required", "startup_failure"].includes(job.conclusion)) counts.failure++;
     else counts.other++;
   }
-  const missingExecution = jobs.filter(job => job.status === "completed" && job.conclusion !== "skipped" && job.executionSeconds === null).length;
+  const missingExecution = jobs.filter(job => job.status === "completed" && job.conclusion !== "skipped" && !job.unallocated && job.executionSeconds === null).length;
   const complete = run.status === "completed" && counts.incomplete === 0 && missingExecution === 0 && jobs.length > 0;
   const executed = jobs.filter(job => job.executionSeconds !== null);
   const tail = complete ? [...executed].sort((a, b) => timestamp(b.completedAt) - timestamp(a.completedAt))[0] ?? null : null;
@@ -80,8 +86,8 @@ export function buildReport(snapshot) {
   return {
     schemaVersion: 1, capturedAt: snapshot.capturedAt ?? new Date().toISOString(), repo: snapshot.repo, sha: snapshot.sha,
     definitions: {
-      dispatch: "Job created_at → started_at. Includes upstream needs/dependency and dispatch waits; NOT exact runnable queue time.",
-      execution: "Job started_at → completed_at for non-skipped completed jobs; missing/in-progress durations stay unknown. Runner minutes sum known execution, not billing or wall time.",
+      dispatch: "Job created_at → started_at. For confirmed pre-allocation cancellation, created_at → completed_at. Includes upstream needs/dependency and dispatch waits; NOT exact runnable queue time.",
+      execution: "Job started_at → completed_at for completed jobs with execution; skipped and unallocated jobs consume no observed runner minutes; missing/in-progress durations stay unknown. Runner minutes sum known execution, not billing or wall time.",
       workflowSpan: "observedJobSpanSeconds spans first current-attempt job creation to last completion only when all observed jobs complete. apiRunSpanSeconds is created_at → updated_at metadata span, including previous attempts and finalization updates.",
       tail: "Latest-finishing executed job in a complete observed workflow, not a reconstructed DAG critical path.",
       history: "Bounded most-recent completed records per workflow and event; current run IDs excluded. Nearest-rank P50/P95 of API created→updated spans for first-attempt, non-skipped/non-neutral runs, including failures. Configuration/runner changes are not controlled; historical job execution/queue is not inferred.",

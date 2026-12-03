@@ -542,7 +542,7 @@ impl IndexedRelayEndpoint {
         let mut mailbox_authorized = None;
         match tokio::time::timeout(
             ROUND_TIMEOUT,
-            crate::node::session::mailbox::serve(
+            crate::postoffice::mailbox_service::serve(
                 &mut channel,
                 &store,
                 &first,
@@ -563,7 +563,7 @@ impl IndexedRelayEndpoint {
                     Ok(bytes) => bytes,
                     Err(_) => return Ok(Served::Closed),
                 };
-                crate::node::session::mailbox::serve(
+                crate::postoffice::mailbox_service::serve(
                     &mut channel,
                     &store,
                     &bytes,

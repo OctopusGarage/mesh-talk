@@ -67,7 +67,7 @@ impl Node {
             return Err(session::SessionError::UnexpectedMessage);
         }
         self.validate_opaque_confirmation_source(p, source)?;
-        if held {
+        if held && !self.segmented_history(inner)? {
             return Ok(outer);
         }
         let transient = state(p).history_done
@@ -87,7 +87,8 @@ impl Node {
         self.validate_opaque_confirmation_source(p, source)?;
         let outer = self
             .upload_history_event(channel, p, inner, current)
-            .await?;
+            .await?
+            .ok_or(LogError::RelayEventTooLarge)?;
         self.validate_opaque_confirmation_source(p, source)?;
         if !self.upload_permitted(p, current) {
             return Err(session::SessionError::UnexpectedMessage);
@@ -354,12 +355,19 @@ impl Node {
                 unselected: false,
             });
         }
-        let Some(event) = store.history_upload_event(view, inner, PAGE_BYTES)? else {
-            return Ok(ConfirmationLookup::default());
+        let event = match store.history_upload_event(view, inner, crate::transport::MAX_PLAINTEXT) {
+            Ok(Some(event)) => event,
+            Ok(None) | Err(LogError::PageBudgetTooSmall { .. }) => {
+                return Ok(ConfirmationLookup::default());
+            }
+            Err(error) => return Err(error.into()),
         };
-        let outer = p
-            .mailbox
-            .wrap(&event)
+        let wrapper = if crate::eventlog::sync::encoded_event_size(&event) > MAX_INNER_BYTES {
+            p.mailbox.segment_event(&event).map(|[_, head]| head)
+        } else {
+            p.mailbox.wrap(&event)
+        };
+        let outer = wrapper
             .map_err(|error| session::SessionError::Serialization(error.to_string()))?
             .id;
         store.validate_history_upload(view)?;

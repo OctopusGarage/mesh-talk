@@ -529,6 +529,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 90
     outputs:
+      producerAttempt: ${{ github.run_attempt }}
+      binariesId: ${{ steps.binaries.outputs.artifact-id }}
+      metadataId: ${{ steps.metadata.outputs.artifact-id }}
       archiveSha256: ${{ steps.archive.outputs.archiveSha256 }}
       manifestSha256: ${{ steps.archive.outputs.manifestSha256 }}
       rustVersion: ${{ steps.archive.outputs.rustVersion }}
@@ -571,6 +574,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload transient test binaries
+        id: binaries
         uses: actions/upload-artifact@v7
         with:
           name: macos-remaining-binaries-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -579,6 +583,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Upload sealed small metadata
+        id: metadata
         uses: actions/upload-artifact@v7
         with:
           name: macos-remaining-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -602,6 +607,7 @@ jobs:
       matrix:
         shard: [1, 2]
     env:
+      MESH_MACOS_PRODUCER_ATTEMPT: ${{ needs.macos-remaining-build.outputs.producerAttempt }}
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -619,11 +625,11 @@ jobs:
           fallback: none
       - uses: actions/download-artifact@v8
         with:
-          name: macos-remaining-binaries-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.macos-remaining-build.outputs.binariesId }}
           path: ${{ runner.temp }}/macos-remaining-archive
       - uses: actions/download-artifact@v8
         with:
-          name: macos-remaining-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.macos-remaining-build.outputs.metadataId }}
           path: ${{ runner.temp }}/macos-remaining-archive
       - name: Execute validated four-worker partition
         env:
@@ -646,6 +652,11 @@ jobs:
     name: checks (macos-latest)
     if: ${{ !cancelled() }}
     needs: [scope, macos-native, macos-remaining-build, macos-remaining-tests]
+    permissions:
+      actions: read
+      contents: read
+    env:
+      MESH_MACOS_PRODUCER_ATTEMPT: ${{ needs.macos-remaining-build.outputs.producerAttempt }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -671,22 +682,30 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         with:
           node-version: 22
+      - name: Resolve successful shard attempts on partial reruns
+        if: ${{ steps.scope.outputs.full == 'true' && github.run_attempt != '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" |
+            node scripts/ci/windows-coverage.mjs resolve-macos-attempts >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v8
         if: ${{ steps.scope.outputs.full == 'true' }}
         with:
-          name: macos-remaining-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.macos-remaining-build.outputs.metadataId }}
           path: ${{ runner.temp }}/macos-remaining-metadata
       - uses: actions/download-artifact@v8
         if: ${{ steps.scope.outputs.full == 'true' }}
         with:
-          name: macos-remaining-results-1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-remaining-results-1-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_1_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-1
       - uses: actions/download-artifact@v8
         if: ${{ steps.scope.outputs.full == 'true' }}
         with:
-          name: macos-remaining-results-2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: macos-remaining-results-2-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_2_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-2
-      - name: Collect exact current-attempt execution union
+      - name: Collect exact execution union for the verified producer
         if: ${{ steps.scope.outputs.full == 'true' }}
         env:
           MESH_MACOS_NATIVE_RESULT: ${{ needs.macos-native.result }}

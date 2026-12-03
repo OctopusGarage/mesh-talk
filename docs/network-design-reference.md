@@ -353,8 +353,11 @@ session retirement, and never accept a superseded response. It does not infer
 loss of LAN connectivity from Internet availability or claim everyone signed out.
 A stopped discovery producer is reported as unavailable; silent packet loss is
 not proof of a local network outage. Normal discovery/runtime recovery restores
-observations. Last-seen history is bounded, session-local, and clears on lock,
-logout, or account/runtime replacement; absence of history is not evidence that
+observations. The desktop saves up to 1024 contact observation timestamps per local login and
+mesh account. It checkpoints on first observation, on withdrawal and during
+continued observations at one-minute intervals. Lock or logout clears the live
+projection. Restored history supplies only an offline age, never a presence lease;
+explicit contact deletion removes the timestamp; absence of history is not evidence that
 the person has never run the application.
 
 In A↔B↔C group recovery, A observing B or receiving C's historical events through
@@ -571,6 +574,17 @@ that pull on its authenticated stream immediately after positive Have. An
 unavailable continuation falls back to the existing bounded control pull.
 Immediate best-effort flush retains payload-custody-before-control ordering,
 including file offers: a failed payload cannot start a receipt-control exchange.
+A single opaque envelope carries up to 61,436 encoded bytes. On an incremental
+mailbox, updated participants publish a larger direct-frame-sized signed event
+as two ordinary opaque records. Publish the tail first. The encrypted head
+references its exact tail; the tail binds the original event ID. Both records
+must pass durable custody checks. Reception holds at most the active child
+and one repair candidate, fetches the named tail from the same authenticated
+mailbox, verifies the reconstructed signature and ID, then applies normal
+ancestry and admission rules. A partial pair supplies no recipient receipt.
+Earlier participants require direct synchronization for these larger records.
+File chunking and ordinary single-envelope messages retain their wire format.
+
 Retained automatic recovery independently polls all receipt-eligible originals,
 including genuine manifest cards with unavailable bytes and pending consent.
 Own-account copies and receipt transfers do not add a parallel receipt query.
