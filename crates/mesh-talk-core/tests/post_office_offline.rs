@@ -168,7 +168,7 @@ fn await_relay_event(
     relay: &PublicIdentity,
     mailbox: &RelayMailbox,
     matches: impl Fn(&Event) -> bool,
-) -> (EventId, EventId, ConversationId) {
+) -> Result<(EventId, EventId, ConversationId), String> {
     let store = Mutex::new(EventLog::default());
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut last_observation = "no matching wrapper";
@@ -207,7 +207,7 @@ fn await_relay_event(
                     );
                     assert_ne!(outer.id, inner.id);
                     assert!(!observed.has(&inner.id));
-                    return (outer.id, inner.id, inner.conversation_id);
+                    return Ok((outer.id, inner.id, inner.conversation_id));
                 }
             }
         }
@@ -224,10 +224,10 @@ fn await_relay_event(
                 .map(|inner| (inner.kind, inner.author.user_id(), inner.conversation_id))
         })
         .collect::<Vec<_>>();
-    panic!(
+    Err(format!(
         "{phase}: relay durably contains only the opaque wrapper within 45s: {last_observation}; observed_wrappers={} inner_metadata={inner_metadata:?}",
         wrappers.len()
-    );
+    ))
 }
 
 /// Poll `/peers` until `want_uid` appears in `node`'s roster, or fail after 25s.
@@ -313,15 +313,38 @@ fn offline_dm_delivered_via_post_office() {
     let relay_id = keystore::load(&dir.path().join("relay/identity.keystore"), "pw").unwrap();
     let mailbox = RelayMailbox::new(&alice_id, &bob_id.public(), &relay_id.public()).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
+    // Keep the probe's transport identity separate from the live sender. It
+    // knows the fixture mailbox but never advertises or publishes events.
+    let observer = DeviceIdentity::generate();
     let replicated = await_relay_event(
         "offline DM",
         &runtime,
         po_address,
-        &alice_id,
+        &observer,
         &relay_id.public(),
         &mailbox,
         |event| event.kind == EventKind::Message && event.author.user_id() == alice_uid,
-    );
+    )
+    .unwrap_or_else(|failure| {
+        alice.send(&format!("/history {bob_uid} 1"));
+        let history = alice.wait_for(
+            |line| {
+                line == "(no history)"
+                    || line.starts_with('[')
+                    || line.starts_with("history unavailable:")
+                    || line.starts_with("no peer matches")
+                    || line.starts_with("send failed:")
+            },
+            Duration::from_secs(5),
+        );
+        let status = match history.as_deref() {
+            Some(line) if line.ends_with("you: held-hello") => "fixture message recorded",
+            Some("(no history)") => "empty history",
+            Some(_) => "unexpected response",
+            None => "no response",
+        };
+        panic!("{failure}; sender history after custody timeout: {status}");
+    });
 
     // Create a private channel while Bob is still offline. The relay must hold
     // its original channel event only inside the same pairwise mailbox.
@@ -339,11 +362,12 @@ fn offline_dm_delivered_via_post_office() {
         "offline channel message",
         &runtime,
         po_address,
-        &alice_id,
+        &observer,
         &relay_id.public(),
         &mailbox,
         |event| event.conversation_id == group && event.kind == EventKind::Message,
-    );
+    )
+    .unwrap_or_else(|failure| panic!("{failure}"));
 
     // Route isolation: the original sender must be gone before the recipient
     // returns, otherwise ordinary peer synchronization could fake relay success.
