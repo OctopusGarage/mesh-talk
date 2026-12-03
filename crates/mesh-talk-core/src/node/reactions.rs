@@ -245,48 +245,13 @@ impl Node {
         // bounded metadata continuation before sealing; durable acceptance below
         // still rechecks the exact epoch and current membership.
         self.await_channel_metadata(channel).await?;
-        let payload = ReactionPayload {
+        let action = super::message_actions::ChannelControl::Reaction(ReactionPayload {
             target,
             emoji: emoji.to_string(),
             remove,
-        };
-        let (members, epoch) = {
-            let book = self.channels.lock().expect("channels mutex not poisoned");
-            let state = book
-                .state(&channel)
-                .ok_or_else(|| NodeError::Channel(format!("unknown channel {channel:?}")))?;
-            if !self.channel_identity_is_current(state)? {
-                return Err(NodeError::Channel("not a channel member".into()));
-            }
-            (state.recipient_members(), state.epoch())
-        };
-        // Reactions must be re-readable by every member for summary queries,
-        // so they are sealed per-member with the DM sealed box, not the
-        // single-use sender-key ratchet used for messages.
-        let sealed =
-            crate::node::channel::SealedPayload::seal(&self.identity, &members, &payload.encode())
-                .map_err(|e| NodeError::Channel(format!("reaction seal failed: {e}")))?;
-        authorize(&mut || {
-            let _membership = self
-                .channel_membership_commit
-                .lock()
-                .expect("channel membership commit lock");
-            {
-                let book = self.channels.lock().expect("channels lock");
-                let state = book
-                    .state(&channel)
-                    .ok_or_else(|| NodeError::Channel("unknown channel".into()))?;
-                if state.epoch() != epoch || !self.channel_identity_is_current(state)? {
-                    return Err(NodeError::Channel(
-                        "channel membership changed; retry the operation".into(),
-                    ));
-                }
-            }
-            self.append_event(channel, EventKind::React, sealed.encode())?;
-            Ok(())
-        })?;
-        self.distribute_channel(channel, &members).await;
-        Ok(())
+        });
+        self.publish_channel_control(channel, action, authorize)
+            .await
     }
 
     /// Aggregated reactions for a conversation (DM or channel). Opens each `React`

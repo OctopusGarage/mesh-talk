@@ -24,6 +24,24 @@
       ]
     },
     {
+      "id": "core-channel-control-publication",
+      "paths": [
+        "crates/mesh-talk-core/src/node/message_actions.rs",
+        "crates/mesh-talk-core/src/node/reactions.rs",
+        "crates/mesh-talk-core/src/node/recall.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "channel_reactions_are_visible_to_members",
+            "channel_recall_by_member_is_visible_and_survives_removal",
+            "rejected_channel_recall_append_does_not_create_tombstone"
+          ]
+        }
+      ]
+    },
+    {
       "id": "core-dm-file-publication",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",

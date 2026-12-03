@@ -203,7 +203,66 @@ pub(in crate::node) fn validate_self_payload(
     Ok(())
 }
 
+/// Controls published by the device-scoped group APIs.
+pub(super) enum ChannelControl {
+    Reaction(ReactionPayload),
+    Recall { target: EventId, wall: u64 },
+}
+
 impl Node {
+    pub(super) async fn publish_channel_control(
+        self: &std::sync::Arc<Self>,
+        channel: ConversationId,
+        action: ChannelControl,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
+        + Send,
+    ) -> Result<(), NodeError> {
+        let (members, epoch) = {
+            let book = self.channels.lock().expect("channels mutex not poisoned");
+            let state = book
+                .state(&channel)
+                .ok_or_else(|| NodeError::Channel(format!("unknown channel {channel:?}")))?;
+            if !self.channel_identity_is_current(state)? {
+                return Err(NodeError::Channel("not a channel member".into()));
+            }
+            (state.recipient_members(), state.epoch())
+        };
+        let (kind, plaintext, label) = match &action {
+            ChannelControl::Reaction(payload) => (EventKind::React, payload.encode(), "reaction"),
+            ChannelControl::Recall { target, .. } => (
+                EventKind::Delete,
+                DeletePayload { target: *target }.encode(),
+                "recall",
+            ),
+        };
+        let sealed = SealedPayload::seal(&self.identity, &members, &plaintext)
+            .map_err(|error| NodeError::Channel(format!("{label} seal failed: {error}")))?;
+        authorize(&mut || {
+            let _membership = self
+                .channel_membership_commit
+                .lock()
+                .expect("channel membership commit lock");
+            {
+                let book = self.channels.lock().expect("channels lock");
+                let state = book
+                    .state(&channel)
+                    .ok_or_else(|| NodeError::Channel("unknown channel".into()))?;
+                if state.epoch() != epoch || !self.channel_identity_is_current(state)? {
+                    return Err(NodeError::Channel(
+                        "channel membership changed; retry the operation".into(),
+                    ));
+                }
+            }
+            self.append_event(channel, kind, sealed.encode())?;
+            if let ChannelControl::Recall { target, wall } = &action {
+                self.record_my_recall(channel, *target, *wall)?;
+            }
+            Ok(())
+        })?;
+        self.distribute_channel(channel, &members).await;
+        Ok(())
+    }
+
     /// No locking, appending or I/O: the integration owner retains the immutable
     /// membership/log view and supplies the original source metadata snapshot.
     pub(in crate::node) fn prepare_channel_message_action_locked(
