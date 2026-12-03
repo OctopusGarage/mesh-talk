@@ -26,9 +26,10 @@ immediate blast radius) — not the whole repo.
 3. **Tests** — is the change covered? Is there a regression test for any bug it fixes? Would a
    plausible mutation survive (weak assertions)? Flag untested branches.
 4. **Fit** — matches surrounding style/idioms; no unrelated churn; surgical; no dead code left
-   behind; docs/CLAUDE.md/TODO updated if behaviour changed.
+   behind; the owning guide and affected user instructions reflect any behavior change.
 
-Build/verify with `nice -n 10 cargo ...` and throttle tests (`-- --test-threads=2`); CPU guard enforces it.
+Use the focused checks in `docs/testing-feedback-loop.md`. Prefix direct heavy Cargo
+commands with `nice -n 10`. The workspace config caps compiler jobs and test threads.
 
 ## Report
 
