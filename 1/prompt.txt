@@ -1,0 +1,11 @@
+Background command completed (exit 0): /bin/zsh -lc 'git diff -- README.md docs/privacy-controls.md | head -45; git add -A && git commit -m "docs: clarify custom client roadmap and update project guides" && git status --short --branch && g...
+
+Output tail:
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work a14ec8c4] docs: clarify custom client roadmap and update project guides
+ 1 file changed, 17 insertions(+), 4 deletions(-)
+## requirements-work...origin/requirements-work [ahead 15]
+37234775
