@@ -1,0 +1,12 @@
+基于requirements-work分析，目前整个项目
+
+整个通信的通道是否完善
+整个数据保护机制是否完善
+整个性能机制是否完善
+模块化，底层化 都做得怎么样
+
+analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+为啥为啥postoffice没有拆出单独的模块？postoffice 和桌面app共同引用mesh-talk-core包？？analyze；analyze；analyze；analyze；analyze；analyze；

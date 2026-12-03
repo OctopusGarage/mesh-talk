@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8XMAC2RF0BMNYVQKG22B9NT",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 2,
+  "checkpoints_count": 4,
   "files_touched": [
     "crates/mesh-talk-core/src/bin/mesh-talk-node.rs",
     "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs",
@@ -34,14 +34,21 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 20607,
+    "input_tokens": 63464,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 3054720,
-    "output_tokens": 2581,
-    "api_call_count": 17,
+    "cache_read_tokens": 3332480,
+    "output_tokens": 7392,
+    "api_call_count": 26,
     "subagent_tokens_complete": true
   },
   "redaction": {

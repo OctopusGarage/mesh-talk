@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8XMAC2RF0BMNYVQKG22B9NT",
+  "session_id": "01a23b3e-50c1-7472-9679-9f610c4cc1a4",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-03T09:38:43.803505Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 2,
+  "save_step_count": 2,
+  "files_touched": [
+    "crates/mesh-talk-core/src/bin/mesh-talk-node.rs",
+    "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs",
+    "crates/mesh-talk-core/src/postoffice/diagnostics.rs",
+    "crates/mesh-talk-core/tests/indexed_relay_cli.rs",
+    "crates/mesh-talk-core/validation.json",
+    "docs/ARCHITECTURE.md",
+    "docs/help/topics/diagnostics.md",
+    "docs/performance-requirements.md",
+    "frontend/src/lib/api/diagnostics.ts",
+    "frontend/src/lib/events.test.ts",
+    "frontend/src/lib/syncInvalidation.ts",
+    "src-tauri/src/lib.rs",
+    "src-tauri/src/logger/history.rs",
+    "src-tauri/src/logger/mod.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "739bab1f5034",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 42857,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 277760,
+    "output_tokens": 4811,
+    "api_call_count": 9,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
