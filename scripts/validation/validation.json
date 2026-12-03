@@ -85,6 +85,7 @@
         "frontend/package-lock.json",
         "src-tauri/tauri.conf.json",
         ".github/release-notes.md",
+        "docs/post-office-release.md",
         "scripts/release/",
         "scripts/diagnostics/release-assets.test.mjs",
         "scripts/diagnostics/release-api.test.mjs",
