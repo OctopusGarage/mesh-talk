@@ -174,6 +174,20 @@ mod desktop {
         Ok(Image::new_owned(png.into_raw(), size, size))
     }
 
+    fn tray_artwork(theme: &IconTheme, prefer_color: bool) -> Option<&str> {
+        let tray = theme.tray.as_deref()?;
+        if prefer_color {
+            theme
+                .window
+                .as_deref()
+                .or(theme.desktop.as_deref())
+                .or(theme.brand.as_deref())
+                .or(Some(tray))
+        } else {
+            Some(tray)
+        }
+    }
+
     struct NativeIcons {
         tray: Option<Image<'static>>,
         #[cfg(target_os = "macos")]
@@ -185,9 +199,7 @@ mod desktop {
     impl NativeIcons {
         fn prepare(theme: &IconTheme) -> Result<Self, String> {
             Ok(Self {
-                tray: theme
-                    .tray
-                    .as_deref()
+                tray: tray_artwork(theme, cfg!(target_os = "windows"))
                     .map(|icon| raster(icon, if cfg!(target_os = "macos") { 36 } else { 32 }))
                     .transpose()?,
                 #[cfg(target_os = "macos")]
@@ -340,6 +352,29 @@ mod desktop {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn windows_tray_prefers_color_when_tray_is_customized() {
+            let mut theme = IconTheme {
+                window: Some("window".into()),
+                desktop: Some("desktop".into()),
+                brand: Some("brand".into()),
+                tray: Some("tray".into()),
+                ..IconTheme::default()
+            };
+            assert_eq!(tray_artwork(&theme, false), Some("tray"));
+            assert_eq!(tray_artwork(&theme, true), Some("window"));
+            theme.window = None;
+            assert_eq!(tray_artwork(&theme, true), Some("desktop"));
+            theme.desktop = None;
+            assert_eq!(tray_artwork(&theme, true), Some("brand"));
+            theme.brand = None;
+            assert_eq!(tray_artwork(&theme, true), Some("tray"));
+            theme.window = Some("window".into());
+            theme.tray = None;
+            assert_eq!(tray_artwork(&theme, true), None);
+            assert_eq!(tray_artwork(&IconTheme::default(), true), None);
+        }
 
         #[test]
         fn restores_saved_sidebar_brand_text() {
