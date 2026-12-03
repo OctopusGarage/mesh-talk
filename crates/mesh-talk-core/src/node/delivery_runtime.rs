@@ -3160,6 +3160,33 @@ impl Node {
         })
     }
 
+    fn next_mailbox_retry(&self, office_returned: bool) -> Option<tokio::time::Instant> {
+        let due = self
+            .delivery
+            .lock()
+            .expect("delivery lock")
+            .mailbox_retry_deadline()?;
+        let now = std::time::Instant::now();
+        if !office_returned && due > now {
+            return Some(due.into());
+        }
+        // Privacy admission may consult the roster again. Release both locks
+        // before checking it, and leave no timer armed without an eligible office.
+        let offices = self.roster.lock().expect("roster lock").post_offices();
+        if !offices
+            .iter()
+            .any(|office| self.relay_send_allowed(&office.public))
+        {
+            return None;
+        }
+        let mut store = self.delivery.lock().expect("delivery lock");
+        store.admit_mailbox_retries(office_returned, now);
+        // Drain a large backlog in bounded turns at the existing worker cadence.
+        store
+            .mailbox_retry_deadline()
+            .map(|due| due.max(now + std::time::Duration::from_millis(500)).into())
+    }
+
     /// Shared by desktop, CLI and SDK accept-loop hosts. The future owns all
     /// cursors and network work, so dropping it cancels scheduling and dials.
     pub(in crate::node) async fn run_delivery_loop(self: std::sync::Arc<Self>) {
@@ -3189,7 +3216,9 @@ impl Node {
         let mut deferred_scans =
             std::collections::VecDeque::<(tokio::time::Instant, AccountCopyScan)>::new();
         let mut roster_open = true;
+        let mut mailbox_deadline = None;
         loop {
+            let mut office_returned = false;
             tokio::select! {
                 result = file_scheduler.workers.join_next(), if !file_scheduler.workers.is_empty() => {
                     if let Some(result) = result {
@@ -3232,6 +3261,10 @@ impl Node {
                         let ms = observed.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
                         (peer, ms)
                     }).collect();
+                    office_returned = {
+                        let roster = self.roster.lock().expect("roster lock");
+                        peers.iter().any(|(peer, _)| roster.get(&peer.user_id()).is_some_and(|record| record.post_office))
+                    };
                     for (peer, observed) in &peers {
                         let account = self.roster.lock().expect("roster lock")
                             .get(&peer.user_id()).filter(|p| p.public == *peer)
@@ -3247,10 +3280,16 @@ impl Node {
                             });
                         }
                     }
-                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() {
+                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() && !office_returned {
                         continue;
                     }
                 },
+                _ = async {
+                    match mailbox_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending().await,
+                    }
+                } => {},
                 _ = self.delivery_notify.notified() => {},
                 _ = network.changed() => {
                     self.clear_delivery_observations();
@@ -3324,6 +3363,7 @@ impl Node {
             // Reading next_destination advances its per-message cursor. Only
             // select work when its lane can admit it, so busy lanes preserve
             // the next queued turn instead of repeatedly skipping it.
+            mailbox_deadline = self.next_mailbox_retry(office_returned);
             let destination_capacity = control_owners
                 .current
                 .keys()
@@ -3399,10 +3439,11 @@ impl Node {
                         destination.device.ed25519_pub,
                         destination.device.x25519_pub,
                     );
-                    let held = retries
-                        .custody
-                        .remaining(&hint, &input, std::time::Instant::now())
-                        .is_some();
+                    let held = trigger != SendTrigger::RelayRecovery
+                        && retries
+                            .custody
+                            .remaining(&hint, &input, std::time::Instant::now())
+                            .is_some();
                     if held
                         && destination.receipt_eligible
                         && self
@@ -3496,15 +3537,22 @@ impl Node {
                                 .lock()
                                 .expect("delivery lock not poisoned")
                                 .contains_destination(id, destination.event.id);
-                            let (progress, reason, continuation) = if live {
-                                node.retry_one_destination_outcome(
-                                    &destination,
-                                    DeliveryAttemptContext::RetainedRecovery,
-                                )
-                                .await
-                            } else {
-                                (false, None, TransferContinuation::None)
-                            };
+                            let (progress, reason, continuation) =
+                                if live && trigger == SendTrigger::RelayRecovery {
+                                    (
+                                        node.replicate_delivery_destination(&destination).await,
+                                        None,
+                                        TransferContinuation::None,
+                                    )
+                                } else if live {
+                                    node.retry_one_destination_outcome(
+                                        &destination,
+                                        DeliveryAttemptContext::RetainedRecovery,
+                                    )
+                                    .await
+                                } else {
+                                    (false, None, TransferContinuation::None)
+                                };
                             let (failed, advanced) = if progress {
                                 let mut store =
                                     node.delivery.lock().expect("delivery lock not poisoned");

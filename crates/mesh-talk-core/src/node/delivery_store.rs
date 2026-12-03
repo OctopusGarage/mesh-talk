@@ -659,6 +659,29 @@ enum OutboxRecord {
 pub(crate) enum SendTrigger {
     Accepted,
     PeerOnline,
+    RelayRecovery,
+}
+
+/// One volatile deadline per unconfirmed recipient envelope. The durable message
+/// rebuilds it after restart; a receipt, cancellation or exact custody removes it.
+#[derive(Default)]
+struct MailboxRetries {
+    due: BTreeSet<(std::time::Instant, EventId)>,
+    events: BTreeMap<EventId, (std::time::Instant, std::time::Duration)>,
+}
+
+impl MailboxRetries {
+    fn schedule(&mut self, event: EventId, now: std::time::Instant, delay: std::time::Duration) {
+        let deadline = now + delay;
+        self.events.insert(event, (deadline, delay));
+        self.due.insert((deadline, event));
+    }
+
+    fn remove(&mut self, event: EventId) {
+        if let Some((deadline, _)) = self.events.remove(&event) {
+            self.due.remove(&(deadline, event));
+        }
+    }
 }
 
 type RetryIndexKey = ([u8; 32], [u8; 32], u64, EventId);
@@ -689,6 +712,7 @@ pub(crate) struct DeliveryStore {
     retry_by_device: BTreeSet<RetryIndexKey>,
     online_scans: VecDeque<OnlineRetryScan>,
     ready_destinations: BTreeMap<EventId, SendTrigger>,
+    mailbox_retries: MailboxRetries,
     #[cfg(test)]
     active_work: BTreeSet<EventId>,
     work_events: BTreeMap<EventId, EventId>,
@@ -1121,6 +1145,7 @@ impl DeliveryStore {
             retry_by_device: BTreeSet::new(),
             online_scans: VecDeque::new(),
             ready_destinations: BTreeMap::new(),
+            mailbox_retries: MailboxRetries::default(),
             #[cfg(test)]
             active_work: BTreeSet::new(),
             work_events: BTreeMap::new(),
@@ -2575,6 +2600,51 @@ impl DeliveryStore {
         scheduled
     }
 
+    pub(super) fn mailbox_retry_deadline(&self) -> Option<std::time::Instant> {
+        self.mailbox_retries
+            .due
+            .first()
+            .map(|(deadline, _)| *deadline)
+    }
+
+    pub(super) fn mailbox_held(&mut self, event: EventId) {
+        self.mailbox_retries.remove(event);
+        if self.ready_destinations.get(&event) == Some(&SendTrigger::RelayRecovery) {
+            self.ready_destinations.remove(&event);
+        }
+    }
+
+    pub(super) fn admit_mailbox_retries(&mut self, office_returned: bool, now: std::time::Instant) {
+        let cutoff = super::node::now_millis().saturating_sub(RETRY_WINDOW_MS);
+        let batch: Vec<_> = self
+            .mailbox_retries
+            .due
+            .iter()
+            .take_while(|(deadline, _)| office_returned || *deadline <= now)
+            .take(16)
+            .map(|(_, event)| *event)
+            .collect();
+        for event in batch {
+            let (_, delay) = self.mailbox_retries.events[&event];
+            self.mailbox_retries.remove(event);
+            if self
+                .work_events
+                .get(&event)
+                .and_then(|id| self.messages.get(id))
+                .is_some_and(|message| message.wall_clock >= cutoff)
+            {
+                self.ready_destinations
+                    .entry(event)
+                    .or_insert(SendTrigger::RelayRecovery);
+                self.mailbox_retries.schedule(
+                    event,
+                    now,
+                    (delay * 2).min(std::time::Duration::from_secs(60)),
+                );
+            }
+        }
+    }
+
     fn refill_online_retries(&mut self, cutoff: u64) {
         use std::ops::Bound::{Excluded, Included};
         while self.ready_destinations.is_empty()
@@ -3059,6 +3129,24 @@ impl DeliveryStore {
                 {
                     self.validated_outbox_owner = None;
                 }
+                let known = self
+                    .messages
+                    .get(&message.logical_id)
+                    .map_or(0, |m| m.destinations.len());
+                if message.wall_clock >= super::node::now_millis().saturating_sub(RETRY_WINDOW_MS) {
+                    for d in message.destinations.iter().skip(known).filter(|d| {
+                        d.receipt_eligible
+                            && d.event.kind == EventKind::Message
+                            && d.account.is_some()
+                            && d.account == message.recipient_account
+                    }) {
+                        self.mailbox_retries.schedule(
+                            d.event.id,
+                            std::time::Instant::now(),
+                            std::time::Duration::from_secs(3),
+                        );
+                    }
+                }
                 self.messages.insert(message.logical_id, message);
             }
             OutboxRecord::Receipt(receipt) => {
@@ -3095,6 +3183,7 @@ impl DeliveryStore {
                 }
                 if let Some(message) = self.messages.get(&completed.logical_id) {
                     for destination in &message.destinations {
+                        self.mailbox_retries.remove(destination.event.id);
                         if !completed
                             .remaining
                             .iter()
@@ -3166,6 +3255,7 @@ impl DeliveryStore {
                     && let Some(message) = self.messages.remove(&id)
                 {
                     for d in message.destinations {
+                        self.mailbox_retries.remove(d.event.id);
                         self.ready_destinations.remove(&d.event.id);
                     }
                 }

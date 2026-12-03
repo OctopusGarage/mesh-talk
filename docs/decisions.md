@@ -18,6 +18,14 @@ verification when they affect future work.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Recover an accepted account DM when its mailbox becomes available
+
+A recipient can stay online throughout a post-office outage. The sender retains
+mailbox retry eligibility for the original recipient envelope until exact
+custody, delivery, cancellation or expiry of the retry window. Use the existing
+[delivery scheduler](scheduled-work.md) and its bounded network lanes. A receipt
+from the intended recipient remains the completion criterion.
+
 ## One shared decision log
 
 Use this file as the shared location for concise decisions from discussions,
