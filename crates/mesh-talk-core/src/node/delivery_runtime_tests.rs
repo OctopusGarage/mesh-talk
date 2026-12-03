@@ -14516,15 +14516,15 @@ async fn online_retry_skips_full_message_and_confirms_next_on_same_device_edge()
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let aa = Account::generate();
-    let ba = Account::generate();
+    let bob_account = Account::generate();
     let al = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ap = Announce::new_with_account(&alice, &aa, "Alice", al.local_addr().unwrap().port());
-    let bp = Announce::new_with_account(&bob, &ba, "Bob", bl.local_addr().unwrap().port());
-    let old = Announce::new_with_account(&DeviceIdentity::generate(), &ba, "Old", 9);
-    let extra = Announce::new_with_account(&DeviceIdentity::generate(), &ba, "Desktop", 9);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
+    let old = Announce::new_with_account(&DeviceIdentity::generate(), &bob_account, "Old", 9);
+    let extra = Announce::new_with_account(&DeviceIdentity::generate(), &bob_account, "Desktop", 9);
     let (a, _) = node(ad.path(), alice, aa, &old);
-    let (b, mut inbox) = node(bd.path(), bob, ba, &ap);
+    let (b, mut inbox) = node(bd.path(), bob, bob_account, &ap);
     let mut store = DeliveryStore::open_with_limits(
         &ad.path().join("tight"),
         "pw",
