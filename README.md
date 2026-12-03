@@ -131,14 +131,17 @@ To install a source build on macOS without Developer ID credentials, use the
 then open the generated DMG and drag the app to Applications. On Windows or Linux,
 run `make tauri-build` instead of `make tauri-dev` and install the EXE/MSI or
 DEB/RPM/AppImage under `target/release/bundle/`. The first build can take several
-minutes. The UI-free Rust core also runs as a headless node, with a separate keystore for each instance:
+minutes. The UI-free Rust core also runs as a headless node, with a separate profile directory for each instance.
+Before the first launch, create `~/.mesh-talk/alice/password` as a private file
+containing one nonempty line. On Unix, give the directory mode `0700` and the
+password file mode `0600`.
 
 ```bash
 cargo run -p mesh-talk-core --bin mesh-talk-node -- \
-  --keystore ./alice.keystore --password-file ./alice.password --name Alice
+  --keystore ~/.mesh-talk/alice/device.keystore --password-file ~/.mesh-talk/alice/password --name Alice
 ```
 
-Protect the password file; on Unix, use mode `0600`. For post-office flags, service
+For post-office flags, service
 deployment, and release builds, follow the
 [deployment guide](specifications/deployment_guide.md).
 
