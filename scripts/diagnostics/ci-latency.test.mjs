@@ -417,7 +417,7 @@ test("full browser coverage remains on every desktop OS with bounded shards", ()
   assert.match(ui, /operating_systems: '\["windows-latest"\]'/);
   const mac = ui.split("  desktop:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
   const windows = ui.split("  desktop-windows:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
-  assert.match(mac, /needs: \[health, portable, scope\]/);
+  assert.match(mac, /needs: \[health, portable-shards, scope\]/);
   assert.doesNotMatch(mac, /windows-latest/);
   assert.match(windows, /needs: \[health, scope\]/);
   assert.doesNotMatch(windows, /portable|max_parallel:/);

@@ -506,7 +506,7 @@ of the optional extended-browser jobs. Each OS uses its own producer conclusion:
 skipped producers omit only their own reports; missing or unknown conclusions
 fail. Failed or cancelled admitted producers still render available diagnostics
 before incomplete evidence fails. The collector checks all platform-specific
-current-attempt shards (eight macOS, four Linux/Windows); fixing the upstream
+current-attempt shards (sixteen macOS, four Linux/Windows); fixing the upstream
 failure and rerunning the selected producers supplies that evidence, rather than
 omitting those OSes.
 
@@ -571,9 +571,11 @@ owner's explicit placement. Record old and selected paths; a different machine's
 faster result does not prove that disk placement caused a prior failure. Preserve
 durability, ordering and deadlines while qualifying the new hosted environment.
 
-Full Chromium uses eight macOS partitions and four each on Linux and Windows.
+Full Chromium uses sixteen macOS partitions and four each on Linux and Windows.
 Desktop browsers inherit the reusable workflow's four-slot per-OS limit; preserve
-Health and WebKit admission before the macOS burst and the existing job watchdog.
+Health and both WebKit execution partitions before the macOS burst. The Ubuntu
+WebKit evidence collector runs alongside Chromium and remains a final acceptance
+prerequisite. Keep the existing job watchdog.
 Windows has an independent caller gated by Health and scope, without waiting for
 unrelated macOS WebKit work. Portable and final acceptance still require explicit
 success from Linux, macOS and Windows; HTML presentation remains independent.
@@ -604,7 +606,7 @@ counts: tracing modes can produce distinct worker groups and uneven tails.
 Shuffle may reorder work only after shard allocation; verify its actual effect
 before treating it as rebalancing. Preserve required trace evidence and evaluate
 the complete DAG under the global runner quota.
-macOS Chromium retains eight serial runners and four admission slots, but allocates
+macOS Chromium uses sixteen partitions with one browser worker each and four admission slots, but allocates
 its complete public CLI inventory by sorted project/file/full-title round robin
 before Playwright groups worker-scoped trace options. Equal contiguous case counts
 can concentrate expensive trace-enabled journeys in one partition while seven

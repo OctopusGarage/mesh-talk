@@ -85,7 +85,7 @@ test("browser job budget reserves cleanup before dependency work and persists in
 
 test("desktop browser burst waits for Health and WebKit with bounded admission while Linux starts independently", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
-  assert.match(job("desktop"), /needs: \[health, portable, scope\]/);
+  assert.match(job("desktop"), /needs: \[health, portable-shards, scope\]/);
   assert.match(job("desktop-windows"), /needs: \[health, scope\]/);
   assert.doesNotMatch(job("desktop-windows"), /portable|max_parallel:/);
   for (const name of ["desktop", "desktop-windows"]) assert.match(job(name), /if: needs.scope.outputs.full == 'true'/);
