@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8XA6B44FF3BVDCAFP4HKYFH",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 3,
+  "checkpoints_count": 4,
   "files_touched": [
     "docs/roadmap.md"
   ],
@@ -21,14 +21,21 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 20966,
+    "input_tokens": 21998,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 2993280,
-    "output_tokens": 3392,
-    "api_call_count": 19
+    "cache_read_tokens": 3134080,
+    "output_tokens": 3634,
+    "api_call_count": 23
   },
   "redaction": {
     "replacements": 130329,
