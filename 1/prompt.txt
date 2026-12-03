@@ -1,0 +1,5 @@
+windows平台用小图标不好看，应该直接用缩小版的原图标就好了，看看怎么优化，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你直接在requirements-work修改适配和提交吧。continue；continue；continue；continue；continue；
