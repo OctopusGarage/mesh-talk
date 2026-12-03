@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8WTZ5GQKA0DPBAMPAB3NA07",
+  "session_id": "01a22b85-ab00-7691-ac03-11d9c99e04bb",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-03T02:16:37.370565Z",
+  "branch": "requirements-work",
+  "checkpoints_count": 1,
+  "save_step_count": 2,
+  "files_touched": [
+    "crates/mesh-talk-core/src/node/dm.rs",
+    "crates/mesh-talk-core/src/node/reactions.rs",
+    "crates/mesh-talk-core/src/node/recall.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "925b3a766fb2",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 7631,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1651840,
+    "output_tokens": 442,
+    "api_call_count": 5,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 313683,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 0,
+      "entropy": 314102,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 55
+  }
+}
