@@ -203,8 +203,9 @@ review for changes to dependencies, bundled assets or packaging.
 
 [`package-app.sh`](../scripts/release/package-app.sh) owns installer collection,
 checksum roles and fresh signed application ZIPs. The release workflow passes the
-validated tag and target to that script; the existing signing and verification
-owners still control acceptance.
+validated tag and target to that script. Collection requires one nonempty installer of each expected
+format under `target/<target>/release/bundle/`. Each release job stages one
+target and tag in its own `release/` directory before checksumming and signing.
 
 The macOS ARM64 collector converts the manual DMG to ULMO (LZMA) before
 checksumming and signing the ZIP. It verifies the converted image and keeps

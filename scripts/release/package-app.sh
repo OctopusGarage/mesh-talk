@@ -20,22 +20,39 @@ collect_arm64_dmg() (
 
 collect() {
   : "${ARTIFACT_TAG:?release tag required}"
+  : "${TARGET:?Rust target required}"
+  local bundle="target/$TARGET/release/bundle"
+  local -a installers=()
+  shopt -s nullglob
+  select_installer() {
+    local format="$1"
+    shift
+    if (( $# != 1 )) || [[ ! -f "$1" || ! -s "$1" || -L "$1" ]]; then
+      echo "Expected one nonempty regular $format installer under $bundle" >&2
+      return 1
+    fi
+    installers+=("$1")
+  }
+  case "$TARGET" in
+    x86_64-apple-darwin | aarch64-apple-darwin)
+      select_installer DMG "$bundle"/dmg/*.dmg ;;
+    x86_64-pc-windows-msvc | aarch64-pc-windows-msvc)
+      select_installer NSIS "$bundle"/nsis/*.exe
+      select_installer MSI "$bundle"/msi/*.msi ;;
+    *-linux-gnu | *-linux-musl)
+      select_installer AppImage "$bundle"/appimage/*.AppImage
+      select_installer DEB "$bundle"/deb/*.deb
+      select_installer RPM "$bundle"/rpm/*.rpm ;;
+    *) echo "Unsupported target: $TARGET" >&2; return 1 ;;
+  esac
   mkdir -p release
   TAG="$ARTIFACT_TAG"
 
-  for file in \
-    target/*/release/bundle/nsis/*.exe \
-    target/*/release/bundle/msi/*.msi \
-    target/*/release/bundle/dmg/*.dmg \
-    target/*/release/bundle/appimage/*.AppImage \
-    target/*/release/bundle/deb/*.deb \
-    target/*/release/bundle/rpm/*.rpm
-  do
-    [ -e "$file" ] || continue
+  for file in "${installers[@]}"; do
     BASENAME=$(basename "$file")
     NEWNAME=$(echo "$BASENAME" | sed -E "s/_[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?/_${TAG}/")
-    case "${TARGET:-}:$file" in
-      aarch64-apple-darwin:target/aarch64-apple-darwin/release/bundle/dmg/*.dmg)
+    case "$TARGET" in
+      aarch64-apple-darwin)
         collect_arm64_dmg "$file" "release/$NEWNAME"
         ;;
       *) cp "$file" "release/$NEWNAME" ;;

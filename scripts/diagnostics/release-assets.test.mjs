@@ -46,8 +46,20 @@ test("application artifact helper collects exact names and rejects invalid packa
       mkdirSync(directory, { recursive: true });
       writeFileSync(join(directory, `Mesh Talk_0.4.4_x64.${extension}`), `native ${format}`);
     }
+    const other = join(root, "target/aarch64-pc-windows-msvc/release/bundle/nsis");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "Mesh Talk_0.4.4_x64.exe"), "different architecture");
+    writeFileSync(join(other, "Other_0.4.4_arm64.exe"), "unrelated installer");
     run("collect");
-    for (const extension of ["exe", "msi", "dmg", "AppImage", "deb", "rpm"]) assert.ok(existsSync(join(root, `release/Mesh Talk_${env.ARTIFACT_TAG}_x64.${extension}`)));
+    assert.equal(readFileSync(join(root, `release/Mesh Talk_${env.ARTIFACT_TAG}_x64.exe`), "utf8"), "native nsis");
+    assert.ok(!existsSync(join(root, `release/Other_${env.ARTIFACT_TAG}_arm64.exe`)));
+    assert.ok(!existsSync(join(root, `release/Mesh Talk_${env.ARTIFACT_TAG}_x64.dmg`)));
+    const duplicate = join(root, `target/${env.TARGET}/release/bundle/msi/Mesh Talk_0.4.3_x64.msi`);
+    writeFileSync(duplicate, "obsolete MSI");
+    assert.throws(() => run("collect"), /Expected one nonempty regular MSI/);
+    rmSync(duplicate);
+    assert.throws(() => run("collect", { TARGET: "" }));
+    assert.throws(() => run("collect", { TARGET: "aarch64-unknown-linux-gnu" }));
     assert.throws(() => run("collect", { ARTIFACT_TAG: "" }), "missing tag must fail");
     assert.throws(() => run("package", { TARGET: "unsupported-target" }), "unknown targets must fail before signing");
     assert.throws(() => run("package", { TARGET: "" }), "missing target must fail");
@@ -55,10 +67,11 @@ test("application artifact helper collects exact names and rejects invalid packa
     run("checksums");
     mkdirSync(join(root, "scripts/release"), { recursive: true });
     writeFileSync(join(root, "scripts/release/sign-blob.mjs"), "process.exit(23);");
-    assert.throws(() => run("package"), "signer failure must propagate");
+    assert.throws(() => run("package"), { status: 23 }, "signer failure must propagate");
     assert.ok(!existsSync(join(root, `release_zips/mesh-talk_${env.ARTIFACT_TAG}_windows_x86_64.zip.bundle`)));
     for (const extension of ["exe", "msi"]) rmSync(join(root, `release/Mesh Talk_${env.ARTIFACT_TAG}_x64.${extension}`));
-    assert.throws(() => run("package"), "another platform's installers cannot satisfy the target");
+    writeFileSync(join(root, "release/unrelated.dmg"), "another platform");
+    assert.throws(() => run("package"), { status: 1 }, "another platform's installers cannot satisfy the target");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -85,8 +98,12 @@ test("the ARM64 collector compresses and verifies a real DMG before checksumming
     writeFileSync(source, "invalid disk image");
     assert.throws(() => run("collect"));
     execFileSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], { cwd: join(root, "release"), stdio: "pipe" });
+    const intelDir = join(root, "target/x86_64-apple-darwin/release/bundle/dmg");
+    mkdirSync(intelDir, { recursive: true });
+    const intelSource = join(intelDir, "mesh-talk_0.4.6_x64.dmg");
+    copyFileSync(output, intelSource);
     run("collect", "x86_64-apple-darwin");
-    assert.deepEqual(readFileSync(output), readFileSync(source));
+    assert.deepEqual(readFileSync(join(root, "release/mesh-talk_v0.4.6_x64.dmg")), readFileSync(intelSource));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
