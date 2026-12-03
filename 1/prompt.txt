@@ -1,0 +1,21 @@
+那你里清清楚先，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+其实是不是也无所谓，因为构建的时候不使用的代码不会打包进可执行包里，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+你仔细调研分析一下，业界专业的rust项目，这种情况都是怎么处理的，以及结合项目分析，是否需要拆分，优化代码结构等，先全面仔细调研清楚和分析，不要着急，research and analyze; research and analyze; research and analyze; research and analyze; research and analyze;
+
+---
+
+基于最新的origin.main ，开始进行优化，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+再客观评估一下，是否还需要继续优化，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+复核确认没其他要优化就提交推送一下，analyze；analyze；analyze；analyze；analyze；
