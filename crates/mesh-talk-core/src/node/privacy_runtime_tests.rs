@@ -4577,11 +4577,17 @@ async fn certified_sibling_session_ready_ignores_unrelated_held_history() {
     let mut exchange = exchange;
     let mut joined = false;
     let outcome = std::panic::AssertUnwindSafe(async {
-        let exchange = tokio::time::timeout(Duration::from_secs(2), &mut exchange)
+        // The exchange owns its production negotiation deadline. The independent
+        // reactor also bounds cleanup if host workers stop polling that deadline.
+        let watchdog = super::super::account_session::NEGOTIATION_TIMEOUT + DEADLINE;
+        let exchange = tokio::time::timeout(watchdog, &mut exchange)
             .await
             .expect("real Noise and SessionReady must finish while unrelated history is held");
         joined = true;
-        drop(exchange.unwrap().unwrap());
+        assert!(
+            exchange.unwrap().unwrap().reusable(),
+            "expected SessionReady"
+        );
     })
     .catch_unwind()
     .await;

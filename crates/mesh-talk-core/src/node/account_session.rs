@@ -80,7 +80,7 @@ pub(in crate::node) fn account_dial_timed_out(error: &NodeError) -> bool {
         if super::session_pool::remote_dial_timed_out(error))
 }
 
-const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
+pub(in crate::node) const NEGOTIATION_TIMEOUT: Duration = Duration::from_secs(5);
 const SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_SESSION_REQUESTS: usize = 10_000;
 
