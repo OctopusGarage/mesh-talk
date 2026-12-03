@@ -1,0 +1,5 @@
+分析一下windows平台，底下的app图标不能像mac这样自定义修改吗？？analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+所以现在还没实现是吗，我看windows上选完新的图标后，底部还是旧图标，analyze；analyze；analyze；analyze；analyze；
