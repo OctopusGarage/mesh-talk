@@ -13,6 +13,17 @@ control to resume the live conversation. A message that has expired, been
 recalled or become unavailable shows an explanation; matching text elsewhere
 does not substitute for the selected message.
 
+## Load older group messages
+
+Open history in the group conversation header. The dialog shows up to 500 local
+messages and requests a recent page from a peer. Choose **Load older messages**
+when available to fetch the next page. If an earlier message is needed to fill a
+gap, load the available older pages, then choose **Retry recent messages**.
+
+If the peer is offline or the request is still preparing, choose **Retry history request** to try again. A reset starts the next request from the recent page.
+Closing the dialog or switching conversations discards pending results from the
+old view. Account conversations show local history only.
+
 ## Follow a reply
 
 Replies show their quoted context beneath the main bubble, with the original

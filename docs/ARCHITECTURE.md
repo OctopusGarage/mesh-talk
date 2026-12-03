@@ -1590,7 +1590,7 @@ superseded requests invalidate pending results and context.
 blocking work through runtime admission to [core search](../crates/mesh-talk-core/src/node/search.rs).
 The [history dialog](../frontend/src/features/chat/ConversationHistoryDialog.tsx)
 has a separate per-conversation path. Its
-[explicit remote-history paging](channel-history-paging-ui.md) does not expand
+[explicit remote-history paging](help/topics/history.md#load-older-group-messages) does not expand
 the global search query's coverage by itself.
 
 Global search maintains no separate full-text index or keyword-index rebuild job. The host rejects an overlong query before scheduling and

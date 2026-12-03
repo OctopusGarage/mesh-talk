@@ -338,6 +338,8 @@
         "保留时间",
         "unread",
         "mark read",
+        "Load older messages",
+        "Retry recent messages",
         "Earlier messages received",
         "New messages",
         "delayed messages",

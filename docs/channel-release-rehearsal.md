@@ -7,7 +7,7 @@ channel messages missing from its backup. See [backup and recovery](backup-recov
 
 ## Repeatable local gates
 
-Run `./scripts/channel-scale-rehearsal.sh` from any directory. It exercises
+From the checkout root, run `./scripts/channel-scale-rehearsal.sh`. It exercises
 complete Nodes over real loopback TCP and Noise at 5, 20, and 50 members. The
 sender exits after initial fanout; some members miss the send and later recover
 from peers. It reports initial TCP contacts, encrypted application-frame bytes
@@ -74,6 +74,6 @@ the intended LAN. Record sender upload and the `mesh_talk::sync` metrics,
 investigate the 20-member tail, and test loss of a seeded replica, a stale
 reachable replica, and completed files crossing the 64 MiB replica budget.
 Confirm retained files remain downloadable and evicted files report
-unavailability when no source remains. The current anti-entropy engine streams
-full event-id sets on a mismatch; use measured `have_kib`, diff, and round
-counts before adding range-based reconciliation or a gossip mesh.
+unavailability when no source remains. Record which synchronization profile the peers negotiated. Current peers use
+[bounded range reconciliation](bounded-sync.md). A peer without range support
+uses the legacy compatibility turn. Compare measurements within the same profile.

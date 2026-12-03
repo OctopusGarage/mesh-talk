@@ -1,4 +1,4 @@
-# Bounded group synchronization verification
+# Bounded group synchronization
 
 The production entrypoint is `request_sync_turn_paged`. New group peers use an
 authorized outgoing range index, bounded exact body requests and reverse-role
@@ -13,89 +13,30 @@ preparation reserves one of those four operation slots, leaving at most three
 index pages; its aggregate allowance remains 64 rows, 512 edges and 8 MiB.
 Operation counts are ceilings, not wall-clock latency guarantees.
 
-The first cold qualified authorization preparation remains O(N) overall, spread
-across bounded turns. Qualified ordinary appends reuse prepared prefixes. The
-production full-history index now uses the existing encrypted disk-spilling
-participant scratch pager; the former 32 MiB/32,768-ID RAM admission ceiling no
-longer applies to production indexes. The bounded prepared-view cache remains.
-
-The negotiated recent-history profile returns at most 200 selected Message
-records, further bounded by 60 KiB of encoded event bodies and the transport
-frame. Older pages require an explicit opaque continuation. The foreground node
-API and desktop group-history action use it; page coverage remains separate from
-full repair. No seven-day retention or filtering of authorization/key/control
-records is introduced.
-
-Recent records still obey strict causal admission. A page whose external parents
-are missing returns Blocked and an explicit gap-navigation continuation; that
-continuation is not a durable acknowledgement for rejected bodies. Once needed
-parents arrive through older pages or existing bounded repair, a fresh page can
-commit. This does not promise instant cold recent rendering without ancestor
-closure. SQL scratch is derived and requalified after process restart, not a
-persistent cache of permissions.
+A cold authorization pass can examine O(N) headers across bounded turns.
+Ordinary appends reuse qualified prefixes. The full-history range index uses
+the encrypted participant scratch pager. After restart, the node rebuilds
+derived permission selections before using them.
 
 `More` preserves local commit reports and uses fair continuation without failure
 backoff. `Limited` parks without equality or custody claims. Interrupted legacy
 exchanges retire their channel and retain the existing transport retry policy.
 
-## Verification
+Explicit direct DM control and attachment-manifest exchanges use the bounded
+legacy turn. Attachment bytes have a separate requester.
 
-Targeted tests use the ordinary Rust test harness with `fast-test-kdf`, an
-isolated target directory, test debug information disabled, and
-`--config 'profile.test.package.mesh-talk-core.opt-level=0'`. This avoids the
-workspace's optimized core test compile during development; production behavior
-is not changed. The macOS linker reports its existing large `__eh_frame` compact
-unwind warning in the test binary.
+## Recent history
 
-- `node::session`: 130 passed, one ignored. Covers compatibility, bounded paged
-  selection, metadata/control gates, transport limits and custody semantics.
-- `range_`: 15 passed, including real GuardedSyncStore/SecureChannel bidirectional
-  convergence, pooled snapshot refresh and ongoing appends between More turns,
-  authorized prefix reuse and cold preparation retained across reconnection.
-- `eventlog::sync::range`: four passed, including atomic page reservation retry,
-  invalid source progress and scope/snapshot rejection.
-- `pressure_retirement_is_oldest_first_and_updates_byte_accounting`: one passed.
-- `targeted_group_export_checks_selection_and_bounds_bodies`: one passed,
-  preserving qualified selection, unavailable targets and oversized-body progress.
-- `delta_transition_tests`: two passed for pinned mailbox windows and duplicate/
-  nonadvancing cursor rejection.
-- `bounded_sync_retry_tests`: three passed. Verifies More/Limited scheduling does
-  not claim delivery or increment transport failure backoff.
+A foreground request makes at most four exchanges. A page admits up to 200
+messages, 60 KiB of encoded event bodies and 1,000 examined rows, subject to
+the transport frame limit. Older pages use an opaque continuation bound to
+the source snapshot. Missing parents block causal admission. The continuation
+allows the reader to request older records while the child remains uncommitted.
+Once the parents arrive, a fresh page can commit the child. See the
+[group history dialog](help/topics/history.md#load-older-group-messages) for user actions and its
+local display limit.
 
-The existing
-`late_initial_receive_keys_repair_an_already_present_message_through_history`
-regression also passed. Its fixture starts account history/wake workers, so it
-explicitly drives bounded group-distribution continuations to model the separate
-group recovery owner. The initial-key history gate stays closed while ciphertext
-and later signed key records arrive; authorization, later key position, absence
-of premature plaintext and eventual history repair assertions remain intact.
-Local account maintenance settling a signed publication is separate from network
-fanout completion: the existing group recovery queue retains that delivery work.
-
-The range primitive is adapted from Mesh Foundation commit
-`4bf8f92269d81b8f20e0f807e04d7a7cf6fe2588`; the application uses an imperative
-checkpoint adapter for Send-compatible network futures and blocked-frontier
-scheduling. No new package release is part of this application change.
-
-Explicit direct DM exchanges for controls and attachment manifests use the
-bounded SDK legacy turn. The existing direct attachment recovery test verifies
-the manifest arrives before exact signed blocks are requested. The separate
-attachment-content lane keeps its dedicated file requester.
-
-`cargo clippy -p mesh-talk-core --all-targets --features fast-test-kdf -- -D warnings`
-passed using an isolated target and the development core optimization override.
-
-Repository hygiene and standards checks also passed (1,240 source inputs and 182
-contracts checked). This is targeted synchronization verification, not a claim
-that every core or desktop integration test was executed.
-
-## Recent-history and stored-range follow-up
-
-The recent profile limits a page to 200 messages, 60 KiB and 1,000 examined
-rows; a foreground request makes at most four exchanges and never drains older
-continuations automatically. Source-pinned descending keyset pages preserve the
-qualified snapshot. Blocked pages expose navigation gaps without acknowledging
-rejected child records. The dialog keeps its separate 500-message display limit.
+## Stored ranges and repair
 
 The derived range tree now uses the encrypted scratch SQLite pager. Retained
 heap has a hard 32 MiB budget; derived SQL storage has a 512 MiB soft LRU quota
@@ -109,39 +50,26 @@ Negotiated v2 ordered repair seeks ascending source-rank windows near at most
 An exhausted repair page resets Merkle verification; it cannot directly claim
 whole-group equality. The existing protocol remains available to older peers.
 
-The current SQL/index regressions exercise 32,769 IDs, canonical digest equality,
-rollback, source-rank seeks, failed-builder retirement, cache charge accounting,
-source-pinned 200+1 pages and active progress when idle caching is declined.
-Cold authorization can still examine O(N) headers in bounded units; derived
-permission selections are reconstructed after restart. No production latency
-or throughput claim is made.
+During ordered forward repair, reverse preparation waits for the forward
+dependencies to settle. Qualified SQL views and completed receiver snapshots
+can survive ordinary appends. The node checks policy and destructive-change
+fences before reuse. If the old principal cannot be reconstructed for append
+reuse, qualification starts again. Storage errors propagate to the caller.
 
-The additional focused run passed 24 distinct tests (25 filter executions, with
-SQL charge cases intentionally overlapping): keyset/anchor queries, recent wire
-and real two-node page behavior, SQL tree/reset, charge/retirement accounting,
-bounded frontiers and source/receiver incremental reuse. The 32,769-ID case
-passed in the unoptimized isolated test profile; that duration is not a benchmark.
-Frontend history tests passed five cases and TypeScript checking passed.
+## Verification
 
-A real two-node regression uses a 201-message parent chain, concurrent appends on
-successive bounded turns and a later pooled-connection refresh. Its longer test
-continuation allowance accommodates cold authorization replay of the newly
-created tail; runtime budgets are unchanged. The observed reducer cursor advances
-through the finite source rather than restarting. Ordered forward repair defers
-reverse preparation until its dependency closure exits, then the same test
-verifies transfer in both directions. Existing qualified SQL views and completed
-receiver snapshots can continue without reconstructing an obsolete principal;
-policy/destructive fences are still checked. An unreconstructible old principal
-invalidates append reuse and starts qualification again; storage errors propagate.
-A separate live-lease test covers idempotent rebinding of the same SQL index and
-rejection of a different selection/lane while the original snapshot remains valid.
+Run a focused core regression from the checkout root, substituting a filter
+from the table for `TEST_FILTER`:
 
-Final clean-source checks passed: the complete `node::session::` unit filter
-passed 111 tests with the existing scale rehearsal ignored; the late-initial-key
-history repair regression passed; core all-target Clippy denied warnings; and
-`cargo +1.99.0 check -p mesh-talk --lib` passed. Repository gates checked 1,241
-source inputs and 183 contracts, plus formatting and staged source hygiene.
-These checks do not claim the ignored scale rehearsal or all desktop integration
-scenarios were executed.
-The clean-source long-chain production regression also passed three randomized
-runs, alongside the live-snapshot SQL rebinding regression.
+```sh
+make test-focused TEST_PACKAGE=mesh-talk-core TEST_FILTER=range_production_group_turns_converge_both_directions_and_refresh_pooled_view
+```
+
+| Test filter | Behavior exercised |
+| --- | --- |
+| `range_production_group_turns_converge_both_directions_and_refresh_pooled_view` | Two peers repair a 201-message chain, accept concurrent appends and resume synchronization on a reused connection. |
+| `recent_production_pages_stop_before_full_history_and_backfill_pinned_snapshot` | The foreground request stops after one page and an explicit continuation reads older records from the pinned snapshot. |
+| `saturated_blocked_frontier_never_claims_completion_or_exceeds_bounds` | Saturating the blocked frontier keeps navigation bounded and leaves repair incomplete. |
+| `sql_range_rebind_with_live_snapshot_preserves_binding_and_summary` | Rebinding the same index preserves its live snapshot and rejects a conflicting binding. |
+| `pressure_retirement_is_oldest_first_and_updates_byte_accounting` | Cache pressure retires older entries and updates byte totals. |
+| `late_initial_receive_keys_repair_an_already_present_message_through_history` | Later signed keys allow authorized repair of previously received ciphertext. |

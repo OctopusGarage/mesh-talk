@@ -2,9 +2,9 @@
 
 Place Rust unit tests next to their implementation in a `#[cfg(test)]` module.
 Put cross-module core scenarios in `crates/mesh-talk-core/tests/`. Place Vitest
-tests under `frontend/src/` using the configured `*.test.ts` suffix. Use
-Testing Library for user interactions and assert the observable result,
-including failure and recovery when the operation can be interrupted.
+tests under `frontend/src/` using the configured `*.test.ts` suffix. For component
+interactions, use the existing jsdom fixtures and React `act`. Assert what the
+user can observe, including failure and recovery for interruptible operations.
 
 During development, run the affected test. For example:
 

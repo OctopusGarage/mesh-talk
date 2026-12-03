@@ -98,10 +98,10 @@ Open **Message Yourself → Devices** to see this device and the other devices l
 
 Use **Message Yourself** for notes and files addressed to your own account. You can save them before linking another device. Linked devices synchronize eligible retained content according to your selections when a trusted source is reachable.
 
-Channel member lists show each account once, with its linked devices in the device
-details. Device-bound ownership and invitation acceptance are unchanged. Removing
-a person removes that account's certified channel devices together; transferring
-ownership still selects a specific accepted device.
+In account-authorized groups, each member appears once. A certified linked
+device can accept an invitation addressed to its account. Removing a member
+or transferring ownership targets the member's account. See [Channels](channels.md#review-membership)
+for access from another device and the upgrade path for older groups.
 
 Saved Messages is an account conversation shared by linked devices. Its history
 must be refreshed even when the current account is absent from the ordinary
