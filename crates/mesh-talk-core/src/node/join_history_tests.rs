@@ -881,26 +881,8 @@ async fn join_history_round_trip_over_noise_loopback_preserves_silent_provenance
     .unwrap();
     let a_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let b_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    alice.roster.lock().unwrap().update(
-        &Announce::new_with_account(
-            &bob.identity,
-            &bob.account,
-            "Bob",
-            b_listener.local_addr().unwrap().port(),
-        ),
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        &alice.user_id(),
-    );
-    bob.roster.lock().unwrap().update(
-        &Announce::new_with_account(
-            &alice.identity,
-            &alice.account,
-            "Alice",
-            a_listener.local_addr().unwrap().port(),
-        ),
-        IpAddr::V4(Ipv4Addr::LOCALHOST),
-        &bob.user_id(),
-    );
+    let alice_port = a_listener.local_addr().unwrap().port();
+    let bob_port = b_listener.local_addr().unwrap().port();
     let mut a_host = crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
         alice.clone(),
         a_listener,
@@ -911,8 +893,6 @@ async fn join_history_round_trip_over_noise_loopback_preserves_silent_provenance
         b_listener,
     )
     .await;
-    a_host.launch();
-    b_host.launch();
     let outcome = std::panic::AssertUnwindSafe(async {
         let channel = alice
             .create_channel_invited("history", vec![])
@@ -955,6 +935,19 @@ async fn join_history_round_trip_over_noise_loopback_preserves_silent_provenance
                 .unwrap();
             protected_ids.push(id);
         }
+        // Seed the pre-join history before either peer can sync the channel.
+        alice.roster.lock().unwrap().update(
+            &Announce::new_with_account(&bob.identity, &bob.account, "Bob", bob_port),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &alice.user_id(),
+        );
+        bob.roster.lock().unwrap().update(
+            &Announce::new_with_account(&alice.identity, &alice.account, "Alice", alice_port),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &bob.user_id(),
+        );
+        a_host.launch();
+        b_host.launch();
         alice
             .add_channel_member(channel, bob.identity.public())
             .await
