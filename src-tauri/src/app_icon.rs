@@ -217,7 +217,7 @@ mod desktop {
             #[cfg(target_os = "macos")]
             let dock = self.dock;
             let tray_icon = self.tray;
-            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            #[cfg(target_os = "linux")]
             let window_icon = self.window;
             let handle = app.clone();
             let warning = match tokio::task::spawn_blocking(move || {
@@ -231,7 +231,7 @@ mod desktop {
                         warning = true;
                     }
                 }
-                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                #[cfg(target_os = "linux")]
                 if let Some(window) = handle.get_webview_window("main")
                     && let Some(icon) =
                         window_icon.or_else(|| handle.default_window_icon().cloned())
@@ -255,6 +255,14 @@ mod desktop {
                 Ok(()) => warning,
                 Err(error) => {
                     log::warn!("Could not apply the Dock icon: {error}");
+                    true
+                }
+            };
+            #[cfg(target_os = "windows")]
+            let warning = match super::windows_taskbar::apply(app, self.window).await {
+                Ok(()) => warning,
+                Err(error) => {
+                    log::warn!("Could not apply the Windows window and taskbar icons: {error}");
                     true
                 }
             };
@@ -476,6 +484,107 @@ pub async fn create_app_icon_shortcut(app: tauri::AppHandle) -> Result<(), Strin
     {
         let _ = app;
         Err("Custom desktop shortcuts are available on Windows".into())
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows_taskbar {
+    use std::cell::RefCell;
+    use tauri::{AppHandle, Manager, image::Image};
+    use windows::Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        UI::WindowsAndMessaging::{
+            CreateIconFromResourceEx, DestroyIcon, HICON, ICON_BIG, LR_DEFAULTCOLOR, SendMessageW,
+            WM_SETICON,
+        },
+    };
+
+    struct OwnedIcon(HICON);
+
+    impl Drop for OwnedIcon {
+        fn drop(&mut self) {
+            // The window no longer uses this handle once a replacement is installed.
+            let _ = unsafe { DestroyIcon(self.0) };
+        }
+    }
+
+    thread_local! {
+        // Only the main window uses this slot. Keep its icon alive on the UI thread.
+        static MAIN_WINDOW_ICON: RefCell<Option<OwnedIcon>> = const { RefCell::new(None) };
+    }
+
+    fn make_icon(image: &Image<'_>) -> Result<OwnedIcon, String> {
+        let width = image.width();
+        let height = image.height();
+        let row_bytes = width as usize * 4;
+        let mask_words_per_row = (width as usize).div_ceil(32);
+        // RT_ICON uses a DWORD-aligned BITMAPINFOHEADER, bottom-up BGRA pixels
+        // and a 1-bit AND mask. The alpha channel carries transparency.
+        let mut resource = vec![40, width, height * 2, 1 | (32 << 16), 0, 0, 0, 0, 0, 0];
+        for row in image.rgba().chunks_exact(row_bytes).rev() {
+            resource.extend(
+                row.chunks_exact(4)
+                    .map(|pixel| u32::from_le_bytes([pixel[2], pixel[1], pixel[0], pixel[3]])),
+            );
+        }
+        resource.resize(resource.len() + mask_words_per_row * height as usize, 0);
+        // The u32 backing allocation keeps the byte slice DWORD-aligned.
+        let bytes = unsafe {
+            std::slice::from_raw_parts(resource.as_ptr().cast::<u8>(), resource.len() * 4)
+        };
+        unsafe {
+            CreateIconFromResourceEx(bytes, true, 0x0003_0000, 0, 0, LR_DEFAULTCOLOR)
+                .map(OwnedIcon)
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    pub(super) async fn apply(app: &AppHandle, icon: Option<Image<'static>>) -> Result<(), String> {
+        let Some(window) = app.get_webview_window("main") else {
+            return Ok(());
+        };
+        let Some(icon) = icon.or_else(|| app.default_window_icon().cloned()) else {
+            return Ok(());
+        };
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let main_window = window.clone();
+        window
+            .run_on_main_thread(move || {
+                let result = (|| {
+                    let hwnd = main_window.hwnd().map_err(|e| e.to_string())?;
+                    let taskbar = make_icon(&icon)?;
+                    main_window.set_icon(icon).map_err(|e| e.to_string())?;
+                    // Tauri's set_icon updates ICON_SMALL. Use the same artwork
+                    // for ICON_BIG, which represents the running taskbar window.
+                    unsafe {
+                        SendMessageW(
+                            HWND(hwnd.0),
+                            WM_SETICON,
+                            Some(WPARAM(ICON_BIG as usize)),
+                            Some(LPARAM(taskbar.0.0 as isize)),
+                        );
+                    }
+                    MAIN_WINDOW_ICON.with(|current| {
+                        current.replace(Some(taskbar));
+                    });
+                    Ok::<(), String>(())
+                })();
+                let _ = tx.send(result);
+            })
+            .map_err(|e| e.to_string())?;
+        rx.await.map_err(|e| e.to_string())?
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn creates_taskbar_icon_from_rgba() {
+            let mut rgba = vec![0; 64 * 64 * 4];
+            rgba[0..4].copy_from_slice(&[255, 90, 20, 255]);
+            assert!(make_icon(&Image::new_owned(rgba, 64, 64)).is_ok());
+        }
     }
 }
 

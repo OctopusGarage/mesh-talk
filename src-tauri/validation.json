@@ -953,7 +953,7 @@
       "paths": ["src-tauri/src/app_icon.rs"],
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
-      "escalation": ["Confirm native Dock presentation, Windows notification area scaling and fallback after restart, and the Windows ShellLink on real installed applications."]
+      "escalation": ["Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]
     },
     {
       "id": "desktop-settings",

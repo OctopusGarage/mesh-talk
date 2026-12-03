@@ -376,8 +376,8 @@ Mesh Talk. Application bundles and the system tray keep their bundled icons.
 Open **Settings → Appearance & language → App icon → Browse icon packs**. Choose a design
 to apply all artwork supplied by that design. macOS supports the Dock and menu
 bar status icon. Windows supports the Mesh Talk desktop shortcut, system tray,
-and live window icon. Linux supports the tray and live window where the desktop
-environment displays them. The application logo in the sidebar, sign-in screen
+and live window icon, including the running taskbar button. Linux supports the
+tray and live window where the desktop environment displays them. The application logo in the sidebar, sign-in screen
 and About dialog can change on all three platforms.
 
 Each design may also specify optional `brandText` for the sidebar heading.

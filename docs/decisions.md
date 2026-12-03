@@ -283,6 +283,7 @@ device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACK
 Extended designs set optional desktop, tray, window and app-logo artwork in
 a single saved selection. Missing artwork restores the corresponding default.
 Windows uses the selection’s color artwork for a customized tray when available.
+The live Windows window selection sets both small and large window icons.
 Optional sidebar brand text follows the same selection and fallback. It applies
 only to the in-app sidebar heading.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
