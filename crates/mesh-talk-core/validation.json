@@ -2,6 +2,27 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-account-message-actions",
+      "paths": [
+        "crates/mesh-talk-core/src/node/dm.rs",
+        "crates/mesh-talk-core/src/node/reactions.rs",
+        "crates/mesh-talk-core/src/node/recall.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "account_reaction_aggregates_on_the_peer_account",
+            "own_account_reactions_survive_restart_and_removal",
+            "rejected_reaction_append_does_not_create_durable_projection",
+            "account_recall_over_the_wire_tombstones_for_the_receiver",
+            "recall_account_tombstones_own_message_and_enforces_window",
+            "sibling_recalls_imported_account_message_without_original_device_sentlog"
+          ]
+        }
+      ]
+    },
+    {
       "id": "core-account-security",
       "paths": [
         "crates/mesh-talk-core/src/identity/account_security.rs"
