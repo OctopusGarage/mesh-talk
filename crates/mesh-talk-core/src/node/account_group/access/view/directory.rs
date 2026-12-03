@@ -50,6 +50,18 @@ impl DirectoryView {
             c.query_row("SELECT EXISTS(SELECT 1 FROM retained_events e JOIN event_conversations v ON v.domain=e.domain AND v.conversation=e.conversation AND v.lifecycle=0 WHERE e.domain=?1 AND e.conversation=?2 AND e.id=?3 AND e.kind IN (?4,?5,?6,?7,?8,?9,?10,?11,?12))",params![DOMAIN.as_slice(),self.group.as_bytes().as_slice(),bytes,DIRECTORY_KINDS[0] as i64,DIRECTORY_KINDS[1] as i64,DIRECTORY_KINDS[2] as i64,DIRECTORY_KINDS[3] as i64,DIRECTORY_KINDS[4] as i64,DIRECTORY_KINDS[5] as i64,DIRECTORY_KINDS[6] as i64,DIRECTORY_KINDS[7] as i64,DIRECTORY_KINDS[8] as i64],|r|r.get(0)).map_err(Into::into)
         })
     }
+    pub fn contains_all(
+        &self,
+        node: &Node,
+        ids: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Result<bool, crate::eventlog::LogError> {
+        for id in ids {
+            if !self.contains(node, id.as_ref())? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
     pub fn check(&self, repository: &EventRepository) -> Result<(), crate::eventlog::LogError> {
         if source_key(repository, self.group)? != self.source {
             return Err(crate::eventlog::LogError::StaleCursor);

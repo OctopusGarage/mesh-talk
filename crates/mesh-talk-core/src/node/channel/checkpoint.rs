@@ -35,6 +35,15 @@ mod sharing;
 mod tests;
 mod work;
 
+// Drive the page from ordered checkpoints. Starting from all active conversations
+// makes an idle group listing scan unrelated DMs before applying its row limit.
+const METADATA_PAGE: &str = "
+    SELECT s.channel, s.state FROM channel_current s
+    CROSS JOIN event_conversations e
+    WHERE s.channel > ?1 AND s.owner_account = ?2 AND s.known_local = ?4
+      AND e.domain = ?3 AND e.conversation = s.channel AND e.lifecycle = 0
+    ORDER BY s.channel LIMIT 32";
+
 const SCHEMA: &str = "
 CREATE TABLE channel_current(
  channel BLOB PRIMARY KEY CHECK(length(channel)=32), state BLOB NOT NULL,
@@ -253,14 +262,26 @@ impl ChannelCheckpointStore {
     ) -> Result<Vec<ChannelState>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let mut statement = c.prepare("SELECT s.channel,s.state FROM channel_current s JOIN event_conversations e ON e.domain=?3 AND e.conversation=s.channel AND e.lifecycle=0 WHERE s.owner_account=?2 AND s.known_local=?4 AND (?1 IS NULL OR s.channel>?1) ORDER BY s.channel LIMIT 32")?;
-            let mut rows = statement.query(params![after.as_ref().map(|id|id.as_bytes().as_slice()),self.account.as_slice(),b"MeshPartEventsV1".as_slice(),known_local])?;
+            // Every stored channel ID is a 32-byte blob; the empty blob precedes all IDs.
+            let lower = after
+                .as_ref()
+                .map_or(&[][..], |id| id.as_bytes().as_slice());
+            let mut statement = c.prepare_cached(METADATA_PAGE)?;
+            let mut rows = statement.query(params![
+                lower,
+                self.account.as_slice(),
+                b"MeshPartEventsV1".as_slice(),
+                known_local
+            ])?;
             let mut result = Vec::new();
-            while let Some(row)=rows.next()? {
+            while let Some(row) = rows.next()? {
                 let id: Vec<u8> = row.get(0)?;
                 let bytes: Vec<u8> = row.get(1)?;
-                let state = ChannelState::decode_current(&bytes).map_err(|e|invalid(&e.to_string()))?;
-                if state.id().as_bytes().as_slice()!=id { return Err(invalid("channel checkpoint identity mismatch")); }
+                let state =
+                    ChannelState::decode_current(&bytes).map_err(|e| invalid(&e.to_string()))?;
+                if state.id().as_bytes().as_slice() != id {
+                    return Err(invalid("channel checkpoint identity mismatch"));
+                }
                 result.push(state);
             }
             Ok(result)

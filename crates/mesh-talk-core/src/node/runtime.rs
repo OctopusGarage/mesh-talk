@@ -81,18 +81,18 @@ struct ProfileRelayObservation {
 }
 
 impl ProfileRelayObservation {
-    fn observe(&mut self, node: &Node, now: std::time::Instant) -> u64 {
-        let relays = node.roster.lock().expect("roster mutex").post_offices();
-        // relay_send_allowed reacquires the roster and privacy owners. The
-        // snapshot guard above must be released before checking permission.
-        let current: std::collections::HashMap<_, _> = relays
-            .into_iter()
+    fn observe(&mut self, node: &Node, peers: &[PeerRecord], now: std::time::Instant) -> u64 {
+        // Use the same roster snapshot as the publication targets. No roster guard
+        // is held while evaluating the current relay permission.
+        let current: std::collections::HashMap<_, _> = peers
+            .iter()
+            .filter(|peer| peer.post_office)
             .filter(|relay| node.relay_send_allowed(&relay.public))
             .map(|relay| {
                 (
                     relay.public.user_id(),
                     (
-                        ProfilePublicationTarget::observe(&relay),
+                        ProfilePublicationTarget::observe(relay),
                         relay.presence_deadline(now),
                     ),
                 )
@@ -127,6 +127,7 @@ struct ProfilePublicationScope {
 
 fn profile_publication_scope(
     node: &Node,
+    peers: &[PeerRecord],
     relays: &mut ProfileRelayObservation,
     now: std::time::Instant,
 ) -> ProfilePublicationScope {
@@ -146,7 +147,7 @@ fn profile_publication_scope(
         relay_send_enabled: node
             .post_office_send_enabled
             .load(std::sync::atomic::Ordering::Acquire),
-        relay_revision: relays.observe(node, now),
+        relay_revision: relays.observe(node, peers, now),
     }
 }
 
@@ -194,13 +195,13 @@ impl ProfilePublisherInput {
 
 /// Keep publication state only for currently present peers. Missing or
 /// changed inputs are prompt; unchanged failures wait from actual completion.
-fn profile_republish_targets(
+fn profile_republish_targets<'a>(
     published: &mut std::collections::HashMap<String, ProfilePublication>,
-    peers: &[PeerRecord],
+    peers: &'a [PeerRecord],
     revision: u64,
     scope: ProfilePublicationScope,
     now: std::time::Instant,
-) -> Vec<PeerRecord> {
+) -> Vec<&'a PeerRecord> {
     let mut present_now = std::collections::HashSet::new();
     let mut targets = Vec::new();
     for p in peers {
@@ -241,18 +242,14 @@ fn profile_republish_targets(
         if !publication.complete && publication.retry_at.is_none_or(|at| at <= now) {
             // Work equality ignores preference within the same route set. A
             // newly admitted attempt still carries the current physical route.
-            targets.push(p.clone());
+            targets.push((publication.last_attempt, p));
         }
         present_now.insert(uid);
     }
     published.retain(|uid, _| present_now.contains(uid));
     // Untouched peers precede retries, then the oldest attempt goes first.
-    targets.sort_by_key(|peer| {
-        published
-            .get(&peer.public.user_id())
-            .and_then(|publication| publication.last_attempt)
-    });
-    targets
+    targets.sort_by_key(|(attempt, _)| *attempt);
+    targets.into_iter().map(|(_, peer)| peer).collect()
 }
 
 fn finish_profile_publication(
@@ -423,7 +420,7 @@ async fn run_profile_publisher(
             #[cfg(test)]
             node.trace_account_client(&node.identity.public(), || "profile_publisher_names".into());
         }
-        let scope = profile_publication_scope(&node, &mut relay_observation, now);
+        let scope = profile_publication_scope(&node, &peers, &mut relay_observation, now);
         dirty |= input.observe(&peers, scope, now);
         // Refresh leases without granting new retries or replacing owners.
         for peer in &peers {
@@ -486,7 +483,7 @@ async fn run_profile_publisher(
             let owner = publication.owner.clone();
             let prepared =
                 prepare_profile_publication(publication, std::time::Instant::now(), || {
-                    node.prepare_current_profile_delivery(&peer)
+                    node.prepare_current_profile_delivery(peer)
                 });
             let conversation = match prepared {
                 Ok(Some(conversation)) => conversation,
@@ -506,6 +503,7 @@ async fn run_profile_publisher(
             };
             in_flight.insert(uid.clone());
             let node = Arc::clone(&node);
+            let peer = peer.clone();
             attempts.push(Box::pin(async move {
                 let complete = Box::pin(node.deliver_profile_observing(&peer, conversation)).await;
                 (uid, owner, complete)

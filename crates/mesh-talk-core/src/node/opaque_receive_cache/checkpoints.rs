@@ -78,19 +78,27 @@ impl Bucket {
         profile.database().read(|c| {
             let sql = format!("SELECT value FROM {} WHERE key=?1", self.table);
             let mut statement = c.prepare_cached(&sql)?;
-            let mut rows = statement.query([key])?;
-            let Some(row) = rows.next()? else {
-                return Ok(None);
-            };
-            let value = row
-                .get_ref(0)?
-                .as_blob()
-                .map_err(|_| invalid("invalid opaque cache blob"))?;
-            if value.len() > self.value_limit {
-                return Err(invalid("opaque cache blob limit"));
-            }
-            Ok(Some(value.to_vec()))
+            self.read_value(&mut statement, key)
         })
+    }
+
+    fn read_value(
+        &self,
+        statement: &mut rusqlite::Statement<'_>,
+        key: &[u8],
+    ) -> Result<Option<Vec<u8>>, LogError> {
+        let mut rows = statement.query([key])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let value = row
+            .get_ref(0)?
+            .as_blob()
+            .map_err(|_| invalid("invalid opaque cache blob"))?;
+        if value.len() > self.value_limit {
+            return Err(invalid("opaque cache blob limit"));
+        }
+        Ok(Some(value.to_vec()))
     }
     fn put(&self, cache: &OpaqueReceiveCache, key: &[u8], value: &[u8]) -> Result<bool, LogError> {
         self.key(key)?;
@@ -262,6 +270,26 @@ impl OpaqueReceiveCache {
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, LogError> {
         WRAPPERS.get(self, key)
+    }
+    /// One selected history page shares a publication barrier and SQL read.
+    /// The caller must still authenticate each optional mapping under its key.
+    pub(in crate::node) fn get_wrapper_hint_page(
+        &self,
+        keys: &[Vec<u8>],
+    ) -> Result<Vec<Option<Vec<u8>>>, LogError> {
+        if keys.len() > crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS {
+            return Err(invalid("opaque wrapper page limit"));
+        }
+        for key in keys {
+            WRAPPERS.key(key)?;
+        }
+        self.checkpoint_profile()?.database().read(|c| {
+            let mut statement =
+                c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
+            keys.iter()
+                .map(|key| WRAPPERS.read_value(&mut statement, key))
+                .collect()
+        })
     }
     pub(in crate::node) fn put_wrapper_hint(
         &self,

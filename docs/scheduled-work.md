@@ -14,6 +14,14 @@ deadline. A recently measured fast direct route gets a short head start of at
 most 200 ms for profile publication. A direct failure starts the relay path
 immediately, and unknown or slow routes use the existing concurrent paths.
 
+When a group-control fanout is already waiting for repair, the first changed
+member route can advance its existing retry. Further roster changes for the
+same outstanding work coalesce for up to 60 seconds. An earlier ordinary
+retry still runs. Account fanout retains this credit per pending group and
+clears it on a newer journal revision. The retained channel-control worker
+coalesces roster changes across its existing sweep. New control metadata,
+network changes and explicit availability wakes keep their own admission.
+
 The profile publisher reads its own profile revision on committed signed-profile
 changes, legacy own-avatar changes, eligibility changes and repair. Unrelated
 database commits supply no profile wake. A broad local mailbox source hint can

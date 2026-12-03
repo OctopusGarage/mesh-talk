@@ -37,12 +37,8 @@ impl SqlIndex {
         }
     }
     fn summary_on(&self, c: &Connection, p: Prefix) -> Result<Summary, LogError> {
-        let direct:Option<(i64,Vec<u8>)>=c.query_row("SELECT count,digest FROM participant_work.participant_sync_range_nodes WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4",params![self.view.as_slice(),self.lane.as_slice(),p.bits(),p.key().as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        if let Some((n, digest)) = direct {
-            return Ok(Summary {
-                count: usize::try_from(n).map_err(|_| LogError::StaleCursor)?,
-                digest: digest.try_into().map_err(|_| LogError::StaleCursor)?,
-            });
+        if let Some(summary) = self.stored_summary(c, p)? {
+            return Ok(summary);
         }
         let mut upper = p.key();
         for bit in usize::from(p.bits())..256 {
@@ -58,13 +54,35 @@ impl SqlIndex {
         };
         let last = edge("DESC")?.ok_or(LogError::StaleCursor)?;
         let base = Prefix::common(first, last);
-        let depth = base.bits();
-        let (count,digest):(i64,Vec<u8>)=c.query_row("SELECT count,digest FROM participant_work.participant_sync_range_nodes WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4",params![self.view.as_slice(),self.lane.as_slice(),depth,base.key().as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let summary = Summary {
-            count: usize::try_from(count).map_err(|_| LogError::StaleCursor)?,
-            digest: digest.try_into().map_err(|_| LogError::StaleCursor)?,
-        };
-        summary.lift(base, p).ok_or(LogError::StaleCursor)
+        self.stored_summary(c, base)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?
+            .lift(base, p)
+            .ok_or(LogError::StaleCursor)
+    }
+
+    fn stored_summary(&self, c: &Connection, prefix: Prefix) -> Result<Option<Summary>, LogError> {
+        let mut lookup = c.prepare_cached(
+            "SELECT count,digest FROM participant_work.participant_sync_range_nodes
+             WHERE view=?1 AND lane=?2 AND bits=?3 AND key=?4",
+        )?;
+        let row: Option<(i64, Vec<u8>)> = lookup
+            .query_row(
+                params![
+                    self.view.as_slice(),
+                    self.lane.as_slice(),
+                    prefix.bits(),
+                    prefix.key().as_slice()
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        row.map(|(count, digest)| {
+            Ok(Summary {
+                count: usize::try_from(count).map_err(|_| LogError::StaleCursor)?,
+                digest: digest.try_into().map_err(|_| LogError::StaleCursor)?,
+            })
+        })
+        .transpose()
     }
     /// Reuse a failed builder's namespace only after bounded retirement. A
     /// partial clear is never exposed as an authorized summary.
@@ -116,7 +134,18 @@ impl SqlIndex {
         Ok(())
     }
     fn put(&self, c: &Connection, p: Prefix, s: Summary) -> Result<(), LogError> {
-        c.execute("INSERT OR REPLACE INTO participant_work.participant_sync_range_nodes(view,lane,bits,key,count,digest) VALUES(?1,?2,?3,?4,?5,?6)",params![self.view.as_slice(),self.lane.as_slice(),p.bits(),p.key().as_slice(),s.count as i64,s.digest.as_slice()])?;
+        c.prepare_cached(
+            "INSERT OR REPLACE INTO participant_work.participant_sync_range_nodes
+             (view,lane,bits,key,count,digest) VALUES(?1,?2,?3,?4,?5,?6)",
+        )?
+        .execute(params![
+            self.view.as_slice(),
+            self.lane.as_slice(),
+            p.bits(),
+            p.key().as_slice(),
+            s.count as i64,
+            s.digest.as_slice()
+        ])?;
         Ok(())
     }
     pub(crate) fn frame(

@@ -983,10 +983,8 @@ impl Node {
             .map(|scope| scope.is_some())
     }
     pub(in crate::node) fn file_scope_revision(&self) -> Result<(u64, u64), LogError> {
-        Ok((
-            self.files.lock().expect("files lock").revision()?,
-            self.manifest_scopes.revision()?,
-        ))
+        self.manifest_scopes
+            .revisions_with_offers(&self.files.lock().expect("files lock"))
     }
     // Incoming scopes are installed with their validated FILES row. This hint
     // invalidates existing network projections without retaining another copy.
@@ -1048,35 +1046,34 @@ impl Node {
         {
             return false;
         }
+        let decide = |announce: Option<&Announce>| {
+            let privacy = self
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock not poisoned");
+            let Some(state) = privacy.as_ref().filter(|s| s.policy.invisible()) else {
+                return Some(true);
+            };
+            let account = state.proofs.account_for(public).or_else(|| {
+                announce
+                    .filter(|a| a.verify())
+                    .and_then(Announce::account_id)
+            })?;
+            Some(account == self.account_id() || state.policy.manually_allows(&account))
+        };
+        if let Some(allowed) = decide(None) {
+            return allowed;
+        }
+        // Only an unbound relay in invisible mode needs its signed announcement.
+        // Release the roster before checking the current policy and proofs again.
         let announce = self
             .roster
             .lock()
             .expect("roster lock not poisoned")
             .announcement(public)
             .cloned();
-        let state = self
-            .privacy
-            .state
-            .read()
-            .expect("privacy lock not poisoned");
-        let Some(state) = state.as_ref().filter(|s| s.policy.invisible()) else {
-            return true;
-        };
-        let account = state.proofs.account_for(public).or_else(|| {
-            announce
-                .as_ref()
-                .filter(|a| a.verify())
-                .and_then(Announce::account_id)
-        });
-        account.is_some_and(|id| {
-            id == self.account_id()
-                || state
-                    .policy
-                    .snapshot()
-                    .allowed_accounts
-                    .iter()
-                    .any(|a| a.id == id && a.source == PermissionSource::Manual)
-        })
+        decide(announce.as_ref()).unwrap_or(false)
     }
     fn admitted(&self, peer: &VerifiedPeer) -> Result<bool, LogError> {
         let binding_conflicts = {
@@ -1387,12 +1384,13 @@ impl Node {
         expected: &PublicIdentity,
         announce: Option<&crate::discovery::Announce>,
     ) -> Vec<std::net::SocketAddr> {
+        let peer_id = expected.user_id();
         let mut candidates = Vec::with_capacity(10);
         if let Some(preferred) = self
             .preferred_routes
             .lock()
             .expect("routes lock not poisoned")
-            .get(&expected.user_id())
+            .get(&peer_id)
             .copied()
         {
             candidates.push(preferred);
@@ -1403,7 +1401,7 @@ impl Node {
             .roster
             .lock()
             .expect("roster lock not poisoned")
-            .get(&expected.user_id())
+            .get(&peer_id)
             .filter(|peer| peer.public == *expected)
             .cloned()
         {
@@ -1432,8 +1430,7 @@ impl Node {
             candidates.extend(
                 state
                     .routes
-                    .routes()
-                    .into_iter()
+                    .routes_for(Some(&peer_id))
                     .filter(|(public, _)| public == expected)
                     .map(|(_, ip)| std::net::SocketAddr::new(ip, port)),
             );

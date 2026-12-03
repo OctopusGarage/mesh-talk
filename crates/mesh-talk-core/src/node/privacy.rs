@@ -180,12 +180,21 @@ impl PrivacyPolicy {
     }
     /// Returns allowlist membership independently of the current visibility mode.
     pub fn allows(&self, id: &str) -> bool {
-        valid_id(id)
-            && self
-                .snapshot
-                .allowed_accounts
-                .binary_search_by(|a| a.id.as_str().cmp(id))
-                .is_ok()
+        self.account_grant(id).is_some()
+    }
+    pub(super) fn manually_allows(&self, id: &str) -> bool {
+        self.account_grant(id)
+            .is_some_and(|grant| grant.source == PermissionSource::Manual)
+    }
+    fn account_grant(&self, id: &str) -> Option<&AllowedAccount> {
+        if !valid_id(id) {
+            return None;
+        }
+        let grants = &self.snapshot.allowed_accounts;
+        let index = grants
+            .binary_search_by(|grant| grant.id.as_str().cmp(id))
+            .ok()?;
+        grants.get(index)
     }
     pub(super) fn invisible(&self) -> bool {
         self.snapshot.invisible

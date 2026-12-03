@@ -1481,6 +1481,18 @@ fn post_office_use_can_be_disabled_and_reenabled() {
     .unwrap();
     let relay = DeviceIdentity::generate().public();
 
+    // Public relay policy has no dependency on an announcement. A concurrent
+    // discovery update may legitimately hold the roster while this is checked.
+    std::thread::scope(|threads| {
+        let roster = node.roster.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let node = &node;
+        let relay = &relay;
+        threads.spawn(move || tx.send(node.relay_allowed(relay)).unwrap());
+        let observed = rx.recv_timeout(Duration::from_secs(2));
+        drop(roster);
+        assert_eq!(observed, Ok(true));
+    });
     assert!(node.relay_allowed(&relay));
     node.set_post_office_enabled(false);
     assert!(!node.relay_allowed(&relay));

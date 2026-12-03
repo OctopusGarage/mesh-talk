@@ -951,12 +951,19 @@ impl AccountDocumentStore {
         &mut self,
         meta: &AccountDocumentMeta,
     ) -> Option<super::inventory::GroupInventoryReference> {
+        self.read_inventory_reference(meta).ok().flatten()
+    }
+
+    pub(super) fn read_inventory_reference(
+        &mut self,
+        meta: &AccountDocumentMeta,
+    ) -> Result<Option<super::inventory::GroupInventoryReference>, LogError> {
         // Always read and verify the durable blob before considering a memo.
         let document = match self.get(&meta.key) {
             Ok(Some(document)) if document.meta == *meta => document,
-            _ => {
+            other => {
                 self.remove_intrinsic_cache(&meta.key);
-                return None;
+                return other.map(|_| None);
             }
         };
         if let Some(entry) = self
@@ -965,19 +972,21 @@ impl AccountDocumentStore {
             .filter(|entry| entry.meta == *meta)
             && let IntrinsicBody::Inventory(reference) = &entry.body
         {
-            return Some(reference.as_ref().clone());
+            return Ok(Some(reference.as_ref().clone()));
         }
         self.remove_intrinsic_cache(&meta.key);
         #[cfg(test)]
         {
             self.inventory_body_validations += 1;
         }
-        let reference = serde_json::from_slice(document.payload()).ok()?;
+        let Ok(reference) = serde_json::from_slice(document.payload()) else {
+            return Ok(None);
+        };
         if !super::inventory::valid_reference(meta, &reference) {
-            return None;
+            return Ok(None);
         }
         self.cache_inventory_reference(meta.clone(), reference.clone(), document.payload().len());
-        Some(reference)
+        Ok(Some(reference))
     }
 
     pub(super) fn control_head(

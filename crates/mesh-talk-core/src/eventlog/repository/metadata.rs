@@ -44,12 +44,22 @@ pub(crate) struct DomainChargeMetadata {
 const PROFILE_PUBLICATIONS: &str = "CREATE TABLE profile_publication_hints(sequence INTEGER PRIMARY KEY AUTOINCREMENT,domain BLOB NOT NULL CHECK(typeof(domain)='blob' AND length(domain)=16),publication BLOB NOT NULL CHECK(typeof(publication)='blob' AND length(publication)=32),event_id BLOB NOT NULL CHECK(typeof(event_id)='blob' AND length(event_id)=32),UNIQUE(domain,publication));";
 const MAX_PROFILE_PUBLICATIONS: i64 = 1024;
 fn publication_table_present(c: &Connection) -> Result<bool, LogError> {
-    c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='profile_publication_hints')",
-        [],
-        |r| r.get(0),
-    )
-    .map_err(Into::into)
+    // A trigger can share a table's name. Prefer the table, but reject a
+    // same-named object if the expected table itself is missing.
+    let mut statement = c.prepare_cached(
+        "SELECT type,sql FROM main.sqlite_master WHERE name='profile_publication_hints'
+         ORDER BY (type='table') DESC LIMIT 1",
+    )?;
+    let mut rows = statement.query([])?;
+    let Some(row) = rows.next()? else {
+        return Ok(false);
+    };
+    if row.get::<_, String>(0)? != "table"
+        || row.get::<_, String>(1)?.trim() != PROFILE_PUBLICATIONS.trim_end_matches(';')
+    {
+        return Err(corrupt("incompatible profile publication schema"));
+    }
+    Ok(true)
 }
 
 impl EventRepository {
@@ -157,7 +167,6 @@ impl EventRepository {
             if !publication_table_present(c)? {
                 return Ok(None);
             }
-            crate::storage::profile::manifest::validate_ddl(c, PROFILE_PUBLICATIONS)?;
             let id: Option<Vec<u8>> = c.query_row(
                 "SELECT event_id FROM profile_publication_hints WHERE domain=?1 AND publication=?2",
                 params![self.domain.0.as_slice(), key.as_slice()], |r| r.get(0)).optional()?;
@@ -182,7 +191,6 @@ impl EventRepository {
         self.database.transaction(|c| {
             let outcome = self.append_on(c, event)?;
             if !publication_table_present(c)? { c.execute_batch(PROFILE_PUBLICATIONS)?; }
-            crate::storage::profile::manifest::validate_ddl(c, PROFILE_PUBLICATIONS)?;
             c.execute("INSERT INTO profile_publication_hints(domain,publication,event_id) VALUES(?1,?2,?3) ON CONFLICT(domain,publication) DO UPDATE SET event_id=excluded.event_id", params![self.domain.0.as_slice(), key.as_slice(), event.id.as_bytes().as_slice()])?;
             c.execute("DELETE FROM profile_publication_hints WHERE sequence IN (SELECT sequence FROM profile_publication_hints ORDER BY sequence DESC LIMIT -1 OFFSET ?1)", [MAX_PROFILE_PUBLICATIONS])?;
             Ok(outcome)

@@ -99,3 +99,26 @@ it("does not borrow another account's device name over a signed member binding",
   expect(identity.accountId).toBe("signed-account");
   expect(identity.name).toBe("Signed member");
 });
+
+it("shares account lookups across message rows and rebuilds on directory replacement", () => {
+  let reads = 0;
+  const directory = Array.from({ length: 100 }, (_, i) => ({
+    get account_id() {
+      reads++;
+      return String(i);
+    },
+    device_count: 0,
+    names: [`Name ${i}`],
+  }));
+  for (let i = 0; i < 100; i++) {
+    expect(
+      displayIdentity({ accountId: String(i), accounts: directory }).name,
+    ).toBe(`Name ${i}`);
+  }
+  expect(reads).toBeLessThanOrEqual(directory.length * 2);
+  const renamed = { account_id: "99", names: ["Renamed"], device_count: 0 };
+  expect(
+    displayIdentity({ accountId: "99", accounts: [renamed, ...directory] })
+      .name,
+  ).toBe("Renamed");
+});

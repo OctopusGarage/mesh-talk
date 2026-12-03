@@ -7,7 +7,7 @@ thread_local! {
     static HINT_OPEN_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn hint_key(mailbox: ConversationId, inner: EventId) -> Vec<u8> {
+pub(super) fn hint_key(mailbox: ConversationId, inner: EventId) -> Vec<u8> {
     let mut key = b"wrapper-v1".to_vec();
     key.extend_from_slice(mailbox.as_bytes());
     key.extend_from_slice(inner.as_bytes());
@@ -668,6 +668,23 @@ mod tests {
         node.remember_wrapper_id(other, inner, inner);
         assert_eq!(node.known_upload_wrapper(other, inner), Some(inner));
         assert_eq!(node.known_upload_wrapper(mailbox, inner), Some(outer));
+
+        let second = EventId::new([27; 32]);
+        let second_outer = EventId::new([28; 32]);
+        let missing = EventId::new([29; 32]);
+        node.remember_wrapper_id(mailbox, second, second_outer);
+        node.opaque_upload_cache.lock().unwrap().history_wrappers = HistoryWrappers::default();
+        HINT_OPEN_ATTEMPTS.with(|n| n.set(0));
+        node.warm_history_wrappers(mailbox, &[inner, second, missing]);
+        assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 2);
+        assert_eq!(node.known_upload_wrapper(mailbox, inner), Some(outer));
+        assert_eq!(
+            node.known_upload_wrapper(mailbox, second),
+            Some(second_outer)
+        );
+        assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 2);
+        node.remember_wrapper_id(mailbox, missing, outer);
+        assert_eq!(node.known_upload_wrapper(mailbox, missing), Some(outer));
     }
 
     #[test]

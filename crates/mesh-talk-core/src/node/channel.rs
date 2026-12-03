@@ -422,14 +422,14 @@ impl ChannelBook {
             .get(&(channel, member.to_string()))
             .is_none_or(|(_, _, enabled)| *enabled)
     }
-    pub(super) fn replica_preference_event(
+    pub(super) fn disabled_replica_preference_event(
         &self,
         channel: ConversationId,
         member: &str,
     ) -> Option<EventId> {
         self.replica_preferences
             .get(&(channel, member.to_owned()))
-            .map(|(_, event, _)| *event)
+            .and_then(|(_, event, enabled)| (!enabled).then_some(*event))
     }
 
     /// Replay signed channel metadata without opening sender keys or messages.

@@ -4604,6 +4604,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn participant_network_file_scope_revisions_follow_each_owner_and_reject_stale_account() {
+        let (_directory, node, _, _, _, _) = dependent_file_authorization_fixture().await;
+        let database = node.storage.database();
+        database
+            .transaction(|c| {
+                c.execute_batch("ANALYZE file_book_owners")?;
+                Ok(())
+            })
+            .unwrap();
+        let initial = node.file_scope_revision().unwrap();
+        use crate::node::filebook::scopes::FILE_SCOPE_REVISIONS_SQL;
+        database
+            .read(|c| {
+                c.prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
+                    .reset_status(rusqlite::StatementStatus::RePrepare);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(node.file_scope_revision().unwrap(), initial);
+        database
+            .read(|c| {
+                assert_eq!(
+                    c.prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
+                        .get_status(rusqlite::StatementStatus::RePrepare),
+                    0,
+                    "unchanged file authorization must reuse the compiled revision lookup"
+                );
+                Ok(())
+            })
+            .unwrap();
+        let account = node.account.public().ed25519_pub;
+        node.storage
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute(
+                        "UPDATE file_book_owners SET revision=revision+1 WHERE account=?1",
+                        [account.as_slice()]
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            node.file_scope_revision().unwrap(),
+            (initial.0 + 1, initial.1)
+        );
+        node.storage.database().transaction(|c| {
+            c.execute("INSERT INTO sent_file_scope_revision VALUES(?1,1) ON CONFLICT(account) DO UPDATE SET revision=revision+1", [account.as_slice()])?;
+            Ok(())
+        }).unwrap();
+        assert_eq!(
+            node.file_scope_revision().unwrap(),
+            (initial.0 + 1, initial.1 + 1)
+        );
+        node.storage.database().transaction(|c| {
+            c.execute("UPDATE participant_event_ownership SET generation=generation+1 WHERE singleton=1", [])?;
+            Ok(())
+        }).unwrap();
+        assert!(matches!(
+            node.file_scope_revision(),
+            Err(LogError::StaleCursor)
+        ));
+    }
+
+    #[tokio::test]
     async fn participant_network_parent_retirement_invalidates_prepared_file_authorization() {
         let (_directory, node, peer, _peer_account, parent, file) =
             dependent_file_authorization_fixture().await;

@@ -94,7 +94,7 @@ impl IndexedChannelCustodyStore {
     }
     pub(in crate::node) fn peers(&self, event: EventId) -> Result<HashSet<String>, LogError> {
         self.profile.database().read(|c| {
-            let mut statement = c.prepare(
+            let mut statement = c.prepare_cached(
                 "SELECT peer FROM channel_custody_observations WHERE event=?1 AND held=1",
             )?;
             statement
@@ -113,7 +113,7 @@ impl IndexedChannelCustodyStore {
             } else {
                 "SELECT event,peer,held FROM channel_custody_observations WHERE ?1 IS NULL AND ?2 IS NULL ORDER BY event,peer LIMIT 32"
             };
-            let mut statement = c.prepare(query)?;
+            let mut statement = c.prepare_cached(query)?;
             let mut rows = statement.query(params![after.map(|(event,_)| event.as_bytes().as_slice()), after.map(|(_,peer)| peer.as_str())])?;
             let mut page = Vec::new();
             while let Some(row) = rows.next()? {

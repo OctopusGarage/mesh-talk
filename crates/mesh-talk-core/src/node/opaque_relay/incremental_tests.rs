@@ -990,6 +990,12 @@ async fn incremental_selected_identity_control_rechecks_current_binding() {
         Some(bundle.conversation_id),
         mailbox,
     );
+    // The first lookup may have minted the sender's bundle. Read its
+    // persisted bytes once before measuring a repeated relay selection.
+    assert_eq!(
+        node.file_message_identity_bundle(card).unwrap(),
+        Some(bundle.clone())
+    );
     let before = super::super::file_message_identity::verification_count();
     let current = node
         .selected_opaque_control(&progress, &selected, &|| true)
@@ -1117,8 +1123,8 @@ async fn incremental_selected_identity_control_rechecks_current_binding() {
             .is_err()
     );
     assert_eq!(
-        verifications, 1,
-        "one current identity decision must verify its immutable proof once"
+        verifications, 0,
+        "an already verified, byte-identical bundle needs no second signature check"
     );
 }
 

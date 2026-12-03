@@ -124,8 +124,11 @@ summary hash implementation. Compressed-prefix reconstruction uses the SDK's
 transactional rows without another canonical lifting algorithm. Its checkpoint
 still owns blocked ancestors, ordered repair anchors, overlap-based
 strategy and finite recovery frontiers. The SQL index implements the SDK reader
-port under the existing selection lifetime and encrypted scratch owner. Do not
-move account/group authorization or causal repair policy into the SDK.
+port under the existing selection lifetime and encrypted scratch owner. Repeated
+summary lookups and node writes reuse the connection’s bounded prepared-statement
+cache. Each execution binds the current view, lane and prefix and reads or writes
+the live selection within its original storage operation. Do not move account/group
+authorization or causal repair policy into the SDK.
 
 Local-user credential codecs also use SDK signing material. Local user UUIDs,
 login/password policy, Base64 public keys and raw 32-byte secret storage remain

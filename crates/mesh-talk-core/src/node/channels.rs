@@ -33,7 +33,7 @@ const CHANNEL_RECOVERY_PEER_TIMEOUT: Duration = Duration::from_secs(15);
 const CHANNEL_FANOUT_PEER_TURNS: usize = 4;
 const CHANNEL_RECOVERY_INTERVAL: Duration = Duration::from_secs(3);
 const CHANNEL_RECOVERY_WAKE_BATCH: usize = 8;
-const CHANNEL_RECOVERY_MAX_INTERVAL: Duration = Duration::from_secs(60);
+pub(in crate::node) const CHANNEL_RECOVERY_MAX_INTERVAL: Duration = Duration::from_secs(60);
 const CHANNEL_RECOVERY_GROUP_CONCURRENCY: usize = 2;
 
 /// Scheduling evidence only: no pending row or cached authority grants progress.
@@ -230,6 +230,29 @@ impl ChannelControlReplay {
     }
 }
 
+/// A changing roster can keep an unreachable control busy indefinitely.
+#[derive(Default)]
+struct ControlRosterWake {
+    next: Option<tokio::time::Instant>,
+    pending: bool,
+}
+
+impl ControlRosterWake {
+    fn observe(&mut self, retrying: bool, now: tokio::time::Instant) -> bool {
+        if retrying && self.next.is_some_and(|next| next > now) {
+            self.pending = true;
+            return false;
+        }
+        self.pending = false;
+        self.next = retrying.then_some(now + CHANNEL_RECOVERY_MAX_INTERVAL);
+        true
+    }
+
+    fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.next.filter(|_| self.pending)
+    }
+}
+
 /// Independent retained inputs share the canonical recovery parent's task.
 /// Remembered leases are scheduling evidence only, never dial authorization.
 struct ChannelControlInputs {
@@ -238,6 +261,7 @@ struct ChannelControlInputs {
     network: tokio::sync::watch::Receiver<u64>,
     availability: tokio::sync::watch::Receiver<u64>,
     maintenance: tokio::sync::watch::Receiver<u64>,
+    roster_wake: ControlRosterWake,
     input: [u8; 32],
     deadlines: ChannelControlDeadlines,
 }
@@ -256,25 +280,34 @@ impl ChannelControlInputs {
             network,
             availability,
             maintenance,
+            roster_wake: ControlRosterWake::default(),
             input,
             deadlines,
         }
     }
-    async fn changed(&mut self, node: &Node) -> Option<bool> {
-        let (force, cause) = tokio::select! {
+    async fn changed(&mut self, node: &Node, retrying: bool) -> Option<bool> {
+        use super::work_observation::reason;
+        let roster_due = self.roster_wake.deadline();
+        let (force, cause, counter) = tokio::select! {
+            _ = async {
+                if let Some(at) = roster_due { tokio::time::sleep_until(at).await; }
+                else { std::future::pending::<()>().await }
+            } => return Some(self.roster_wake.observe(retrying, tokio::time::Instant::now())),
+
             change = self.metadata.recv() => match change {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (true, "metadata"),
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (true, "metadata", reason::REPLAY_METADATA_INPUT),
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
             },
-            change = self.network.changed() => { change.ok()?; (true, "network") },
-            change = self.roster.changed() => { change.ok()?; (false, "roster") },
-            change = self.availability.changed() => { change.ok()?; (false, "availability") },
-            change = self.maintenance.changed() => { change.ok()?; (false, "maintenance") },
+            change = self.network.changed() => { change.ok()?; (true, "network", reason::REPLAY_NETWORK_INPUT) },
+            change = self.roster.changed() => { change.ok()?; (false, "roster", reason::REPLAY_ROSTER_INPUT) },
+            change = self.availability.changed() => { change.ok()?; (false, "availability", reason::REPLAY_AVAILABILITY_INPUT) },
+            change = self.maintenance.changed() => { change.ok()?; (false, "maintenance", reason::REPLAY_MAINTENANCE_INPUT) },
         };
         let (input, renewed) = node.channel_control_route_input(&mut self.deadlines);
         let changed = force || renewed || input != self.input;
-        #[cfg(test)]
         if changed {
+            node.observe_mailbox_work(counter, None);
+            #[cfg(test)]
             node.trace_account_client(&node.identity.public(), || format!(
                 "channel_control_input cause={cause} force={force} renewed={renewed} routes_changed={}", input != self.input,
             ));
@@ -282,6 +315,16 @@ impl ChannelControlInputs {
         #[cfg(not(test))]
         let _ = cause;
         self.input = input;
+        if changed && counter == reason::REPLAY_ROSTER_INPUT {
+            return Some(
+                self.roster_wake
+                    .observe(retrying, tokio::time::Instant::now()),
+            );
+        }
+        if changed {
+            // A full wake already includes the retained roster change.
+            self.roster_wake.pending = false;
+        }
         Some(changed)
     }
 }
@@ -304,6 +347,14 @@ pub(in crate::node) enum FanoutProgress {
 }
 
 impl FanoutProgress {
+    pub(in crate::node) fn observation_offset(self) -> usize {
+        match self {
+            Self::Complete => 0,
+            Self::More => 1,
+            Self::Limited => 2,
+            Self::Deferred => 3,
+        }
+    }
     fn combine(self, other: Self) -> Self {
         match (self, other) {
             (Self::Deferred, _) | (_, Self::Deferred) => Self::Deferred,
@@ -1474,6 +1525,11 @@ impl Node {
                 } else {
                     outcome.progress()
                 };
+                self.observe_mailbox_work(
+                    super::work_observation::reason::FANOUT_REPLAY_COMPLETE
+                        + progress.observation_offset(),
+                    None,
+                );
                 replay.pending_progress = replay.pending_progress.combine(progress);
                 if progress != FanoutProgress::Complete {
                     replay.pending.insert(*channel.as_bytes());
@@ -1520,6 +1576,7 @@ impl Node {
         let mut replay = ChannelControlReplay::new();
         let mut inputs = ChannelControlInputs::new(&self);
         loop {
+            let retrying = !replay.pending.is_empty();
             if tokio::time::Instant::now() >= replay.at
                 && (!replay.quiet || self.channel_recovery_periodic_enabled(periodic))
             {
@@ -1530,7 +1587,7 @@ impl Node {
                     loop {
                         tokio::select! {
                             () = &mut step => break,
-                            changed = inputs.changed(&self) => match changed {
+                            changed = inputs.changed(&self, retrying) => match changed {
                                 Some(changed) => dirty |= changed,
                                 None => return,
                             },
@@ -1548,7 +1605,7 @@ impl Node {
                     tokio::select! {
                     _ = tokio::time::sleep_until(replay.at),
                         if !replay.quiet || self.channel_recovery_periodic_enabled(periodic) => {},
-                    changed = inputs.changed(&self) => return changed,
+                    changed = inputs.changed(&self, retrying) => return changed,
                     }
                     Some(false)
                 };
@@ -1596,7 +1653,10 @@ impl Node {
         let mut cursor = 0usize;
         let mut last_target = None;
         let mut fallback_remaining = 0usize;
-        let mut fallback_failed = false;
+        let mut failed_groups = HashSet::new();
+        let mut sweep_groups = Vec::new();
+        let mut retry_cursor = 0usize;
+        let mut retry_sweep = false;
         let mut fallback_resweep = false;
         let mut fallback_retry = false;
         let node = &self;
@@ -1604,6 +1664,7 @@ impl Node {
         let mut network = self.network_changes.subscribe();
         let mut backoff = ChannelRecoveryBackoff::default();
         let mut fallback_at = tokio::time::Instant::now();
+        let mut full_repair_at = fallback_at;
         let mut local_at = Some(fallback_at);
         let mut local_continuation = false;
         let mut membership_needed = true;
@@ -1809,18 +1870,23 @@ impl Node {
                 self.trace_account_client(&self.identity.public(), || {
                     format!("channel_recovery_targets_begin count={}", targets.len())
                 });
-                let failed = std::sync::atomic::AtomicBool::new(false);
-                let failed_ref = &failed;
-                stream::iter(targets)
-                    .for_each_concurrent(
-                        CHANNEL_RECOVERY_GROUP_CONCURRENCY,
-                        |(channel, cycle)| async move {
-                            if node.pull_channel_from_members(channel, cycle, false).await {
-                                failed_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                            }
-                        },
-                    )
-                    .await;
+                let mut targeted_failure = false;
+                let mut attempts = stream::iter(targets)
+                    .map(|(channel, cycle)| async move {
+                        (
+                            channel,
+                            node.pull_channel_from_members(channel, cycle, false).await,
+                        )
+                    })
+                    .buffer_unordered(CHANNEL_RECOVERY_GROUP_CONCURRENCY);
+                while let Some((channel, failed)) = attempts.next().await {
+                    if failed {
+                        targeted_failure = true;
+                        if self.channel_recovery_periodic_enabled(periodic) {
+                            failed_groups.insert(channel);
+                        }
+                    }
+                }
                 #[cfg(test)]
                 self.trace_account_client(&self.identity.public(), || {
                     "channel_recovery_targets_done".into()
@@ -1834,61 +1900,90 @@ impl Node {
                         "channel_recovery_fallback_begin".into()
                     });
 
-                    if discovered && fallback_remaining != 0 {
-                        fallback_resweep = true;
+                    if discovered {
+                        full_repair_at = tokio::time::Instant::now();
+                        fallback_resweep |= fallback_remaining != 0;
                     }
-                    // Resolve the bounded batch from one membership snapshot.
-                    // Each attempt still checks current membership before dialing.
-                    let channels = self.joined_channels_for_recovery();
                     if fallback_remaining == 0 {
-                        fallback_remaining = channels.len();
+                        retry_sweep = tokio::time::Instant::now() < full_repair_at;
+                        if retry_sweep {
+                            sweep_groups.extend(failed_groups.iter().copied());
+                            sweep_groups.sort_unstable_by_key(|id: &ConversationId| *id.as_bytes());
+                        } else {
+                            sweep_groups = self.joined_channels_for_recovery();
+                            failed_groups.retain(|id| {
+                                sweep_groups
+                                    .binary_search_by_key(id.as_bytes(), |id| *id.as_bytes())
+                                    .is_ok()
+                            });
+                        }
+                        fallback_remaining = sweep_groups.len();
                     }
                     let batch = fallback_remaining.min(CHANNEL_RECOVERY_WAKE_BATCH);
                     fallback_remaining -= batch;
-                    let start = cursor;
-                    cursor = cursor.wrapping_add(batch);
-                    let targets = (start..start.saturating_add(batch)).filter_map(|index| {
-                        let channel = channels.get(index % channels.len().max(1))?;
-                        Some((*channel, index / channels.len()))
-                    });
-                    stream::iter(targets)
-                        .for_each_concurrent(
-                            CHANNEL_RECOVERY_GROUP_CONCURRENCY,
-                            |(channel, cycle)| async move {
-                                if node.pull_channel_from_members(channel, cycle, true).await {
-                                    failed_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                                }
-                            },
+                    // Early retries do not advance the quiet sweep's peer rotation.
+                    let batch_cursor = if retry_sweep {
+                        &mut retry_cursor
+                    } else {
+                        &mut cursor
+                    };
+                    let start = *batch_cursor;
+                    *batch_cursor = start.wrapping_add(batch);
+                    let targets = (start..start.saturating_add(batch)).map(|index| {
+                        (
+                            sweep_groups[index % sweep_groups.len()],
+                            index / sweep_groups.len(),
                         )
-                        .await;
+                    });
+                    let mut pulls = stream::iter(targets)
+                        .map(|(channel, cycle)| async move {
+                            (
+                                channel,
+                                node.pull_channel_from_members(channel, cycle, true).await,
+                            )
+                        })
+                        .buffer_unordered(CHANNEL_RECOVERY_GROUP_CONCURRENCY);
+                    while let Some((channel, failed)) = pulls.next().await {
+                        if failed {
+                            failed_groups.insert(channel);
+                        } else {
+                            failed_groups.remove(&channel);
+                        }
+                    }
+                    drop(pulls);
+                    if fallback_remaining == 0 {
+                        sweep_groups = Vec::new();
+                        if !retry_sweep && !fallback_resweep {
+                            full_repair_at =
+                                tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL;
+                        }
+                    }
                     // Independent bounded jitter prevents synchronized idle repair bursts.
                     let jitter =
                         (now_millis() ^ u64::from(self.identity.public().ed25519_pub[0])) as u8;
-                    fallback_failed |= failed.load(std::sync::atomic::Ordering::Relaxed);
                     let delay = if fallback_remaining != 0 || std::mem::take(&mut fallback_resweep)
                     {
                         result.more = true;
                         Duration::ZERO
-                    } else if fallback_failed {
-                        fallback_failed = false;
+                    } else if !failed_groups.is_empty() {
                         let delay = backoff.next_delay(jitter);
                         failure_delay = Some(delay);
                         delay
                     } else {
                         fallback_retry = false;
                         backoff.reset();
-                        CHANNEL_RECOVERY_QUIET_INTERVAL
+                        full_repair_at.saturating_duration_since(tokio::time::Instant::now())
                     };
                     fallback_at = tokio::time::Instant::now() + delay;
+                    if retry_sweep && fallback_remaining == 0 {
+                        fallback_at = fallback_at.min(full_repair_at);
+                    }
                 }
                 #[cfg(test)]
                 self.trace_account_client(&self.identity.public(), || {
                     "channel_recovery_fallback_done".into()
                 });
-                if failure_delay.is_none()
-                    && fallback_remaining == 0
-                    && failed.load(std::sync::atomic::Ordering::Relaxed)
-                {
+                if failure_delay.is_none() && fallback_remaining == 0 && targeted_failure {
                     failure_delay = Some(backoff.next_delay(0));
                 }
                 if let Some(delay) = failure_delay {
@@ -4217,13 +4312,12 @@ impl Node {
                 if reachable_members.is_empty() {
                     continue;
                 }
-                let (principals, unreadable) = self
-                    .confirmed_channel_custody_principals_with_verifier(
-                        channel,
-                        event_id,
-                        &mut verifier,
-                        CustodyWitnessUse::MemberRepair,
-                    )?;
+                let (principals, _) = self.confirmed_channel_custody_principals_with_verifier(
+                    channel,
+                    event_id,
+                    &mut verifier,
+                    CustodyWitnessUse::MemberRepair,
+                )?;
                 let peers: Vec<_> = reachable_members
                     .iter()
                     .filter(|(principal, _)| !principals.contains(principal))
@@ -4241,12 +4335,6 @@ impl Node {
                             .expect("channels mutex")
                             .state(&channel)
                             .is_some_and(|state| self.channel_identity_matches_account(state)))
-                    || self
-                        .channel_custody_count_using(channel, event_id, || {
-                            Ok((principals.len(), unreadable))
-                        })?
-                        .unwrap_or(0)
-                        >= target
                 {
                     continue;
                 }
@@ -4368,17 +4456,17 @@ impl Node {
         channel: ConversationId,
         peer: &PeerRecord,
     ) -> Result<(), super::session::SessionError> {
+        let own_device = self.user_id();
         let current = || {
             let book = self.channels.lock().expect("channels mutex");
+            let event = book.disabled_replica_preference_event(channel, &own_device)?;
             let state = book.state(&channel)?;
             (!state.is_dissolved()
-                && state.is_accepted_member(&self.user_id())
+                && state.is_accepted_member(&own_device)
                 && state.is_accepted_member(&peer.public.user_id())
                 && state.members().contains(&peer.public)
-                && state.members().contains(&self.identity.public())
-                && !book.replica_enabled(channel, &self.user_id()))
-            .then(|| book.replica_preference_event(channel, &self.user_id()))
-            .flatten()
+                && state.members().contains(&self.identity.public()))
+            .then_some(event)
         };
         let Some(event_id) = current() else {
             return Ok(());
@@ -4448,17 +4536,18 @@ impl Node {
         let limited = std::sync::atomic::AtomicBool::new(false);
         let result: Result<bool, NodeError> =
             async {
-                let me = self.identity.public().user_id();
-                let peers: Vec<PeerRecord> = {
-                    members
-                        .iter()
-                        .filter(|m| m.user_id() != me)
-                        .filter_map(|m| {
-                            self.routing_peer(&m.user_id())
-                                .filter(|peer| peer.public == *m)
-                        })
-                        .collect()
-                };
+                let me = self.user_id();
+                let peers: Vec<PeerRecord> = members
+                    .iter()
+                    .filter_map(|member| {
+                        let device = member.user_id();
+                        if device == me {
+                            return None;
+                        }
+                        self.routing_peer(&device)
+                            .filter(|peer| peer.public == *member)
+                    })
+                    .collect();
                 let targets = if let Some(limit) = fanout {
                     let start = self
                         .log
@@ -5003,6 +5092,22 @@ mod fanout_tests {
             }
             tokio::task::yield_now().await;
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn roster_churn_retains_one_wake_during_unfinished_control_repair() {
+        let mut wake = ControlRosterWake::default();
+        let start = tokio::time::Instant::now();
+        assert!(wake.observe(true, start));
+        assert!(wake.deadline().is_none());
+        for seconds in [1, 20, 59] {
+            assert!(!wake.observe(true, start + Duration::from_secs(seconds)));
+            assert_eq!(wake.deadline(), Some(start + CHANNEL_RECOVERY_MAX_INTERVAL));
+        }
+        assert!(wake.observe(true, start + CHANNEL_RECOVERY_MAX_INTERVAL));
+        assert!(wake.deadline().is_none());
+        assert!(wake.observe(false, start + Duration::from_secs(61)));
+        assert!(wake.observe(true, start + Duration::from_secs(62)));
     }
 
     #[tokio::test]
@@ -8560,6 +8665,95 @@ mod fanout_tests {
         if let Err(panic) = observed {
             std::panic::resume_unwind(panic);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let failed_peer = DeviceIdentity::generate();
+        let proof = Announce::new(&failed_peer, "failed peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            crate::identity::account::Account::generate(),
+            &proof,
+        );
+        let quiet = node.create_channel("quiet", vec![]).await.unwrap();
+        let failed = node
+            .create_channel("failed", vec![failed_peer.public()])
+            .await
+            .unwrap();
+        let refusing = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let route = Announce::new(
+            &failed_peer,
+            "failed peer",
+            refusing.local_addr().unwrap().port(),
+        );
+        node.roster.lock().unwrap().update(
+            &route,
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &node.user_id(),
+        );
+        let refusing_peer = tokio::spawn(async move {
+            while let Ok((socket, _)) = refusing.accept().await {
+                drop(socket);
+            }
+        });
+        node.channel_recovery_pending.lock().unwrap().clear();
+        let quiet_attempts = Arc::new(AtomicUsize::new(0));
+        let failed_attempts = Arc::new(AtomicUsize::new(0));
+        let retry_wait = Arc::new(AtomicBool::new(false));
+        *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let quiet_attempts = quiet_attempts.clone();
+            let failed_attempts = failed_attempts.clone();
+            let retry_wait = retry_wait.clone();
+            let quiet_begin = format!("channel_recovery_local_begin channel={quiet:?}");
+            let failed_begin = format!("channel_recovery_local_begin channel={failed:?}");
+            move |_, phase| {
+                if phase.contains("fallback_retry=true") {
+                    retry_wait.store(true, Ordering::Relaxed);
+                }
+                if phase == quiet_begin {
+                    quiet_attempts.fetch_add(1, Ordering::Relaxed);
+                }
+                if phase == failed_begin {
+                    failed_attempts.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }));
+        let worker = tokio::spawn(
+            node.clone()
+                .run_local_channel_recovery_loop(Arc::new(Notify::new()), true),
+        );
+        let started = await_owner_phase(Duration::from_secs(10), || {
+            retry_wait.load(Ordering::Relaxed)
+        })
+        .await;
+        let quiet_before = quiet_attempts.load(Ordering::Relaxed);
+        let failed_before = failed_attempts.load(Ordering::Relaxed);
+        retry_wait.store(false, Ordering::Relaxed);
+        tokio::time::advance(CHANNEL_RECOVERY_MAX_INTERVAL).await;
+        let retried = await_owner_phase(Duration::from_secs(10), || {
+            retry_wait.load(Ordering::Relaxed)
+                && failed_attempts.load(Ordering::Relaxed) > failed_before
+        })
+        .await;
+        worker.abort();
+        let _ = worker.await;
+        refusing_peer.abort();
+        let _ = refusing_peer.await;
+        node.runtime_work.drain().await;
+        assert!(started && quiet_before > 0 && failed_before > 0);
+        assert!(retried, "the failed peer must still receive a retry");
+        assert_eq!(
+            quiet_attempts.load(Ordering::Relaxed),
+            quiet_before,
+            "a peer failure must not force an unrelated healthy group to rerun local recovery"
+        );
     }
 
     #[tokio::test(start_paused = true)]

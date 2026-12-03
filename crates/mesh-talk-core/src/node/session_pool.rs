@@ -1172,37 +1172,46 @@ impl Node {
                 .privacy
                 .generation
                 .load(std::sync::atomic::Ordering::SeqCst);
-            let announce = self.roster.lock().unwrap().announcement(expected).cloned();
-            let permitted = self.privacy_route_candidates(addr, expected, announce.as_ref());
-            let key = PeerEndpointKey {
-                identity: expected.clone(),
-                address: addr,
-                generation,
+            let checkout = |endpoint| {
+                self.sessions
+                    .checkout(protocol, endpoint, expected, generation)
+                    .filter(|channel| self.pooled_presence_current(protocol, channel))
             };
-            let fallback = self
-                .sessions
-                .route_affinities
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|(candidate, _, _)| candidate == &key)
-                .map(|(_, actual, _)| *actual)
-                .filter(|actual| *actual != addr && permitted.contains(actual));
-            for addr in std::iter::once(addr).chain(fallback) {
-                if let Some(channel) = self.sessions.checkout(protocol, addr, expected, generation)
-                    && self.pooled_presence_current(protocol, &channel)
+            // Most checkouts use the requested endpoint. Resolve current routes only
+            // when an authenticated alternate endpoint could actually be reused.
+            let channel = checkout(addr).or_else(|| {
+                let key = PeerEndpointKey {
+                    identity: expected.clone(),
+                    address: addr,
+                    generation,
+                };
+                let alternate = self
+                    .sessions
+                    .route_affinities
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(candidate, _, _)| candidate == &key)
+                    .map(|(_, actual, _)| *actual)
+                    .filter(|actual| *actual != addr)?;
+                let announce = self.roster.lock().unwrap().announcement(expected).cloned();
+                let permitted = self.privacy_route_candidates(addr, expected, announce.as_ref());
+                permitted
+                    .contains(&alternate)
+                    .then(|| checkout(alternate))
+                    .flatten()
+            });
+            if let Some(channel) = channel {
+                if !self.account_allowed(expected, channel.peer_announcement())
+                    && !self
+                        .group_member(expected)
+                        .map_err(|error| TransportError::Io(std::io::Error::other(error)))?
+                    && !self.group_departure_peer(expected)
                 {
-                    if !self.account_allowed(expected, channel.peer_announcement())
-                        && !self
-                            .group_member(expected)
-                            .map_err(|error| TransportError::Io(std::io::Error::other(error)))?
-                        && !self.group_departure_peer(expected)
-                    {
-                        return Err(TransportError::AdmissionDenied);
-                    }
-                    self.note_dialed_route(addr, &channel);
-                    return Ok(Some(channel));
+                    return Err(TransportError::AdmissionDenied);
                 }
+                self.note_dialed_route(addr, &channel);
+                return Ok(Some(channel));
             }
             // A valid new certificate or role announcement invalidates the old
             // auth snapshot. Drop it and require a fresh, verified handshake.

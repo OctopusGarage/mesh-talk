@@ -2730,6 +2730,25 @@ fn runtime_metadata_receive_control_bootstrap_qualifies_account_before_page() {
 }
 
 #[test]
+fn profile_publication_lookup_distinguishes_absent_and_incompatible_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    assert!(repo.profile_publication_id(&[7; 32]).unwrap().is_none());
+    db.transaction(|c| {
+        c.execute_batch("CREATE VIEW profile_publication_hints AS SELECT 1 AS sequence")?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(repo.profile_publication_id(&[7; 32]).is_err());
+    db.transaction(|c| {
+        c.execute_batch("DROP VIEW profile_publication_hints; CREATE TABLE profile_publication_hints(sequence INTEGER)")?;
+        Ok(())
+    }).unwrap();
+    assert!(repo.profile_publication_id(&[7; 32]).is_err());
+}
+
+#[test]
 fn profile_publication_provenance_rolls_back_with_failed_hint_and_bounds_eviction() {
     let dir = tempfile::tempdir().unwrap();
     let db = database(&dir);

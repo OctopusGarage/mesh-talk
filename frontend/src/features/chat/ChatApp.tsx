@@ -1,3 +1,4 @@
+import { rosterProjection } from "@/lib/rosterProjection";
 import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import { useMessageFavorites } from "@/store/messageFavorites";
 import {
@@ -49,8 +50,8 @@ export function ChatApp() {
       s.active?.kind === "account"
         ? [
             ...new Set(
-              s.peers
-                .filter((peer) => peer.account_id === s.active?.id)
+              rosterProjection(s.peers)
+                .devicesForAccount(s.active.id)
                 .map((peer) => peer.user_id),
             ),
           ].sort()

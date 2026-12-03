@@ -8,7 +8,10 @@ use crate::node::transcript_repository::{
 };
 use crate::storage::profile::{context::ProfileStorage, manifest};
 use rusqlite::{Connection, params};
-use std::sync::Arc;
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
 
 const SCHEMA: &str = "
 CREATE TABLE file_identity_usage(singleton INTEGER PRIMARY KEY CHECK(singleton=1), identities INTEGER NOT NULL CHECK(identities>=0), aliases INTEGER NOT NULL CHECK(aliases>=0));
@@ -29,6 +32,9 @@ fn blob<const N: usize>(row: &rusqlite::Row<'_>, index: usize) -> Result<[u8; N]
 }
 pub(crate) struct IndexedFileMessageIdentities {
     source: PublishedHistorySource,
+    // Only memoize the signature/decoding result of identical signed bytes.
+    // The current alias, header, body and caller permissions remain live.
+    recent_verified: Mutex<VecDeque<(Event, Identity)>>,
 }
 impl IndexedFileMessageIdentities {
     pub(crate) fn authenticate(
@@ -108,7 +114,10 @@ impl IndexedFileMessageIdentities {
                 writer.sync()
             },
         )?;
-        Ok(Self { source })
+        Ok(Self {
+            source,
+            recent_verified: Mutex::default(),
+        })
     }
     fn binding_on(
         c: &Connection,
@@ -130,6 +139,7 @@ impl IndexedFileMessageIdentities {
         c: &Connection,
         host: ConversationId,
         logical: EventId,
+        verify: impl FnOnce(&Event) -> Option<Identity>,
     ) -> Result<Option<(Event, Identity)>, LogError> {
         let mut statement=c.prepare_cached("SELECT id,author,file,manifest_digest,lamport,clock,ciphertext_bytes FROM file_identity_headers WHERE host=?1 AND logical=?2")?;
         let mut rows = statement.query(params![
@@ -167,7 +177,7 @@ impl IndexedFileMessageIdentities {
             ciphertext,
             sig,
         };
-        let identity = decode(&event).ok_or_else(|| invalid("invalid persisted file identity"))?;
+        let identity = verify(&event).ok_or_else(|| invalid("invalid persisted file identity"))?;
         if identity.host() != host
             || identity.logical != logical
             || identity.file != file
@@ -182,7 +192,7 @@ impl IndexedFileMessageIdentities {
             .ok_or_else(|| LogError::AdmissionRejected("invalid logical file identity".into()))?;
         let host = identity.host();
         let logical = identity.logical;
-        if let Some((old, _)) = Self::load_on(c, host, logical)? {
+        if let Some((old, _)) = Self::load_on(c, host, logical, decode)? {
             return if old == *event {
                 Ok(false)
             } else {
@@ -284,12 +294,31 @@ impl IndexedFileMessageIdentities {
                 .map_or(event, |key| key.1))
         })
     }
+    fn verify_recent(&self, event: &Event) -> Option<Identity> {
+        // Each wire body has a fixed prefix and at most 8 KiB of payload.
+        const CAPACITY: usize = 4;
+        if let Ok(recent) = self.recent_verified.try_lock()
+            && let Some((_, identity)) = recent.iter().find(|(known, _)| known == event)
+        {
+            return Some(identity.clone());
+        }
+        let identity = decode(event)?;
+        if let Ok(mut recent) = self.recent_verified.try_lock() {
+            if recent.len() == CAPACITY {
+                recent.pop_front();
+            }
+            recent.push_back((event.clone(), identity.clone()));
+        }
+        Some(identity)
+    }
     fn identity_for(&self, event: EventId) -> Result<Option<(Event, Identity)>, LogError> {
         self.source
             .profile()
             .database()
             .read(|c| match Self::binding_on(c, event)? {
-                Some((host, logical)) => Self::load_on(c, host, logical),
+                Some((host, logical)) => {
+                    Self::load_on(c, host, logical, |bundle| self.verify_recent(bundle))
+                }
                 None => Ok(None),
             })
     }
@@ -390,7 +419,7 @@ impl IndexedFileMessageIdentities {
             let mut statement=c.prepare_cached("SELECT host,logical FROM file_identity_headers WHERE (host,logical)>(?1,?2) ORDER BY host,logical LIMIT ?3")?;
             let mut rows=statement.query(params![after.as_ref().map(|key|key.0.as_bytes().as_slice()).unwrap_or(&[]),after.as_ref().map(|key|key.1.as_bytes().as_slice()).unwrap_or(&[]),limit as i64])?;
             let mut keys=Vec::with_capacity(limit);while let Some(row)=rows.next()? {keys.push((ConversationId::new(blob(row,0)?),EventId::new(blob(row,1)?)));}
-            let mut result=Vec::with_capacity(keys.len());for (host,logical) in keys {result.push(Self::load_on(c,host,logical)?.ok_or_else(||invalid("selected file identity disappeared"))?.0);}
+            let mut result=Vec::with_capacity(keys.len());for (host,logical) in keys {result.push(Self::load_on(c,host,logical,decode)?.ok_or_else(||invalid("selected file identity disappeared"))?.0);}
             Ok(result)
         })
     }
@@ -535,6 +564,62 @@ mod tests {
             identity.aliases
         );
     }
+    #[test]
+    fn repeated_identity_reads_verify_once_and_reject_changed_storage() {
+        let root = tempfile::tempdir().unwrap();
+        let signer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let target = Account::generate();
+        let profile = owner(root.path(), &signer, &account);
+        let path = root.path().join("identities");
+        let mut store =
+            IndexedFileMessageIdentities::from_profile(profile.clone(), &path, "pw").unwrap();
+        let (event, identity, _) = fixture(&signer, &account, &target, 1);
+        store.insert(event.clone(), identity.clone()).unwrap();
+        let before = verification_count();
+        for &alias in identity.aliases.iter().cycle().take(8) {
+            assert_eq!(store.bundle(alias).unwrap(), Some(event.clone()));
+        }
+        assert_eq!(verification_count() - before, 1);
+        let alias = identity.aliases[1];
+        profile
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "DELETE FROM file_identity_aliases WHERE manifest=?1",
+                    [alias.as_bytes().as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.bundle(alias).unwrap().is_none());
+        assert_eq!(store.bundle(identity.logical).unwrap(), Some(event));
+        profile
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE file_identity_headers SET manifest_digest=zeroblob(32)",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.bundle(identity.logical).is_err());
+        profile
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "UPDATE file_identity_headers SET manifest_digest=?1",
+                    [identity.manifest_digest.as_slice()],
+                )?;
+                c.execute("UPDATE file_identity_bodies SET signature=zeroblob(64)", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(store.bundle(identity.logical).is_err());
+        assert!(verification_count() > before + 1);
+    }
+
     #[test]
     fn indexed_file_identity_rejects_cross_scope_conflicts_and_keeps_prior_binding() {
         let root = tempfile::tempdir().unwrap();

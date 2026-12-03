@@ -20,6 +20,11 @@ thread_local! {
     pub(in crate::node) static SCOPE_PAGE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// The typed account binding keeps this indexed lookup reusable with SQLite STAT4.
+pub(in crate::node) const FILE_SCOPE_REVISIONS_SQL: &str =
+    "SELECT b.revision, coalesce(s.revision,0) FROM file_book_owners b
+     LEFT JOIN sent_file_scope_revision s ON s.account=b.account WHERE b.account=CAST(?1 AS BLOB)";
+
 const SCHEMA: &str = "
 CREATE TABLE sent_file_scope_revision(account BLOB PRIMARY KEY CHECK(length(account)=32),revision INTEGER NOT NULL CHECK(revision>=0)) WITHOUT ROWID;
 CREATE TABLE sent_file_scopes(account BLOB NOT NULL CHECK(length(account)=32),file BLOB NOT NULL CHECK(length(file)=32),event BLOB NOT NULL CHECK(length(event)=32),parent BLOB NOT NULL CHECK(length(parent)=32),author BLOB NOT NULL CHECK(length(author)=32),PRIMARY KEY(account,file,event)) WITHOUT ROWID;
@@ -157,11 +162,28 @@ impl IndexedManifestScopes {
             )
         })
     }
-    pub(crate) fn revision(&self) -> Result<u64, LogError> {
-        self.source.profile().database().read(|c| {
-            self.check(c)?;
-            let value: i64 = c.prepare_cached("SELECT coalesce((SELECT revision FROM sent_file_scope_revision WHERE account=?1),0)")?.query_row([self.account.as_slice()], |r| r.get(0))?;
-            u64::try_from(value).map_err(|_|invalid("invalid file scope revision"))
+    /// A network view observes received offers and sent scopes for the same
+    /// active profile. Read both counters from one SQLite statement snapshot.
+    pub(in crate::node) fn revisions_with_offers(
+        &self,
+        book: &super::indexed::IndexedFileBook,
+    ) -> Result<(u64, u64), LogError> {
+        let profile = self.source.profile();
+        if !std::ptr::eq(profile.database(), book.profile.database())
+            || self.account != book.account
+        {
+            return Err(LogError::StaleCursor);
+        }
+        profile.database().read(|c| {
+            // The file book checks the active account and its adoption generation.
+            book.check(c)?;
+            let (offers, scopes): (i64, i64) = c
+                .prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
+                .query_row([self.account.as_slice()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            Ok((
+                u64::try_from(offers).map_err(|_| invalid("invalid file eligibility revision"))?,
+                u64::try_from(scopes).map_err(|_| invalid("invalid file scope revision"))?,
+            ))
         })
     }
     pub(in crate::node) fn page(

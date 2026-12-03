@@ -2,6 +2,15 @@
 
 use super::*;
 
+fn current_profile_publication_scope(
+    node: &Node,
+    relays: &mut ProfileRelayObservation,
+    now: std::time::Instant,
+) -> ProfilePublicationScope {
+    let peers = node.roster.lock().unwrap().peers();
+    profile_publication_scope(node, &peers, relays, now)
+}
+
 struct FixedCandidates(std::net::SocketAddr);
 
 #[tokio::test]
@@ -500,7 +509,7 @@ async fn profile_relay_dependency_change(enable_existing: bool) {
     }
     let now = std::time::Instant::now();
     let mut relay_observation = ProfileRelayObservation::default();
-    let scope = profile_publication_scope(&node, &mut relay_observation, now);
+    let scope = current_profile_publication_scope(&node, &mut relay_observation, now);
     let mut published = std::collections::HashMap::new();
     assert_eq!(
         profile_republish_targets(
@@ -540,7 +549,7 @@ async fn profile_relay_dependency_change(enable_existing: bool) {
             &mut published,
             &[recipient_peer],
             1,
-            profile_publication_scope(&node, &mut relay_observation, now),
+            current_profile_publication_scope(&node, &mut relay_observation, now),
             now
         )
         .len(),
@@ -580,7 +589,7 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         .presence_deadline(now)
         .unwrap();
     let mut relays = ProfileRelayObservation::default();
-    let scope = profile_publication_scope(&node, &mut relays, now);
+    let scope = current_profile_publication_scope(&node, &mut relays, now);
     let peer = fake_peer(false);
     let uid = peer.public.user_id();
     let mut published = std::collections::HashMap::new();
@@ -597,13 +606,14 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         &node.user_id(),
         Duration::from_millis(200),
     );
-    let refreshed = profile_publication_scope(&node, &mut relays, now + Duration::from_secs(1));
+    let refreshed =
+        current_profile_publication_scope(&node, &mut relays, now + Duration::from_secs(1));
     assert!(
         scope == refreshed,
         "same signed relay heartbeat must not grant retry credit"
     );
     let crossed = original_deadline + Duration::from_secs(1);
-    let continuous = profile_publication_scope(&node, &mut relays, crossed);
+    let continuous = current_profile_publication_scope(&node, &mut relays, crossed);
     assert!(
         scope == continuous,
         "crossing the original lease must not invent relay revival"
@@ -635,7 +645,7 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         &node.user_id(),
         Duration::from_secs(1),
     );
-    let recovered = profile_publication_scope(&node, &mut relays, revived);
+    let recovered = current_profile_publication_scope(&node, &mut relays, revived);
     assert!(
         recovered != continuous,
         "actual relay revival must change admission input"
@@ -653,6 +663,7 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
     );
     let owner = published[&uid].owner.clone();
     finish_profile_publication(&mut published, &uid, &owner, false, revived);
+    let prior_peers = node.roster.lock().unwrap().peers();
     let moved = Announce::new_post_office_with_account(&relay, &account, "Relay", 21214);
     node.roster.lock().unwrap().update_routed_with_latency(
         &moved,
@@ -660,14 +671,18 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         &node.user_id(),
         Duration::from_secs(1),
     );
-    let rerouted = profile_publication_scope(&node, &mut relays, revived);
+    assert!(
+        profile_publication_scope(&node, &prior_peers, &mut relays, revived) == recovered,
+        "a turn must use one route snapshot for both recipient and relay selection"
+    );
+    let rerouted = current_profile_publication_scope(&node, &mut relays, revived);
     assert_eq!(
         profile_republish_targets(&mut published, &[peer], 1, rerouted, revived).len(),
         1,
         "a new eligible relay endpoint must bypass the unchanged recipient cooldown"
     );
     node.roster.lock().unwrap().forget(&relay.public());
-    profile_publication_scope(&node, &mut relays, revived);
+    current_profile_publication_scope(&node, &mut relays, revived);
     assert!(
         relays.known.is_empty(),
         "removed relay observations cannot accumulate"
@@ -2010,7 +2025,8 @@ fn profile_publication_known_route_preference_renewals_preserve_owner_and_retry(
             assert_eq!(state.conversation, Some(conversation));
         }
         if let Some(due) = retry {
-            let targets = profile_republish_targets(&mut published, &roster.peers(), 1, scope, due);
+            let peers = roster.peers();
+            let targets = profile_republish_targets(&mut published, &peers, 1, scope, due);
             assert_eq!(targets.len(), 1);
             assert_eq!(
                 targets[0].addr,
@@ -2074,14 +2090,14 @@ async fn profile_relay_known_route_preference_renewals_preserve_scope() {
     }
     let now = std::time::Instant::now();
     let mut relays = ProfileRelayObservation::default();
-    let scope = profile_publication_scope(&node, &mut relays, now);
+    let scope = current_profile_publication_scope(&node, &mut relays, now);
     for ip in ["127.0.0.1", "127.0.0.2", "127.0.0.1", "127.0.0.2"] {
         node.roster
             .lock()
             .unwrap()
             .update_routed(&proof, ip.parse().unwrap(), &node.user_id());
         assert!(
-            profile_publication_scope(&node, &mut relays, now) == scope,
+            current_profile_publication_scope(&node, &mut relays, now) == scope,
             "known relay preference renewal must not invalidate every recipient publication"
         );
     }
@@ -2090,7 +2106,7 @@ async fn profile_relay_known_route_preference_renewals_preserve_scope() {
         "127.0.0.3".parse().unwrap(),
         &node.user_id(),
     );
-    assert!(profile_publication_scope(&node, &mut relays, now) != scope);
+    assert!(current_profile_publication_scope(&node, &mut relays, now) != scope);
 }
 
 fn profile_publisher_fixture(path: &Path) -> (Arc<Node>, Arc<Mutex<NameDirectory>>) {

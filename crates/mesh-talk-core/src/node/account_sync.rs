@@ -3988,6 +3988,7 @@ impl Node {
                         None => None,
                     };
                     if let Some((group, deferred)) = completion {
+                        self.observe_mailbox_work(super::work_observation::reason::FANOUT_ACCOUNT_COMPLETE + deferred.observation_offset(), None);
                         if deferred != super::channels::FanoutProgress::Complete {
                             if !fanout.defer_progress(group, deferred)
                                 && let Some(sequence) = self.account_group_fanout_sequence(group)

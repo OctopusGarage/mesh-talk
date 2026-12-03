@@ -988,11 +988,13 @@ it("reuses account reads for unchanged heartbeat facts and retries failed change
   try {
     await vi.advanceTimersByTimeAsync(0);
     let before = count();
+    const unchangedAccounts = useChat.getState().accounts;
     peers = peers.reverse().map((peer) => ({ ...peer, addr: "new" }));
     await heartbeat();
     await heartbeat();
     expect(count()).toBe(before);
     expect(useChat.getState().peers[0].addr).toBe("new");
+    expect(useChat.getState().accounts).toBe(unchangedAccounts);
     for (const patch of [
       { name: "Renamed" },
       { user_id: "replacement" },

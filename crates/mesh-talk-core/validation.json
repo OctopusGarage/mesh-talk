@@ -756,6 +756,8 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "post_office_use_can_be_disabled_and_reenabled",
+            "invisible_late_invitation_can_arrive_through_an_allowed_post_office",
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
             "historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers",
@@ -1517,12 +1519,14 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::channels::fanout_tests::accept_owner_",
+            "node::channels::fanout_tests::roster_churn_retains_one_wake_during_unfinished_control_repair",
             "node::channels::fanout_tests::two_full_accept_owners_settle_signed_controls_without_replay_feedback",
             "node::work_observation::tests::distribution_origins_record_actual_first_poll_not_construction_and_keep_variants",
             "channel_departure_retry_preserves_original_event_after_owner_reconnects",
             "channel_departure_automatic_recovery_preserves_original_event_after_owner_reconnects",
             "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",
             "join_history_round_trip_over_noise_loopback_preserves_silent_provenance",
+            "failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline",
             "local_channel_owner_notify_advances_local_work_without_restarting_held_remote",
             "group_inventory_publication_progresses_while_unrelated_peer_sync_is_held"
           ]
@@ -2182,7 +2186,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "Failed public profile publication and avatar clears retry without duplicate events, reconnects or blocking behind one unresponsive peer; unchanged reconnect/reopen reuses exact retained event IDs through bounded sender provenance committed atomically with the canonical event. The single publisher subscribes before initial work, gates broad observations semantically, preserves actual two-future capacity and exact stale-owner fencing, and uses eligible retry/presence deadlines plus nonrenewing five-minute repair. Missing configuration and relayed-name changes publish existing observations; held capacity and unavailable source cannot spin on expired retries. Only freshly qualified unchanged history publication across all required recipients/scopes earns a five-minute quiet retry; empty, denied, unfinished and unknown results remain retryable. Direct completion takes precedence; quiet scheduling proves neither delivery nor current relay custody",
+            "name": "Failed public profile publication and avatar clears retry without duplicate events, reconnects or blocking behind one unresponsive peer; unchanged reconnect/reopen reuses exact retained event IDs through bounded sender provenance committed atomically with the canonical event. The single publisher subscribes before initial work, observes recipients and relays from one roster snapshot while checking current relay permission, gates broad observations semantically, preserves actual two-future capacity and exact stale-owner fencing, and uses eligible retry/presence deadlines plus nonrenewing five-minute repair. Missing configuration and relayed-name changes publish existing observations; held capacity and unavailable source cannot spin on expired retries. Only freshly qualified unchanged history publication across all required recipients/scopes earns a five-minute quiet retry; empty, denied, unfinished and unknown results remain retryable. Direct completion takes precedence; quiet scheduling proves neither delivery nor current relay custody",
             "reference": "docs/peer-trust.md"
           },
           {
@@ -3526,6 +3530,7 @@
         "crates/mesh-talk-core/src/postoffice/storage/role/delta.rs",
         "crates/mesh-talk-core/src/postoffice/storage/role/delta/",
         "crates/mesh-talk-core/src/node/privacy_sync/network.rs",
+        "crates/mesh-talk-core/src/node/filebook/scopes.rs",
         "crates/mesh-talk-core/src/node/privacy_sync/network/",
         "crates/mesh-talk-core/src/postoffice/federation/indexed.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional.rs",
@@ -3591,6 +3596,7 @@
             "participant_network_profile_compaction_sql_failure_",
             "participant_network_missing_or_corrupt_compaction_classification_",
             "participant_network_parent_retirement_",
+            "participant_network_file_scope_revisions_follow_each_owner",
             "participant_receive_repair_revision_",
             "participant_probe_metadata_",
             "bounded_legacy_probe_resumes_across_authenticated_connections",
@@ -3633,6 +3639,7 @@
             "node::serving::mailbox_watch::",
             "node::serving::post_office_drain_schedule_tests::",
             "profile_publisher_",
+            "profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_recovery",
             "healthy_relay_receive_",
             "receive_worker_",
             "modern_relay_receive_",
@@ -3673,7 +3680,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Incremental supplemental controls discover a bounded set once and refresh only the selected identity or consent offer under current authorization; stale queued IDs never send changed payloads and eight real controls require at most sixteen offer checks. Individually confirmed consent offers may suppress repeated preparation and HAVE only under an unchanged runtime MAIN-file version/policy/certificate fingerprint, exact fresh remote binding/mailbox revision, a nondecreasing relay-domain upper and a nonrenewable sixty-second deadline. Fully checked Pending offers with no previously published control may skip only background preparation through an explicit NoControlDue outcome under qualified before/after source/mailbox scope; generic empty, deferred and error results never qualify, and direct include-pending reads remain fresh. NoControlDue hints cannot evict live confirmed hints; positive admission reclaims NoControlDue hints first. Both variants retain the existing nonrenewable sixty-second deadline. The 256-entry metadata cache retains no bodies, preserves fair cyclic offer discovery, and cannot grant authority or custody; source mutation, relay replacement, expiry and eviction restore normal checks. TEMP query/session changes never invalidate a MAIN-only quiet hint; current-owner commits do, unknown backend support falls back, and database fault fences remain enforced.",
+            "name": "Incremental supplemental controls discover a bounded set once and refresh only the selected identity or consent offer under current authorization; stale queued IDs never send changed payloads and eight real controls require at most sixteen offer checks. Individually confirmed consent offers may suppress repeated preparation and HAVE only under an unchanged runtime MAIN-file version/policy/certificate fingerprint, exact fresh remote binding/mailbox revision, a nondecreasing relay-domain upper and a nonrenewable five-minute deadline. Fully checked Pending offers with no previously published control may skip only background preparation through an explicit NoControlDue outcome under qualified before/after source/mailbox scope; generic empty, deferred and error results never qualify, and direct include-pending reads remain fresh. NoControlDue hints cannot evict live confirmed hints; positive admission reclaims NoControlDue hints first. Both variants use that deadline. The 256-entry metadata cache retains no bodies, preserves fair cyclic offer discovery, and cannot grant authority or custody; source mutation, relay replacement, expiry and eviction restore normal checks. TEMP query/session changes never invalidate a MAIN-only quiet hint; current-owner commits do, unknown backend support falls back, and database fault fences remain enforced.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

@@ -11,6 +11,51 @@ use crate::{
     storage::profile::ProfileStorageLease,
 };
 
+#[test]
+fn metadata_page_skips_unrelated_conversations() {
+    use rusqlite::StatementStatus;
+
+    let fixture = Fixture::new(0);
+    fixture.project();
+    let db = fixture.store.profile.database();
+    db.transaction(|c| {
+        let updated = c.execute(
+            "UPDATE channel_current SET known_local=0 WHERE channel=?1",
+            [fixture.channel.as_bytes().as_slice()],
+        )?;
+        assert_eq!(updated, 1);
+        let mut insert = c.prepare(
+            "INSERT INTO event_conversations(domain,conversation,revision,event_count,
+             stored_bytes,max_lamport,v2_count,v3_count,v4_count)
+             VALUES (?1,?2,0,0,0,zeroblob(8),0,0,0)",
+        )?;
+        for n in 0..2048u64 {
+            let mut id = [0u8; 32];
+            id[24..].copy_from_slice(&n.to_be_bytes());
+            insert.execute(params![b"MeshPartEventsV1".as_slice(), id.as_slice()])?;
+        }
+        Ok(())
+    })
+    .unwrap();
+
+    for after in [None, Some(fixture.channel)] {
+        let page = fixture.store.metadata_page(after, false).unwrap();
+        let ids: Vec<_> = page.iter().map(ChannelState::id).collect();
+        if after.is_none() {
+            assert_eq!(ids, [fixture.channel]);
+        } else {
+            assert!(ids.is_empty());
+        }
+        db.read(|c| {
+            let stmt = c.prepare_cached(METADATA_PAGE)?;
+            assert!(stmt.reset_status(StatementStatus::VmStep) < 200);
+            assert_eq!(stmt.reset_status(StatementStatus::Sort), 0);
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
 pub(super) struct Fixture {
     _directory: tempfile::TempDir,
     pub(super) me: DeviceIdentity,

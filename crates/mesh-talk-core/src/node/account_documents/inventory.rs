@@ -279,7 +279,7 @@ impl GroupInventoryReference {
 
     /// Member facts are already ordered with owner/observer first. Budget each
     /// serialized fact once so large canonical names cannot hide the whole group.
-    fn bounded_payload(&mut self, limit: usize) -> Option<Vec<u8>> {
+    fn fit_members_to_payload_limit(&mut self, limit: usize) -> Option<()> {
         let mut members = std::mem::take(&mut self.members);
         let was_complete = self.members_complete;
         // `false` is one JSON byte longer than `true`, making the envelope budget
@@ -304,8 +304,7 @@ impl GroupInventoryReference {
         self.members_complete = was_complete && retained == members.len();
         members.truncate(retained);
         self.members = members;
-        let payload = serde_json::to_vec(self).ok()?;
-        (payload.len() <= limit).then_some(payload)
+        Some(())
     }
 }
 
@@ -767,22 +766,14 @@ impl Node {
             .map(|ack| (ack.source.clone(), ack.clone()))
             .collect();
         {
-            let store = self.account_documents.lock().expect("documents mutex");
+            let mut store = self.account_documents.lock().expect("documents mutex");
             let mut considered = 0;
             for meta in store
                 .inventory_channel_rows(&reference.channel_id)
                 .into_iter()
                 .filter(|meta| !meta.tombstone && meta.writer_device != self.user_id())
             {
-                let Some(document) = store.get(&meta.key)? else {
-                    continue;
-                };
-                if !valid_payload(&meta, document.payload()) {
-                    continue;
-                }
-                let Ok(other) =
-                    serde_json::from_slice::<GroupInventoryReference>(document.payload())
-                else {
+                let Some(other) = store.read_inventory_reference(&meta)? else {
                     continue;
                 };
                 let Some(directory) = other.directory.as_ref() else {
@@ -793,16 +784,10 @@ impl Node {
                 }
                 let same =
                     directory.fingerprint == fingerprint && directory.event_count == view.count;
-                let mut frontier_present = directory.complete_frontier;
-                if frontier_present {
-                    for id in &directory.frontier {
-                        if !view.contains(self, id)? {
-                            frontier_present = false;
-                            break;
-                        }
-                    }
-                }
-                if !same && !frontier_present {
+                if !same
+                    && !(directory.complete_frontier
+                        && view.contains_all(self, &directory.frontier)?)
+                {
                     continue;
                 }
                 let compatible = !directory.unavailable
@@ -1032,27 +1017,18 @@ impl Node {
             {
                 let same =
                     directory.fingerprint == fingerprint && directory.event_count == view.count;
-                let mut frontier_present = directory.complete_frontier;
-                if frontier_present {
-                    for id in &directory.frontier {
-                        if !view.contains(self, id)? {
-                            frontier_present = false;
-                            break;
-                        }
+                if !same
+                    && !(directory.complete_frontier
+                        && view.contains_all(self, &directory.frontier)?)
+                {
+                    let receipt_present = match &receipt {
+                        Some(ids) => view.contains_all(self, ids.iter().map(|id| id.to_hex()))?,
+                        None => false,
+                    };
+                    if !receipt_present {
+                        // An older public prefix cannot replace this source's exact signed floor.
+                        continue;
                     }
-                }
-                let mut receipt_present = receipt.is_some();
-                if let Some(receipt) = &receipt {
-                    for id in receipt {
-                        if !view.contains(self, &id.to_hex())? {
-                            receipt_present = false;
-                            break;
-                        }
-                    }
-                }
-                if !same && !frontier_present && !receipt_present {
-                    // An older public prefix cannot replace this source's exact signed floor.
-                    continue;
                 }
             }
             let eligible =
@@ -1162,7 +1138,10 @@ impl Node {
             };
             reference.directory =
                 Some(self.inventory_directory(&reference, old.as_ref(), &view, history_policy)?);
-            if reference.bounded_payload(key.limit()).is_none() {
+            if reference
+                .fit_members_to_payload_limit(key.limit())
+                .is_none()
+            {
                 let directory = reference.directory.as_mut().expect("directory present");
                 directory.unavailable = true;
                 directory.complete = false;
@@ -1170,7 +1149,10 @@ impl Node {
                 directory.bindings.clear();
                 directory.certified.clear();
                 directory.acknowledgements.clear();
-                if reference.bounded_payload(key.limit()).is_none() {
+                if reference
+                    .fit_members_to_payload_limit(key.limit())
+                    .is_none()
+                {
                     continue;
                 }
             }

@@ -1000,7 +1000,9 @@ impl MediaStore {
             return Ok(());
         };
         self.require_media_root()?;
-        let page = index.gc_page()?;
+        let Some(page) = index.gc_page()? else {
+            return Ok(());
+        };
         if page.is_empty() {
             return index.advance_gc(None);
         }
@@ -1544,11 +1546,23 @@ mod tests {
             let database = profile.database();
             let changes = database.read(|c| Ok(c.total_changes())).unwrap();
             let commits = database.successful_write_commits();
+            database
+                .read(|c| {
+                    c.pragma_update(None, "query_only", true)?;
+                    Ok(())
+                })
+                .unwrap();
             for _ in 0..16 {
                 store
                     .gc_step(|_| panic!("completed empty GC must stay empty"))
                     .unwrap();
             }
+            database
+                .read(|c| {
+                    c.pragma_update(None, "query_only", false)?;
+                    Ok(())
+                })
+                .unwrap();
             assert_eq!(
                 database.read(|c| Ok(c.total_changes())).unwrap(),
                 changes,

@@ -912,12 +912,13 @@ async function refreshRosterSnapshot(
     const publishAccounts =
       listedAccounts !== null && observation >= accountObservationFloor;
     const peers = publishObservation ? peersSnapshot : get().peers;
-    const accounts = visibleAccountRows(
-      publishAccounts && listedAccounts !== null
-        ? listedAccounts
-        : get().accounts,
-      get(),
-    );
+    const accounts =
+      presenceOnly && !publishAccounts
+        ? get().accounts
+        : visibleAccountRows(
+            publishAccounts ? listedAccounts! : get().accounts,
+            get(),
+          );
     setPushStateSupport(identity.supports_push_state ? lease.owner : null);
     const channelWork = presenceOnly
       ? Promise.resolve()
@@ -939,13 +940,16 @@ async function refreshRosterSnapshot(
       };
     }
     const previous = get();
-    const rosterChanged =
-      JSON.stringify([previous.peers, previous.accounts]) !==
-      JSON.stringify([peers, accounts]);
+    const peersChanged =
+      previous.peers !== peers &&
+      JSON.stringify(previous.peers) !== JSON.stringify(peers);
+    const accountsChanged =
+      previous.accounts !== accounts &&
+      JSON.stringify(previous.accounts) !== JSON.stringify(accounts);
     const resolved = peers.filter(
       (peer) => peer.account_id && previous.pendingUnknownUnread[peer.user_id],
     );
-    if (rosterChanged || resolved.length) {
+    if (peersChanged || accountsChanged || resolved.length) {
       const unread = { ...previous.unread };
       const pendingUnknownUnread = { ...previous.pendingUnknownUnread };
       for (const peer of resolved) {
@@ -954,11 +958,12 @@ async function refreshRosterSnapshot(
         delete pendingUnknownUnread[peer.user_id];
       }
       set({
-        ...(rosterChanged ? { peers, accounts } : {}),
+        ...(peersChanged ? { peers } : {}),
+        ...(accountsChanged ? { accounts } : {}),
         ...(resolved.length ? { unread, pendingUnknownUnread } : {}),
       });
     }
-    if (rosterChanged && lease.current()) observeCallPeerRoster(peers);
+    if (peersChanged && lease.current()) observeCallPeerRoster(peers);
     if (presenceOnly) return;
     await channelWork;
     if (!requestCurrent()) return;

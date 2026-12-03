@@ -136,7 +136,7 @@ including costs introduced in another process or on another device:
 | Idle            | With unchanged inputs, settle business producers and avoid business-data writes. Use scoped events and exact next deadlines; coalesce noncritical repair into the existing serial queue, normally at least five minutes apart. A heartbeat, read, empty reply or offline device must not restart historical work. Verify visible and hidden states, including renderer/helpers and remote work triggered by this client. |
 | Active business | Bound each query, decrypt, decode, transfer and rendering turn by items and bytes. Drain real available work promptly with backpressure and cancellation; user interaction and reception must remain responsive. Measure latency, peak CPU/memory and I/O for send/receive, catch-up, search, media and navigation as applicable, then prove resources settle when work finishes.                                        |
 
-For retained outgoing messages, query the addressed device and the ten-day send-time window on its online transition. Reject expired references before reading message bodies. Receipt processing has its own trigger.
+For retained outgoing messages, query the recipient account for account DMs and the addressed device for existing envelopes, using the ten-day send-time window on its online transition. Reject expired references before reading message bodies. Receipt processing has its own trigger.
 
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome
@@ -236,6 +236,10 @@ reproduction; never describe a passing correctness test as performance acceptanc
    live identity, policy, revocation and freshness checks at their owning boundary.
    A consumer of an immutable, repository-verified event may reuse its intrinsic
    signature result while still checking its current peer, account and purpose.
+   The indexed attachment identity store may reuse the last four verified
+   bundles after comparing the full signed event. Read the current alias,
+   header and bounded body on each lookup. An altered signature must fail,
+   and a deleted alias must disappear even when the bundle is warm.
    Keep raw wire events on the full verification path.
    Contended or unavailable caches must not introduce a blocking dependency.
 
@@ -337,6 +341,9 @@ reproduction; never describe a passing correctness test as performance acceptanc
    same eligible routes updates presence without waking delivery. New endpoints
    and restored recovery eligibility wake the delivery owner immediately.
    Preserve fresh policy, exact-key checks and save-before-publication failures.
+   Evaluate relay permission against the current mode and certified binding first.
+   Only an unresolved invisible-mode binding needs a roster lookup. Release the
+   roster before rechecking policy so a concurrent revocation takes effect.
    Compute bounded metadata content digests at their mutation owner, lazily after
    invalidation, rather than cloning and sorting unchanged inputs on every query.
    Retain only the digest; include complete canonical content and owner identity.
@@ -651,7 +658,24 @@ build profile before tightening budgets or using results for release acceptance.
 
 For macOS desktop attribution, confirm process membership from the launch
 cohort and app-scoped WebKit evidence. Record host and helper counters over the
-same elapsed interval. Use `sample` to identify active Rust and WebKit stacks
+same elapsed interval. When tuning SQLite's page cache, compare builds that
+differ only in the cache budget. Record peak footprint and physical reads for
+the host and each WebKit role. Sample system swap-ins and swap-outs on the
+same monotonic clock so changes in machine pressure are visible. Pager misses
+measure database work; the desktop read budget covers the whole process family.
+To explain a read spike, capture a bounded `fs_usage -w -f diskio` trace for
+the host and its verified WebKit PIDs alongside the process counters. Sum read
+bytes by operation and file class, including swap page-ins, the dyld shared
+cache, application databases, journals and blobs. Keep raw paths private.
+Collect a separate `filesys` trace for logical reads and correlate the files
+with sampled business call stacks. Report traced bytes separately from process
+counters and run acceptance with tracing off.
+For a document cache, replay the same sequence of file opens with different
+entry limits and expiry times. Count repeated opens and logical bytes separately.
+Treat same-path hits as an upper bound until deletion, replacement and authority
+changes pass through the real reader. Confirm any physical savings on the
+installed app, then repeat the original configuration to check for drift.
+Use `sample` to identify active Rust and WebKit stacks
 and `vmmap -summary` to partition renderer memory into graphics, allocators and
 other mappings. Waiting threads dominate wall-stack counts, so those counts
 cannot apportion CPU time. Keep resident, compressed or swapped, and reserved

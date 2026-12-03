@@ -73,6 +73,7 @@ fn federated_body_claims_are_exact_and_released_on_cancellation() {
     assert!(requests.try_claim((mailbox, id)).is_some());
 }
 
+pub(in crate::node) const WRAPPER_PAGE_IDS: usize = 16;
 const MAX_VIEWS: usize = 4;
 const MAX_RECEIVE_OWNERS: usize = 2;
 const UNFINISHED_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
@@ -810,6 +811,40 @@ impl Node {
         let outer = self.cached_wrapper_id(mailbox, inner)?;
         self.remember_upload_wrapper(mailbox, inner, outer);
         Some(outer)
+    }
+
+    fn warm_history_wrappers(&self, mailbox: ConversationId, ids: &[EventId]) {
+        let missing: Vec<_> = {
+            let cache = self.opaque_upload_cache.lock().expect("upload cache");
+            ids.iter()
+                .copied()
+                .filter(|id| !cache.history_wrappers.pairs.contains_key(&(mailbox, *id)))
+                .collect()
+        };
+        if missing.len() < 2 {
+            return;
+        }
+        let keys: Vec<_> = missing
+            .iter()
+            .map(|inner| checkpoints::hint_key(mailbox, *inner))
+            .collect();
+        let Ok(values) = self
+            .opaque_receive_cache
+            .lock()
+            .expect("opaque cache")
+            .get_wrapper_hint_page(&keys)
+        else {
+            return;
+        };
+        for ((inner, key), bytes) in missing.into_iter().zip(keys).zip(values) {
+            if let Some(outer) = bytes
+                .as_deref()
+                .and_then(|bytes| self.open_mailbox_hint(&key, bytes))
+                .and_then(|body| <[u8; 32]>::try_from(body).ok())
+            {
+                self.remember_upload_wrapper(mailbox, inner, EventId::new(outer));
+            }
+        }
     }
 
     fn remember_upload_wrapper(&self, mailbox: ConversationId, inner: EventId, outer: EventId) {
@@ -2313,7 +2348,7 @@ impl Node {
                     e.view.as_ref().expect("upload view"),
                     start,
                     crate::eventlog::sync::network::IdPageBudget {
-                        ids: 16,
+                        ids: WRAPPER_PAGE_IDS,
                         examined: 64,
                     },
                 )?;
@@ -2345,6 +2380,7 @@ impl Node {
             state_mut(p).dense_page = dense_page;
             state_mut(p).history_after = page.next_rank;
             state_mut(p).history_complete = page.complete;
+            self.warm_history_wrappers(p.mailbox.id(), &page.ids);
             state_mut(p).history_ids = page.ids.into();
         }
         if let Some(inner) = state(p).history_ids.front().copied() {

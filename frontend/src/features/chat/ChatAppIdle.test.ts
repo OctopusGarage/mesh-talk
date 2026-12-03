@@ -128,6 +128,25 @@ it("ignores account peer order, names and unrelated devices but publishes matchi
   expect(contexts()).toHaveLength(calls + 4);
 });
 
+it("does not rescan unrelated devices on chat store updates", async () => {
+  let reads = 0;
+  const unrelated = {
+    ...peer("other"),
+    get account_id() {
+      reads++;
+      return "unrelated";
+    },
+  };
+  useChat.setState({
+    active: { kind: "account", id: "account-a", name: "Account A" },
+    peers: [unrelated, peer("device-a")],
+  });
+  await mount();
+  const initialReads = reads;
+  await act(async () => useChat.setState({ expiryNow: Date.now() }));
+  expect(reads).toBe(initialReads);
+});
+
 it("publishes conversation changes and clears on generation replacement and unmount with increasing revisions", async () => {
   await mount();
   await act(async () =>
