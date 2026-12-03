@@ -27,6 +27,15 @@ point. A shared file keeps lookup and updates simple when the reader has little
 prior context. Revisit the organization if topic headings and search no longer
 make relevant decisions easy to find.
 
+## Choose communication APIs by audience and completion evidence
+
+Account, group and certified sibling scopes determine who can participate.
+Durable messages, synchronized state, verified files and live sessions have
+different admission, recovery and completion evidence within those scopes.
+Extend the matching operation before introducing a transport dependency in a
+feature. The [communication channel guide](communication-channels.md) maps
+caller intent to the current production entry points.
+
 ## Retry unconfirmed outgoing messages when the recipient comes online
 
 After the initial send, a verified offline-to-online transition on the addressed

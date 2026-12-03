@@ -823,27 +823,10 @@ Channel choice does not change protocol, account/device identity, data location 
 
 ### Communication operations
 
-Account conversations, groups and certified sibling devices describe who may
-participate. Choose the operation by its completion condition:
-
-| Operation | Completion and recovery owner |
-| --- | --- |
-| Durable events | The feature authorizes the change. Its existing log or delivery transaction records acceptance. Destination-specific receipt evidence is required where promised. |
-| State synchronization | The state owner defines revisions, deletions, conflict resolution and eligible replicas. |
-| Object retrieval | The transfer owner validates admitted sources and verifies complete bytes independently of the manifest. |
-| Live signaling | The call owner binds signals to a live device and session lifetime. Stale signals expire. |
-
-Discovery and pairing establish candidates and trust. Post-office custody can
-provide an opaque copy. Each operation still checks who may read, supply or
-confirm the particular object. See the [network contracts](network-design-reference.md)
-and [SDK ownership guide](sdk-business-boundary.md).
-
-Account reactions and recalls share per-device v1 sealing, signed append and
-best-effort direct and office sync in the DM owner. The feature retains the
-authorization callback and local projection. An account reaction propagates the
-last destination error if every attempted append fails. Recall can still commit
-the authorized local tombstone. An empty target set permits a local effect in
-both cases. Network I/O follows successful completion of the local callback.
+Use the [communication channel guide](communication-channels.md) to match each
+feature to its audience, admission API and completion contract. The
+[network reference](network-design-reference.md) owns route and transport
+behavior. The [SDK boundary](sdk-business-boundary.md) owns extraction decisions.
 
 ## 3. Sidebar responsibilities
 

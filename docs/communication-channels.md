@@ -1,0 +1,70 @@
+# Choosing a communication channel
+
+Use this guide when adding a feature that sends, synchronizes or retrieves data.
+Start with the audience and the evidence the caller needs to return success.
+Mesh Talk's public Node operations express these choices today. In Rust and on
+the wire, `channel` also names a group conversation. Preserve that existing meaning.
+
+## Choose an existing entry point
+
+| Feature intent | Entry point or owner | What the caller can rely on |
+| --- | --- | --- |
+| Send a durable message to another account | [DM admission](../crates/mesh-talk-core/src/node/dm.rs), `enqueue_to_account` or the applicable authorized/protected variant | One logical message ID after durable acceptance. Delivery tracks eligible devices separately. Use this for ordinary person-to-person chat even when several devices are online. |
+| React to or recall an account message | [Account reactions](../crates/mesh-talk-core/src/node/reactions.rs) and [recalls](../crates/mesh-talk-core/src/node/recall.rs) | The feature validates the target and commits its local effect. Network attempts follow successful authorization. See the compatibility behavior below. |
+| Publish a message to a group | [Group admission](../crates/mesh-talk-core/src/node/channels.rs), `enqueue_channel_message_reply_expiring_if` | Admission uses current group authority. The group delivery owner handles distribution and recovery. |
+| React to or recall a group message | [Group message actions](../crates/mesh-talk-core/src/node/message_actions.rs), reached through the reaction or recall API | Device-scoped actions seal for the current member set and recheck membership and epoch at commit. Account-group operations preserve their own admission and replay evidence. |
+| Change a group announcement or membership | [Group metadata](../crates/mesh-talk-core/src/node/group_metadata.rs), `set_channel_announcement_if`, or the corresponding [invitation and acceptance operations](../crates/mesh-talk-core/src/node/channels.rs) | Each operation enforces the actor's authority and applies its signed state transition. Rendering an announcement as chat text alone cannot update group state. |
+| Synchronize my devices | [Account sync](../crates/mesh-talk-core/src/node/account_sync.rs) and [account documents](../crates/mesh-talk-core/src/node/account_documents) | The category owner defines portable state, merge/deletion behavior and policy. For example, a supported account preference uses `set_account_preference`. An authorized sibling receives only enabled data. |
+| Offer an attachment or retrieve its bytes | [Files](../crates/mesh-talk-core/src/node/files.rs), `enqueue_file_to_account` or `enqueue_file_channel_progress_expiring_if`, and [consent](../crates/mesh-talk-core/src/node/file_consent.rs) | A durable offer has a message identity. Availability, permission to fetch, verified completion and readiness to save each have their own evidence. |
+| Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling addresses a particular live device. WebRTC negotiates the media path. A stale offer has no offline delivery obligation. |
+
+For example, a shareable contact card whose entire meaning is its displayed content
+belongs in a supported account or group message format. If following that card
+requests membership, the resulting command goes through the invitation owner.
+Similarly, sending a wallpaper as a photo and setting an account-wide wallpaper
+have different completion conditions. A portable wallpaper setting needs an
+authorized state record and a verified object reference if its bytes travel
+separately. Check the supported sync categories before promising portability.
+These examples guide feature design and do not register new payload formats.
+
+## What belongs behind the entry point
+
+The business caller supplies the intended account, group or authorized device
+scope, the typed content or action, and applicable product choices such as expiry
+or protection. The host retains the authorization guard across final local
+admission where the API provides a guarded variant. The communication owner
+selects eligible destinations and the compatible envelope, enforces limits,
+and delegates attempts and recovery to the existing operation owner.
+
+A recipient, a source of data and a network hop can be three different parties.
+A group member or sibling can supply data only under the operation's source
+policy. A post office can hold an opaque copy. Its custody acknowledgement
+proves custody at that office. Only destination-bound recipient evidence can
+confirm delivery to that destination. Reading and verified file completion have
+separate owners. Never select a peer by online presence alone or infer receipt
+from a successful socket write. Discovery, linking and federation have their
+own [network contracts](network-design-reference.md#module-inventory-and-contracts).
+
+## Compatibility and extension
+
+- Ordinary private text uses DM ratchet admission. Private file offers prepare a
+  recipient-sealed signed manifest for each selected device, check frame size
+  and synchronize the log snapshot before file admission commits the logical
+  offer and its destinations together. Personal file evidence uses its own
+  detached proof. A retry must retain the accepted identities.
+- Account reactions and recalls use per-device signed appends and best-effort
+  synchronization. If every attempted append fails, reactions return the last
+  error. An authorized recall can still commit its local tombstone. Both allow
+  a local effect with zero targets. The legacy device-addressed reaction has
+  its own wire payload and shares the post-acceptance delivery operation.
+- For new work, extend the typed entry point with matching authority, durability
+  and recovery semantics. Keep routing, per-device crypto and office selection
+  out of UI commands and content codecs. A feature needing different semantics
+  should document the missing guarantee and its owner here. Introduce an SDK
+  API only after applying the [ownership criteria](sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
+- When moving an existing writer, preserve the deployed envelope, historical
+  reader, authorization timing, receipt eligibility and restart behavior.
+  Update the affected capability in [validation.json](../crates/mesh-talk-core/validation.json).
+  Select real sender/receiver tests plus the rejection or recovery case the
+  change can affect. Use the [local SDK consumer procedure](sdk-business-boundary.md#cross-repository-consumer-acceptance)
+  for paired development.

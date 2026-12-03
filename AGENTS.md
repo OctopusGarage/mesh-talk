@@ -109,6 +109,8 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Architecture & Components
 
+- Before adding a send, sync or retrieval path, select its audience, entry point and
+  completion evidence in the [communication channel guide](docs/communication-channels.md).
 - For changes to shared communication, crypto, replication or storage mechanisms, apply the
   [SDK ownership decision](docs/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
 - Before adding business logic, consult [module ownership and reuse](docs/module-boundaries.md),
