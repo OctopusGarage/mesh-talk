@@ -998,7 +998,7 @@ completely through static imports. Computed discovery produces an escalation
 note; review runtime wiring and select browser/native evidence where needed.
 
 Rust contracts cover the tracked sources, crate manifests, shared fixtures and
-entry points of all four crates. Core owners conservatively include Node and
+entry points of all workspace crates. Core owners conservatively include Node and
 known desktop/integration/MCP consumers; shared Cargo/lockfile/toolchain changes
 select every crate. Some package, binary and integration-harness inputs use
 library fallback selectors with explicit escalation, because this development
@@ -2251,10 +2251,10 @@ health and platform checks remain unchanged. The following selector and
 platform requirements apply when running full local preparation.
 
 Arguments before `--` select tests; arguments after it go to `gh pr create`.
-Use filters and browser specs relevant to your change. Core, host, integration and MCP filters can be repeated. Use
-`--integration-filter policy::` and `--mcp-filter tests::` for the two integration
+Use filters and browser specs relevant to your change. Protocol, core, host, integration and MCP filters can be repeated. Use
+`--protocol-filter` for protocol library tests, and `--integration-filter policy::` and `--mcp-filter tests::` for the two integration
 crates; a changed Rust crate requires its corresponding filter. Shared Cargo,
-toolchain or Clippy configuration requires selections for all four crates.
+toolchain or Clippy configuration requires selections for every workspace crate.
 Examples, benchmarks, package configuration and Tauri build inputs also select
 their owning package. Each selected guest package runs Clippy with
 `--all-targets -- -D warnings` before its focused tests. Use `--core-test decoder_smoke` to select a nonignored core integration
@@ -2373,7 +2373,7 @@ so the platform checks are part of the normal workflow. GitHub branch
 protection remains the final enforcement for CI; a local script cannot
 intercept arbitrary GitHub CLI or website actions.
 
-The current four-crate Rust workspace separates protocol logic from
+The Rust workspace separates protocol logic from
 the Tauri host. Within the core, `node/node.rs` still coordinates many domain
 modules; keep moving bounded parsing and state transitions behind narrow
 module interfaces so `--lib <module>` reaches them. In the host, ownership

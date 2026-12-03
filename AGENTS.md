@@ -38,7 +38,7 @@ future work.
 
 ## Project Structure & Module Organization
 
-- Four-crate Rust workspace. `crates/mesh-talk-core/` is the UI-free protocol core (lib
+- Rust workspace. `crates/mesh-talk-protocol/` owns the application-specific compatibility formats. `crates/mesh-talk-core/` is the UI-free protocol core (lib
   `mesh_talk_core` + the `mesh-talk-node` CLI bin in `src/bin/`): feature modules `node/`,
   `identity/`, `transport/`, `discovery/`, `eventlog/`, `ratchet/`, `channel/`, `dm.rs`,
   `file/`, `postoffice/`, `storage/`. `src-tauri/` is the Tauri desktop app: entry
@@ -84,7 +84,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   runs the Playwright UI suite. Test builds use cheap KDF params (the `fast-test-kdf`
   feature), and `.cargo/config.toml` caps test/compile parallelism.
 - UI / node spot checks: `make tauri-dev`, `make frontend-dev`,
-  `cargo run -p mesh-talk-core --bin mesh-talk-node -- --keystore /tmp/a.keystore
+  `cargo run -p mesh-talk-core --bin mesh-talk-node -- --keystore /tmp/mesh-talk-alice/device.keystore
 --password pw --name alice` (add `--post-office` for relay mode).
 
 ## Coding Style & Naming Conventions
@@ -121,7 +121,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   are the same. The guide owns the detailed assignment and handoff contract.
 - Stack: Rust 2024 on Tokio; Tauri 2 + React shell. No vendor-operated server.
 - The `Node` (`node/node.rs`) wires identity + signed UDP **multicast** discovery
-  (group `224.0.0.167`, port 47474) + Noise-encrypted TCP transport (`transport/`,
+  (group `224.0.0.167`, desktop port 47474, post-office discovery port 47478) + Noise-encrypted TCP transport (`transport/`,
   low-level socket in `transport/net.rs`) + the content-addressed event log + DM/channel/
   file crypto. Messages are events synced as a bounded append-only log, account-addressed
   across a user's devices; optional offline custody via equal eligible post offices.
@@ -214,7 +214,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   This invokes `prepare-pr.sh` (platform preflight plus full health). For an existing
   PR, `./scripts/prepare-pr.sh <selectors/specs>` provides the same optional local gate.
   Use Playwright specs relevant to changed frontend behavior and repeated
-  `--core-filter` / `--host-filter` / `--integration-filter` / `--mcp-filter` selectors
+  `--protocol-filter` / `--core-filter` / `--host-filter` / `--integration-filter` / `--mcp-filter` selectors
   for changed Rust crates. Preflight runs selected tests in Linux Docker and through
   SSH to `windows10`; Windows workspaces, caches and temporary data stay on drive D.
   Owning scenario rules add visual specs and require real native evidence for

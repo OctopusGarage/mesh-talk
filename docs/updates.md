@@ -442,7 +442,7 @@ cannot launch an installer.
 ## Version ownership and lifecycle
 
 The root `Cargo.toml` field `[workspace.package].version` is the single authoritative numeric
-product target. All four Rust packages inherit it with `version.workspace = true`; Tauri
+product target. All workspace packages inherit it with `version.workspace = true`; Tauri
 omits its own version and resolves the inherited Cargo version. Root `package.json` is a
 private tooling package whose version is a generated projection for release automation.
 Its lockfile's root records and the four local-package records in `Cargo.lock` must agree

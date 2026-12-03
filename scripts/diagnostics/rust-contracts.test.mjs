@@ -260,7 +260,7 @@ test("source evidence follows declared path modules and Cargo name prefixes with
 });
 
 // Source evidence catches accidental empty/fabricated filters without compiling
-// four crates. Cargo's actual per-platform --list inventory remains authoritative.
+// the workspace. Cargo's actual per-platform --list inventory remains authoritative.
 test("every Rust selector has nonignored library test evidence in its owning module", () => {
   const sources = new Map([...packages].map(([name, directory]) => [name,
     librarySources(directory, sourceFiles.filter(path => existsSync(new URL(path, rootUrl))), read),

@@ -205,6 +205,7 @@ clients do not enforce the expiry frame. For the exact limits, see the
 
 | Directory                        | What lives there                                                                    |
 | -------------------------------- | ----------------------------------------------------------------------------------- |
+| `crates/mesh-talk-protocol/`     | Application-owned identity, discovery, event and mailbox compatibility formats.     |
 | `crates/mesh-talk-core/`         | Identity, transport, discovery, event sync, messaging, files, post office, and CLI. |
 | `crates/mesh-talk-integrations/` | Scoped local messaging service and dedicated bot/admin CLI.                         |
 | `crates/mesh-talk-mcp/`          | Local MCP adapter for agent messaging tools.                                        |

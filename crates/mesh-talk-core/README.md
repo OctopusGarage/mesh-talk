@@ -1,12 +1,12 @@
 # mesh-talk-core
 
 The UI-free protocol core of [Mesh-Talk](https://github.com/OctopusGarage/mesh-talk) — a
-**local-first, end-to-end-encrypted messenger**. This crate is the foundation an
-SDK is built on: it has **no UI and no Tauri dependency**, so it can be embedded in a CLI,
+**local-first, end-to-end-encrypted messenger**. This crate uses Mesh Foundation for shared mechanisms and
+`mesh-talk-protocol` for application-specific formats. It has **no UI and no Tauri dependency**, so it can be embedded in a CLI,
 a daemon, a desktop shell (as the Mesh-Talk app does), or any other Rust program.
 
 No vendor-operated service is required. Peers discover each other on the local network (signed UDP **multicast**
-announces — group `224.0.0.167`, default port `47474` — plus a `/24` unicast scan fallback),
+announces — group `224.0.0.167`, desktop port `47474`, post-office discovery port `47478` — plus a `/24` unicast scan fallback),
 and use optional routed signed queries for candidate endpoints. They
 talk directly over an authenticated, encrypted Noise channel, and converge a signed,
 content-addressed event log. Optional equal post offices hold recipient-encrypted opaque events temporarily,

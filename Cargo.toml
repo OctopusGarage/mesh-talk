@@ -3,6 +3,7 @@ members = ["crates/mesh-talk-protocol", "crates/mesh-talk-core", "crates/mesh-ta
 resolver = "3"
 
 # Layered workspace:
+#   crates/mesh-talk-protocol — application-specific protocol compatibility formats
 #   crates/mesh-talk-core — the UI-free Mesh Talk application protocol core
 #   crates/mesh-talk-integrations — scoped local service and dedicated bot host
 #   crates/mesh-talk-mcp   — MCP adapter over the local service

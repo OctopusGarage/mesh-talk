@@ -2,8 +2,8 @@
 
 A decentralized, end-to-end-encrypted messenger. **Tauri** desktop shell, **Rust**
 backend, **React + TypeScript** frontend. No vendor-operated server: LAN peers
-discover each other over signed UDP **multicast** (group `224.0.0.167`, port
-47474), connect directly over a Noise-encrypted TCP
+discover each other over signed UDP **multicast** (group `224.0.0.167`, desktop port
+47474, post-office discovery port 47478), connect directly over a Noise-encrypted TCP
 channel, and store messages as an append-only, hash-linked **event log** that syncs CRDT-style.
 When a peer is offline, a peer-operated **post office** node stores-and-forwards the (still-encrypted)
 events. Existing routed networks can supply optional peer discovery; opted-in
