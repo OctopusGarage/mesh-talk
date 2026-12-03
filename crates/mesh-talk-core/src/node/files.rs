@@ -804,51 +804,20 @@ impl Node {
         request: Option<super::delivery_store::RequestRecord>,
     ) -> Result<crate::eventlog::EventId, NodeError> {
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
-        use super::delivery_store::{DeliveryDestination, OutgoingDelivery};
+        use super::delivery_store::OutgoingDelivery;
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
-        let own = self.identity.public();
-        let author = Author::from_ed25519(own.ed25519_pub);
         let clock = super::node::now_millis();
         let plaintext = crate::expiry::wrap(
             &protected_manifest_bytes(manifest, protection),
             expires_at_ms,
         );
-        let mut destinations = Vec::with_capacity(peers.len());
-        {
-            let log = self.log.lock().expect("log lock not poisoned");
-            for peer in peers {
-                let conv = dm_conversation_id(&own, &peer.public);
-                let (parents, lamport) = log.prepare(&conv).map_err(NodeError::Log)?;
-                let seq = log.next_sequence(&conv, &author).map_err(NodeError::Log)?;
-                let wire = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &plaintext)
-                    .map_err(NodeError::Seal)?;
-                let event = crate::eventlog::Event::new(
-                    &self.identity,
-                    conv,
-                    seq,
-                    parents,
-                    lamport,
-                    clock,
-                    EventKind::FileManifest,
-                    wire,
-                );
-                if !super::session::event_fits_frame(&event) {
-                    return Err(NodeError::InvalidInput(
-                        "file manifest exceeds transport frame".into(),
-                    ));
-                }
-                destinations.push(DeliveryDestination {
-                    device: peer.public.clone(),
-                    account: peer.account_id.clone(),
-                    event,
-                    receipt_eligible: peer.account_id.is_some()
-                        && peer.account_id == target_account
-                        && peer.account_id.as_deref() != Some(self.account_id().as_str()),
-                });
-            }
-            log.sync().map_err(NodeError::Log)?;
-        }
+        let destinations = self.prepare_dm_manifest_destinations(
+            peers,
+            target_account.as_deref(),
+            clock,
+            &plaintext,
+        )?;
         let personal = target_account.as_deref() == Some(self.account_id().as_str())
             && host
                 == super::conversation::account_conversation_id(

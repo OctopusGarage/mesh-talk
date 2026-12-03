@@ -63,8 +63,7 @@ impl Node {
             self.record_my_reaction(conv, now_millis(), payload.clone())?;
             Ok(())
         })?;
-        self.deliver_direct(&peer, conv).await.ok();
-        self.replicate_to_post_office(conv).await.ok();
+        self.deliver_dm_controls([(peer, conv)]).await;
         Ok(())
     }
 
@@ -121,7 +120,7 @@ impl Node {
             self.record_my_reaction(acct_conv, wall, payload.clone())?;
             self.publish_own_account_reaction(target_account_id, wall, &payload)
         })?;
-        self.deliver_account_controls(deliveries).await;
+        self.deliver_dm_controls(deliveries).await;
         Ok(())
     }
 

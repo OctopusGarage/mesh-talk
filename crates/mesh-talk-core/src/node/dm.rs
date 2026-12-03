@@ -48,14 +48,61 @@ impl Node {
         last_error
     }
 
-    pub(super) async fn deliver_account_controls(
+    pub(super) async fn deliver_dm_controls(
         self: &std::sync::Arc<Self>,
-        accepted: Vec<(PeerRecord, ConversationId)>,
+        accepted: impl IntoIterator<Item = (PeerRecord, ConversationId)>,
     ) {
         for (peer, conv) in accepted {
             self.deliver_direct(&peer, conv).await.ok();
             self.replicate_to_post_office(conv).await.ok();
         }
+    }
+
+    /// Prepare the signed device offers from one synchronized log snapshot.
+    /// File admission commits all destinations together with the logical message.
+    pub(super) fn prepare_dm_manifest_destinations(
+        &self,
+        peers: &[PeerRecord],
+        target_account: Option<&str>,
+        clock: u64,
+        plaintext: &[u8],
+    ) -> Result<Vec<DeliveryDestination>, NodeError> {
+        let own = self.identity.public();
+        let author = Author::from_ed25519(own.ed25519_pub);
+        let mut destinations = Vec::with_capacity(peers.len());
+        let log = self.log.lock().expect("log lock not poisoned");
+        for peer in peers {
+            let conv = dm_conversation_id(&own, &peer.public);
+            let (parents, lamport) = log.prepare(&conv).map_err(NodeError::Log)?;
+            let seq = log.next_sequence(&conv, &author).map_err(NodeError::Log)?;
+            let wire = crate::dm::seal(&self.identity, &peer.public.x25519_pub, plaintext)
+                .map_err(NodeError::Seal)?;
+            let event = crate::eventlog::Event::new(
+                &self.identity,
+                conv,
+                seq,
+                parents,
+                lamport,
+                clock,
+                EventKind::FileManifest,
+                wire,
+            );
+            if !super::session::event_fits_frame(&event) {
+                return Err(NodeError::InvalidInput(
+                    "file manifest exceeds transport frame".into(),
+                ));
+            }
+            destinations.push(DeliveryDestination {
+                device: peer.public.clone(),
+                account: peer.account_id.clone(),
+                event,
+                receipt_eligible: peer.account_id.is_some()
+                    && peer.account_id.as_deref() == target_account
+                    && peer.account_id.as_deref() != Some(self.account_id().as_str()),
+            });
+        }
+        log.sync().map_err(NodeError::Log)?;
+        Ok(destinations)
     }
 
     fn select_account_fanout_targets(

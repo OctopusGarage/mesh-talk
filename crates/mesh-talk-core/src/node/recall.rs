@@ -303,7 +303,7 @@ impl Node {
             self.record_my_recall(acct_conv, target, wall)?;
             self.publish_own_account_recall(target_account_id, target, wall)
         })?;
-        self.deliver_account_controls(deliveries).await;
+        self.deliver_dm_controls(deliveries).await;
         Ok(())
     }
 
