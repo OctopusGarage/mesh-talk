@@ -16,7 +16,9 @@ use super::node::{Node, now_millis};
 use crate::eventlog::LogError;
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::node::NodeError;
-use crate::node::conversation::{account_conversation_id, dm_conversation_id};
+use crate::node::conversation::account_conversation_id;
+#[cfg(test)]
+use crate::node::conversation::dm_conversation_id;
 use crate::node::dm_envelope::RecallEnvelope;
 #[cfg(test)]
 use crate::storage::record_log::EncryptedRecordLog;
