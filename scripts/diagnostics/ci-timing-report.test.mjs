@@ -87,3 +87,15 @@ test("real API skipped-only timestamp anomalies never produce negative workflow 
   const invalid = summarizeRun({ ...run(), jobs: [job(1, 80, 10, 20)] });
   assert.equal(invalid.observedJobSpanSeconds, null);
 });
+
+test("a cancelled job with no runner or steps contributes dispatch time only", () => {
+  const queued = job(2, 10, 10, 1437, { conclusion: "cancelled", runner_id: 0, runner_name: "", steps: [] });
+  const observed = summarizeRun({ ...run(), jobs: [job(1, 0, 0, 60), queued] });
+  assert.equal(observed.dispatchSeconds, 1427);
+  assert.equal(observed.runnerMinutes, 1);
+  assert.equal(observed.counts.failure, 1);
+  assert.equal(observed.complete, true);
+  assert.equal(observed.tail.name, "job-1");
+  const assigned = summarizeRun({ ...run(), jobs: [{ ...queued, runner_id: 12, runner_name: "runner" }] });
+  assert.equal(assigned.executionSeconds, 1427);
+});
