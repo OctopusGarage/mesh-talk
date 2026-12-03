@@ -369,7 +369,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         validate_content(field, content)?;
         let mut recipients = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()

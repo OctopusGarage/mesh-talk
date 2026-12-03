@@ -39,6 +39,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "control_dispatch_requires_a_successful_single_use_commit",
+            "profile_publication_requires_host_commit",
+            "independent_cover_and_announcement_survive_restart_with_clear_tombstone",
             "setting_an_avatar_propagates_to_a_peer_account_over_loopback",
             "signed_avatar_reaches_a_peer_through_a_post_office_without_direct_tcp",
             "account_profile_propagates_signed_claims_over_loopback",

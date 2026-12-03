@@ -147,6 +147,11 @@ async fn independent_cover_and_announcement_survive_restart_with_clear_tombstone
     let dir = tempfile::tempdir().unwrap();
     let owner = node(dir.path());
     let group = owner.create_channel("metadata", vec![]).await.unwrap();
+    let skipped = owner
+        .set_channel_announcement_if(group, Some("skipped"), None, |_| Ok(()))
+        .await;
+    assert!(matches!(skipped, Err(NodeError::Authorization(_))));
+    assert!(metadata(&owner, group).announcement.is_none());
     let image = cover();
     owner
         .set_channel_cover_if(group, Some(&image), None, |commit| commit())

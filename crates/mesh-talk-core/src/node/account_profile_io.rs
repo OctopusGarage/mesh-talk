@@ -281,19 +281,18 @@ impl Node {
         + Send,
     ) -> Result<(), NodeError> {
         let mut deliveries = Vec::new();
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let mut store = self.profiles.lock().expect("profiles mutex not poisoned");
             let current_name = store
                 .get(&self.account_id())?
                 .map(|profile| profile.display_name);
             let name = display_name
-                .clone()
                 .or(current_name)
-                .or_else(|| initial_display_name.clone())
+                .or(initial_display_name)
                 .ok_or_else(|| {
                     NodeError::InvalidInput("account profile is not initialized".into())
                 })?;
-            let profile = self.save_profile_local(&mut store, name, bio.clone())?;
+            let profile = self.save_profile_local(&mut store, name, bio)?;
             drop(store);
             for peer in self.profile_fanout_targets() {
                 if let Some(conversation) = self.prepare_account_profile_delivery(&peer, &profile) {

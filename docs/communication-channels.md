@@ -39,7 +39,10 @@ These examples guide feature design and do not register new payload formats.
 The business caller supplies the intended account, group or authorized device
 scope, the typed content or action, and applicable product choices such as expiry
 or protection. The host retains the authorization guard across final local
-admission where the API provides a guarded variant. The communication owner
+admission where the API provides a guarded variant. For avatar, profile, group
+metadata and control publications, the host must run the supplied commit once
+and propagate its result. A skipped commit returns an authorization error.
+An authorized edit with an unchanged value can still succeed. The communication owner
 selects eligible destinations and the compatible envelope, enforces limits,
 and delegates attempts and recovery to the existing operation owner.
 

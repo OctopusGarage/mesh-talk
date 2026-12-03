@@ -160,7 +160,7 @@ impl Node {
         + Send,
     ) -> Result<(), NodeError> {
         let mut delivery = Vec::new();
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let mut store = self.profiles.lock().expect("profiles mutex not poisoned");
             if let Some(mut profile) = store.get(&self.account_id())? {
                 if profile.avatar == avatar {
@@ -179,7 +179,7 @@ impl Node {
                         NodeError::InvalidInput("account profile revision exhausted".into())
                     })?
                     .max(super::node::now_millis());
-                profile.avatar = avatar.clone();
+                profile.avatar = avatar;
                 profile.resign(&self.account);
                 if !store.record(profile.clone()).map_err(NodeError::Log)? {
                     return Err(NodeError::InvalidInput(
@@ -194,7 +194,7 @@ impl Node {
                         delivery.push((peer, conv));
                     }
                 }
-            } else if let Some(payload) = self.account_profiles.set_avatar(avatar.clone())? {
+            } else if let Some(payload) = self.account_profiles.set_avatar(avatar)? {
                 drop(store);
                 for peer in self.profile_fanout_targets() {
                     if let Some(conv) = self.prepare_profile_delivery(&peer, &payload.encode()) {
@@ -887,6 +887,24 @@ mod compaction_lease_tests {
         );
         node
     }
+    #[tokio::test]
+    async fn profile_publication_requires_host_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = owner_node(dir.path());
+        node.set_profile_display_name("original").unwrap();
+        let account = node.account_id();
+        let original = node.account_profile(&account).unwrap().unwrap();
+        let avatar = node.set_avatar_if(Some(vec![1]), |_| Ok(())).await;
+        assert!(matches!(avatar, Err(NodeError::Authorization(_))));
+        let edit = node
+            .save_account_profile_if("changed".into(), "bio".into(), |_| Ok(()))
+            .await;
+        assert!(matches!(edit, Err(NodeError::Authorization(_))));
+        let current = node.account_profile(&account).unwrap().unwrap();
+        assert_eq!(current.revision, original.revision);
+        assert_eq!(current.signature, original.signature);
+    }
+
     fn start_owner(
         node: &Arc<Node>,
     ) -> (
