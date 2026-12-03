@@ -1339,6 +1339,275 @@ async fn cached_private_author_requires_permission_during_real_relay_rounds() {
 }
 
 #[tokio::test]
+async fn account_dm_recovers_when_only_the_mailbox_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(&dir.path().join("alice"));
+    let (bob, mut inbox) = node(&dir.path().join("bob"));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let relay = DeviceIdentity::generate();
+    let keys = relay.secret_bytes();
+    let office = Announce::new_post_office(&relay, "Office", addr.port());
+    let store = Arc::new(Mutex::new(
+        crate::postoffice::PostOffice::open(&dir.path().join("relay.log"), "pw", relay).unwrap(),
+    ));
+    let a = alice.signed_announce("Alice", 1);
+    let b = bob.signed_announce("Bob", 1);
+    alice
+        .roster
+        .lock()
+        .unwrap()
+        .update(&b, addr.ip(), &alice.user_id());
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&a, addr.ip(), &bob.user_id());
+    alice.replace_verified_dm_pull_peers(vec![bob.user_id()]);
+    bob.replace_verified_dm_pull_peers(vec![alice.user_id()]);
+    // Earlier history can have arrived through a different transport. An event
+    // too large for a mailbox envelope must not pin all subsequent DM uploads.
+    let conv = super::conversation::dm_conversation_id(&a.public(), &b.public());
+    let old = crate::eventlog::Event::new(
+        &alice.identity,
+        conv,
+        0,
+        vec![],
+        0,
+        0,
+        crate::eventlog::EventKind::Message,
+        vec![0; 65_000],
+    );
+    for node in [&alice, &bob] {
+        node.log.lock().unwrap().append(old.clone()).unwrap();
+    }
+    let id = alice
+        .enqueue_to_account(&bob.account_id(), b"original", None)
+        .await
+        .unwrap();
+    alice.flush_delivery(id).await;
+    // Consume the original recipient edge before starting the delivery loop.
+    alice.roster.lock().unwrap().take_online_peers();
+    let mut workers = tokio::task::JoinSet::new();
+    for node in [alice.clone(), bob.clone()] {
+        workers.spawn(node.run_accept_loop(TcpListener::bind("127.0.0.1:0").await.unwrap()));
+    }
+    workers.spawn(super::postbox::run_relay_accept_loop(
+        DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+        listener,
+        store.clone(),
+    ));
+    for node in [&alice, &bob] {
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&office, addr.ip(), &node.user_id());
+    }
+    let event = alice
+        .log
+        .lock()
+        .unwrap()
+        .events(&conv)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.id != old.id)
+        .unwrap();
+    let mailbox = crate::postoffice::opaque::RelayMailbox::new(
+        &alice.identity,
+        &b.public(),
+        &office.public(),
+    )
+    .unwrap();
+    let wrapped = mailbox.wrap(&event).unwrap().id;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !store.lock().unwrap().has(&wrapped) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the restored office must take custody without another recipient edge");
+    let received = tokio::time::timeout(Duration::from_secs(20), inbox.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(received.text, b"original");
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while alice.delivery_status(id) != Some(super::DeliveryStatus::Delivered) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("receipt for original logical ID");
+    assert!(inbox.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn segmented_account_dm_recovers_when_only_the_mailbox_returns() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
+    use crate::storage::profile::ProfileStorageLease;
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(&dir.path().join("alice"));
+    let (bob, mut inbox) = node(&dir.path().join("bob"));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let relay = DeviceIdentity::generate();
+    let keys = relay.secret_bytes();
+    let office = Announce::new_post_office(&relay, "Office", addr.port());
+    let root = tempfile::tempdir().unwrap();
+    let mut store = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        relay,
+    )
+    .unwrap();
+    let a = alice.signed_announce("Alice", 1);
+    let b = bob.signed_announce("Bob", 1);
+    alice
+        .roster
+        .lock()
+        .unwrap()
+        .update(&b, addr.ip(), &alice.user_id());
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&a, addr.ip(), &bob.user_id());
+    alice.replace_verified_dm_pull_peers(vec![bob.user_id()]);
+    bob.replace_verified_dm_pull_peers(vec![alice.user_id()]);
+    let conv = super::conversation::dm_conversation_id(&a.public(), &b.public());
+    let large = vec![b'a'; 62_000];
+    let first = alice
+        .enqueue_to_account(&bob.account_id(), &large, None)
+        .await
+        .unwrap();
+    let old = alice
+        .log
+        .lock()
+        .unwrap()
+        .events(&conv)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(!bob.log.lock().unwrap().has(&old.id).unwrap());
+    let id = alice
+        .enqueue_to_account(&bob.account_id(), b"original", None)
+        .await
+        .unwrap();
+    alice.flush_delivery(id).await;
+    // Consume the original recipient edge before starting the delivery loop.
+    alice.roster.lock().unwrap().take_online_peers();
+    let mut workers = tokio::task::JoinSet::new();
+    let endpoint = IndexedRelayEndpoint::new(store.clone(), None, None);
+    workers.spawn(async move {
+        let relay = Arc::new(DeviceIdentity::from_secret_bytes(keys.0, keys.1));
+        let mut connections = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                result = listener.accept() => {
+                    let (socket, _) = result.unwrap();
+                    let relay = relay.clone();
+                    let endpoint = endpoint.clone();
+                    connections.spawn(async move {
+                        if let Ok(channel) = crate::transport::SecureChannel::accept(socket, &relay).await {
+                            let _ = endpoint.serve_connection_checked(channel, None).await;
+                        }
+                    });
+                }
+                _ = connections.join_next(), if !connections.is_empty() => {}
+            }
+        }
+    });
+    let event = alice
+        .log
+        .lock()
+        .unwrap()
+        .events(&conv)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.id != old.id)
+        .unwrap();
+    let mailbox = crate::postoffice::opaque::RelayMailbox::new(
+        &alice.identity,
+        &b.public(),
+        &office.public(),
+    )
+    .unwrap();
+    assert!(event.parents.contains(&old.id));
+    let [tail, head] = mailbox.segment_event(&old).unwrap();
+    let wrapped = mailbox.wrap(&event).unwrap().id;
+    // A federated replica can see the head before the tail. A complete
+    // receive round must leave the original pending across a fresh connection.
+    store.ingest(head.clone()).unwrap();
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&office, addr.ip(), &bob.user_id());
+    let mut channel = dial(addr, &bob.identity, Some(&office.public()))
+        .await
+        .unwrap();
+    bob.opaque_relay_round(&mut channel, &a.public(), None)
+        .await
+        .unwrap();
+    drop(channel);
+    assert!(!bob.log.lock().unwrap().has(&old.id).unwrap());
+    assert!(inbox.try_recv().is_err());
+    assert_ne!(
+        alice.delivery_status(first),
+        Some(super::DeliveryStatus::Delivered)
+    );
+    for node in [alice.clone(), bob.clone()] {
+        workers.spawn(node.run_accept_loop(TcpListener::bind("127.0.0.1:0").await.unwrap()));
+    }
+    alice
+        .roster
+        .lock()
+        .unwrap()
+        .update(&office, addr.ip(), &alice.user_id());
+
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !store.durable_have(&mailbox.id(), &wrapped).unwrap() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the restored office must take custody without another recipient edge");
+    let received = tokio::time::timeout(Duration::from_secs(20), inbox.recv())
+        .await
+        .unwrap_or_else(|_| {
+            let log = bob.log.lock().unwrap();
+            let office = &store;
+            panic!(
+                "inbox timed out; stored parent={:?} child={:?}; relay head={} tail={}",
+                log.has(&old.id),
+                log.has(&event.id),
+                office.durable_have(&mailbox.id(), &head.id).unwrap(),
+                office.durable_have(&mailbox.id(), &tail.id).unwrap()
+            )
+        })
+        .unwrap();
+    assert_eq!(received.text, large);
+    let child = tokio::time::timeout(Duration::from_secs(20), inbox.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(child.text, b"original");
+    assert!(store.durable_have(&mailbox.id(), &tail.id).unwrap());
+    assert!(store.durable_have(&mailbox.id(), &head.id).unwrap());
+    assert_eq!(bob.log.lock().unwrap().get(&old.id).unwrap(), Some(old));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while [id, first]
+            .iter()
+            .any(|id| alice.delivery_status(*id) != Some(super::DeliveryStatus::Delivered))
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("receipt for original logical ID");
+    assert!(inbox.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn public_relay_delivery_survives_recipient_restart_without_sender_route() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().join("bob");

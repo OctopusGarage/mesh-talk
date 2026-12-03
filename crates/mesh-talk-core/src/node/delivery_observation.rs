@@ -347,7 +347,7 @@ impl Node {
         if !self.relay_send_allowed(relay) {
             return;
         }
-        let store = self.delivery.lock().expect("delivery lock not poisoned");
+        let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         let Some(logical) = store.logical_for_original(destination.event.id) else {
             return;
         };
@@ -365,6 +365,9 @@ impl Node {
             .generation
             .load(std::sync::atomic::Ordering::SeqCst);
         observations.sync_generation(current);
+        if current == generation {
+            store.mailbox_held(destination.event.id);
+        }
         if current == generation
             && observations.remember_custody(
                 logical,

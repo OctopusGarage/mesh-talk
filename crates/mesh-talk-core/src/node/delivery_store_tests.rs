@@ -527,6 +527,44 @@ fn unchanged_outbox_owner_skips_rewalk_and_rechecks_foreign_rows_and_journal() {
 }
 
 #[test]
+fn account_dm_mailbox_retry_rebuilds_pending_backs_off_and_retires() {
+    let dir = tempfile::tempdir().unwrap();
+    let tx = outgoing_at(dir.path(), 7, None, super::super::node::now_millis());
+    let DeliveryTransaction::Outgoing { message, .. } = &tx else {
+        unreachable!()
+    };
+    let id = message.logical_id;
+    let original = message.destinations[0].event.id;
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.install_record(metadata_for(&tx).unwrap()).unwrap();
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let first = store.mailbox_retry_deadline().unwrap();
+    store.admit_mailbox_retries(false, first - std::time::Duration::from_millis(1));
+    assert!(store.ready_destinations.is_empty());
+    store.admit_mailbox_retries(false, first);
+    assert_eq!(store.ready_destinations.len(), 1);
+    assert!(store.claim_destination(original, SendTrigger::RelayRecovery));
+    assert_eq!(
+        store.mailbox_retry_deadline().unwrap() - first,
+        std::time::Duration::from_secs(6)
+    );
+    store.admit_mailbox_retries(true, first);
+    assert_eq!(
+        store.ready_destinations.get(&original),
+        Some(&SendTrigger::RelayRecovery)
+    );
+    store.mailbox_held(original);
+    assert!(store.ready_destinations.is_empty());
+    assert!(store.mailbox_retry_deadline().is_none());
+    assert!(store.contains_destination(id, original));
+    store.mark_delivered_for(id, original).unwrap();
+    drop(store);
+    let store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    assert!(store.mailbox_retry_deadline().is_none());
+}
+
+#[test]
 fn online_retry_requires_matching_edge_and_includes_exact_ten_day_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
@@ -909,6 +947,15 @@ fn outgoing_with_deadline(
     n: u8,
     deadline: Option<u64>,
 ) -> DeliveryTransaction {
+    outgoing_at(dir, n, deadline, 100)
+}
+
+fn outgoing_at(
+    dir: &std::path::Path,
+    n: u8,
+    deadline: Option<u64>,
+    wall_clock: u64,
+) -> DeliveryTransaction {
     let alice = DeviceIdentity::from_secret_bytes([1; 32], [2; 32]);
     let bob = DeviceIdentity::from_secret_bytes([3; 32], [4; 32]);
     let ratchet = DmRatchet::new(RatchetSessions::open(&dir.join("sessions"), "pw").unwrap());
@@ -928,7 +975,7 @@ fn outgoing_with_deadline(
         1,
         vec![],
         1,
-        100,
+        wall_clock,
         EventKind::Message,
         wire,
     );
@@ -938,7 +985,7 @@ fn outgoing_with_deadline(
             sender_account: "a".repeat(32),
             recipient_account: Some("b".repeat(32)),
             conversation: account_conv(),
-            wall_clock: 100,
+            wall_clock,
             destinations: vec![DeliveryDestination {
                 device: bob.public(),
                 account: Some("b".repeat(32)),
@@ -949,7 +996,7 @@ fn outgoing_with_deadline(
         sent: SentEntry {
             conversation: account_conv(),
             seq: 1,
-            wall_clock: 100,
+            wall_clock,
             plaintext: body,
         },
         ratchets: vec![prepared],

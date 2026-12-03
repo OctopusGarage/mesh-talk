@@ -281,7 +281,7 @@ async fn clean_delivery_reconciliation_is_quiet_and_later_remote_data_advances()
             }
         }
     });
-    let result = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    let reconcile = async {
         let empty = settle_delivery_pull_fixture(&receiver, &source_proof).await;
         let target = receiver.account_id();
         let id = source
@@ -314,8 +314,9 @@ async fn clean_delivery_reconciliation_is_quiet_and_later_remote_data_advances()
         assert!(!receiver.relay_retry_due(&relay_proof.public()));
         let cooling = settle_delivery_pull_fixture(&receiver, &source_proof).await;
         (empty, advanced, quiet, cooling, id, message.message_id)
-    })
-    .await;
+    };
+    let result =
+        tokio::time::timeout(std::time::Duration::from_secs(15), Box::pin(reconcile)).await;
     server.abort();
     let retired = server.await.unwrap_err();
     assert!(retired.is_cancelled());
