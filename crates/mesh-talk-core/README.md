@@ -132,7 +132,7 @@ does not provide causal ordering; use the ordering contract of the selected API.
 A headless node ships with the crate as a reference consumer:
 
 ```bash
-# A normal node: discovers peers on the LAN and runs a 1:1 DM REPL.
+# A normal node: discovers peers on the LAN and accepts interactive commands.
 cargo run --bin mesh-talk-node -- \
     --keystore ./alice/device.keystore --password pw --name Alice
 
@@ -141,7 +141,16 @@ cargo run --bin mesh-talk-node -- \
     --keystore ./relay/device.keystore --password pw --name relay --post-office
 ```
 
-REPL commands: `/peers`, `/msg <user_id-prefix> <text>`, `/history <user_id-prefix> [n]`, `/quit`.
+At the participant prompt, enter `/peers` to list discovered devices. Use a
+unique device ID prefix with `/msg <peer-prefix> <text>` or
+`/history <peer-prefix> [n]`. History defaults to the latest 20 entries and
+prints them oldest first. Both commands resolve the prefix against the current
+roster. Use `/account-msg <account-id> <text>` to address an account instead.
+
+Use `/sendfile <peer-prefix> <path>` to offer a file. When approval is needed,
+the receiver prints the exact `/receive` and `/decline` commands for that offer.
+Enter `/help` to display the participant command list, including group and
+recovery commands, or `/quit` to stop.
 
 > Production startup derives keys for independent encrypted stores; timing depends
 > on the machine. Wait for `post-office … listening` rather than a fixed sleep.
