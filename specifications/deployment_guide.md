@@ -246,14 +246,18 @@ You can customize the build with the following options:
 
 ### Installation Packages
 
-Run these commands from the repository root. Installation packages are under the workspace
-`target/release/bundle/` (or `target/<triple>/release/bundle/` for an explicit
-target). The release workflow packages each target into a ZIP with
-checksums and verification artifacts:
+With the default Cargo target directory, a native release build writes packages
+under `target/release/bundle/`. An explicit target adds its triple after
+`target/`, and a debug build uses `debug/` in place of `release/`.
 
-- macOS: `.app` bundle and `.dmg` disk image
-- Windows: `.exe` (NSIS) and `.msi` installers
-- Linux: `.deb`, `.rpm`, and `.AppImage`
+| Platform | Local package formats | Installers in the release ZIP |
+| --- | --- | --- |
+| macOS | Application bundle and DMG | DMG |
+| Windows | NSIS EXE and MSI | NSIS EXE and MSI |
+| Linux | DEB, RPM and AppImage | DEB, RPM and AppImage |
+
+Follow the [release installation guide](../docs/updates.md#download-verification-and-installation)
+to select and verify a published download.
 
 ## Platform-Specific Instructions
 
@@ -261,7 +265,7 @@ checksums and verification artifacts:
 
 #### Installing and verifying the macOS app
 
-1. Download the `.dmg` file or use the `.app` bundle
+1. Open the verified DMG or use the application bundle from a local build
 2. Drag the Mesh-Talk application to your Applications folder
 3. Launch from Applications or Spotlight search
 

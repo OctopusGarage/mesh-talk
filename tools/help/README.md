@@ -17,8 +17,8 @@ node tools/help/server.mjs
 Serve the generated directory over HTTP to use browser search. Articles and the
 index remain readable without JavaScript. The default public base is
 `https://octopusgarage.github.io/mesh-talk/help/`; use `--url <https-base-ending-in-/>`
-to build another deployment. All browser navigation uses relative links, including
-inside the version snapshot at `v/<workspace-version>/`. A build does not delete
+to build another deployment. Links between help articles stay relative within both the current help and the
+version snapshot at `v/<workspace-version>/`. References to project guides use HTTPS. A build does not delete
 older version directories already present in the output. A clean Pages build
 publishes the current version snapshot only.
 
