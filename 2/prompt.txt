@@ -1,0 +1,115 @@
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+for name in ['two_node_cli','channel_and_file_cli','persistent_history','post_office_offline']:
+ p=Path('crates/mesh-talk-core/tests')/(name+'.r...
+
+Output tail:
+...rogramming/OctopusGarage/mesh-talk/crates/mesh-talk-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.03s
+     Running tests/channel_and_file_cli.rs (target/debug/deps/channel_and_file_cli-bc91f537a94bb75f)
+     Running tests/persistent_history.rs (target/debug/deps/persistent_history-33196e447b462359)
+     Running tests/post_office_offline.rs (target/debug/deps/post_office_offline-d94ea1ebe745009d)
+     Running tests/two_node_cli.rs (target/debug/deps/two_node_cli-db0948dba424b271)
+two_cli_nodes_transfer_a_file: test
+two_cli_nodes_discover_by_routed_query_and_exchange_a_dm: test
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work 0c2fc131] docs(tests): describe CLI fixtures by the discovery they exercise
+ 4 files changed, 11 insertions(+), 13 deletions(-)
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/backup-recovery.md');s=p.read_text().replace('Ordinary and Favorite media share the\\n8 GiB aggregate media limit. Size, chunk orde...
+
+Output tail:
+./scripts/ai-eval-smoke.sh
+ai-eval-smoke: delivery, smoke, and AI rule contracts are wired.
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work 080eb002] docs(recovery): distinguish attachment and archive size limits
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/favorites.md');s=p.read_text().replace('Snapshot schema 5 carries logical collection records, including durable removal\\ntombstone...
+
+Output tail:
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 35 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3761 filtered out; finished in 1.56s
+./scripts/ai-eval-smoke.sh
+ai-eval-smoke: delivery, smoke, and AI rule contracts are wired.
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+Auto packing the repository in background for optimum performance.
+See "git help gc" for manual housekeeping.
+[requirements-work b67fea60] docs(favorites): clarify legacy backup compatibility
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/help/topics/delivery.md');s=p.read_text().replace('forwarded. If only some items are accepted, use **Retry unfinished items** in\\n...
+
+Output tail:
+ RUN  v5.1.0 /Users/kingsonwu/programming/OctopusGarage/mesh-talk/frontend
+
+
+ Test Files  5 passed (5)
+      Tests  28 passed (28)
+   Start at  14:58:35
+   Duration  783ms (environment 56%, import 17%, tests 13%, transform 13%, worker 1%)
+
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 316.949292
+./scripts/ai-eval-smoke.sh
+ai-eval-smoke: delivery, smoke, and AI rule contracts are wired.
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work f6b70846] docs(help): explain forwarding and partial delivery results
+ 2 files changed, 16 insertions(+)
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+for p in Path('docs/help/topics').glob('*.md'):
+ s=p.read_text();updated=s.replace('](../../peer-trust.md','](https://github.com/OctopusGarage/m...
+
+Output tail:
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 336.173167
+52 pages; 308 internal fragment targets verified
+./scripts/ai-eval-smoke.sh
+ai-eval-smoke: delivery, smoke, and AI rule contracts are wired.
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 1 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work e001b5e9] fix(help): preserve links to project guides in rendered articles
+ 6 files changed, 17 insertions(+), 5 deletions(-)
