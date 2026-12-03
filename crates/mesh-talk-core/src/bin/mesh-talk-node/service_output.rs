@@ -6,34 +6,83 @@ use std::sync::{Mutex, OnceLock};
 
 const VOLUME: u64 = 256 * 1024;
 const RECORD: usize = 4096;
-static OUTPUT: OnceLock<Option<Mutex<ServiceOutput>>> = OnceLock::new();
+static OUTPUT: OnceLock<Mutex<ServiceOutput>> = OnceLock::new();
 
-pub(super) fn managed() -> bool {
-    output().is_some()
+pub(super) fn initialize(dir: Option<PathBuf>) {
+    if let Some(dir) =
+        dir.or_else(|| std::env::var_os("MESH_TALK_SERVICE_LOG_DIR").map(PathBuf::from))
+    {
+        let _ = OUTPUT.set(Mutex::new(ServiceOutput {
+            dir,
+            active: None,
+            bytes: 0,
+            dropped: 0,
+        }));
+    }
 }
 
-fn output() -> Option<&'static Mutex<ServiceOutput>> {
-    OUTPUT
-        .get_or_init(|| {
-            std::env::var_os("MESH_TALK_SERVICE_LOG_DIR").map(|dir| {
-                Mutex::new(ServiceOutput {
-                    dir: dir.into(),
-                    active: None,
-                    bytes: 0,
-                })
-            })
-        })
-        .as_ref()
+pub(super) fn managed() -> bool {
+    OUTPUT.get().is_some()
+}
+
+/// Classify startup and runtime failures without copying error text or paths.
+pub(super) fn exit_category(mut error: &(dyn std::error::Error + 'static)) -> &'static str {
+    loop {
+        if let Some(io) = error.downcast_ref::<io::Error>() {
+            return match io.kind() {
+                io::ErrorKind::NotFound => "post-office exited: resource missing",
+                io::ErrorKind::PermissionDenied => "post-office exited: access denied",
+                io::ErrorKind::AddrInUse => "post-office exited: endpoint in use",
+                io::ErrorKind::StorageFull => "post-office exited: storage full",
+                _ => "post-office exited: I/O error",
+            };
+        }
+        let Some(cause) = error.source() else {
+            return "post-office exited: runtime error";
+        };
+        error = cause;
+    }
+}
+
+fn notify_unavailable() {
+    // The application's disk sink may itself be unusable. Send one fixed OS event.
+    const MESSAGE: &str = "Mesh Talk post-office service log unavailable";
+    eprintln!("{MESSAGE}");
+    #[cfg(target_os = "macos")]
+    // SAFETY: Fixed NUL-terminated string with no printf conversion specifiers.
+    unsafe {
+        libc::syslog(
+            libc::LOG_ERR,
+            c"Mesh Talk post-office service log unavailable".as_ptr(),
+        );
+    }
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        let _ = std::process::Command::new(PathBuf::from(root).join("System32/eventcreate.exe"))
+            .args([
+                "/L",
+                "APPLICATION",
+                "/T",
+                "ERROR",
+                "/SO",
+                "MeshTalk-PostOffice",
+                "/ID",
+                "101",
+                "/D",
+                MESSAGE,
+            ])
+            .status();
+    }
 }
 
 pub(super) fn record(line: &str) -> bool {
-    let Some(sink) = output() else { return false };
-    if let Ok(mut sink) = sink.lock()
-        && sink.append(line).is_err()
-    {
-        sink.active = None;
-        static WARNED: std::sync::Once = std::sync::Once::new();
-        WARNED.call_once(|| eprintln!("Mesh Talk service log unavailable"));
+    let Some(sink) = OUTPUT.get() else {
+        return false;
+    };
+    let first_failure = sink.lock().is_ok_and(|mut sink| sink.record(line));
+    if first_failure {
+        static NOTICE: std::sync::Once = std::sync::Once::new();
+        NOTICE.call_once(notify_unavailable);
     }
     true
 }
@@ -42,8 +91,28 @@ struct ServiceOutput {
     dir: PathBuf,
     active: Option<File>,
     bytes: u64,
+    dropped: u64,
 }
 impl ServiceOutput {
+    fn record(&mut self, line: &str) -> bool {
+        let result = (|| {
+            if self.dropped != 0 {
+                self.append(&format!(
+                    "service log recovered: {} records dropped",
+                    self.dropped
+                ))?;
+                self.dropped = 0;
+            }
+            self.append(line)
+        })();
+        if result.is_err() {
+            self.active = None;
+            self.dropped = self.dropped.saturating_add(1);
+            return self.dropped == 1;
+        }
+        false
+    }
+
     fn open(path: &std::path::Path) -> io::Result<File> {
         let mut options = OpenOptions::new();
         options.append(true).create(true);
@@ -87,6 +156,12 @@ impl ServiceOutput {
 mod tests {
     use super::*;
     #[test]
+    fn failure_category_omits_private_details() {
+        let error = io::Error::new(io::ErrorKind::PermissionDenied, "/private/account/example");
+        assert_eq!(exit_category(&error), "post-office exited: access denied");
+    }
+
+    #[test]
     fn failed_rotation_retries_without_appending_past_capacity() {
         let root = tempfile::tempdir().unwrap();
         let active = root.path().join("service.log");
@@ -97,12 +172,17 @@ mod tests {
             dir: root.path().into(),
             active: None,
             bytes: 0,
+            dropped: 0,
         };
-        assert!(sink.append("failure").is_err());
+        assert!(sink.record("failure"));
+        assert!(!sink.record("second failure"));
         assert_eq!(active.metadata().unwrap().len(), VOLUME);
         fs::remove_dir(&previous).unwrap();
-        sink.append("recovered").unwrap();
-        assert_eq!(fs::read_to_string(active).unwrap(), "recovered\n");
+        assert!(!sink.record("recovered"));
+        assert_eq!(
+            fs::read_to_string(active).unwrap(),
+            "service log recovered: 2 records dropped\nrecovered\n"
+        );
         assert_eq!(previous.metadata().unwrap().len(), VOLUME);
     }
 
@@ -113,6 +193,7 @@ mod tests {
             dir: root.path().into(),
             active: None,
             bytes: 0,
+            dropped: 0,
         };
         let line = "a".repeat(RECORD * 2);
         for _ in 0..2 {

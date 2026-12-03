@@ -649,9 +649,10 @@ text, parameters and message content. IPC diagnostics count registered dispatch
 attempts by bounded command name, without arguments or results; they do not prove
 command completion or CPU attribution. Keep their collector and output disabled
 by default, and emit after releasing observation guards without adding a timer.
-Operational logging performs no idle sweep. Desktop retention uses two dated archives
+Operational logging performs no idle sweep. Desktop retention uses two ordered archives
 plus the active volume, and diagnostic reads consume at most 64 KiB of input across
-those files. Managed macOS node output reclaims the previous volume on write,
+those files. Desktop records are capped at 8 KiB and a failed write retains only a counter.
+Managed macOS and Windows node output reclaims the previous volume on write,
 with two 256 KiB volumes and a 4 KiB record limit. Validate real writer rollover,
 restart and failed rotation before adjusting these budgets. See
 [operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).

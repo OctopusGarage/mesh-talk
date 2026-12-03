@@ -4,6 +4,7 @@
 //! with support for file rotation, console output, and retention management.
 
 mod history;
+mod volumes;
 
 use log::LevelFilter as LogLevelFilter;
 use std::fs;
@@ -155,24 +156,20 @@ pub fn init_logging(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn std::er
     // Clean up old log files
     cleanup_old_logs(&logs_dir, MAX_LOG_RETENTION_DAYS)?;
 
+    history::adopt_legacy_archives(&logs_dir)?;
     app_handle.plugin(desktop_logger(logs_dir, cfg!(debug_assertions)).build())?;
     Ok(())
 }
 
 fn desktop_logger(logs_dir: PathBuf, debug_build: bool) -> tauri_plugin_log::Builder {
-    let mut targets = vec![Target::new(TargetKind::Folder {
-        path: logs_dir,
-        file_name: Some("mesh-talk".into()),
-    })];
+    let mut targets = vec![Target::new(TargetKind::Dispatch(volumes::dispatch(
+        logs_dir,
+    )))];
     if debug_build {
         targets.push(Target::new(TargetKind::Stdout));
     }
     tauri_plugin_log::Builder::new()
         .targets(targets)
-        .max_file_size(history::VOLUME_BYTES)
-        .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(
-            history::ARCHIVES,
-        ))
         .level(configured_log_level(debug_build))
         .level_for(GRAPHICS_LOG_TARGET, LogLevelFilter::Info)
         .level_for(STARTUP_LOG_TARGET, LogLevelFilter::Info)
@@ -258,12 +255,12 @@ pub async fn read_log_tail(
         .map_err(|e| {
             crate::commands::CommandError::Internal(format!("log worker failed: {e}"))
         })??;
-    authority.checked(|| Ok(tail))
+    authority.checked(|| Ok(tail.text))
 }
 
 fn read_log_tail_blocking(
     app_handle: &tauri::AppHandle,
-) -> Result<String, crate::commands::CommandError> {
+) -> Result<history::Sample, crate::commands::CommandError> {
     let dir = get_logs_directory(app_handle).map_err(|e| e.to_string())?;
     history::tail(&dir).map_err(|e| e.to_string().into())
 }
@@ -282,7 +279,7 @@ pub async fn save_log_tail(
         let output = if summary.unwrap_or(false) {
             history::report(&tail)
         } else {
-            tail
+            tail.text
         };
         authority.checked(|| Ok(()))?;
         fs::write(&dest, output).map_err(|e| e.to_string())?;
@@ -381,15 +378,17 @@ mod tests {
             .split(app.handle())
             .unwrap();
         // Large records exercise the real plugin without changing the product threshold.
-        let padding = "a".repeat(21_000);
-        for _ in 0..4 {
-            writer.log(
-                &log::Record::builder()
-                    .level(log::Level::Warn)
-                    .target("test")
-                    .args(format_args!("previous-failure {padding}"))
-                    .build(),
-            );
+        let padding = "a".repeat(7900);
+        for generation in ["A", "B", "C", "D", "E"] {
+            for _ in 0..5 {
+                writer.log(
+                    &log::Record::builder()
+                        .level(log::Level::Warn)
+                        .target("test")
+                        .args(format_args!("generation-{generation} {padding}"))
+                        .build(),
+                );
+            }
         }
         writer.log(
             &log::Record::builder()
@@ -401,8 +400,19 @@ mod tests {
         writer.flush();
         assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 3);
         let tail = history::tail(directory.path()).unwrap();
-        assert!(tail.contains("previous-failure"));
-        assert!(history::report(&tail).contains("UI render failures: 1"));
+        for (file, marker) in [
+            ("mesh-talk.log", "E"),
+            (volumes::PREVIOUS, "D"),
+            (volumes::OLDER, "C"),
+        ] {
+            assert!(
+                fs::read_to_string(directory.path().join(file))
+                    .unwrap()
+                    .contains(&format!("generation-{marker}"))
+            );
+        }
+        assert!(tail.text.contains("generation-D"));
+        assert!(history::report(&tail).contains("UI render failure observed: yes"));
     }
 
     #[test]

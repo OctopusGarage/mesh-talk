@@ -30,6 +30,7 @@ $Root = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
 $Root = [System.IO.Path]::GetFullPath($Root)
 $binary = Join-Path $Root 'mesh-talk-node.exe'
 $data = Join-Path $Root 'data'
+$serviceLogs = Join-Path $Root 'logs'
 $passwordFile = Join-Path $data 'password'
 
 if ([bool]$BridgePeer -ne [bool]$BridgePeerId) {
@@ -81,9 +82,9 @@ if ($RelayNetwork -or $RelayMembership -or $RelaySeed.Count -gt 0) {
 # Restrict each parent before creating the password so it is never written
 # beneath a directory that still grants inherited access to other users.
 New-Item -ItemType Directory -Path $Root -Force | Out-Null
-foreach ($directory in @($Root, $data)) {
-    if ($directory -eq $data) {
-        New-Item -ItemType Directory -Path $data -Force | Out-Null
+foreach ($directory in @($Root, $data, $serviceLogs)) {
+    if ($directory -ne $Root) {
+        New-Item -ItemType Directory -Path $directory -Force | Out-Null
     }
     & icacls.exe $directory '/grant:r' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not grant relay access on $directory" }
@@ -158,7 +159,7 @@ if ($existing) {
 }
 Copy-Item -LiteralPath $StagedBinary -Destination $binary -Force
 
-$arguments = '--keystore "{0}" --password-file "{1}" --name "{2}" --post-office --port 47479 --discovery-port {3} --lan-announce-port {4}' -f (Join-Path $data 'identity.keystore'), $passwordFile, $Name, $DiscoveryPort, $LanAnnouncePort
+$arguments = '--keystore "{0}" --password-file "{1}" --name "{2}" --post-office --service-log-dir "{5}" --port 47479 --discovery-port {3} --lan-announce-port {4}' -f (Join-Path $data 'identity.keystore'), $passwordFile, $Name, $DiscoveryPort, $LanAnnouncePort, $serviceLogs
 if ($BridgePeer) {
     $arguments += ' --bridge --bridge-peer "{0}" --bridge-peer-id "{1}" --bridge-proxy-port {2}' -f $BridgePeer, $BridgePeerId.ToLowerInvariant(), $BridgeProxyPort
 } elseif ($Bridge -or $FederationConfig -or $FederationPeer.Count -gt 0) {

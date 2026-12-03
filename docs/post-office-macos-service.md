@@ -146,6 +146,9 @@ After preparing and activating the matching node and installer, inspect
 for the latest node output. Together the two volumes hold at most 512 KiB.
 An older installation's stdout and stderr files remain in place for review.
 Service launch and exit status are also available through `launchctl print`.
+If the files stop growing despite expected output, look for the fixed write-failure
+notice with `log show --last 1h --predicate 'eventMessage CONTAINS "Mesh Talk post-office service log unavailable"'`.
+After storage recovers, the next output records how many entries were dropped.
 
 `prepare` writes `~/.local/state/mesh-talk-post-office/LaunchDaemon.plist`;
 `activate` installs it at

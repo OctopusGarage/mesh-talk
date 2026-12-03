@@ -206,3 +206,19 @@ mailbox correlation to those trusted peers; unreachable paths, retention,
 eviction, or relay withholding/deletion can still prevent delivery. The privacy
 guide also explains why clients cannot guarantee remote removal from every
 relay queue.
+
+
+## Service diagnostics
+
+Under the installation root, inspect `logs/service.log` and
+`logs/service.previous.log`. The installer restricts the directory to SYSTEM
+and Administrators. Each volume holds up to 256 KiB. If records stop appearing
+during expected activity, check the task's last result and the Application log:
+
+```powershell
+Get-ScheduledTaskInfo -TaskName MeshTalk-PostOffice
+Get-WinEvent -FilterHashtable @{LogName='Application'; ProviderName='MeshTalk-PostOffice'; Id=101} -MaxEvents 5
+```
+
+The node attempts one fixed OS notice per process when its log sink fails.
+After storage recovers, the next file output reports a dropped-record count.

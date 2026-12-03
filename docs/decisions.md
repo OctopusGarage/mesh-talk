@@ -341,7 +341,7 @@ both message and receipt projections from that exchange. See the
 
 ## Bounded local diagnostics
 
-Desktop diagnostics retain two rotated volumes and read a bounded tail on demand.
+Desktop diagnostics use two fixed archive positions to preserve write order, retain only a drop count after failed writes, and read a bounded tail on demand.
 Support summaries contain fixed fields and counts. The raw local preview remains
 available for deeper investigation. Managed macOS relay output rotates in the
 node that owns the file descriptor. Both paths reclaim space on writes without

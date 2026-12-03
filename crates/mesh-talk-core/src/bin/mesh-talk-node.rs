@@ -85,6 +85,9 @@ struct Args {
     /// the post-office role (no DM REPL — it only relays).
     #[arg(long)]
     post_office: bool,
+    /// Private directory for bounded service output (provisioned by the installer).
+    #[arg(long, requires = "post_office")]
+    service_log_dir: Option<std::path::PathBuf>,
     /// Share this public node with an opted-in post-office bridge directory.
     #[arg(long)]
     bridge_discovery: bool,
@@ -280,15 +283,15 @@ fn initialize_sql_work_logger() {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let result = run().await;
-    if result.is_err() && service_output::managed() {
-        // The error chain may contain a private path or identity.
-        emit("post-office process exited with an error");
+    if let Err(error) = &result
+        && service_output::managed()
+    {
+        emit(service_output::exit_category(error.as_ref()));
     }
     result
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    initialize_sql_work_logger();
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("federation")) {
         return federation_config::run_cli();
     }
@@ -296,6 +299,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return network_config::run_cli();
     }
     let mut args = Args::parse();
+    service_output::initialize(args.service_log_dir.take());
+    initialize_sql_work_logger();
     args.apply_discovery_defaults();
     if let Some(path) = args.federation_config.as_deref() {
         args.federation_peers = federation_config::load(path)?;

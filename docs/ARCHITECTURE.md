@@ -2941,16 +2941,20 @@ stdout. Debug builds admit Debug and higher by default, release builds Warn
 and higher. Graphics, startup and selected core targets also admit Info.
 The log stream is process-wide and can contain earlier session context.
 
-The file writer rotates at a 40,000-byte threshold and keeps two dated archives
-plus the active file. A single oversized record may exceed the threshold.
+A synchronous file sink formats up to 8 KiB per record and rotates at 40,000 bytes.
+Two fixed archive positions preserve write order across clock changes and bursts.
+Startup adopts recent dated archives from older builds. Failed writes retain a
+saturating drop counter. The next successful write reports the loss.
 At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
 boundary failure emits one fixed category per desktop process.
 
 Diagnostics reads up to 64 KiB across the newest volumes on a blocking worker.
 Show and Copy expose raw process-wide text, potentially including earlier sessions.
-Save support summary exports only version, platform and severity/UI-failure counts
-from that tail. The counts describe retained records, and rotation can race a read.
+Save support summary exports only version, platform and sample coverage
+(input byte count and recognized record count), warning/error counts and whether
+the sample contains a renderer-failure marker. An unrecognized sample reports
+the observation as unknown. The counts describe retained records, and rotation can race a read.
 [Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating
 session and lock state before returning data or admitting a save.
 
@@ -2964,13 +2968,16 @@ desktop file sink. Operational logs and these counters serve diagnostics.
 The [signed event log](#3-event-log--sync-eventlog) serves durable protocol
 reconciliation, and the history projection serves chat views.
 
+The Windows installer passes an ACL-restricted log directory to the managed node.
 The macOS post-office installer sets `MESH_TALK_SERVICE_LOG_DIR` for the
 managed node. Its ordinary CLI records go to private `service.log` and
 `service.previous.log` files under the service state directory. Each volume
 holds up to 256 KiB and each record up to 4 KiB. Rotation happens on writes;
 idle logging schedules no work. Re-prepare and activate the job to adopt this
 policy. Earlier launchd stdout/stderr files remain available for manual review.
-Interactive nodes retain their ordinary stdout interface.
+At the first write failure a managed node attempts one fixed OS diagnostic
+(macOS system log or Windows Application event 101). A later successful write
+records the loss count. Interactive nodes retain their ordinary stdout interface.
 
 ## 6. Binaries
 

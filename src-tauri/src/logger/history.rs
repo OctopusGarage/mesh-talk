@@ -1,10 +1,11 @@
-//! Bounded diagnostic reads across the plugin's active and dated files.
+//! Bounded diagnostic reads across the active and two most recent volumes.
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
-pub(super) const VOLUME_BYTES: u128 = 40_000;
-pub(super) const ARCHIVES: usize = 2;
+use super::volumes::{OLDER, PREVIOUS};
+
+pub(super) const VOLUME_BYTES: u64 = 40_000;
 const EXPORT_BYTES: usize = 64 * 1024;
 
 fn archive_name(name: &str) -> bool {
@@ -28,10 +29,10 @@ fn archive_name(name: &str) -> bool {
 }
 
 pub(super) fn owned(name: &str) -> bool {
-    name == "mesh-talk.log" || archive_name(name)
+    matches!(name, "mesh-talk.log" | PREVIOUS | OLDER) || archive_name(name)
 }
 
-pub(super) fn tail(dir: &Path) -> io::Result<String> {
+pub(super) fn adopt_legacy_archives(dir: &Path) -> io::Result<()> {
     let mut archives = Vec::new();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -42,18 +43,35 @@ pub(super) fn tail(dir: &Path) -> io::Result<String> {
             Ok(meta) if meta.is_file() => {
                 archives.push((meta.modified()?, entry.path()));
                 archives.sort_unstable_by(|a, b| b.cmp(a));
-                archives.truncate(ARCHIVES);
+                archives.truncate(2);
             }
             Ok(_) => continue,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e),
         }
     }
+    let mut legacy = archives.into_iter();
+    for slot in [PREVIOUS, OLDER] {
+        let path = dir.join(slot);
+        if !path.try_exists()?
+            && let Some((_, source)) = legacy.next()
+        {
+            fs::rename(source, path)?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) struct Sample {
+    pub text: String,
+    pub bytes: usize,
+}
+
+pub(super) fn tail(dir: &Path) -> io::Result<Sample> {
     let mut remaining = EXPORT_BYTES;
     let mut chunks = Vec::new();
-    for path in
-        std::iter::once(dir.join("mesh-talk.log")).chain(archives.into_iter().map(|(_, p)| p))
-    {
+    for name in ["mesh-talk.log", PREVIOUS, OLDER] {
+        let path = dir.join(name);
         let mut file = match fs::File::open(path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
@@ -71,18 +89,28 @@ pub(super) fn tail(dir: &Path) -> io::Result<String> {
         }
     }
     let bytes: Vec<_> = chunks.into_iter().rev().flatten().collect();
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(Sample {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        bytes: bytes.len(),
+    })
 }
 
 // Only fixed categories and counters leave the raw preview in a support report.
-pub(super) fn report(raw: &str) -> String {
+pub(super) fn report(sample: &Sample) -> String {
     let mut warnings = 0;
     let mut errors = 0;
-    let mut render_failures = 0;
-    for line in raw.lines() {
+    let mut recognized = 0;
+    let mut render_failure = false;
+    for line in sample.text.lines() {
         let Some(fields) = line.splitn(3, ']').nth(2) else {
             continue;
         };
+        if ["[TRACE][", "[DEBUG][", "[INFO][", "[WARN][", "[ERROR]["]
+            .iter()
+            .any(|prefix| fields.starts_with(prefix))
+        {
+            recognized += 1;
+        }
         if fields.starts_with("[WARN][") {
             warnings += 1;
         }
@@ -90,14 +118,22 @@ pub(super) fn report(raw: &str) -> String {
             errors += 1;
         }
         if fields == "[ERROR][mesh_talk::ui] render_failed" {
-            render_failures += 1;
+            render_failure = true;
         }
     }
+    let observed = if render_failure {
+        "yes"
+    } else if recognized == 0 {
+        "unknown"
+    } else {
+        "no"
+    };
     format!(
-        "Mesh Talk {} ({}/{})\nScope: recent process-wide log tail\nWarnings: {warnings}\nErrors: {errors}\nUI render failures: {render_failures}\n",
+        "Mesh Talk {} ({}/{})\nScope: recent process-wide log tail (best effort during rotation)\nSample bytes: {}\nRecognized records: {recognized}\nWarnings: {warnings}\nErrors: {errors}\nUI render failure observed: {observed}\n",
         crate::updates::current_build_version(),
         std::env::consts::OS,
-        std::env::consts::ARCH
+        std::env::consts::ARCH,
+        sample.bytes
     )
 }
 
@@ -113,18 +149,25 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.path().join("mesh-talk.log"), vec![b'b'; 40000]).unwrap();
-        let text = tail(dir.path()).unwrap();
+        adopt_legacy_archives(dir.path()).unwrap();
+        let text = tail(dir.path()).unwrap().text;
         assert_eq!(text.len(), EXPORT_BYTES);
         assert!(text.ends_with(&"b".repeat(40000)));
         assert!(!owned("user-export.log"));
-        let summary = report(
-            "[date][time][ERROR][mesh_talk::ui] render_failed\n[date][time][WARN][net] secret /Users/alice 127.0.0.1\nsecret",
-        );
+        let raw = "[date][time][ERROR][mesh_talk::ui] render_failed\n[date][time][WARN][net] secret /Users/alice 127.0.0.1\nsecret";
+        let summary = report(&Sample {
+            text: raw.into(),
+            bytes: raw.len(),
+        });
         assert!(summary.starts_with(&format!(
             "Mesh Talk {} (",
             crate::updates::current_build_version()
         )));
-        assert!(summary.contains("Warnings: 1\nErrors: 1\nUI render failures: 1"));
+        assert!(summary.contains("Warnings: 1\nErrors: 1\nUI render failure observed: yes"));
         assert!(!summary.contains("secret"));
+        let empty = tempfile::tempdir().unwrap();
+        let summary = report(&tail(empty.path()).unwrap());
+        assert!(summary.contains("Sample bytes: 0\nRecognized records: 0"));
+        assert!(summary.contains("failure observed: unknown"));
     }
 }
