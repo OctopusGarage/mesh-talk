@@ -157,9 +157,20 @@ export function ChatApp() {
   // chat store so a presence tick never re-renders the virtualized message list.
   useEffect(() => {
     if (!owner || !ready) return;
-    const stop = startPresence();
+    const stop = startPresence({
+      account: accountId,
+      contacts: () => useChat.getState().accounts,
+    });
     return stop;
-  }, [startPresence, owner, generation, ready, presenceRun, presenceIdentity]);
+  }, [
+    startPresence,
+    accountId,
+    owner,
+    generation,
+    ready,
+    presenceRun,
+    presenceIdentity,
+  ]);
 
   useEffect(() => {
     useMessageFavorites.getState().reset();

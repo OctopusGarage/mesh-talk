@@ -18,6 +18,7 @@ import {
 } from "@/lib/syncInvalidation";
 import {
   agePresence,
+  forgetContactLastSeen,
   hasReconnectingPresence,
   presenceStatus,
   presenceLabel,
@@ -1428,5 +1429,49 @@ it("keeps the newest applied groups and revision when an older unchanged ticket 
     expect(usePresence.getState().map.old).toBeUndefined();
   } finally {
     stop();
+  }
+});
+
+it("restores only offline observation age after restart and isolates local accounts", async () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key),
+  });
+  const contact = "a".repeat(32);
+  const self = "b".repeat(32);
+  const contacts = () => [{ account_id: contact, device_count: 1, names: [] }];
+  const scope = { account: self, contacts };
+  getPresence
+    .mockResolvedValueOnce({
+      [contact]: { online: true, last_seen_secs: 12 },
+    })
+    .mockResolvedValue({});
+  let stop = usePresence.getState().start(scope);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(data.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(usePresence.getState().map[contact].online).toBe(false);
+    stop();
+    vi.setSystemTime(Date.now() + 3_600_000);
+    stop = usePresence.getState().start({ ...scope, account: "c".repeat(32) });
+    expect(usePresence.getState().map[contact]).toBeUndefined();
+    stop();
+    stop = usePresence.getState().start(scope);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map[contact]).toMatchObject({
+      online: false,
+      devices: [],
+      last_seen_secs: 3614,
+    });
+    forgetContactLastSeen("alice", self, contact);
+    stop();
+    stop = usePresence.getState().start(scope);
+    expect(usePresence.getState().map[contact]).toBeUndefined();
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
   }
 });
