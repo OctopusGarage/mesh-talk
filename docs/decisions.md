@@ -361,3 +361,12 @@ an idle maintenance timer. See [operational logging](ARCHITECTURE.md#operational
 Persist the local observation time for known contacts so offline labels include
 time spent outside the app. Fresh discovery still owns every online indication.
 See the [network design reference](network-design-reference.md).
+
+## Mailbox protocol and post-office ownership
+
+Keep the desktop and dual-role headless CLI on the shared core library. The
+application protocol package owns mailbox RPC and watch frame bytes, including
+the watch token. The indexed post office adapts its storage to the existing
+mailbox service port. Participant sessions own request policy and response
+validation. Preserve connection-scoped negotiation, resource admission and
+legacy fallback when changing either side.

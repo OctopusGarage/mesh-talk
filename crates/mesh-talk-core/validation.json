@@ -3527,6 +3527,8 @@
         "crates/mesh-talk-core/src/node/file_consent.rs",
         "crates/mesh-talk-core/src/node/opaque_relay/",
         "crates/mesh-talk-core/src/node/session/mailbox.rs",
+        "crates/mesh-talk-core/src/postoffice/mailbox_service.rs",
+        "crates/mesh-talk-protocol/src/mailbox/watch.rs",
         "crates/mesh-talk-core/src/node/session/mailbox/",
         "crates/mesh-talk-core/src/postoffice/storage/role/delta.rs",
         "crates/mesh-talk-core/src/postoffice/storage/role/delta/",

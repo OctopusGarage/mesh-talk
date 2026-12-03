@@ -1691,7 +1691,7 @@ async fn confirmed_relay_custody_does_not_park_another_prequeued_destination() {
                                 .and_then(|(_, id)| outers.iter().position(|outer| *outer == id))
                                 .filter(|index| store.lock().unwrap()
                                     .durable_have(&mailbox_id, &outers[*index]).unwrap());
-                            if super::session::mailbox::serve(
+                            if crate::postoffice::mailbox_service::serve(
                                 &mut channel, store.as_ref(), &bytes, &budget, &mut authorized,
                             ).await.is_err() { break; }
                             if let Some(index) = held {

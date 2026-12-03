@@ -1484,7 +1484,7 @@ async fn connect_recording_relay(
                 .unwrap();
                 custody.push((mailbox, outer, held));
             }
-            crate::node::session::mailbox::serve(
+            crate::postoffice::mailbox_service::serve(
                 &mut channel,
                 &store,
                 &bytes,
@@ -2197,7 +2197,7 @@ async fn cancelled_ready_history_confirmation_releases_unrelated_scope_capacity(
                         };
                     }
                 }
-                crate::node::session::mailbox::serve(
+                crate::postoffice::mailbox_service::serve(
                     &mut channel,
                     &store,
                     &bytes,
@@ -2507,7 +2507,7 @@ async fn history_publication_confirmation_rejects_source_change_during_positive_
                 }
                 // The production dispatcher returns the real positive HAVE;
                 // neither the response nor durable custody is fabricated.
-                crate::node::session::mailbox::serve(
+                crate::postoffice::mailbox_service::serve(
                     &mut channel,
                     &store,
                     &bytes,
@@ -2694,7 +2694,7 @@ async fn settled_history_publication_does_not_refill_replaced_relay_without_a_ta
             while let Ok(bytes) = channel.recv().await {
                 let target = crate::node::session::durable_have_query_for_test(&bytes)
                     == Some((mailbox_id, missing_outer));
-                crate::node::session::mailbox::serve(
+                crate::postoffice::mailbox_service::serve(
                     &mut channel,
                     &store,
                     &bytes,

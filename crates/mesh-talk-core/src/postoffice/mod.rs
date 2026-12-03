@@ -24,9 +24,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-mod indexed;
-pub(crate) use indexed::{MailboxCursor, MailboxDeltaPage, MailboxWatchToken};
 pub mod diagnostics;
+mod indexed;
+pub(crate) mod mailbox_service;
 mod maintenance;
 pub use indexed::{
     IndexedPostOffice, IndexedRelayExportCursor, IndexedRelayHaveCursor, IndexedRelayView,

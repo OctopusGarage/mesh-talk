@@ -1,5 +1,4 @@
 //! Dedicated relay facade. All history access is bounded and policy qualified.
-pub(crate) use super::storage::role::delta::{MailboxCursor, MailboxDeltaPage, MailboxWatchToken};
 pub use super::storage::role::network::{
     IndexedRelayExportCursor, IndexedRelayHaveCursor, IndexedRelayView,
 };
@@ -11,6 +10,10 @@ use crate::{
     },
     identity::device::DeviceIdentity,
     storage::profile::{ProfileStorageLease, context::ProfileStorage},
+};
+use mesh_talk_protocol::mailbox::{
+    rpc::{MailboxCursor, MailboxDeltaPage},
+    watch::MailboxWatchToken,
 };
 use std::{collections::HashSet, path::Path, sync::Arc};
 

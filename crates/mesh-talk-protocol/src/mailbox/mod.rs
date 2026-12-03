@@ -511,3 +511,5 @@ pub mod spool;
 
 /// Budgeted mailbox retrieval with atomic cursor acknowledgement.
 pub mod client;
+
+pub mod watch;

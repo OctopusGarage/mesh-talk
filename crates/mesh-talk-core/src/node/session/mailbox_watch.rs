@@ -1,45 +1,17 @@
 //! Optional MTOW1 bounded invalidation hints on a dedicated authenticated channel.
 use super::*;
-use crate::postoffice::{IndexedPostOffice, MailboxWatchToken};
-use bincode::Options;
-use serde::{Deserialize, Serialize};
+use crate::postoffice::IndexedPostOffice;
+use mesh_talk_protocol::mailbox::watch::{
+    Frame, MAGIC, MailboxWatchToken, decode_frame as dec, encode_frame as enc,
+};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-const MAGIC: &[u8; 5] = b"MTOW1";
+
 fn probe() -> ConversationId {
     ConversationId::new([0; 32])
 }
-#[derive(Debug, Serialize, Deserialize)]
-enum Frame {
-    Supported,
-    Busy,
-    Observe(Vec<ConversationId>),
-    Wait(Vec<MailboxWatchToken>),
-    Snapshot(Vec<MailboxWatchToken>),
-}
 fn marker() -> [u8; 32] {
     Sha256::digest(b"mesh-talk-opaque-mailbox-watch-v1-probe\0").into()
-}
-fn enc(frame: &Frame) -> Result<Vec<u8>, SessionError> {
-    let body = bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(16384)
-        .serialize(frame)
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-    let mut bytes = MAGIC.to_vec();
-    bytes.extend(body);
-    Ok(bytes)
-}
-fn dec(bytes: &[u8]) -> Result<Frame, SessionError> {
-    if !bytes.starts_with(MAGIC) || bytes.len() > 16384 {
-        return Err(SessionError::UnexpectedMessage);
-    }
-    bincode::DefaultOptions::new()
-        .with_fixint_encoding()
-        .with_limit(16384)
-        .reject_trailing_bytes()
-        .deserialize(&bytes[5..])
-        .map_err(|e| SessionError::Serialization(e.to_string()))
 }
 pub(crate) fn is_probe(bytes: &[u8]) -> bool {
     matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.conversation == probe() && r.fingerprint == marker())
