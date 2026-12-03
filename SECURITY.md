@@ -21,10 +21,10 @@ there is no central server. Key security properties:
   The relay sees the connecting device’s authenticated identity and IP address
   and can infer communication relationships from [mailbox activity](docs/post-office-metadata-privacy.md#what-remains-visible). Forward
   secrecy has the bootstrap and key-distribution limitations described below.
-- **Encryption at rest** — per-device/account keystores and the message stores are
-  encrypted with a key derived from the user's password (PBKDF2-600k + AES-256-GCM);
-  they are unlocked only after login. Locally managed media uses authenticated
-  encryption; user-exported files remain readable in their chosen destination.
+- **Encryption at rest** — the device and account keystores use password-derived
+  AES-256-GCM keys. SQLCipher encrypts indexed profile data, including message
+  history. Managed media uses separately encrypted files. User-exported files
+  remain readable at their chosen destination. See the [local storage design](docs/ARCHITECTURE.md#local-storage-design).
 - **Saved sessions and recovery** — optional saved login credentials live in the OS
   credential store (Touch ID protected Keychain on supported macOS versions). Manual
   `.mtbackup` exports use a separate recovery key that Mesh-Talk does not retain.

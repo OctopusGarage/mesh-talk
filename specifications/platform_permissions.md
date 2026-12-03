@@ -8,11 +8,11 @@ This document describes the platform-specific permissions and configurations imp
 > and the chosen TCP port. For headless participants and post offices, see the
 > [role-specific listener defaults](deployment_guide.md#running-the-node).
 >
-> **At-rest secrets (all platforms):** identity/account keystores and protocol stores
-> are encrypted with PBKDF2-HMAC-SHA256 (600k rounds) + AES-256-GCM under the login
-> password and held as files under `~/.mesh-talk/`. If **Stay signed in** is enabled,
-> the resumable login credential is saved separately in the OS credential store.
-> On macOS, reading it requires Touch ID on supported systems.
+> **Local storage:** the desktop profile contains password-encrypted keystores,
+> a SQLCipher database and encrypted managed media. See the
+> [local storage design](../docs/ARCHITECTURE.md#local-storage-design).
+> With **Stay signed in**, the app stores the resumable login credential separately
+> in the platform credential store described below.
 
 ## Windows
 
@@ -25,8 +25,7 @@ timestamp server unset. For the published installer, follow the
 
 ### Secure Storage
 
-Protocol secrets are stored as PBKDF2 + AES-256-GCM encrypted files (see the
-at-rest note above). Optional saved-session credentials use Windows Credential Manager.
+Optional saved-session credentials use Windows Credential Manager.
 
 ### Notifications
 
@@ -52,8 +51,7 @@ temporary output is removed on success or failure. See the
 
 ### Secure Storage
 
-Protocol secrets are stored as PBKDF2 + AES-256-GCM encrypted files (see the
-at-rest note above). Optional saved-session credentials use the Secret Service API.
+Optional saved-session credentials use the Secret Service API.
 
 ### Notifications
 
@@ -82,8 +80,7 @@ notifications).
 
 ### Secure Storage
 
-Protocol secrets are stored as PBKDF2 + AES-256-GCM encrypted files (see the
-at-rest note above). Optional saved-session credentials use a device-local Keychain
+Optional saved-session credentials use a device-local Keychain
 item protected by the current Touch ID enrollment on supported macOS versions.
 
 ### Notifications

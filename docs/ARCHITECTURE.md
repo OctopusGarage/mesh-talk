@@ -181,11 +181,10 @@ SHA-256("mesh-talk-id-v1" ‖ ed25519_pub)[:16]` (32 hex).
 - **Account** (multi-device) — cross-device Ed25519. `account_id =
 SHA-256("mesh-talk-account-v1" ‖ pub)[:16]`. A **DeviceCertificate** is the account
   key's signature over a device key (domain `mesh-talk-device-cert-v1`), binding device→account.
-- **At rest** (`storage/encryption.rs`) — `salt(16) ‖ nonce(12) ‖ AES-256-GCM(secret)`,
-  key via **PBKDF2-HMAC-SHA256, 600k rounds**. Used by every store (device/account
-  keystore, event log, sent/received logs, ratchet sessions, channel senders, post office).
-  The record-store derivation uses ring and preserves the existing password bytes,
-  salt, iteration count and key bytes. SQLCipher owns its separate database KDF.
+- **At rest** — device and account keystores use `storage/encryption.rs`:
+  a 16-byte salt, a 12-byte nonce and AES-256-GCM ciphertext. Production keys
+  use PBKDF2-HMAC-SHA256 with 600,000 rounds. SQLCipher owns encryption and
+  key derivation for the indexed profile database. See [local storage design](#local-storage-design).
 - **Transport** (`transport/`, snow) — **Noise_XX_25519_ChaChaPoly_BLAKE2s** with a
   post-handshake identity exchange: each side signs `"mesh-talk-transport-auth-v1" ‖
 handshake_hash` and verifies the advertised X25519 == the Noise-authenticated static key
@@ -3030,28 +3029,16 @@ without manual review, define and test a separate redacted export mode.
 
 ## 8. Security posture (summary)
 
-Standard primitives + consistent domain separation; AEAD everywhere; PBKDF2-600k at rest;
-Noise XX with identity binding; Double-Ratchet + sender-key encryption with
-zeroize-on-drop; signed content-addressed log with fork detection; deterministic relay
-election; the sync `have` id-set is streamed in chunks so arbitrarily large conversations
-reconcile; the relay bounds its storage by event count and 512 MiB of ciphertext
-(LRU whole-conversation eviction) plus a 30-day maximum mailbox age, and its serve
-loop (round cap + idle timeout). Arrival metadata is committed only after event
-validation, before the event is persisted, so rejected uploads cannot grow the
-retention sidecar. The log validates once under exclusive access; duplicate
-events do not write arrival records. Forward secrecy remains limited by the
-initial DM bootstrap and static-recipient group key distribution described in
-section 2 and [the security policy](../SECURITY.md).
-Known limitations: device linking relies on
-the one-time pairing code (no separate SAS UX); backfill history travels as plaintext over
-the Noise channel. A new client's relay upload contains a pairwise opaque
-mailbox event: original authors, conversation IDs, kinds, timestamps, channel
-names, members, and file metadata are recipient-encrypted. The relay still
-sees authenticated connection identities, mailbox use, size buckets, and
-traffic timing. The mailbox wrapping has no forward secrecy against later
-device-key compromise. Previously stored V1 events remain readable until
-evicted. Details and operational limits are in
-[`post-office-metadata-privacy.md`](post-office-metadata-privacy.md).
+Noise authenticates peer devices. Signed events bind authors to content, and
+conversation encryption limits access to recipients. The [security policy](../SECURITY.md)
+describes the forward-secrecy limits of DM bootstrap and group key distribution,
+device-administrator access and software integrity.
+
+A post office can observe connection identities, mailbox use, size buckets and
+timing while it holds recipient-encrypted events. Mailbox wrapping provides no
+forward secrecy against later device-key compromise. See the
+[relay privacy guide](post-office-metadata-privacy.md) for visible metadata,
+legacy upload handling and retention.
 
 ## Retired profile and snapshot metadata
 

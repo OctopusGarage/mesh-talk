@@ -108,9 +108,9 @@ review before renaming.
 
 1. **Key Management**:
    - Never store private keys in plain text
-   - Identity/account keystores and all stores are encrypted at rest with
-     PBKDF2-HMAC-SHA256 (600k rounds) + AES-256-GCM under the login password
-     (`storage/encryption.rs`); zeroize sensitive material on drop
+   - Use the existing keystore, indexed database or encrypted media owner for
+     the data being persisted. Follow the [local storage design](../docs/ARCHITECTURE.md#local-storage-design)
+     and zeroize sensitive key material on drop.
    - Forward secrecy via the Double Ratchet (DMs) and the sender-key ratchet (channels);
      rotate channel epochs on membership change
 2. **Data Protection**:

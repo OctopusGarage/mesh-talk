@@ -146,48 +146,25 @@ bridges have different reachability requirements.
 
 ### Messages Not Sending
 
-**Symptoms:**
-
-- Messages appear to send but don't reach recipients
-- Error messages about failed delivery
-- Messages stay in "sending" status
-
-**Solutions:**
-
-1. **Check Peer Connections**
-   - Verify that peers are online and connected
-   - Restart the application to reestablish connections
-
-2. **Network Issues**
-   - Check for network connectivity problems
-   - Ensure no firewall is blocking TCP traffic
-
-3. **Application Restart**
-   - Restart Mesh-Talk on both sender and receiver
-   - Clear any cached connection data
+For an accepted direct message, select the clock beside its timestamp to
+inspect **Awaiting receipt**. If the last attempt has a recorded reason, use
+**Review delivery settings** or **Open diagnostics** to investigate it.
+Automatic retries keep the original message. A check mark confirms receipt by
+the recipient account. See [message states and recovery](../docs/help/topics/delivery.md).
 
 ### Messages Not Receiving
 
-**Symptoms:**
+Open **More → Connection** on the receiving desktop. Check the listening
+endpoint, the peer observation and its age. For a direct message, check that
+the sender has a reachable route and permission to send. For offline delivery,
+check the sender's post-office sending setting, the receiver's receiving
+setting and the availability of an eligible relay.
 
-- No incoming messages despite peers being online
-- Delayed message delivery
-- Messages arrive out of order
-
-**Solutions:**
-
-1. **Verify Listening Port**
-   - Ensure the application is listening on the correct port
-   - Check the startup messages for port information
-
-2. **Network Configuration**
-   - Verify that TCP connections can be established
-   - Check router and firewall settings
-
-3. **Check what the participant observed.** Read the TCP and discovery ports
-   printed at startup. Enter `/peers` to inspect the current roster or
-   `/probe <ip:discovery-port>` to send a discovery query to a known endpoint.
-   A sent query alone does not establish peer discovery or message delivery.
+On a headless participant, read the TCP and discovery ports printed at startup.
+Use `/peers` to inspect the roster or `/probe <ip:discovery-port>` to query a
+known endpoint. A successful discovery response identifies a peer. Delivery
+requires a separate exchange. For group history, see
+[recovery after reconnecting](../docs/help/topics/delivery.md#recover-group-messages-after-reconnecting).
 
 ## Platform-Specific Issues
 
@@ -294,107 +271,35 @@ not needed.
 
 ### Rust Compilation Errors
 
-**Symptoms:**
-
-- Compilation fails with error messages
-- Missing dependencies
-- Version conflicts
-
-**Solutions:**
-
-1. **Update Rust Toolchain**
-
-   ```bash
-   rustup update
-   ```
-
-2. **Install Missing Dependencies**
-   - Check the error message for missing system libraries
-   - Install required packages for your platform
-
-3. **Clean Build**
-   ```bash
-   cargo clean
-   cargo build --release
-   ```
+Read the first compiler or linker error and identify the missing tool or
+library. Check the [source build prerequisites](deployment_guide.md#prerequisites)
+for your platform, then retry the command that failed. For disk pressure, use
+`make clean-builds-dry-run` to preview the [build retention policy](../docs/build-retention.md).
 
 ### Node.js/NPM Issues
 
-**Symptoms:**
-
-- Frontend build failures
-- Missing npm packages
-- Version compatibility issues
-
-**Solutions:**
-
-1. **Update Node.js**
-   - Ensure you're using Node.js 22 or higher
-
-   ```bash
-   node --version
-   ```
-
-2. **Reinstall Dependencies**
-
-   ```bash
-   cd frontend
-   rm -rf node_modules
-   npm ci
-   ```
-
-3. **Clear npm Cache**
-   ```bash
-   npm cache clean --force
-   ```
+From the repository root, run `node --version` and check it against the
+[source build prerequisites](deployment_guide.md#nodejs-and-npm). To restore the
+locked frontend dependencies, run `npm ci --prefix frontend`, then retry
+`make frontend-build`. If installation fails, retain the first npm error
+and the package or registry it names.
 
 ## Performance Issues
 
 ### High CPU Usage
 
-**Symptoms:**
-
-- Application consumes excessive CPU resources
-- System slowdown
-- Fan running loudly
-
-**Solutions:**
-
-1. **Reduce Network Activity**
-   - Limit the number of simultaneous connections
-   - Reduce message frequency
-
-2. **Check Sync Activity**
-   - Messages sync as a bounded, append-only event log between the participating
-     devices — they are not broadcast to every peer
-   - A very large or frequently-changing conversation can drive repeated sync rounds;
-     restart the application if CPU stays pinned
-
-3. **System Monitoring**
-   - Use system monitoring tools to identify the cause
-   - Consider restarting the application
+Open **More → Connection → Overview** and choose **Start sampling**. Allow two
+readings for a CPU estimate. Record which process is busy, what the app is
+doing, and whether CPU usage falls after that operation finishes.
 
 ### High Memory Usage
 
-**Symptoms:**
-
-- Application memory usage keeps growing
-- System running low on memory
-- Application becomes unresponsive
-
-**Solutions:**
-
-1. **Message Cache**
-   - Mesh-Talk caches messages for performance
-   - Restart the application to clear the cache
-
-2. **Large Message Volume**
-   - Very large messages or high message volume can increase memory usage
-   - Consider breaking large messages into smaller chunks
-
-3. **Memory Leaks**
-   - If memory usage continues to grow, report the issue
-   - Provide detailed reproduction steps
+In the same sampling session, note resident memory before the operation,
+after it completes and after returning to idle. Repeat the action to see
+whether memory keeps growing. Record the process and readings before
+restarting the app. Shared pages can appear in multiple process totals.
+See the [resource monitor guide](../docs/performance-requirements.md#desktop-resource-monitor)
+for counter definitions and sampling limits.
 
 ## Advanced Troubleshooting
 
@@ -429,45 +334,20 @@ For discovery and delivery, use the participant commands above.
    netstat -an | grep ESTABLISHED
    ```
 
-3. **Monitor Network Traffic**
-   ```bash
-   # Monitor all network traffic from the application
-   sudo wireshark
-   ```
-
 ### Configuration Files
 
-Mesh-Talk anchors its data and configuration under the home directory:
-
-- **macOS / Linux**: `~/.mesh-talk/`
-- **Windows**: `%USERPROFILE%\.mesh-talk\`
-
-Per-account encrypted stores live under `~/.mesh-talk/accounts/<user_id>/`. Check these
-directories for:
-
-- Encrypted data stores (event logs, device/account keystores, ratchet + sender-key state)
-- Per-account history and config (`config_store`)
-- Log files
+By default the desktop app uses `~/.mesh-talk/` on macOS and Linux and
+`%USERPROFILE%\.mesh-talk\` on Windows. The `accounts/` directory holds the
+individual profiles. Application logs live in `logs/` under the desktop data
+directory. Use **More → Connection → Logs** to inspect relevant entries.
 
 ## Getting Help
 
-If you're unable to resolve your issue using this guide:
-
-1. **Check GitHub Issues**
-   - Search existing issues: https://github.com/yourusername/mesh-talk/issues
-   - If your issue isn't reported, create a new one
-
-2. **Provide Detailed Information**
-   When reporting an issue, include:
-   - Mesh-Talk version
-   - Operating system and version
-   - Exact error messages
-   - Steps to reproduce the issue
-   - Debug logs if applicable
-
-3. **Community Support**
-   - Ask in the project's GitHub Discussions if that feature is enabled, or open an issue
-     for a reproducible non-security bug
+Search the [project issue tracker](https://github.com/OctopusGarage/mesh-talk/issues)
+for the symptom. For a new bug report, include the Mesh-Talk version, OS version,
+steps to reproduce and exact error. Review any log excerpts for identifiers and
+network addresses before posting. For a suspected vulnerability, follow the
+[private reporting procedure](../SECURITY.md#reporting-a-vulnerability).
 
 For release-specific differences, check the
 [release notes](https://github.com/OctopusGarage/mesh-talk/releases) alongside this guide.
