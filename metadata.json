@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8WV2M2VYCB5P5X0FE323KRC",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 11,
+  "checkpoints_count": 13,
   "files_touched": [
     "crates/mesh-talk-core/src/node/dm.rs"
   ],
@@ -28,17 +28,31 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
+  "token_usage": {
+    "input_tokens": 2568,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 951168,
+    "output_tokens": 1223,
+    "api_call_count": 4
+  },
   "redaction": {
-    "replacements": 444140,
+    "replacements": 444226,
     "layers": {
-      "betterleaks": 258,
+      "betterleaks": 272,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 18,
+      "credential_value": 77,
       "credentialed_uri": 0,
-      "entropy": 444311,
+      "entropy": 444326,
       "key_context": 0,
       "provider_token": 1,
       "shell_stdin": 0
