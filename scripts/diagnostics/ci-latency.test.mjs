@@ -998,3 +998,12 @@ test("Linux sealed tool identity permits a consumer rerun without accepting anot
     assert.equal(result.status === 0 ? 0 : 1, expected, `${identity}: ${result.stderr}`);
   }
 });
+
+test("Intel Mac compiles native backend fixtures before timed scenario execution", () => {
+  const job = workflowJob(read("e2e-backend.yml"), "backend-platform");
+  const build = step(job, "Build native backend scenario binaries");
+  assert.match(build, /runner.os == 'macOS'/u);
+  assert.match(build, /timeout-minutes: 35/u);
+  assert.match(build, /backend-runner\.mjs --build-native/u);
+  assert.ok(job.indexOf(build) < job.indexOf("name: Run multi-process E2E"));
+});
