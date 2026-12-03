@@ -53,15 +53,16 @@ descriptions, message notes and independently retained attachment bytes, even
 after source history has been cleared. Both destinations use the same encrypted
 recovery archive; Google sign-in does not replace its separate recovery key.
 
-Snapshot schema 5 carries logical collection records, including durable removal
+The archive carries logical collection records, including durable removal
 tombstones. Restore retains the account identity, generates a fresh device, and
 re-encrypts the collection and retained files under the new local password.
 Expired message content and file access stay unavailable, and removal records
 continue to reject stale edits within the same generation. Retained files remain
 subject to live references and the 64 MiB per-file bound; missing bytes stay
 card-only and are counted separately in the preview. Ordinary media and retained
-Favorite files share the archive's aggregate media budget. Older snapshots remain
-readable but contain no Favorites. See [backup coverage](backup-recovery.md).
+Favorite files share the archive's aggregate media budget. Restore also supports
+the early schema-4 Favorites format. Archives created before Favorites support
+contain no collection records. See [snapshot compatibility](backup-recovery.md#snapshot-compatibility).
 
 ## Synchronization
 
