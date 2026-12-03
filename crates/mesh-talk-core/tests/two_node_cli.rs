@@ -1,8 +1,7 @@
 //! Two-process integration rig for the "online direct DM" slice: two real
-//! `mesh-talk-node` processes discover each other over UDP broadcast on
-//! loopback, then one DMs the other and we assert the recipient prints the
+//! `mesh-talk-node` processes discover each other through local UDP discovery, then one DMs the other and we assert the recipient prints the
 //! decrypted message. `#[ignore]`d — spawns real processes and uses UDP
-//! broadcast, which can be blocked/flaky in sandboxed CI. Run explicitly:
+//! discovery, which can be blocked/flaky in sandboxed CI. Run explicitly:
 //!   nice -n 10 cargo test -p mesh-talk-core --test two_node_cli -- --ignored
 //!
 //! SPEED: the `mesh-talk-node` binary handed to this test is built with the
@@ -136,7 +135,7 @@ fn await_discovery(node: &mut CliNode, want_uid: &str, who: &str) {
 }
 
 #[test]
-#[ignore = "spawns two real processes using UDP broadcast; run with --ignored"]
+#[ignore = "spawns two real processes using UDP discovery; run with --ignored"]
 fn two_cli_nodes_exchange_a_dm() {
     let dir = tempfile::tempdir().expect("tempdir");
     // An uncommon shared discovery port for the rig, perturbed per-run by the

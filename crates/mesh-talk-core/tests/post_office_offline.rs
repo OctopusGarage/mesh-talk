@@ -1,8 +1,7 @@
 //! Three-process offline-delivery rig for the post-office slice: a `--post-office`
 //! relay + Alice + Bob. Bob goes offline; Alice DMs him (direct fails, the relay
 //! holds an opaque encrypted wrapper); Bob returns and his drain decrypts it.
-//! `#[ignore]`d — three real processes, a slow-starting post office (~15-25s cold
-//! start: two KDFs), and UDP broadcast. Run explicitly:
+//! `#[ignore]`d — starts three real processes and uses UDP discovery. Run explicitly:
 //!   nice -n 10 cargo test -p mesh-talk-core --test post_office_offline -- --ignored
 
 #[path = "support/cli_output.rs"]
@@ -252,7 +251,7 @@ fn await_peer(node: &mut CliNode, want_uid: &str, who: &str) {
 }
 
 #[test]
-#[ignore = "three real processes incl. a slow post office + UDP broadcast; run with --ignored"]
+#[ignore = "three real processes including a post office + UDP discovery; run with --ignored"]
 fn offline_dm_delivered_via_post_office() {
     let dir = tempfile::tempdir().expect("tempdir");
     // Perturb the shared discovery port per-run, in a range disjoint from

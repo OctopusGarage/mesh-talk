@@ -2,7 +2,7 @@
 //! the same keystore; her `/history` shows both her sent message (from the local
 //! sidecar) and Bob's reply (decrypted from the durable log) — proving message
 //! history survives a real process restart. No post office: history comes purely
-//! from disk. `#[ignore]`d (real processes + UDP broadcast). Run explicitly:
+//! from disk. `#[ignore]`d (real processes + UDP discovery). Run explicitly:
 //!   nice -n 10 cargo test -p mesh-talk-core --test persistent_history -- --ignored
 //!
 //! SPEED: the `mesh-talk-node` binary handed to this test is built with the
@@ -146,7 +146,7 @@ fn await_peer(node: &mut CliNode, want_uid: &str, who: &str) {
 }
 
 #[test]
-#[ignore = "real processes + UDP broadcast; run with --ignored"]
+#[ignore = "real processes + UDP discovery; run with --ignored"]
 fn message_history_survives_restart() {
     let dir = tempfile::tempdir().expect("tempdir");
     // Perturbed per-run, disjoint from the other rigs' ranges (47600.., 48700..).
