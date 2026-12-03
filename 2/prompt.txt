@@ -1,0 +1,12 @@
+基于requirements-work分析，以下这个需求是否已经记录到roadmap了，目前具体详细都记录了啥：
+
+“
+前端市場
+Sdk 后端服务，cli, skill，mcp tui 分离
+”
+
+continue；continue；continue；continue；continue；continue；continue；continue；
+
+---
+
+我的意思是后端服务是通用的，前端可以定制，同时可以提供通用的mesh talk app SDK，这样用户也可以使用这个sdk来完全构建和定制自己的mesh talk app, continue;continue;continue;continue;continue;continue;
