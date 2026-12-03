@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8Y8QYB55G8AZ85M841GE2JV",
+  "session_id": "01a23a5f-9389-7792-ae8e-78d588d7b661",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-03T15:35:38.177659Z",
+  "branch": "fix/ci-offline-custody",
+  "checkpoints_count": 4,
+  "save_step_count": 2,
+  "files_touched": [],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "6d7028e78324",
+  "checkpoint_transcript_start": 2924,
+  "transcript_lines_at_start": 2924,
+  "compact_transcript_start": 485,
+  "token_usage": {
+    "input_tokens": 6015,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1298176,
+    "output_tokens": 1059,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 104,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 103,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 46
+  }
+}
