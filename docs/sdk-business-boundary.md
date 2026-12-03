@@ -137,6 +137,33 @@ accepts/returns the SDK signer rather than a dalek secret-key object; known
 workspace consumers infer that type. This source-level helper change does not
 change account/device identifiers, wire formats or credential records.
 
+## Receiving SDK diagnostics
+
+Mesh Foundation libraries emit Rust `log` records. The executable installs the
+process logger once and chooses the target filter, formatter and destination.
+For example, a desktop host using the existing Tauri plugin can select storage
+warnings for its local file sink with this builder configuration:
+
+```rust
+tauri_plugin_log::Builder::new()
+    .level(log::LevelFilter::Off)
+    .level_for("mesh_storage::record_log", log::LevelFilter::Warn)
+    .targets([tauri_plugin_log::Target::new(
+        tauri_plugin_log::TargetKind::LogDir { file_name: None },
+    )])
+```
+
+Apply configuration to the host's existing builder before installation. The
+example selects one SDK module; Mesh Talk's desktop builder also admits app
+diagnostics and uses its bounded file writer. A custom Rust host can implement
+`log::Log` to route records by metadata and format each accepted record for
+its destination. Target and level are process-wide selectors. For an operation
+that must react to replacement durability, inspect the typed
+`ReplacementDurability::DirectorySyncPending` result. For mailbox spool deposit
+timing, `deposit_observed` accepts a callback scoped to that deposit; keep it
+fast. Service operators receive the privacy-filtered events described in
+[desktop and service diagnostics](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
 ## Updating the SDK
 
 Upgrade all Mesh Foundation dependencies together, regenerate Cargo.lock and run

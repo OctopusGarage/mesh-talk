@@ -180,6 +180,14 @@ fn desktop_logger(logs_dir: PathBuf, debug_build: bool) -> tauri_plugin_log::Bui
     tauri_plugin_log::Builder::new()
         .targets(targets)
         .level(configured_log_level(debug_build))
+        .level_for(
+            mesh_talk_core::storage::SQL_WORK_TARGET,
+            LogLevelFilter::Info,
+        )
+        .level_for(
+            mesh_talk_core::postoffice::diagnostics::HEALTH_TARGET,
+            LogLevelFilter::Info,
+        )
         .level_for(GRAPHICS_LOG_TARGET, LogLevelFilter::Info)
         .level_for(STARTUP_LOG_TARGET, LogLevelFilter::Info)
         .level_for(
@@ -433,6 +441,37 @@ mod tests {
         fs::remove_file(&slot).unwrap();
         assert!(!prepare_logger(root.path().into(), false).1);
         assert_eq!(fs::read_to_string(slot).unwrap(), "old-session\n");
+    }
+
+    #[test]
+    fn sdk_warning_reaches_release_file_and_redacted_summary_once() {
+        let dir = TempDir::new().unwrap();
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = desktop_logger(dir.path().into(), false)
+            .split(app.handle())
+            .unwrap();
+        for (target, level, message) in [
+            (
+                "mesh_storage::record_log",
+                log::Level::Warn,
+                "private local context",
+            ),
+            ("mesh_connect::net", log::Level::Debug, "private address"),
+        ] {
+            writer.log(
+                &log::Record::builder()
+                    .target(target)
+                    .level(level)
+                    .args(format_args!("{message}"))
+                    .build(),
+            );
+        }
+        let sample = history::tail(dir.path()).unwrap();
+        assert_eq!(sample.text.matches("private local context").count(), 1);
+        assert!(!sample.text.contains("private address"));
+        let report = history::report(&sample);
+        assert!(report.contains("Recognized records: 1\nWarnings: 1\nErrors: 0"));
+        assert!(!report.contains("private"));
     }
 
     #[test]

@@ -653,7 +653,11 @@ Operational logging performs no idle sweep. Desktop retention uses two ordered a
 plus the active volume, and diagnostic reads consume at most 64 KiB of input across
 those files. Desktop records are capped at 8 KiB and a failed write retains only a counter.
 Managed macOS and Windows node output reclaims the previous volume on write,
-with two 256 KiB volumes and a 4 KiB record limit. Validate real writer rollover,
+with two 256 KiB volumes and a 4 KiB record limit. Relay health tracking retains
+one episode for each of four fixed operations. A subsequent failure can publish
+a cumulative update once per minute per continuing episode. Recovery clears that
+operation's state. Idle nodes create no reporting timer or storage queries.
+Validate real writer rollover,
 restart and failed rotation before adjusting these budgets. See
 [operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 Record startup timings at their actual milestone. The desktop log records

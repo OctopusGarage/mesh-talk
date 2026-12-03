@@ -2965,7 +2965,7 @@ attempts by command name, with at most 256 names per window and a drop counter.
 Handled requests drive emission after a five-second window. The observer
 starts no periodic worker and records no arguments. The
 [headless CLI](../crates/mesh-talk-core/src/bin/mesh-talk-node.rs) installs a
-separate opt-in sink for selected SQL work records. It does not share the
+target filter for opt-in SQL writes and physical work records. It does not share the
 desktop file sink. Operational logs and these counters serve diagnostics.
 The [signed event log](#3-event-log--sync-eventlog) serves durable protocol
 reconciliation, and the history projection serves chat views.
@@ -2980,6 +2980,17 @@ policy. Earlier launchd stdout/stderr files remain available for manual review.
 At the first write failure a managed node attempts one fixed OS diagnostic
 (macOS system log or Windows Application event 101). A later successful write
 records the loss count. Interactive nodes retain their ordinary stdout interface.
+
+Managed nodes also admit the dedicated relay health target. Each transition
+carries Unix seconds, severity, a fixed operation and a coarse failure class. A failed ingest write,
+deferred archive or physical cleanup, or retryable maintenance slice starts a
+separate episode. An episode reports the first failure, the cumulative count
+on the next failure after a minute, and a recovery with total failures and
+monotonic elapsed milliseconds. Only a newly committed append establishes
+ingest recovery. The counters live with the relay and reset on restart.
+A terminal service error gets a sanitized exit category. SQL and physical
+progress targets remain opt-in. Raw dependency logs can carry addresses or
+paths and stay outside the service allowlist. See [SDK logging](sdk-business-boundary.md#receiving-sdk-diagnostics).
 
 ## 6. Binaries
 

@@ -25,6 +25,14 @@ pub(super) fn managed() -> bool {
     OUTPUT.get().is_some()
 }
 
+pub(super) fn health_line(level: log::Level, args: std::fmt::Arguments<'_>) -> String {
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    format!("unix_seconds={timestamp} level={level} {args}")
+}
+
 /// Classify startup and runtime failures without copying error text or paths.
 pub(super) fn exit_category(mut error: &(dyn std::error::Error + 'static)) -> &'static str {
     loop {
@@ -155,6 +163,61 @@ impl ServiceOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn managed_logger_only_writes_allowed_targets_and_levels() {
+        use crate::{HEALTH_TARGET, NodeLogger, PHYSICAL_WORK_TARGET, SQL_WORK_TARGET};
+        let dir = tempfile::tempdir().unwrap();
+        let mut sink = ServiceOutput {
+            dir: dir.path().into(),
+            active: None,
+            bytes: 0,
+            dropped: 0,
+        };
+        for (managed, trace_work) in [(true, false), (false, true)] {
+            let logger = NodeLogger {
+                managed,
+                trace_work,
+            };
+            for (target, level, message) in [
+                (
+                    HEALTH_TARGET,
+                    log::Level::Warn,
+                    "operation=maintenance state=deferred",
+                ),
+                (SQL_WORK_TARGET, log::Level::Info, "sql counter"),
+                (PHYSICAL_WORK_TARGET, log::Level::Debug, "physical counter"),
+                ("mesh_connect::net", log::Level::Warn, "private address"),
+                (
+                    "mesh_talk_core::node::node",
+                    log::Level::Info,
+                    "sql-write-work private payload",
+                ),
+            ] {
+                logger.route(
+                    &log::Record::builder()
+                        .target(target)
+                        .level(level)
+                        .args(format_args!("{message}"))
+                        .build(),
+                    |line| {
+                        assert!(!sink.record(line));
+                    },
+                );
+            }
+            let file = fs::read_to_string(dir.path().join("service.log")).unwrap();
+            assert_eq!(file.lines().count(), if managed { 1 } else { 3 });
+            assert!(file.starts_with("unix_seconds="));
+            assert_eq!(
+                file.matches("level=WARN operation=maintenance state=deferred")
+                    .count(),
+                1
+            );
+            assert_eq!(file.contains("sql counter"), trace_work);
+            assert_eq!(file.contains("physical counter"), trace_work);
+            assert!(!file.contains("private"));
+        }
+    }
+
     #[test]
     fn failure_category_omits_private_details() {
         let error = io::Error::new(io::ErrorKind::PermissionDenied, "/private/account/example");

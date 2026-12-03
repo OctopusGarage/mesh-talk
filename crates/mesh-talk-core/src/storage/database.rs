@@ -772,7 +772,7 @@ impl EncryptedDatabase {
                         // when release builds compile general INFO macros out.
                         let metadata = log::Metadata::builder()
                             .level(log::Level::Info)
-                            .target("mesh_talk_core::node::node")
+                            .target(crate::storage::SQL_WORK_TARGET)
                             .build();
                         let logger = log::logger();
                         if logger.enabled(&metadata) {

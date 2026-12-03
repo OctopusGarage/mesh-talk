@@ -272,6 +272,28 @@ mod tests {
     }
     #[test]
     fn relay_ingest_observation_counts_real_outcomes_without_changing_business_state() {
+        use crate::postoffice::diagnostics::HEALTH_TARGET;
+        // libtest runs other fixtures concurrently. Capture only this test thread.
+        thread_local! {
+            static CAPTURE: std::cell::RefCell<Option<Vec<String>>> = const { std::cell::RefCell::new(None) };
+        }
+        struct Capture;
+        impl log::Log for Capture {
+            fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+                metadata.target() == HEALTH_TARGET && CAPTURE.with_borrow(Option::is_some)
+            }
+            fn log(&self, record: &log::Record<'_>) {
+                if self.enabled(record.metadata()) {
+                    CAPTURE.with_borrow_mut(|rows| {
+                        rows.as_mut().unwrap().push(record.args().to_string())
+                    });
+                }
+            }
+            fn flush(&self) {}
+        }
+        log::set_logger(&Capture).unwrap();
+        log::set_max_level(log::LevelFilter::Info);
+        CAPTURE.set(Some(Vec::new()));
         let mut business = Vec::new();
         for enabled in [false, true] {
             let root = tempfile::tempdir().unwrap();
@@ -353,6 +375,31 @@ mod tests {
                 after - before,
                 office.state.physical_charge().unwrap().event_count,
             ));
+            assert!(matches!(
+                office.ingest(mailbox.wrap(&next).unwrap()),
+                Err(LogError::Database(_))
+            ));
+            database
+                .transaction(|c| {
+                    c.execute_batch("DROP TRIGGER fail_observed_ingest")?;
+                    Ok(())
+                })
+                .unwrap();
+            assert!(matches!(
+                office.ingest(mailbox.wrap(&next).unwrap()).unwrap(),
+                AppendOutcome::Appended
+            ));
+            let lines = CAPTURE.replace(Some(Vec::new())).unwrap();
+            assert_eq!(lines.len(), 2);
+            assert!(
+                lines[0]
+                    .starts_with("operation=ingest_write state=deferred failures=1 elapsed_ms=")
+            );
+            assert!(
+                lines[1]
+                    .starts_with("operation=ingest_write state=recovered failures=2 elapsed_ms=")
+            );
+            assert!(lines.iter().all(|line| !line.contains("fixture")));
         }
         assert_eq!(
             business[0], business[1],

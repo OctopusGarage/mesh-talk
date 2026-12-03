@@ -27,6 +27,14 @@ point. A shared file keeps lookup and updates simple when the reader has little
 prior context. Revisit the organization if topic headings and search no longer
 make relevant decisions easy to find.
 
+## Route SDK and relay diagnostics at the host boundary
+
+Libraries publish diagnostic records through the process logger. Each executable
+owns filtering, formatting and retention. Managed relays admit fixed operational
+targets so routine failures can be diagnosed without collecting raw dependency
+messages or network addresses. See the [logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+and [SDK integration example](sdk-business-boundary.md#receiving-sdk-diagnostics).
+
 ## Choose communication APIs by audience and completion evidence
 
 Account, group and certified sibling scopes determine who can participate.

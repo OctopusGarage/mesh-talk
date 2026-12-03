@@ -46,6 +46,27 @@ fn command(root: &Path, extras: &[String]) -> Command {
     .args(extras);
     cmd
 }
+#[test]
+fn managed_startup_failure_reaches_service_file_once_without_private_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let private = dir.path().join("private-missing-federation.conf");
+    let output = command(dir.path(), &[])
+        .arg("--bridge")
+        .arg("--service-log-dir")
+        .arg(dir.path())
+        .arg("--federation-config")
+        .arg(private)
+        .env_remove("MESH_TALK_TRACE_WORK")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let raw = std::fs::read_to_string(dir.path().join("service.log")).unwrap();
+    assert_eq!(raw.matches("level=ERROR operation=service_exit").count(), 1);
+    assert!(raw.starts_with("unix_seconds="));
+    assert!(!raw.contains("private-missing"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-missing"));
+}
+
 impl Relay {
     fn start(root: &Path, extras: &[String]) -> (Self, u16) {
         let mut child = command(root, extras)
