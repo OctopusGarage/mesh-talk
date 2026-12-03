@@ -40,7 +40,7 @@ Runs the real AI eval suite. Configure a model provider with:
   AI_EVAL_COMMAND='claude -p --output-format text --permission-mode dontAsk'
 
 The command receives the full eval prompt on stdin and must print a JSON object:
-  {"case_id":"MT-AI-001","pass":true,"score":0.9,"findings":[],"evidence":[],"required_improvements":[]}
+  {"case_id":"MT-AI-001","pass":true,"score":0.9,"findings":[],"evidence":["specific observation from the supplied source"],"required_improvements":[]}
 `);
 }
 
@@ -147,9 +147,15 @@ function validateResult(testCase, result) {
     errors.push(`case_id mismatch: expected ${testCase.id}, got ${result.case_id}`);
   }
   if (typeof result.pass !== "boolean") errors.push("pass must be boolean");
-  if (typeof result.score !== "number") errors.push("score must be number");
+  if (!Number.isFinite(result.score) || result.score < 0 || result.score > 1) {
+    errors.push("score must be a number between 0 and 1");
+  }
   if (!Array.isArray(result.findings)) errors.push("findings must be an array");
-  if (!Array.isArray(result.evidence)) errors.push("evidence must be an array");
+  if (!Array.isArray(result.evidence)) {
+    errors.push("evidence must be an array");
+  } else if (result.pass === true && !result.evidence.some((item) => typeof item === "string" && item.trim())) {
+    errors.push("a passing verdict requires written evidence");
+  }
   if (!Array.isArray(result.required_improvements)) {
     errors.push("required_improvements must be an array");
   }

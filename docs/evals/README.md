@@ -133,9 +133,10 @@ AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --sui
 
 `make eval-smoke` checks deterministic repository contracts and required scenario
 wiring without calling a model. `make ai-eval` runs the source cases above using
-`AI_EVAL_COMMAND` or the configured HTTP provider. A missing provider is **not
-run**, not a model-backed pass. The runner records per-case results and binds the
-report to the supplied source context. Exit success alone does not establish
+the non-interactive command configured in `AI_EVAL_COMMAND`. To use an HTTP
+provider, configure that command to call it. The runner exits with an error
+when the command is missing. It requires a score in the range 0–1 and written
+evidence for a passing verdict, and records the supplied source paths per case. Exit success alone does not establish
 runtime messaging, native UI behavior or usability.
 
 Run focused checks while changing a feature. Before PR/review, use the required

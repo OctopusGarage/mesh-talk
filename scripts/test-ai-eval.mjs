@@ -81,6 +81,35 @@ process.stdin.on("end", () => {
   assert.deepEqual(failedReport.cases[0].errors, ["AI_EVAL_COMMAND exited with 2"]);
 });
 
+test("ai eval rejects passing verdicts with empty evidence or out-of-range scores", (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "mesh-eval-verdict-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const provider = join(tmp, "provider.mjs");
+  const report = join(tmp, "report.json");
+  writeFileSync(provider, 'process.stdin.resume(); process.stdin.on("end", () => console.log(process.env.TEST_VERDICT));');
+  const valid = {
+    case_id: "MT-AI-001",
+    pass: true,
+    score: 1,
+    findings: [],
+    evidence: ["source observation"],
+    required_improvements: [],
+  };
+  for (const [override, expected] of [
+    [{ score: 2 }, /score/],
+    [{ evidence: [] }, /evidence/],
+    [{ evidence: ["  "] }, /evidence/],
+  ]) {
+    const result = runEval(["--case", valid.case_id, "--report", report], {
+      AI_EVAL_COMMAND: `"${process.execPath}" "${provider}"`,
+      TEST_VERDICT: JSON.stringify({ ...valid, ...override }),
+    });
+    assert.equal(result.status, 1);
+    const [entry] = JSON.parse(readFileSync(report, "utf8")).cases;
+    assert.match(entry.errors.join(" "), expected);
+  }
+});
+
 test("ai eval resolves its suite from checkout paths containing spaces", (t) => {
   const checkout = mkdtempSync(join(tmpdir(), "mesh talk-checkout-"));
   t.after(() => rmSync(checkout, { recursive: true, force: true }));
@@ -185,7 +214,7 @@ process.stdin.on("data", chunk => input += chunk);
 process.stdin.on("end", () => {
   if (!input.includes("PRIMARY_SOURCE") || !input.includes("DELEGATED_VALIDATION")) throw Error("Missing production context");
   if (!input.includes("STATUS_COPY") || input.includes("UNRELATED_COPY")) throw Error("Incorrect translation context");
-  console.log(JSON.stringify({case_id:"MT-CONTEXT-001",pass:true,score:1,findings:[],evidence:[],required_improvements:[]}));
+  console.log(JSON.stringify({case_id:"MT-CONTEXT-001",pass:true,score:1,findings:[],evidence:["DELEGATED_VALIDATION"],required_improvements:[]}));
 });`);
   const result = runEval(["--suite", suite, "--report", report], {
     AI_EVAL_COMMAND: `"${process.execPath}" "${provider}"`,
