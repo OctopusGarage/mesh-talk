@@ -1,0 +1,6 @@
+再看看目前这个项目
+
+去中心机制，同步数据协议，加密层
+整个业务的分层模块都是怎样的
+
+analyze；analyze；analyze；analyze；analyze；
