@@ -3,7 +3,7 @@
 Mesh Foundation supplies generic authenticated byte sessions, opaque replication,
 cryptographic state machines, encrypted records, mailbox quota mechanisms and
 verified blob transfer. It does not own chat events, group permissions or App
-lifecycle. The consumer pins the coordinated SDK packages to `=0.1.0-alpha.6` on crates.io;
+lifecycle. The consumer pins the coordinated SDK packages to `=0.1.0-alpha.7` on crates.io;
 Cargo.lock records their registry checksums.
 
 `mesh-talk-protocol` is application-owned and not published. It preserves the

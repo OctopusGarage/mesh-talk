@@ -3396,9 +3396,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-blob"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05fb94e23e3fc063b6f4dffeba8a28fbeda7c1a4db839ceb833fd92df0f96f21"
+checksum = "1bada6fa97b61a373af2e156b59a3672eb16f7d95ab36a72b675616708499bd5"
 dependencies = [
  "aes-gcm",
  "futures-util",
@@ -3412,9 +3412,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-connect"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e097cca3eab6ef4b92b57ac80fea08a505f9ce05e32cbf0bfd663a754af589b4"
+checksum = "7a171be9042366a76a2fb3225ab450614a2c8729e9c4cce9eb71e0899534567c"
 dependencies = [
  "futures-util",
  "if-addrs",
@@ -3428,9 +3428,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-e2ee"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9c896f2e6184349afa6a002ec1cbc98765c913bff85e57ddabe2c7fb4ca8902"
+checksum = "cf9239097cf287c1260b1e7e633dbff804801d3a0d3f125c4e6ce90998a3bd9f"
 dependencies = [
  "aes-gcm",
  "bincode",
@@ -3444,9 +3444,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-identity"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "381024367708317bf465a72e1f30fea06b7378f51215d0ea53f524592509d1be"
+checksum = "00c9c8ecc5165346a87c36bd630111d272ac416ef3a97c1d424263471fbb078c"
 dependencies = [
  "bincode",
  "ed25519-dalek",
@@ -3463,9 +3463,9 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-mailbox"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1c572789f73e6d50c38811fd411afb79d93d41915e14599815d93911427d479"
+checksum = "74ba8aba019153b16e47677647e611979bd1764def6153b82c5eac622b071c5c"
 dependencies = [
  "mesh-foundation-replication",
  "serde",
@@ -3474,18 +3474,18 @@ dependencies = [
 
 [[package]]
 name = "mesh-foundation-replication"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "500880c32e710e94179c01cdb4d6257a279585dea8d32e5d80c401a6a9eb5573"
+checksum = "7a7447ca65c70867b1381305bde63dd604d6f900461014ae8ca1767be508662b"
 dependencies = [
  "sha2 0.10.9",
 ]
 
 [[package]]
 name = "mesh-foundation-storage"
-version = "0.1.0-alpha.6"
+version = "0.1.0-alpha.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d347d67fc48f721c801227be6ff8b05b011512ae6255e7664a966e7058683474"
+checksum = "7f5652856812413070fea961680c89f82de035376df466b70e5e18307cbeb85d"
 dependencies = [
  "aes-gcm",
  "bincode",
