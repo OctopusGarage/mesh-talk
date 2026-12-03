@@ -204,10 +204,7 @@ impl Node {
             }
             Ok(())
         })?;
-        for (peer, conv) in delivery {
-            let _ = self.deliver_direct(&peer, conv).await;
-            let _ = self.replicate_to_post_office(conv).await;
-        }
+        self.sync_published_device_events(delivery).await;
         Ok(())
     }
 

@@ -15,6 +15,7 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 | React to or recall a group message | [Group message actions](../crates/mesh-talk-core/src/node/message_actions.rs), reached through the reaction or recall API | Device-scoped actions seal for the current member set and recheck membership and epoch at commit. Account-group operations preserve their own admission and replay evidence. |
 | Change a group announcement or membership | [Group metadata](../crates/mesh-talk-core/src/node/group_metadata.rs), `set_channel_announcement_if`, or the corresponding [invitation and acceptance operations](../crates/mesh-talk-core/src/node/channels.rs) | Each operation enforces the actor's authority and applies its signed state transition. Rendering an announcement as chat text alone cannot update group state. |
 | Synchronize my devices | [Account sync](../crates/mesh-talk-core/src/node/account_sync.rs) and [account documents](../crates/mesh-talk-core/src/node/account_documents) | The category owner defines portable state, merge/deletion behavior and policy. For example, a supported account preference uses `set_account_preference`. An authorized sibling receives only enabled data. |
+| Publish my avatar, introduction or display name to eligible known devices | [Account profile edits](../crates/mesh-talk-core/src/node/account_profile_io.rs), `save_account_profile_if`, or [avatar publication](../crates/mesh-talk-core/src/node/profile_io.rs), `set_avatar_if` | A signed profile revision establishes authorship. Publication selects eligible peer devices, excluding post offices as readers. A newly discovered eligible peer can receive the retained revision. |
 | Offer an attachment or retrieve its bytes | [Files](../crates/mesh-talk-core/src/node/files.rs), `enqueue_file_to_account` or `enqueue_file_channel_progress_expiring_if`, and [consent](../crates/mesh-talk-core/src/node/file_consent.rs) | A durable offer has a message identity. Availability, permission to fetch, verified completion and readiness to save each have their own evidence. |
 | Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling addresses a particular live device. WebRTC negotiates the media path. A stale offer has no offline delivery obligation. |
 
@@ -62,7 +63,9 @@ own [network contracts](network-design-reference.md#module-inventory-and-contrac
   synchronization. If every attempted append fails, reactions return the last
   error. An authorized recall can still commit its local tombstone. Both allow
   a local effect with zero targets. The legacy device-addressed reaction has
-  its own wire payload and shares the post-acceptance delivery operation.
+  its own wire payload. The DM owner selects the recipient, seals the payload
+  and admits the signed event. Direct and office sync for these controls and
+  foreground profile edits share the [outbound sync owner](../crates/mesh-talk-core/src/node/serving.rs).
 - For new work, extend the typed entry point with matching authority, durability
   and recovery semantics. Keep routing, per-device crypto and office selection
   out of UI commands and content codecs. A feature needing different semantics
@@ -74,3 +77,23 @@ own [network contracts](network-design-reference.md#module-inventory-and-contrac
   Select real sender/receiver tests plus the rejection or recovery case the
   change can affect. Use the [local SDK consumer procedure](sdk-business-boundary.md#cross-repository-consumer-acceptance)
   for paired development.
+
+## Following a channel across layers
+
+| Boundary | Production path and responsibility |
+| --- | --- |
+| Host lifecycle | [Desktop owner commands](../src-tauri/src/owner_commands.rs) and [integration grants](../crates/mesh-talk-integrations/src/host.rs) authorize admission. A host can schedule a flush after returning a logical ID. The [outgoing message owner](../crates/mesh-talk-core/src/node/outgoing_message.rs) handles the accepted destination. |
+| Sibling state | [Preference commands](../src-tauri/src/chat_commands/sync.rs) call the local state owner. A committed change wakes the enabled category. The [account exchange](../crates/mesh-talk-core/src/node/account_session.rs) verifies the full certified sibling identity on both ends. Duplicate logical messages from direct and linked copies converge in history. |
+| Group governance | [Metadata commands](../src-tauri/src/chat_commands/channel_metadata.rs) submit a field change and expected revision. The [metadata protocol](../crates/mesh-talk-core/src/node/group_metadata.rs) owns authority, key release and signed revisions. A replica supplying ciphertext cannot grant membership. |
+| Delivery receipts | The [receipt protocol](../crates/mesh-talk-core/src/node/delivery_receipt.rs) seals evidence for the original sender and matches the signed account, device and original event. Receiving an own-device history copy cannot confirm delivery to another account. |
+| Calls | [Desktop signaling](../src-tauri/src/chat_commands/messaging.rs) delegates to the live-device API. The [call owner](../frontend/src/store/calls.ts) owns the ICE/media session, its timeout and retirement. Recheck both paths when changing a call. |
+
+For a cross-channel review, run the local Foundation consumer with
+`--capability core-communication-channel-contracts`. Add the account-send,
+account-action, group-action and DM-file selectors for changes to those writers
+(see [the validation contracts](../crates/mesh-talk-core/validation.json)).
+Exercise offline topology changes with the ignored `post_office_offline` and
+`channel_peer_recovery` CLI targets. For live media use the
+[browser media test](../frontend/e2e/call-media.spec.ts) alongside the
+authenticated signaling loopback. The browser harness substitutes signaling
+and supplies generated media devices.

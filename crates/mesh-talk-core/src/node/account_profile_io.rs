@@ -302,10 +302,7 @@ impl Node {
             }
             Ok(())
         })?;
-        for (peer, conversation) in deliveries {
-            let _ = self.deliver_direct(&peer, conversation).await;
-            let _ = self.replicate_to_post_office(conversation).await;
-        }
+        self.sync_published_device_events(deliveries).await;
         Ok(())
     }
 

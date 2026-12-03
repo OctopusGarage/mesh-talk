@@ -295,6 +295,18 @@ impl PostOfficeDrainSchedule {
 }
 
 impl Node {
+    /// Best-effort propagation of already published per-device events. Keep
+    /// both attempts independent so an offline device can use office custody.
+    pub(super) async fn sync_published_device_events(
+        self: &std::sync::Arc<Self>,
+        accepted: impl IntoIterator<Item = (PeerRecord, ConversationId)>,
+    ) {
+        for (peer, conv) in accepted {
+            self.deliver_direct(&peer, conv).await.ok();
+            self.replicate_to_post_office(conv).await.ok();
+        }
+    }
+
     /// Dial `peer` directly and run one sync round for `conv`. Best-effort: the
     /// peer may be offline, in which case the dial fails.
     pub(in crate::node) async fn deliver_direct(

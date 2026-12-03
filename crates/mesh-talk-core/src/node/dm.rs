@@ -42,7 +42,7 @@ impl Node {
             self.append_event(conv, EventKind::React, sealed)?;
             self.record_my_reaction(conv, now_millis(), payload)
         })?;
-        self.deliver_dm_controls([(peer, conv)]).await;
+        self.sync_published_device_events([(peer, conv)]).await;
         Ok(())
     }
 
@@ -74,7 +74,7 @@ impl Node {
             }
             commit_effect()
         })?;
-        self.deliver_dm_controls(accepted).await;
+        self.sync_published_device_events(accepted).await;
         Ok(())
     }
 
@@ -103,16 +103,6 @@ impl Node {
             }
         }
         last_error
-    }
-
-    async fn deliver_dm_controls(
-        self: &std::sync::Arc<Self>,
-        accepted: impl IntoIterator<Item = (PeerRecord, ConversationId)>,
-    ) {
-        for (peer, conv) in accepted {
-            self.deliver_direct(&peer, conv).await.ok();
-            self.replicate_to_post_office(conv).await.ok();
-        }
     }
 
     /// Prepare the signed device offers from one synchronized log snapshot.

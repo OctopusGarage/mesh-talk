@@ -29,6 +29,9 @@
         "docs/communication-channels.md",
         "crates/mesh-talk-core/src/node/message_actions.rs",
         "crates/mesh-talk-core/src/node/call.rs",
+        "crates/mesh-talk-core/src/node/profile_io.rs",
+        "crates/mesh-talk-core/src/node/account_profile_io.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/dm.rs"
       ],
       "rust": [
@@ -36,6 +39,10 @@
           "package": "mesh-talk-core",
           "filters": [
             "control_dispatch_requires_a_successful_single_use_commit",
+            "setting_an_avatar_propagates_to_a_peer_account_over_loopback",
+            "signed_avatar_reaches_a_peer_through_a_post_office_without_direct_tcp",
+            "account_profile_propagates_signed_claims_over_loopback",
+            "account_preference_local_edit_wakes_sibling_before_periodic_retry",
             "sibling_queries_reuse_admitted_certificates_and_preserve_full_device_identity",
             "sibling_history_policy_retains_ciphertext_and_replays_without_network",
             "account_history_deduplicates_direct_and_linked_copies_by_message_id",
