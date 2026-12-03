@@ -1499,7 +1499,18 @@ The probe uses isolated app data and exits automatically. Also verify physical
 Dock and menu bar clicks in a packaged build; delegate dispatch does not certify
 those system input paths. Preserve locked-entry behavior and hidden autostart.
 
-### Recent search references
+### Local message search
+
+Global search uses a persistent history-order index to select up to 2,000
+recent entries per eligible local conversation. The index maps message IDs to
+positions in conversation history. To find a keyword, the core scans the
+selected text for a case-insensitive substring. Query cost grows with the
+number of conversations and the amount of text examined. Preparing a missing
+or stale index can also require reading older history. Inside a single
+conversation’s history dialog, the search box filters only the entries
+already loaded there.
+
+#### Recent search references
 
 The search dialog admits one native query at a time. While it runs, a
 new debounced query replaces the pending query. Closing the dialog or
@@ -1583,9 +1594,7 @@ has a separate per-conversation path. Its
 [explicit remote-history paging](channel-history-paging-ui.md) does not expand
 the global search query's coverage by itself.
 
-Global search normalizes the query and compares lowercased substrings in the
-existing history projection. It maintains no separate full-text index or
-index rebuild job. The host rejects an overlong query before scheduling and
+Global search maintains no separate full-text index or keyword-index rebuild job. The host rejects an overlong query before scheduling and
 serializes a bounded newest-first result prefix. The UI discards an obsolete
 response, but that discard does not cancel a core scan already admitted.
 
