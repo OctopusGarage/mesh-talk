@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8XEV0H4TFE4TD7Y4X6P4A5T",
+  "strategy": "manual-commit",
+  "branch": "requirements-work",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/evals/README.md",
+    "scripts/ai-eval.mjs",
+    "scripts/test-ai-eval.mjs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 57742,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1123712,
+    "output_tokens": 4138,
+    "api_call_count": 6
+  },
+  "redaction": {
+    "replacements": 19,
+    "layers": {
+      "betterleaks": 8,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 11,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
