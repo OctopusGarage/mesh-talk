@@ -1094,7 +1094,7 @@
     "logs": "Logs",
     "revealLogs": "Reveal logs folder",
     "copyLogTail": "Copy log tail",
-    "saveLogTail": "Save for bug report",
+    "saveLogTail": "Save support summary",
     "showLogTail": "Show tail",
     "logEmpty": "(log is empty)",
     "troubleshoot": "Troubleshoot",

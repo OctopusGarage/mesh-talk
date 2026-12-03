@@ -16,7 +16,7 @@ A known endpoint may be a gateway or relay. Presence, authorization and successf
 
 ## Share only what is needed
 
-Logs and diagnostics can include network addresses and identifiers. Review them before sharing publicly. This help reader and its documentation MCP do not read or upload your diagnostics, chats or files.
+Save support summary exports the app version, platform and aggregate counts from recent process-wide logs. Show and Copy expose raw log text, which can include network addresses and identifiers. Review them before sharing publicly. This help reader and its documentation MCP do not read or upload your diagnostics, chats or files.
 
 ## Choose the next guide
 

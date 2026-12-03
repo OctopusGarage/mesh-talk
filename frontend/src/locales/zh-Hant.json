@@ -1094,7 +1094,7 @@
     "logs": "記錄",
     "revealLogs": "開啟記錄資料夾",
     "copyLogTail": "複製記錄結尾",
-    "saveLogTail": "儲存以便回報問題",
+    "saveLogTail": "儲存去識別化診斷摘要",
     "showLogTail": "顯示結尾",
     "logEmpty": "（記錄為空）",
     "troubleshoot": "疑難排解",

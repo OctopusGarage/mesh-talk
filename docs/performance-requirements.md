@@ -649,6 +649,12 @@ text, parameters and message content. IPC diagnostics count registered dispatch
 attempts by bounded command name, without arguments or results; they do not prove
 command completion or CPU attribution. Keep their collector and output disabled
 by default, and emit after releasing observation guards without adding a timer.
+Operational logging performs no idle sweep. Desktop retention uses two dated archives
+plus the active volume, and diagnostic reads consume at most 64 KiB of input across
+those files. Managed macOS node output reclaims the previous volume on write,
+with two 256 KiB volumes and a 4 KiB record limit. Validate real writer rollover,
+restart and failed rotation before adjusting these budgets. See
+[operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 Record startup timings at their actual milestone. The desktop log records
 `desktop_host_ready_ms` once when Tauri signals readiness after setup. Measure
 first usable UI, authentication and account hydration separately.

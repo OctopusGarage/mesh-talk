@@ -225,8 +225,8 @@ pub fn run_tauri_configured(
             app.manage(crate::window_visibility::ObservedMinimized::default());
             #[cfg(target_os = "linux")]
             app.manage(crate::window_visibility::HiddenPositions::default());
-            if let Err(e) = crate::logger::init_logging(app.handle()) {
-                log::error!("Failed to initialize logging: {e}");
+            if crate::logger::init_logging(app.handle()).is_err() {
+                eprintln!("Mesh Talk file logging unavailable during startup");
             }
             if let Ok(cache) = app.path().app_cache_dir() {
                 crate::chat_commands::clean_stale_pasted_files(&cache);
@@ -554,6 +554,7 @@ pub fn run_tauri_configured(
                 crate::notifications::open_notification_settings,
                 crate::logger::get_logs_dir,
                 crate::logger::get_log_file,
+                crate::logger::report_ui_render_failure,
                 crate::logger::read_log_tail,
                 crate::logger::save_log_tail,
                 crate::diagnostics::env_info,

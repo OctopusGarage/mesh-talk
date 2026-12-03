@@ -1147,7 +1147,7 @@
         }
       ],
       "capability": {
-        "summary": "Record desktop host readiness and expose bounded opt-in IPC metadata while preserving logging and IPC authority.",
+        "summary": "Retain bounded diagnostic volumes, export a fixed-field support summary and record desktop host readiness and expose bounded opt-in IPC metadata while preserving logging and IPC authority.",
         "guide": "docs/performance-requirements.md#evidence-and-maintenance",
         "invariants": [
           {

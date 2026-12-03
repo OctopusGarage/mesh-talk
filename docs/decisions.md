@@ -338,3 +338,11 @@ connection. Preserve independent round deadlines and the original presence lease
 A participant reconciliation drains a pairwise relay mailbox once and updates
 both message and receipt projections from that exchange. See the
 [relay session contract](post-office-federation.md).
+
+## Bounded local diagnostics
+
+Desktop diagnostics retain two rotated volumes and read a bounded tail on demand.
+Support summaries contain fixed fields and counts. The raw local preview remains
+available for deeper investigation. Managed macOS relay output rotates in the
+node that owns the file descriptor. Both paths reclaim space on writes without
+an idle maintenance timer. See [operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).

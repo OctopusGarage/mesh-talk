@@ -2941,22 +2941,18 @@ stdout. Debug builds admit Debug and higher by default, release builds Warn
 and higher. Graphics, startup and selected core targets also admit Info.
 The log stream is process-wide and can contain earlier session context.
 
-The application uses the file defaults of `tauri-plugin-log` 2.10.2, pinned
-in [Cargo.lock](../Cargo.lock). The plugin opens the active file in append
-mode and rotates around its 40,000-byte threshold with `KeepOne`, replacing
-the active file rather than preserving an archive at each rollover. The
-application also attempts to delete `.log` files older than seven days during
-logger initialization. This sweep is best effort and startup-driven. Seven
-days therefore describes the cleanup cutoff, not available diagnostic history.
+The file writer rotates at a 40,000-byte threshold and keeps two dated archives
+plus the active file. A single oversized record may exceed the threshold.
+At startup the logger attempts to remove its own volumes older than seven days.
+Failed file logger initialization emits a fixed stderr diagnostic. A renderer
+boundary failure emits one fixed category per desktop process.
 
-Diagnostics uses [typed commands](../frontend/src/lib/api/diagnostics.ts)
-to read or export up to the last 64 KiB of the current file. The host seeks
-and reads on a blocking worker. It returns an empty string if the active
-file is absent and decodes lossily if the byte boundary splits a character.
-[Diagnostics authority](../src-tauri/src/diagnostics.rs) checks the originating
-session and lock state before publishing a read or admitting a save. Copy
-and Save expose raw log text. Review it before sharing. See
-[diagnostic exposure and authority](privacy-controls.md#reducing-address-and-identity-exposure).
+Diagnostics reads up to 64 KiB across the newest volumes on a blocking worker.
+Show and Copy expose raw process-wide text, potentially including earlier sessions.
+Save support summary exports only version, platform and severity/UI-failure counts
+from that tail. The counts describe retained records, and rotation can race a read.
+[Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating
+session and lock state before returning data or admitting a save.
 
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
 attempts by command name, with at most 256 names per window and a drop counter.
@@ -2968,11 +2964,13 @@ desktop file sink. Operational logs and these counters serve diagnostics.
 The [signed event log](#3-event-log--sync-eventlog) serves durable protocol
 reconciliation, and the history projection serves chat views.
 
-Retain bounded on-demand log export. Verify rollover and failure behavior on
-packaged hosts before changing rotation, buffering or severity. If useful
-startup context is consistently lost, measure rollover frequency and
-idle writes before choosing a retention budget. If reports need sharing
-without manual review, define and test a separate redacted export mode.
+The macOS post-office installer sets `MESH_TALK_SERVICE_LOG_DIR` for the
+managed node. Its ordinary CLI records go to private `service.log` and
+`service.previous.log` files under the service state directory. Each volume
+holds up to 256 KiB and each record up to 4 KiB. Rotation happens on writes;
+idle logging schedules no work. Re-prepare and activate the job to adopt this
+policy. Earlier launchd stdout/stderr files remain available for manual review.
+Interactive nodes retain their ordinary stdout interface.
 
 ## 6. Binaries
 

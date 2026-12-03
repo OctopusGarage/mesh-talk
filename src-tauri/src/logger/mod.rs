@@ -3,6 +3,8 @@
 //! This module provides unified logging functionality for both frontend and backend,
 //! with support for file rotation, console output, and retention management.
 
+mod history;
+
 use log::LevelFilter as LogLevelFilter;
 use std::fs;
 use std::path::Path;
@@ -153,17 +155,25 @@ pub fn init_logging(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn std::er
     // Clean up old log files
     cleanup_old_logs(&logs_dir, MAX_LOG_RETENTION_DAYS)?;
 
-    // Initialize tauri-plugin-log with file and console targets
+    app_handle.plugin(desktop_logger(logs_dir, cfg!(debug_assertions)).build())?;
+    Ok(())
+}
+
+fn desktop_logger(logs_dir: PathBuf, debug_build: bool) -> tauri_plugin_log::Builder {
     let mut targets = vec![Target::new(TargetKind::Folder {
-        path: logs_dir.clone(),
+        path: logs_dir,
         file_name: Some("mesh-talk".into()),
     })];
-    if cfg!(debug_assertions) {
+    if debug_build {
         targets.push(Target::new(TargetKind::Stdout));
     }
-    let log_plugin = tauri_plugin_log::Builder::new()
+    tauri_plugin_log::Builder::new()
         .targets(targets)
-        .level(configured_log_level(cfg!(debug_assertions)))
+        .max_file_size(history::VOLUME_BYTES)
+        .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(
+            history::ARCHIVES,
+        ))
+        .level(configured_log_level(debug_build))
         .level_for(GRAPHICS_LOG_TARGET, LogLevelFilter::Info)
         .level_for(STARTUP_LOG_TARGET, LogLevelFilter::Info)
         .level_for(
@@ -177,11 +187,6 @@ pub fn init_logging(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn std::er
         .level_for("mesh_talk_core::node::node", LogLevelFilter::Info)
         .level_for("mesh_talk_core::runtime_startup", LogLevelFilter::Info)
         .timezone_strategy(TimezoneStrategy::UseLocal)
-        .build();
-
-    app_handle.plugin(log_plugin)?;
-
-    Ok(())
 }
 
 /// Clean up log files older than the specified number of days
@@ -194,7 +199,10 @@ fn cleanup_old_logs(logs_dir: &Path, max_days: u64) -> Result<(), std::io::Error
                 let path = entry.path();
 
                 // Only process files with .log extension
-                if path.extension().is_some_and(|ext| ext == "log")
+                if path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(history::owned)
                     && let Ok(metadata) = fs::metadata(&path)
                     && let Ok(modified) = metadata.modified()
                     && modified < cutoff_time
@@ -224,10 +232,6 @@ pub fn get_current_log_file(
     Ok(logs_dir.join("mesh-talk.log"))
 }
 
-/// How much of the current log we surface to the UI (the most recent bytes). Bounds the
-/// IPC payload so a long-running session's multi-MB log can't blow up the bug-report copy.
-const LOG_TAIL_BYTES: u64 = 64 * 1024;
-
 /// The logs directory, as a string (for the Diagnostics "Reveal logs folder" button).
 #[tauri::command]
 pub fn get_logs_dir(app_handle: tauri::AppHandle) -> Result<String, crate::commands::CommandError> {
@@ -242,9 +246,7 @@ pub fn get_log_file(app_handle: tauri::AppHandle) -> Result<String, crate::comma
     Ok(file.to_string_lossy().into_owned())
 }
 
-/// Read the tail of the current log (last [`LOG_TAIL_BYTES`]), for the Diagnostics
-/// "copy log tail / save for bug report" affordance. Returns an empty string if the log
-/// file doesn't exist yet. Seeks to the tail so a large file isn't read whole.
+/// Read up to 64 KiB across retained volumes for the local raw preview.
 #[tauri::command]
 pub async fn read_log_tail(
     app_handle: tauri::AppHandle,
@@ -262,43 +264,38 @@ pub async fn read_log_tail(
 fn read_log_tail_blocking(
     app_handle: &tauri::AppHandle,
 ) -> Result<String, crate::commands::CommandError> {
-    use std::io::{Read, Seek, SeekFrom};
-    let path = get_current_log_file(app_handle).map_err(|e| e.to_string())?;
-    let mut file = match fs::File::open(&path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => return Err(e.to_string().into()),
-    };
-    let len = file.metadata().map_err(|e| e.to_string())?.len();
-    let start = len.saturating_sub(LOG_TAIL_BYTES);
-    file.seek(SeekFrom::Start(start))
-        .map_err(|e| e.to_string())?;
-    let mut buf = Vec::with_capacity((len - start) as usize);
-    file.take(LOG_TAIL_BYTES)
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
-    // The log is UTF-8; a tail-seek can land mid-codepoint, so decode lossily.
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+    let dir = get_logs_directory(app_handle).map_err(|e| e.to_string())?;
+    history::tail(&dir).map_err(|e| e.to_string().into())
 }
 
-/// Write the current log tail to `dest` (a user-chosen path), for the Diagnostics
-/// "save for bug report" affordance. Keeps the write on the Rust side since the frontend
-/// has no fs plugin.
+/// Save the requested fixed-field summary or the legacy raw tail after authorization.
 #[tauri::command]
 pub async fn save_log_tail(
     app_handle: tauri::AppHandle,
     dest: String,
+    summary: Option<bool>,
     app: tauri::State<'_, crate::state::AppState>,
 ) -> Result<(), crate::commands::CommandError> {
     let authority = crate::diagnostics::DiagnosticsAuthority::capture(&app)?;
     tokio::task::spawn_blocking(move || {
         let tail = read_log_tail_blocking(&app_handle)?;
+        let output = if summary.unwrap_or(false) {
+            history::report(&tail)
+        } else {
+            tail
+        };
         authority.checked(|| Ok(()))?;
-        fs::write(&dest, tail).map_err(|e| e.to_string())?;
+        fs::write(&dest, output).map_err(|e| e.to_string())?;
         Ok(())
     })
     .await
     .map_err(|e| crate::commands::CommandError::Internal(format!("log worker failed: {e}")))?
+}
+
+#[tauri::command]
+pub fn report_ui_render_failure() {
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    REPORTED.call_once(|| log::error!(target: "mesh_talk::ui", "render_failed"));
 }
 
 #[cfg(test)]
@@ -377,21 +374,64 @@ mod tests {
     }
 
     #[test]
+    fn production_writer_retains_archives_and_exports_context_after_rollover() {
+        let directory = TempDir::new().unwrap();
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = desktop_logger(directory.path().into(), false)
+            .split(app.handle())
+            .unwrap();
+        // Large records exercise the real plugin without changing the product threshold.
+        let padding = "a".repeat(21_000);
+        for _ in 0..4 {
+            writer.log(
+                &log::Record::builder()
+                    .level(log::Level::Warn)
+                    .target("test")
+                    .args(format_args!("previous-failure {padding}"))
+                    .build(),
+            );
+        }
+        writer.log(
+            &log::Record::builder()
+                .level(log::Level::Error)
+                .target("mesh_talk::ui")
+                .args(format_args!("render_failed"))
+                .build(),
+        );
+        writer.flush();
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 3);
+        let tail = history::tail(directory.path()).unwrap();
+        assert!(tail.contains("previous-failure"));
+        assert!(history::report(&tail).contains("UI render failures: 1"));
+    }
+
+    #[test]
     fn test_cleanup_old_logs() {
         let temp_dir = TempDir::new().unwrap();
         let logs_dir = temp_dir.path().join("logs");
         fs::create_dir_all(&logs_dir).unwrap();
 
         // Create a log file that should be kept (recent)
-        let new_file = logs_dir.join("new.log");
+        let new_file = logs_dir.join("mesh-talk.log");
         let mut file = File::create(&new_file).unwrap();
         writeln!(file, "new log content").unwrap();
+
+        let old_file = logs_dir.join("mesh-talk_2025-01-01_00-00-00.log");
+        let unrelated = logs_dir.join("user-export.log");
+        for path in [&old_file, &unrelated] {
+            File::create(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(100))
+                .unwrap();
+        }
 
         // Run cleanup
         cleanup_old_logs(&logs_dir, 7).unwrap();
 
         // Check that the new file still exists
         assert!(new_file.exists());
+        assert!(!old_file.exists());
+        assert!(unrelated.exists());
     }
 
     #[test]

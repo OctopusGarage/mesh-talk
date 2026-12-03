@@ -141,6 +141,12 @@ if [ -f "$HOME/Library/LaunchAgents/com.octopusgarage.mesh-talk.post-office.plis
 fi
 ```
 
+After preparing and activating the matching node and installer, inspect
+`~/.local/state/mesh-talk-post-office/service.log` and `service.previous.log`
+for the latest node output. Together the two volumes hold at most 512 KiB.
+An older installation's stdout and stderr files remain in place for review.
+Service launch and exit status are also available through `launchctl print`.
+
 `prepare` writes `~/.local/state/mesh-talk-post-office/LaunchDaemon.plist`;
 `activate` installs it at
 `/Library/LaunchDaemons/com.octopusgarage.mesh-talk.post-office.plist` and

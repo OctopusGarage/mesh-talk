@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
+import { obs } from "@/lib/api/diagnostics";
 import i18n from "@/lib/i18n";
 
 /**
@@ -19,6 +20,7 @@ export class ErrorBoundary extends Component<
   componentDidCatch(error: Error, info: ErrorInfo) {
     // Keep a trace in the webview console / logs for diagnosis.
     console.error("Unhandled UI error:", error, info.componentStack);
+    void obs.reportRenderFailure().catch(() => undefined);
   }
 
   render() {

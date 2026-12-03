@@ -95,6 +95,7 @@ export const presence = {
 
 /** Observability: logs + static environment facts for the Diagnostics dialog. */
 export const obs = {
+  reportRenderFailure: () => invoke<void>("report_ui_render_failure"),
   envInfo: () => invoke<EnvInfo>("env_info"),
   startHostResourceSampling: () =>
     invoke<number>("start_host_resource_sampling"),
@@ -108,7 +109,8 @@ export const obs = {
   logsDir: () => invoke<string>("get_logs_dir"),
   logFile: () => invoke<string>("get_log_file"),
   logTail: () => invoke<string>("read_log_tail"),
-  saveLogTail: (dest: string) => invoke<void>("save_log_tail", { dest }),
+  saveLogTail: (dest: string) =>
+    invoke<void>("save_log_tail", { dest, summary: true }),
 };
 
 export const updates = {

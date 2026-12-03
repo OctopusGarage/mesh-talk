@@ -40,6 +40,8 @@ mod network_config;
 mod reception;
 #[path = "mesh-talk-node/relay_runtime.rs"]
 mod relay_runtime;
+#[path = "mesh-talk-node/service_output.rs"]
+mod service_output;
 use federation_config::{FederationSeed, parse_fingerprint};
 use federation_runtime::run_federation_loop;
 
@@ -208,6 +210,9 @@ fn save_verified_peers(path: &std::path::Path, peers: &BTreeSet<String>) -> std:
 /// bare `println!` would not reach a parent process promptly — every
 /// rig-observable line must go through here.
 fn emit(line: &str) {
+    if service_output::record(line) {
+        return;
+    }
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}");
@@ -274,6 +279,15 @@ fn initialize_sql_work_logger() {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let result = run().await;
+    if result.is_err() && service_output::managed() {
+        // The error chain may contain a private path or identity.
+        emit("post-office process exited with an error");
+    }
+    result
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     initialize_sql_work_logger();
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("federation")) {
         return federation_config::run_cli();

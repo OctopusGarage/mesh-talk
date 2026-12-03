@@ -1094,7 +1094,7 @@
     "logs": "日志",
     "revealLogs": "打开日志文件夹",
     "copyLogTail": "复制日志末尾",
-    "saveLogTail": "保存以便报告问题",
+    "saveLogTail": "保存脱敏诊断摘要",
     "showLogTail": "显示末尾",
     "logEmpty": "（日志为空）",
     "troubleshoot": "故障排查",

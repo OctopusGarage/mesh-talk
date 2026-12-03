@@ -1094,7 +1094,7 @@
     "logs": "Registros",
     "revealLogs": "Mostrar carpeta de registros",
     "copyLogTail": "Copiar final del registro",
-    "saveLogTail": "Guardar para informe de errores",
+    "saveLogTail": "Guardar resumen de diagnóstico",
     "showLogTail": "Mostrar el final",
     "logEmpty": "(el registro está vacío)",
     "troubleshoot": "Solución de problemas",

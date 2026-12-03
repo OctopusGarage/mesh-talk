@@ -1094,7 +1094,7 @@
     "logs": "ログ",
     "revealLogs": "ログフォルダを表示",
     "copyLogTail": "ログの末尾をコピー",
-    "saveLogTail": "バグ報告用に保存",
+    "saveLogTail": "診断サマリーを保存",
     "showLogTail": "末尾を表示",
     "logEmpty": "（ログは空です）",
     "troubleshoot": "トラブルシューティング",

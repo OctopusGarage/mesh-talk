@@ -1094,7 +1094,7 @@
     "logs": "로그",
     "revealLogs": "로그 폴더 보기",
     "copyLogTail": "로그 끝부분 복사",
-    "saveLogTail": "버그 보고용으로 저장",
+    "saveLogTail": "진단 요약 저장",
     "showLogTail": "끝부분 보기",
     "logEmpty": "(로그가 비어 있습니다)",
     "troubleshoot": "문제 해결",

@@ -1094,7 +1094,7 @@
     "logs": "日誌",
     "revealLogs": "開啟日誌資料夾",
     "copyLogTail": "複製日誌末尾",
-    "saveLogTail": "儲存以回報問題",
+    "saveLogTail": "儲存診斷摘要",
     "showLogTail": "檢視末尾",
     "logEmpty": "（日誌是空的）",
     "troubleshoot": "疑難排解",
