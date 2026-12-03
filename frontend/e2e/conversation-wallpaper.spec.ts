@@ -1,5 +1,10 @@
 import { test, expect } from "./tauri-mock";
-import { enterChat, openBobDm, seedThemeBeforeLoad } from "./helpers/session";
+import {
+  enterChat,
+  openBobDm,
+  seedThemeBeforeLoad,
+  waitForChatShell,
+} from "./helpers/session";
 
 // GPU gradient compositing can round an individual color channel by one level
 // between captures. Compare rendered pixels so this test still catches movement.
@@ -271,12 +276,13 @@ for (const runtimeReady of [true, false]) {
   }) => {
     const release = await holdRememberedChat(page, runtimeReady);
     release();
-    await expect(page.getByTestId("chat-shell")).toBeVisible();
+    await waitForChatShell(page);
     await expect(page.getByTestId("chat-shell")).toHaveCSS(
       "background-image",
       /data:image\//,
     );
     await page.reload();
+    await waitForChatShell(page);
     await expect(page.getByTestId("chat-shell")).toHaveCSS(
       "background-image",
       /data:image\//,

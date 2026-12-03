@@ -1481,7 +1481,17 @@ export function macShardAttempts(pages, env) {
     const winners = candidates.filter(job => job.run_attempt === latest);
     assert.equal(winners.length, 1, `Ambiguous attempt for ${name}`);
     assert.equal(winners[0].conclusion, "success", `Unsuccessful latest attempt for ${name}`);
-    return String(latest);
+    // Partial reruns copy successful jobs with a new attempt and job ID,
+    // preserving the original runner and execution interval.
+    const winner = winners[0];
+    assert.ok(Number.isSafeInteger(winner.runner_id) && winner.runner_id > 0
+      && Date.parse(winner.started_at) < Date.parse(winner.completed_at), `Missing execution for ${name}`);
+    const executions = candidates.filter(job => job.runner_id === winner.runner_id
+      && job.started_at === winner.started_at && job.completed_at === winner.completed_at);
+    const original = Math.min(...executions.map(job => job.run_attempt));
+    assert.ok(original >= producer, `Execution predates producer for ${name}`);
+    assert.ok(executions.every(job => job.conclusion === "success"), `Inconsistent execution for ${name}`);
+    return String(original);
   });
 }
 

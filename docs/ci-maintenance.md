@@ -32,8 +32,10 @@ and upstream-success requirements still apply after a partial rerun.
 For a hosted macOS remaining-test shard that GitHub could not assign, rerun the
 failed jobs on the same source. Consumers download the successful producer's
 immutable binary and metadata artifact IDs. The collector checks each receipt
-against the latest successful job attempt for that specific shard and rejects
-a later unsuccessful attempt. If the one-day binary artifact has expired, rerun
+against the latest successful execution of that shard and rejects a later
+unsuccessful attempt. GitHub copies unchanged jobs into a partial rerun with
+new job IDs. Match their runner ID and execution interval to the original
+attempt that uploaded the receipt. If the one-day binary artifact has expired, rerun
 the macOS remaining archive producer and its dependents.
 Release evidence recording and upload retain their verified-draft prerequisite but run
 after final publication failure or cancellation. Keep failure summaries actionable and

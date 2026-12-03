@@ -814,10 +814,16 @@ test("partial macOS reruns select only each shard's latest successful execution"
   const env = { GITHUB_RUN_ATTEMPT: "3", MESH_MACOS_PRODUCER_ATTEMPT: "2" };
   const job = (shard, run_attempt, conclusion = "success") => ({
     name: `macOS remaining tests (${shard}/2)`, run_attempt, conclusion,
+    runner_id: shard, started_at: `2026-12-03T10:0${run_attempt}:00Z`,
+    completed_at: `2026-12-03T10:0${run_attempt}:30Z`,
   });
   const first = [job(1, 2, "cancelled"), job(2, 2)];
   const resolve = jobs => macShardAttempts([{ jobs: first }, { jobs }], env);
   assert.deepEqual(resolve([job(1, 3)]), ["3", "2"]);
+  const carried = { ...job(2, 2), run_attempt: 3 };
+  assert.deepEqual(resolve([job(1, 3), carried]), ["3", "2"]);
+  assert.throws(() => resolve([job(1, 3), { ...carried, runner_id: 0 }]));
+  assert.throws(() => macShardAttempts([{ jobs: [job(2, 1), { ...job(2, 1), run_attempt: 3 }, job(1, 3)] }], env));
   for (const newer of [[job(1, 3, "failure")], [job(1, 3), job(1, 3)], [job(1, 4)], []]) {
     assert.throws(() => resolve(newer));
   }
