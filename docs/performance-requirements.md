@@ -654,7 +654,8 @@ plus the active volume, and diagnostic reads consume at most 64 KiB of input acr
 those files. Desktop records are capped at 8 KiB and a failed write retains only a counter.
 Managed macOS and Windows node output reclaims the previous volume on write,
 with two 256 KiB volumes and a 4 KiB record limit. Relay health tracking retains
-one episode for each of four fixed operations. A subsequent failure can publish
+one episode for each of four local operations and one per existing federation
+edge (at most 2,048 edges). Route aliases reuse their edge's episode. A subsequent failure can publish
 a cumulative update once per minute per continuing episode. Recovery clears that
 operation's state. Idle nodes create no reporting timer or storage queries.
 Validate real writer rollover,

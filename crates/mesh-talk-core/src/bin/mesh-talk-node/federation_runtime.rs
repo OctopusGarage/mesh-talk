@@ -31,6 +31,7 @@ struct EdgeRoute {
 }
 
 struct Edge {
+    health: mesh_talk_core::postoffice::diagnostics::FederationSyncHealth,
     peer: PublicIdentity,
     pending: bool,
     active: bool,
@@ -197,6 +198,7 @@ fn observe_edge(edges: &mut HashMap<EdgeKey, Edge>, addr: SocketAddr, peer: Publ
     edges.insert(
         key,
         Edge {
+            health: Default::default(),
             peer,
             pending: true,
             active: false,
@@ -455,6 +457,7 @@ async fn run_federation_loop_inner(
                 let edge = edges.get_mut(&key).expect("active edge remains installed");
                 edge.active = false;
                 edge.active_addr = None;
+                edge.health.observe(&result);
                 match result {
                     Ok(count) => {
                         if let Some(deadline) = connection.idle_deadline() {

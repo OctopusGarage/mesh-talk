@@ -2948,14 +2948,16 @@ failure the live logger still starts and emits a fixed warning. Failed writes re
 saturating drop counter. The next successful write reports the loss.
 At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
-boundary failure emits one fixed category per desktop process.
+boundary failure and a synchronous sync-refresh listener exception each emit one
+fixed category per desktop process. Refresh exceptions carry no event payload,
+owner or stack. Other subscribers still receive the event.
 
 Diagnostics reads up to 64 KiB across the newest volumes on a blocking worker.
 Show and Copy expose raw process-wide text, potentially including earlier sessions.
 Save support summary exports only version, platform and sample coverage
 (input bytes, recognized records and unreadable archives skipped), warning/error
 counts, drops reported by complete recovery notices, and whether
-the sample contains a renderer-failure marker. An unrecognized sample reports
+the sample contains a renderer or sync-listener failure marker. An unrecognized sample reports
 the observation as unknown. The counts describe retained records, and rotation can race a read.
 [Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating
 session and lock state before returning data or admitting a save.
@@ -2972,7 +2974,9 @@ reconciliation, and the history projection serves chat views.
 
 The Windows installer passes an ACL-restricted log directory to the managed node.
 The macOS post-office installer sets `MESH_TALK_SERVICE_LOG_DIR` for the
-managed node. Its ordinary CLI records go to private `service.log` and
+managed node. Only the post-office role reads that setting. Participant output
+remains on stdout even if its environment inherits the directory. Managed readiness
+records a fixed listening state without the node identifier or endpoint. Service output goes to private `service.log` and
 `service.previous.log` files under the service state directory. Each volume
 holds up to 256 KiB and each record up to 4 KiB. Rotation happens on writes;
 idle logging schedules no work. Re-prepare and activate the job to adopt this
@@ -2987,7 +2991,12 @@ deferred archive or physical cleanup, or retryable maintenance slice starts a
 separate episode. An episode reports the first failure, the cumulative count
 on the next failure after a minute, and a recovery with total failures and
 monotonic elapsed milliseconds. Only a newly committed append establishes
-ingest recovery. The counters live with the relay and reset on restart.
+ingest recovery. A federation exchange tracks its episode per known peer across
+route aliases. A completed exchange with that peer establishes recovery;
+expected preparation waits leave the episode unchanged. Eviction discards an
+edge's in-memory episode. Episode numbers correlate records without a peer
+identifier. Process-local sequence numbers order health transitions even when
+concurrent writers publish in reverse order. Both reset at process restart.
 A terminal service error gets a sanitized exit category. SQL and physical
 progress targets remain opt-in. Raw dependency logs can carry addresses or
 paths and stay outside the service allowlist. See [SDK logging](sdk-business-boundary.md#receiving-sdk-diagnostics).

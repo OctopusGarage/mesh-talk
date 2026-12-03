@@ -307,6 +307,12 @@ pub async fn save_log_tail(
 }
 
 #[tauri::command]
+pub fn report_sync_listener_failure() {
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    REPORTED.call_once(|| log::warn!(target: "mesh_talk::ui", "sync_listener_failed"));
+}
+
+#[tauri::command]
 pub fn report_ui_render_failure() {
     static REPORTED: std::sync::Once = std::sync::Once::new();
     REPORTED.call_once(|| log::error!(target: "mesh_talk::ui", "render_failed"));
@@ -457,6 +463,7 @@ mod tests {
                 "private local context",
             ),
             ("mesh_connect::net", log::Level::Debug, "private address"),
+            ("mesh_talk::ui", log::Level::Warn, "sync_listener_failed"),
         ] {
             writer.log(
                 &log::Record::builder()
@@ -470,7 +477,8 @@ mod tests {
         assert_eq!(sample.text.matches("private local context").count(), 1);
         assert!(!sample.text.contains("private address"));
         let report = history::report(&sample);
-        assert!(report.contains("Recognized records: 1\nWarnings: 1\nErrors: 0"));
+        assert!(report.contains("Recognized records: 2\nWarnings: 2\nErrors: 0"));
+        assert!(report.contains("Sync listener failure observed: yes"));
         assert!(!report.contains("private"));
     }
 

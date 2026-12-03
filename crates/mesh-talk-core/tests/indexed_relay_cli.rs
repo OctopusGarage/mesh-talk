@@ -47,6 +47,71 @@ fn command(root: &Path, extras: &[String]) -> Command {
     cmd
 }
 #[test]
+fn inherited_service_directory_does_not_capture_participant_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mesh-talk-node"))
+        .args([
+            "--name",
+            "participant",
+            "--password",
+            "pw",
+            "--port",
+            "0",
+            "--discovery-port",
+            "0",
+            "--keystore",
+        ])
+        .arg(dir.path().join("identity"))
+        .env("MESH_TALK_SERVICE_LOG_DIR", dir.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("listening on tcp/"));
+    assert!(!dir.path().join("service.log").exists());
+}
+
+#[test]
+fn managed_post_office_readiness_omits_identity_and_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    let child = command(dir.path(), &[])
+        .env("MESH_TALK_SERVICE_LOG_DIR", dir.path())
+        .env_remove("MESH_TALK_TRACE_WORK")
+        .spawn()
+        .unwrap();
+    let mut relay = Relay {
+        child,
+        reader: None,
+        lines: mpsc::channel().1,
+    };
+    let end = Instant::now() + Duration::from_secs(15);
+    let path = dir.path().join("service.log");
+    loop {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if let Some(line) = text
+            .lines()
+            .find(|line| line.contains("operation=service_start"))
+        {
+            let (stamp, fields) = line.split_once(' ').unwrap();
+            assert!(
+                stamp
+                    .strip_prefix("unix_seconds=")
+                    .unwrap()
+                    .parse::<u64>()
+                    .is_ok()
+            );
+            assert_eq!(fields, "level=INFO operation=service_start state=listening");
+            assert!(!text.contains("listening on tcp/"));
+            break;
+        }
+        assert!(relay.child.try_wait().unwrap().is_none());
+        assert!(Instant::now() < end, "managed readiness timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    relay.stop();
+}
+
+#[test]
 fn managed_startup_failure_reaches_service_file_once_without_private_path() {
     let dir = tempfile::tempdir().unwrap();
     let private = dir.path().join("private-missing-federation.conf");

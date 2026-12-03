@@ -29,6 +29,7 @@ pub(crate) struct FailureSeries {
 }
 
 struct Episode {
+    id: u64,
     last_class: &'static str,
     start: Instant,
     last_report: Instant,
@@ -37,6 +38,8 @@ struct Episode {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Transition {
+    episode: u64,
+    sequence: u64,
     class: &'static str,
     state: &'static str,
     level: log::Level,
@@ -47,9 +50,16 @@ pub(crate) struct Transition {
 impl Transition {
     pub(crate) fn emit(self, operation: &'static str) {
         log::log!(target: HEALTH_TARGET, self.level,
-            "operation={operation} state={} failures={} elapsed_ms={} class={}",
-            self.state, self.failures, self.elapsed.as_millis(), self.class);
+            "operation={operation} state={} failures={} elapsed_ms={} class={} episode={} sequence={}",
+            self.state, self.failures, self.elapsed.as_millis(), self.class, self.episode, self.sequence);
     }
+}
+
+// Allocate while the operation owner still serializes transitions. Log I/O happens later.
+fn next_sequence() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 impl FailureSeries {
@@ -67,6 +77,7 @@ impl FailureSeries {
 
     pub(crate) fn failure_at(&mut self, now: Instant, class: &'static str) -> Option<Transition> {
         let episode = self.episode.get_or_insert(Episode {
+            id: 0,
             last_class: class,
             start: now,
             last_report: now,
@@ -78,7 +89,13 @@ impl FailureSeries {
             || now.duration_since(episode.last_report) >= Duration::from_secs(60)
         {
             episode.last_report = now;
+            let sequence = next_sequence();
+            if episode.failures == 1 {
+                episode.id = sequence;
+            }
             return Some(Transition {
+                sequence,
+                episode: episode.id,
                 class,
                 state: "deferred",
                 level: log::Level::Warn,
@@ -91,6 +108,8 @@ impl FailureSeries {
 
     pub(crate) fn recovery(&mut self) -> Option<Transition> {
         self.episode.take().map(|episode| Transition {
+            sequence: next_sequence(),
+            episode: episode.id,
             class: episode.last_class,
             state: "recovered",
             level: log::Level::Info,
@@ -100,14 +119,50 @@ impl FailureSeries {
     }
 }
 
+/// Health of one known federation peer, shared by all its route aliases.
+#[derive(Default)]
+pub struct FederationSyncHealth(FailureSeries);
+
+impl FederationSyncHealth {
+    pub fn observe(&mut self, result: &Result<usize, super::federation::IndexedRelayError>) {
+        use super::federation::IndexedRelayError::*;
+        let class = match result {
+            Ok(_) => return self.0.recovered("federation_sync"),
+            Err(PreparationPending) => return,
+            Err(Store(e)) => failure_class(e),
+            Err(Session(_)) => "session",
+            Err(Transport(_)) => "transport",
+            Err(UnsupportedVersion) => "unsupported_version",
+            Err(Protocol(_)) => "protocol",
+        };
+        self.0.failed("federation_sync", class);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
+    fn federation_recovery_belongs_to_the_peer_that_completed_an_exchange() {
+        use super::super::federation::IndexedRelayError;
+        let mut affected = FederationSyncHealth::default();
+        let mut healthy = FederationSyncHealth::default();
+        affected.observe(&Err(IndexedRelayError::Protocol("private endpoint".into())));
+        healthy.observe(&Ok(0));
+        affected.observe(&Err(IndexedRelayError::PreparationPending));
+        let episode = affected.0.episode.as_ref().unwrap();
+        assert_eq!(episode.last_class, "protocol");
+        assert_eq!(episode.failures, 1);
+        affected.observe(&Ok(0));
+        assert!(affected.0.episode.is_none());
+    }
+
+    #[test]
     fn repeated_failures_report_on_activity_then_recover_once() {
         let mut series = FailureSeries::default();
         let now = Instant::now();
-        assert_eq!(series.failure_at(now, "io").unwrap().failures, 1);
+        let first = series.failure_at(now, "io").unwrap();
+        assert_eq!(first.failures, 1);
         assert!(
             series
                 .failure_at(now + Duration::from_secs(59), "io")
@@ -118,7 +173,10 @@ mod tests {
             .unwrap();
         assert_eq!(summary.failures, 3);
         assert_eq!(summary.elapsed, Duration::from_secs(60));
-        assert_eq!(series.recovery().unwrap().failures, 3);
+        let recovery = series.recovery().unwrap();
+        assert_eq!(recovery.failures, 3);
+        assert_eq!(first.episode, recovery.episode);
+        assert!(first.sequence < summary.sequence && summary.sequence < recovery.sequence);
         assert!(series.recovery().is_none());
     }
 }

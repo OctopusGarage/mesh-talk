@@ -7,6 +7,7 @@ import {
   notifySyncInvalidation,
   subscribeSyncInvalidation,
 } from "./syncInvalidation";
+import { obs } from "./api/diagnostics";
 import { subscribeNodeEvents } from "./events";
 
 beforeEach(() => {
@@ -157,8 +158,13 @@ it("preserves runtime identity on roster invalidations and releases the registra
   await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
 });
 
-it("delivers invalidations in order after a listener fails synchronously", () => {
+it("delivers invalidations in order after a listener fails synchronously", async () => {
   const order: number[] = [];
+  const clock = vi.spyOn(performance, "now").mockReturnValue(100);
+  const report = vi
+    .spyOn(obs, "reportSyncListenerFailure")
+    .mockRejectedValueOnce(new Error("host unavailable"))
+    .mockResolvedValue();
   const diagnostic = vi.spyOn(console, "error").mockImplementation(() => {});
   const stops = [
     subscribeSyncInvalidation(() => {
@@ -173,9 +179,23 @@ it("delivers invalidations in order after a listener fails synchronously", () =>
     notifySyncInvalidation({ owner: "owner", kind: "state" });
     order.push(3);
     expect(order).toEqual([1, 2, 3]);
+    notifySyncInvalidation({ owner: "private", kind: "state" });
+    expect(report.mock.calls).toEqual([[]]);
     expect(diagnostic).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    clock.mockReturnValue(60_099);
+    notifySyncInvalidation({ owner: "private", kind: "state" });
+    expect(report).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(60_100);
+    notifySyncInvalidation({ owner: "private", kind: "state" });
+    await Promise.resolve();
+    clock.mockReturnValue(180_100);
+    notifySyncInvalidation({ owner: "private", kind: "state" });
+    expect(report.mock.calls).toEqual([[], []]);
   } finally {
     stops.forEach((stop) => stop());
     diagnostic.mockRestore();
+    report.mockRestore();
+    clock.mockRestore();
   }
 });

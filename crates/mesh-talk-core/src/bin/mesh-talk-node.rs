@@ -329,7 +329,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return network_config::run_cli();
     }
     let mut args = Args::parse();
-    service_output::initialize(args.service_log_dir.take());
+    if args.post_office {
+        service_output::initialize(args.service_log_dir.take());
+    }
     initialize_node_logger();
     args.apply_discovery_defaults();
     if let Some(path) = args.federation_config.as_deref() {
@@ -791,10 +793,17 @@ async fn run_post_office(
             std::future::pending().await
         }
     };
-    emit(&format!(
-        "post-office {user_id} listening on tcp/{tcp_port}, discovery udp/{}",
-        args.discovery_port
-    ));
+    if service_output::managed() {
+        emit(&service_output::health_line(
+            log::Level::Info,
+            format_args!("operation=service_start state=listening"),
+        ));
+    } else {
+        emit(&format!(
+            "post-office {user_id} listening on tcp/{tcp_port}, discovery udp/{}",
+            args.discovery_port
+        ));
+    }
     if federation_enabled {
         emit("post-office federation ready; software integrity not attested");
     }

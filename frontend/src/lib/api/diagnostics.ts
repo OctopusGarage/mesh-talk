@@ -95,6 +95,7 @@ export const presence = {
 
 /** Observability: logs + static environment facts for the Diagnostics dialog. */
 export const obs = {
+  reportSyncListenerFailure: () => invoke<void>("report_sync_listener_failure"),
   reportRenderFailure: () => invoke<void>("report_ui_render_failure"),
   envInfo: () => invoke<EnvInfo>("env_info"),
   startHostResourceSampling: () =>

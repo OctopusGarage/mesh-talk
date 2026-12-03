@@ -1,3 +1,4 @@
+import { obs } from "./api/diagnostics";
 import type { createRosterObservation } from "./rosterObservation";
 import type { RosterObservation } from "./types";
 export type RosterTicket = ReturnType<
@@ -53,12 +54,24 @@ export function subscribeDocumentInvalidation(
   });
 }
 
+// One native report per WebView. After an IPC failure, another listener failure
+// can retry after a minute without scheduling work while the app is idle.
+let nextFailureReportAt = 0;
+function reportListenerFailure() {
+  if (performance.now() < nextFailureReportAt) return;
+  nextFailureReportAt = Infinity;
+  console.error("Sync invalidation listener failed");
+  void obs.reportSyncListenerFailure().catch(() => {
+    nextFailureReportAt = performance.now() + 60_000;
+  });
+}
+
 export function notifySyncInvalidation(change: SyncInvalidation) {
   for (const listener of listeners) {
     try {
       listener(change);
     } catch {
-      console.error("Sync invalidation listener failed");
+      reportListenerFailure();
     }
   }
 }

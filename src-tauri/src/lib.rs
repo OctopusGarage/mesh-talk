@@ -555,6 +555,7 @@ pub fn run_tauri_configured(
                 crate::logger::get_logs_dir,
                 crate::logger::get_log_file,
                 crate::logger::report_ui_render_failure,
+                crate::logger::report_sync_listener_failure,
                 crate::logger::read_log_tail,
                 crate::logger::save_log_tail,
                 crate::diagnostics::env_info,

@@ -119,6 +119,7 @@ pub(super) fn report(sample: &Sample) -> String {
     let mut errors = 0;
     let mut recognized = 0;
     let mut render_failure = false;
+    let mut sync_listener_failure = false;
     let mut observed_drops = 0u64;
     for line in sample.text.split_inclusive('\n') {
         // Only count a complete recovery notice with the writer's exact decimal format.
@@ -147,23 +148,30 @@ pub(super) fn report(sample: &Sample) -> String {
         if fields.starts_with("[ERROR][") {
             errors += 1;
         }
+        if fields == "[WARN][mesh_talk::ui] sync_listener_failed" {
+            sync_listener_failure = true;
+        }
         if fields == "[ERROR][mesh_talk::ui] render_failed" {
             render_failure = true;
         }
     }
-    let observed = if render_failure {
-        "yes"
-    } else if recognized == 0 {
-        "unknown"
-    } else {
-        "no"
+    let observed = |seen: bool| {
+        if seen {
+            "yes"
+        } else if recognized == 0 {
+            "unknown"
+        } else {
+            "no"
+        }
     };
     format!(
-        "Mesh Talk {} ({}/{})\nScope: recent process-wide log tail (best effort during rotation)\nSample bytes: {}\nRecognized records: {recognized}\nWarnings: {warnings}\nErrors: {errors}\nUI render failure observed: {observed}\nDropped records observed in sample: {observed_drops}\nUnreadable archives skipped: {}\n",
+        "Mesh Talk {} ({}/{})\nScope: recent process-wide log tail (best effort during rotation)\nSample bytes: {}\nRecognized records: {recognized}\nWarnings: {warnings}\nErrors: {errors}\nUI render failure observed: {}\nSync listener failure observed: {}\nDropped records observed in sample: {observed_drops}\nUnreadable archives skipped: {}\n",
         crate::updates::current_build_version(),
         std::env::consts::OS,
         std::env::consts::ARCH,
         sample.bytes,
+        observed(render_failure),
+        observed(sync_listener_failure),
         sample.skipped_archives
     )
 }
