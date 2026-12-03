@@ -18,6 +18,12 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 | Offer an attachment or retrieve its bytes | [Files](../crates/mesh-talk-core/src/node/files.rs), `enqueue_file_to_account` or `enqueue_file_channel_progress_expiring_if`, and [consent](../crates/mesh-talk-core/src/node/file_consent.rs) | A durable offer has a message identity. Availability, permission to fetch, verified completion and readiness to save each have their own evidence. |
 | Signal an active call or share live media | [Call signaling](../crates/mesh-talk-core/src/node/call.rs), `send_call_signal_if`, and the [media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media) | Signaling addresses a particular live device. WebRTC negotiates the media path. A stale offer has no offline delivery obligation. |
 
+Desktop commands that await an immediate delivery attempt can use
+`send_to_account_if` and `send_sticker_to_account_expiring_if`. Pass the host
+authorization callback and any sticker deadline through to admission. These
+operations also request a bounded flush. Their success reports durable local
+acceptance. Callers that only need the logical ID can use the enqueue API.
+
 For example, a shareable contact card whose entire meaning is its displayed content
 belongs in a supported account or group message format. If following that card
 requests membership, the resulting command goes through the invitation owner.
