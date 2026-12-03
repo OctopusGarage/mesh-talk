@@ -97,8 +97,8 @@ Parameters:
 - `--keystore`: path to the encrypted identity keystore (created if absent) — **required**
 - `--password` or `--password-file`: password that encrypts the keystore and
   relay log — **one is required**. A service should use a private regular file
-  (mode `0600`) so its password is absent from process arguments and the
-  launch-agent plist. Store that file in a directory accessible only to its
+  (mode `0600` on Unix) so its password is absent from process arguments and the
+  service configuration. Store that file in a directory accessible only to its
   owner. Back it up alongside the keystore; losing it makes the stored relay
   identity and ciphertext unreadable.
 - `--name`: this node's display name on the LAN — **required**
@@ -136,15 +136,12 @@ port from the networks it serves.
 
 ### Data directory ownership
 
-The headless participant and post office acquire an exclusive OS lock on
-`node.lock` in the keystore's parent directory before opening their identity or
-message stores. Keep each independent node in its own data directory. Cooperating
-updated CLI processes refuse a second owner, including while the first process
-is still starting. The PID written to `node.lock` is diagnostic information;
-file contents alone do not establish ownership. The CLI uses the shared core
-`ProfileStorageLease` primitive. Dedicated post-office startup transfers the
-acquired guard by value into its indexed storage owner without reacquiring the
-same lock; participant startup retains its lexical guard.
+Give each node its own profile directory on a local filesystem. The participant
+and post-office CLI both lock `node.lock` in the keystore's parent directory
+before opening keys or stores. Startup transfers the lease to the participant
+node or indexed relay store. The desktop participant runtime and dedicated bot
+host use the same lock in their respective account profile directories. A second
+cooperating owner is refused even during startup.
 
 The dedicated relay owns its maintenance, reconciliation, inbound sessions,
 discovery and gateway proxy tasks. Unix SIGINT/SIGTERM stop admission, cancel
@@ -162,24 +159,17 @@ Other errors retain their original cause and fail with accept-operation context.
 Unrelated session completions do not reset an outstanding accept retry, and
 shutdown can cancel it immediately. See [indexed relay resource bounds](../docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds).
 
-The file remains after a normal stop or crash. The OS releases ownership when
-the process's lock handle closes, including on termination. Restart the node
-using its existing data directory to preserve its identity and queued events.
-Do not delete or replace `node.lock` to bypass a busy-directory error: another
-process may still hold its original file open. Use the service manager or OS
-process inventory to locate and stop the actual owner first. Windows can block
-reading PID diagnostics through another handle while the lock is held.
-Permission or unsupported-locking errors need their own
-resolution; they are not evidence that the directory is unused.
+A busy directory can still have a live owner. Locate it with the service manager
+or OS process list and stop it before restarting against the same profile. Keep
+`node.lock` in place. Its PID is diagnostic and Windows can prevent another
+handle from reading it. A normal stop unlocks the file; process termination
+also releases ownership. Restarting with the original directory preserves the
+identity and queued events.
 
-Stop all older writers before upgrading or downgrading a data directory. An
-updated CLI conservatively refuses a recorded live legacy owner, but older
-PID-file locking does not cooperate fully with OS locking; concurrent mixed
-versions are unsupported. This protection covers updated CLI processes using
-local filesystems. It does not establish cross-process exclusion for desktop,
-bot or arbitrary SDK/store writers, or support for network filesystems. Keep
-those writers on separate profiles until their own shared ownership contract
-is implemented and validated.
+Stop all older writers before changing versions. Current startup rejects a live
+legacy PID, but an older writer or standalone store that bypasses the lease can
+still conflict. Resolve permission or unsupported-locking errors before opening
+the directory. See the [profile storage contract](../docs/ARCHITECTURE.md#storage-replay-and-query-budgets).
 
 ### Installing the node system-wide
 
@@ -189,14 +179,10 @@ is implemented and validated.
 sudo cp target/release/mesh-talk-node /usr/local/bin/
 ```
 
-For an Intel Mac, build with the `x86_64-apple-darwin` target and verify the
-artifact with `file` before copying it. A macOS LaunchAgent can start the node
-at user login with `RunAtLoad` and `KeepAlive`; use an absolute binary path and
-pass `--keystore`, `--password-file`, `--name`, `--post-office`, and fixed
-`--port`/`--discovery-port` arguments. The agent must run as the same user that
-owns the private password file and relay data directory. A LaunchAgent stops
-when that user logs out. See the [macOS relay service runbook](../docs/post-office-macos-service.md)
-for the deployed `mac2015` paths and health commands.
+For an unattended macOS relay, follow the [macOS boot-service runbook](../docs/post-office-macos-service.md).
+It covers selecting and verifying the binary for Intel or Apple Silicon,
+preparing the relay as the service user and activating the system LaunchDaemon.
+The daemon starts before login and runs the node as the service user.
 
 #### Windows
 
@@ -410,11 +396,11 @@ node --version  # CI uses Node.js 22
 2. For automatic LAN discovery, check that nodes share a local network segment;
    for routed or bridged discovery, check the configured network path and client
    opt-in in the [topology guide](../docs/network-topologies.md)
-3. Verify that the network allows multicast/UDP between hosts (some guest/AP-isolated
-   Wi-Fi blocks it); on macOS the app ships the `com.apple.developer.networking.multicast`
-   entitlement so the OS permits multicast
+3. Verify that the network allows multicast/UDP between hosts. Some guest or
+   client-isolated Wi-Fi networks block peer traffic. On macOS, check the app's
+   local network access and firewall settings.
 
-#### Local Storage Issues
+### Local Storage Issues
 
 Mesh-Talk keeps protocol and account data as encrypted files under `~/.mesh-talk`.
 Optional installed packs are kept separately in the webview's IndexedDB, and some

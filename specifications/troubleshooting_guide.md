@@ -31,8 +31,8 @@ bridges have different reachability requirements.
    - Mesh-Talk discovers peers via signed UDP **multicast** (group `224.0.0.167`,
      port `47474` by default) plus a unicast /24 scan fallback
    - Ensure your firewall allows UDP traffic on port 47474 (and the OS-assigned TCP port)
-   - On macOS, check that the application is allowed through the system firewall;
-     its multicast entitlement is bundled with the app
+   - On macOS, check local network access and allow the installed app through
+     the system firewall
    - On Ubuntu/Debian:
      ```bash
      sudo ufw allow 47474/udp
@@ -54,8 +54,6 @@ bridges have different reachability requirements.
 3. **Multicast Disabled**
    - Some networks (guest / AP-isolated Wi-Fi) block multicast and inter-host UDP
    - Contact your network administrator to enable multicast, or use a different network
-   - On macOS the app ships the `com.apple.developer.networking.multicast` entitlement
-     so the OS permits multicast — no extra user action is needed
 
 4. **Multiple Network Interfaces**
    - Mesh-Talk joins the multicast group on every non-loopback IPv4 interface and
