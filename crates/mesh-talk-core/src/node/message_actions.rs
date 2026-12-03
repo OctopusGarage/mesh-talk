@@ -204,24 +204,20 @@ pub(in crate::node) fn validate_self_payload(
 }
 
 /// Dispatch requires evidence that the host executed the local commit.
-pub(super) fn commit_control_if(
+pub(super) fn commit_control_if<T>(
     authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
-    commit: impl FnOnce() -> Result<(), NodeError>,
-) -> Result<(), NodeError> {
+    commit: impl FnOnce() -> Result<T, NodeError>,
+) -> Result<T, NodeError> {
     let mut commit = Some(commit);
-    let mut committed = false;
+    let mut committed = None;
     authorize(&mut || {
         let apply = commit
             .take()
             .ok_or_else(|| NodeError::Authorization("control commit is single-use".into()))?;
-        apply()?;
-        committed = true;
+        committed = Some(apply()?);
         Ok(())
     })?;
-    if !committed {
-        return Err(NodeError::Authorization("control was not committed".into()));
-    }
-    Ok(())
+    committed.ok_or_else(|| NodeError::Authorization("control was not committed".into()))
 }
 
 /// Controls published by the device-scoped group APIs.
@@ -386,11 +382,11 @@ mod tests {
     #[test]
     fn control_dispatch_requires_a_successful_single_use_commit() {
         assert!(matches!(
-            commit_control_if(|_| Ok(()), || panic!("skipped commit was executed")),
+            commit_control_if::<()>(|_| Ok(()), || panic!("skipped commit was executed")),
             Err(NodeError::Authorization(_))
         ));
         assert!(
-            commit_control_if(
+            commit_control_if::<()>(
                 |commit| {
                     let _ = commit();
                     Ok(())

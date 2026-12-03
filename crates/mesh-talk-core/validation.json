@@ -39,8 +39,6 @@
           "package": "mesh-talk-core",
           "filters": [
             "control_dispatch_requires_a_successful_single_use_commit",
-            "profile_publication_requires_host_commit",
-            "independent_cover_and_announcement_survive_restart_with_clear_tombstone",
             "setting_an_avatar_propagates_to_a_peer_account_over_loopback",
             "signed_avatar_reaches_a_peer_through_a_post_office_without_direct_tcp",
             "account_profile_propagates_signed_claims_over_loopback",
@@ -54,6 +52,29 @@
             "same_ciphertext_signed_by_wrong_chunk_author_cannot_create_completion_or_prune",
             "send_call_signal_to_unknown_peer_errors",
             "two_nodes_exchange_a_call_signal_and_bind_from_to_the_authenticated_peer"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "core-publication-admission",
+      "paths": [
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/src/node/group_metadata.rs",
+        "crates/mesh-talk-core/src/node/group_metadata_tests.rs",
+        "crates/mesh-talk-core/src/node/profile_io.rs",
+        "crates/mesh-talk-core/src/node/account_profile_io.rs",
+        "crates/mesh-talk-core/src/node/message_actions.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "profile_publication_requires_host_commit",
+            "skipped_group_commit_rejects_creation_and_rename",
+            "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",
+            "owner_dissolves_channel_and_local_mutations_stop",
+            "independent_cover_and_announcement_survive_restart_with_clear_tombstone"
           ]
         }
       ]

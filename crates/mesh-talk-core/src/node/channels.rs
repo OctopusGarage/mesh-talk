@@ -1966,7 +1966,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2008,7 +2008,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2222,14 +2222,13 @@ impl Node {
         mut authority: Option<super::channel_account_authority::AccountAuthorityControl>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
-        let mut distribution = None;
-        authorize(&mut || {
+        let (channel, members) = super::message_actions::commit_control_if(authorize, || {
             let me = self.identity.public();
             let owner = me.user_id();
             if !members.iter().any(|m| m.user_id() == owner) {
                 members.push(me);
             }
-            let members = canonical_members(std::mem::take(&mut members));
+            let members = canonical_members(members);
             let channel = crate::channel::new_channel_id();
             let meta = ChannelMeta {
                 name: name.to_string(),
@@ -2299,10 +2298,8 @@ impl Node {
                     self.append_event(channel, EventKind::ChannelHistoryPolicy, history_policy())?;
                 }
             }
-            distribution = Some((channel, members.clone()));
-            Ok(())
+            Ok((channel, members))
         })?;
-        let (channel, members) = distribution.expect("authorized channel commit executed");
         self.await_channel_metadata(channel).await?;
         self.distribute_my_sender_key(channel, &members)?;
         // Key publication advances the signed source too. Complete that local
@@ -2485,7 +2482,7 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2603,7 +2600,7 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2695,7 +2692,7 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2798,7 +2795,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2858,7 +2855,7 @@ impl Node {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
         let mut transfer = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2942,7 +2939,7 @@ impl Node {
         self.await_channel_metadata(channel).await?;
         let own_proof = self.own_group_proof();
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -3012,7 +3009,7 @@ impl Node {
         // bindings before serialization, then check this group's signed state.
         let linked_peers = automatic.then(|| self.linked_invite_peers());
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()

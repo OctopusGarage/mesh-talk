@@ -143,6 +143,19 @@ async fn initial_metadata_read_does_not_hold_log_while_waiting_for_channel_book(
 }
 
 #[tokio::test]
+async fn skipped_group_commit_rejects_creation_and_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(dir.path());
+    let skipped = owner
+        .create_channel_invited_if("skipped", vec![], |_| Ok(()))
+        .await;
+    assert!(matches!(skipped, Err(NodeError::Authorization(_))));
+    let group = owner.create_channel("original", vec![]).await.unwrap();
+    let skipped = owner.rename_channel_if(group, "skipped", |_| Ok(())).await;
+    assert!(matches!(skipped, Err(NodeError::Authorization(_))));
+}
+
+#[tokio::test]
 async fn independent_cover_and_announcement_survive_restart_with_clear_tombstone() {
     let dir = tempfile::tempdir().unwrap();
     let owner = node(dir.path());
