@@ -2943,7 +2943,8 @@ The log stream is process-wide and can contain earlier session context.
 
 A synchronous file sink formats up to 8 KiB per record and rotates at 40,000 bytes.
 Two fixed archive positions preserve write order across clock changes and bursts.
-Startup adopts recent dated archives from older builds. Failed writes retain a
+Startup attempts to adopt recent dated archives from older builds. On migration
+failure the live logger still starts and emits a fixed warning. Failed writes retain a
 saturating drop counter. The next successful write reports the loss.
 At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
@@ -2952,7 +2953,8 @@ boundary failure emits one fixed category per desktop process.
 Diagnostics reads up to 64 KiB across the newest volumes on a blocking worker.
 Show and Copy expose raw process-wide text, potentially including earlier sessions.
 Save support summary exports only version, platform and sample coverage
-(input byte count and recognized record count), warning/error counts and whether
+(input bytes, recognized records and unreadable archives skipped), warning/error
+counts, drops reported by complete recovery notices, and whether
 the sample contains a renderer-failure marker. An unrecognized sample reports
 the observation as unknown. The counts describe retained records, and rotation can race a read.
 [Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating

@@ -156,9 +156,18 @@ pub fn init_logging(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn std::er
     // Clean up old log files
     cleanup_old_logs(&logs_dir, MAX_LOG_RETENTION_DAYS)?;
 
-    history::adopt_legacy_archives(&logs_dir)?;
-    app_handle.plugin(desktop_logger(logs_dir, cfg!(debug_assertions)).build())?;
+    let (builder, migration_failed) = prepare_logger(logs_dir, cfg!(debug_assertions));
+    app_handle.plugin(builder.build())?;
+    if migration_failed {
+        log::warn!("Legacy log archive migration incomplete");
+    }
     Ok(())
+}
+
+// Retained archives are optional. A migration failure cannot veto the live writer.
+fn prepare_logger(logs_dir: PathBuf, debug_build: bool) -> (tauri_plugin_log::Builder, bool) {
+    let migration_failed = history::adopt_legacy_archives(&logs_dir).is_err();
+    (desktop_logger(logs_dir, debug_build), migration_failed)
 }
 
 fn desktop_logger(logs_dir: PathBuf, debug_build: bool) -> tauri_plugin_log::Builder {
@@ -368,6 +377,62 @@ mod tests {
     fn release_logging_keeps_only_warnings_and_errors() {
         assert_eq!(configured_log_level(false), LogLevelFilter::Warn);
         assert_eq!(configured_log_level(true), LogLevelFilter::Debug);
+    }
+
+    #[test]
+    fn migration_failure_still_installs_a_working_writer_and_exports_new_records() {
+        let root = TempDir::new().unwrap();
+        let dir = root.path().join("logs");
+        // Simulate a temporarily unavailable directory during the legacy scan.
+        let (builder, failed) = prepare_logger(dir.clone(), false);
+        assert!(failed);
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join(volumes::PREVIOUS)).unwrap();
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = builder.split(app.handle()).unwrap();
+        writer.log(
+            &log::Record::builder()
+                .level(log::Level::Error)
+                .target("test")
+                .args(format_args!("current-session-error"))
+                .build(),
+        );
+        let sample = history::tail(&dir).unwrap();
+        assert!(sample.text.contains("current-session-error"));
+        let report = history::report(&sample);
+        assert!(report.contains("Errors: 1"));
+        assert!(report.contains("Unreadable archives skipped: 1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inaccessible_archive_slot_preserves_legacy_file_for_next_startup() {
+        let root = TempDir::new().unwrap();
+        let legacy = root.path().join("mesh-talk_2025-01-01_00-00-00.log");
+        let slot = root.path().join(volumes::PREVIOUS);
+        fs::write(&legacy, "old-session\n").unwrap();
+        std::os::unix::fs::symlink(volumes::PREVIOUS, &slot).unwrap();
+        let (builder, failed) = prepare_logger(root.path().into(), false);
+        assert!(failed);
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = builder.split(app.handle()).unwrap();
+        writer.log(
+            &log::Record::builder()
+                .level(log::Level::Warn)
+                .target("test")
+                .args(format_args!("new-session"))
+                .build(),
+        );
+        assert!(
+            history::tail(root.path())
+                .unwrap()
+                .text
+                .contains("new-session")
+        );
+        assert!(legacy.is_file());
+        fs::remove_file(&slot).unwrap();
+        assert!(!prepare_logger(root.path().into(), false).1);
+        assert_eq!(fs::read_to_string(slot).unwrap(), "old-session\n");
     }
 
     #[test]

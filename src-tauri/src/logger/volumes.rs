@@ -11,6 +11,8 @@ use super::history::VOLUME_BYTES;
 
 pub(super) const PREVIOUS: &str = "mesh-talk.previous.log";
 pub(super) const OLDER: &str = "mesh-talk.older.log";
+pub(super) const RECOVERY_PREFIX: &str = "log writer recovered: ";
+pub(super) const RECOVERY_SUFFIX: &str = " records dropped";
 const RECORD_BYTES: usize = 8192;
 
 struct Line(String);
@@ -88,7 +90,7 @@ impl Volumes {
         let result = (|| {
             if self.dropped != 0 {
                 self.append(&format!(
-                    "log writer recovered: {} records dropped\n",
+                    "{RECOVERY_PREFIX}{}{RECOVERY_SUFFIX}\n",
                     self.dropped
                 ))?;
                 self.dropped = 0;

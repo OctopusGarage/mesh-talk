@@ -1147,7 +1147,7 @@
         }
       ],
       "capability": {
-        "summary": "Retain ordered diagnostic volumes, bound failed writes and export a coverage-aware fixed-field support summary and record desktop host readiness and expose bounded opt-in IPC metadata while preserving logging and IPC authority.",
+        "summary": "Keep live diagnostics available across archive migration failures, retain ordered volumes, bound failed writes and export sampled recovery loss in the fixed-field support summary and record desktop host readiness and expose bounded opt-in IPC metadata while preserving logging and IPC authority.",
         "guide": "docs/performance-requirements.md#evidence-and-maintenance",
         "invariants": [
           {

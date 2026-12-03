@@ -65,23 +65,40 @@ pub(super) fn adopt_legacy_archives(dir: &Path) -> io::Result<()> {
 pub(super) struct Sample {
     pub text: String,
     pub bytes: usize,
+    skipped_archives: usize,
+}
+
+fn read_volume(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
+    let mut file = fs::File::open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid log volume",
+        ));
+    }
+    let len = metadata.len();
+    let size = len.min(limit as u64);
+    file.seek(SeekFrom::Start(len - size))?;
+    let mut chunk = Vec::new();
+    file.take(size).read_to_end(&mut chunk)?;
+    Ok(chunk)
 }
 
 pub(super) fn tail(dir: &Path) -> io::Result<Sample> {
     let mut remaining = EXPORT_BYTES;
     let mut chunks = Vec::new();
+    let mut skipped_archives = 0;
     for name in ["mesh-talk.log", PREVIOUS, OLDER] {
-        let path = dir.join(name);
-        let mut file = match fs::File::open(path) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e),
+        let chunk = match read_volume(&dir.join(name), remaining) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) if name != "mesh-talk.log" => {
+                skipped_archives += 1;
+                continue;
+            }
+            Err(error) => return Err(error),
         };
-        let len = file.metadata()?.len();
-        let size = len.min(remaining as u64);
-        file.seek(SeekFrom::Start(len - size))?;
-        let mut chunk = Vec::new();
-        file.take(size).read_to_end(&mut chunk)?;
         remaining -= chunk.len();
         chunks.push(chunk);
         if remaining == 0 {
@@ -92,6 +109,7 @@ pub(super) fn tail(dir: &Path) -> io::Result<Sample> {
     Ok(Sample {
         text: String::from_utf8_lossy(&bytes).into_owned(),
         bytes: bytes.len(),
+        skipped_archives,
     })
 }
 
@@ -101,7 +119,19 @@ pub(super) fn report(sample: &Sample) -> String {
     let mut errors = 0;
     let mut recognized = 0;
     let mut render_failure = false;
-    for line in sample.text.lines() {
+    let mut observed_drops = 0u64;
+    for line in sample.text.split_inclusive('\n') {
+        // Only count a complete recovery notice with the writer's exact decimal format.
+        if let Some(count) = line
+            .strip_suffix('\n')
+            .and_then(|s| s.strip_prefix(super::volumes::RECOVERY_PREFIX))
+            .and_then(|s| s.strip_suffix(super::volumes::RECOVERY_SUFFIX))
+            .filter(|s| !s.starts_with('0') && s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            observed_drops = observed_drops.saturating_add(count);
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
         let Some(fields) = line.splitn(3, ']').nth(2) else {
             continue;
         };
@@ -129,17 +159,30 @@ pub(super) fn report(sample: &Sample) -> String {
         "no"
     };
     format!(
-        "Mesh Talk {} ({}/{})\nScope: recent process-wide log tail (best effort during rotation)\nSample bytes: {}\nRecognized records: {recognized}\nWarnings: {warnings}\nErrors: {errors}\nUI render failure observed: {observed}\n",
+        "Mesh Talk {} ({}/{})\nScope: recent process-wide log tail (best effort during rotation)\nSample bytes: {}\nRecognized records: {recognized}\nWarnings: {warnings}\nErrors: {errors}\nUI render failure observed: {observed}\nDropped records observed in sample: {observed_drops}\nUnreadable archives skipped: {}\n",
         crate::updates::current_build_version(),
         std::env::consts::OS,
         std::env::consts::ARCH,
-        sample.bytes
+        sample.bytes,
+        sample.skipped_archives
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn counts_only_complete_recovery_notices_in_the_sample() {
+        let text = "log writer recovered: 3 records dropped\nlog writer recovered: 5 records dropped\nlog writer recovered: +7 records dropped\nlog writer recovered: 09 records dropped\n[WARN] log writer recovered: 6 records dropped\nlog writer recovered: 99 records dropped";
+        let result = report(&Sample {
+            text: text.into(),
+            bytes: text.len(),
+            skipped_archives: 0,
+        });
+        assert!(result.contains("Dropped records observed in sample: 8\n"));
+        assert!(!result.contains("+7"));
+    }
+
     #[test]
     fn bounded_history_and_private_report() {
         let dir = tempfile::tempdir().unwrap();
@@ -158,6 +201,7 @@ mod tests {
         let summary = report(&Sample {
             text: raw.into(),
             bytes: raw.len(),
+            skipped_archives: 0,
         });
         assert!(summary.starts_with(&format!(
             "Mesh Talk {} (",

@@ -19,6 +19,7 @@ A known endpoint may be a gateway or relay. Presence, authorization and successf
 In **Logs**, choose **Save support summary** to save a text file with the app
 version, operating system, processor architecture, sample bytes, recognized records,
 warning and error counts, and whether a renderer failure appeared in the sample.
+It also reports unreadable archives skipped and drops recorded in complete recovery notices.
 Zero recognized records means the sample cannot establish whether a failure occurred. The counts can include earlier
 sign-in sessions on this installation.
 
