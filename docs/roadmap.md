@@ -49,10 +49,23 @@ latency and resource use. Cross-language bindings are a later decision.
 
 ## Replaceable clients and community marketplace
 
-**Status:** Future product design. Identify a concrete second client and
-define the supported interface, permissions and compatibility expectations.
-Define the marketplace's contribution model, distribution and review rules
-before implementation.
+**Status:** Future product design. The official app and independently built
+apps should use a common Mesh Talk backend service. Developers should be able
+to build a complete Mesh Talk app with their own interface and workflows using
+a public Mesh Talk App SDK. The SDK should expose Mesh Talk operations while
+the backend owns their shared behavior. The underlying Mesh Foundation SDK
+supplies [protocol and storage primitives](sdk-business-boundary.md).
+
+- **Client and integration boundaries:** Define how custom frontends, CLI and
+  TUI clients, skills and MCP integrations access the common backend. Specify
+  the supported operations, permissions and version compatibility. The backend
+  deployment model and SDK language bindings remain open.
+- **Acceptance:** Choose a concrete second client. From a fresh project, use
+  the documented App SDK to build a custom interface that exchanges messages
+  with the official app without importing its UI or reimplementing backend
+  behavior. Define the workflows needed to demonstrate coverage for a full app.
+- **Frontend marketplace:** Define how authors contribute custom clients and
+  how those clients are reviewed and distributed.
 
 ## Forum post and comment forwarding
 
