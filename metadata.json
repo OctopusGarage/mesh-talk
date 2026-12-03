@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8XMAC2RF0BMNYVQKG22B9NT",
+  "strategy": "manual-commit",
+  "branch": "requirements-work",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "crates/mesh-talk-core/src/bin/mesh-talk-node.rs",
+    "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs",
+    "crates/mesh-talk-core/src/postoffice/diagnostics.rs",
+    "crates/mesh-talk-core/tests/indexed_relay_cli.rs",
+    "crates/mesh-talk-core/validation.json",
+    "docs/ARCHITECTURE.md",
+    "docs/help/topics/diagnostics.md",
+    "docs/performance-requirements.md",
+    "frontend/src/lib/api/diagnostics.ts",
+    "frontend/src/lib/events.test.ts",
+    "frontend/src/lib/syncInvalidation.ts",
+    "src-tauri/src/lib.rs",
+    "src-tauri/src/logger/history.rs",
+    "src-tauri/src/logger/mod.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10368,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 566016,
+    "output_tokens": 551,
+    "api_call_count": 5,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 4914,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4914,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
