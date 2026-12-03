@@ -13,11 +13,6 @@ their IP subnets. See [routed discovery](routed-network-discovery.md) and
 for cross-module design contracts, illustrated scenarios and development guardrails;
 [network topologies](network-topologies.md) provides the compact overview.
 
-> The earlier RSA-contact / plaintext-UDP / TCP-relay _legacy_ stack has been retired;
-> this local-first stack is the entire product and lives at `/`. The only retained
-> piece outside the node is the auth/session layer (`services/auth_service.rs` + `state.rs`),
-> which `login` uses before starting the node.
-
 ---
 
 Use the [canonical domain glossary](../CONTEXT.md) and
