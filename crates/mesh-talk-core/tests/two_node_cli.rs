@@ -131,7 +131,7 @@ fn await_discovery(node: &mut CliNode, want_uid: &str, who: &str) {
         // and spin this loop at full CPU until the deadline.
         std::thread::sleep(Duration::from_millis(300));
     }
-    panic!("{who} never discovered peer {want_uid}");
+    panic!("{who} did not discover the expected peer before the deadline");
 }
 
 #[test]

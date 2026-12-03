@@ -247,7 +247,7 @@ fn await_peer(node: &mut CliNode, want_uid: &str, who: &str) {
         }
         std::thread::sleep(Duration::from_millis(300));
     }
-    panic!("{who} never discovered {want_uid}");
+    panic!("{who} did not discover the expected peer before the deadline");
 }
 
 #[test]
