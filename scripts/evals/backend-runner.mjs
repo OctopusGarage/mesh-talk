@@ -378,11 +378,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         console.log(JSON.stringify(await collectLinuxWorkspace(resolve(args[0]), args.slice(1, 3).map(value=>resolve(value)), resolve(args[3]), { manifestSha256: args[4], archiveSha256: args[5], sourceSha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID, runAttempt: process.env.GITHUB_RUN_ATTEMPT, jobResults: { producer: process.env.MESH_LINUX_PRODUCER_RESULT, consumers: process.env.MESH_LINUX_CONSUMERS_RESULT, ignored: process.env.MESH_LINUX_IGNORED_RESULT } })));
       }
     } catch(error) { console.error(error.stack); process.exitCode=1; }
+  } else if (process.argv[2] === "--build-native" && process.argv.length === 3) {
+    const targets = [...Object.keys(BACKEND_SUITES), "large_directory_enqueue"];
+    execFileSync("cargo", [
+      "test", "--locked", "-p", "mesh-talk-core", "--no-run",
+      ...targets.flatMap(target => ["--test", target]),
+    ], { stdio: "inherit" });
   } else if (process.argv[2] === "--validate-large-folder" && process.argv.length === 4) {
     validateBackendOutput(await readFile(process.argv[3], "utf8"), [LARGE_FOLDER_SCENARIO], { allowFiltered: true });
     console.log("Large-folder acceptance: 1 real scenario passed");
   } else {
-    assert.equal(process.argv.length, 2, "Usage: backend-runner.mjs [--validate-large-folder FILE]");
+    assert.equal(process.argv.length, 2, "Usage: backend-runner.mjs [--build-native | --validate-large-folder FILE]");
     await main();
   }
 }

@@ -47,8 +47,9 @@ jobs:
 
   desktop:
     if: needs.scope.outputs.full == 'true'
-    # Preserve native Mac admission; reuse the four-slot per-OS browser budget.
-    needs: [health, portable, scope]
+    # Both native WebKit partitions must finish before Chromium takes Mac slots.
+    # Their Ubuntu evidence collector runs independently and still gates acceptance.
+    needs: [health, portable-shards, scope]
     uses: ./.github/workflows/ui-shards.yml
     with:
       operating_systems: '["macos-26-intel"]'

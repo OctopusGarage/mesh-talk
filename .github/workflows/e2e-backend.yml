@@ -44,7 +44,7 @@ jobs:
       matrix:
         os: [windows-2022, macos-26-intel]
     runs-on: ${{ needs.scope.outputs.full == 'true' && matrix.os || 'ubuntu-latest' }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 50 || 40 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,6 +78,11 @@ jobs:
         run: |
           sudo route -n add -host 224.0.0.167 -interface 127.0.0.1
           node scripts/diagnostics/native-multicast-probe.mjs --require
+
+      - name: Build native backend scenario binaries
+        if: ${{ steps.scope.outputs.full == 'true' && runner.os == 'macOS' }}
+        timeout-minutes: 35
+        run: node scripts/evals/backend-runner.mjs --build-native
 
       # Native CLI processes, signed discovery, encrypted TCP, restart, relay,
       # channels and byte-for-byte file transfer; never pass on zero selected tests.

@@ -409,7 +409,7 @@ test("health owns fast checks without repeating Rust or browser suites", () => {
 test("full browser coverage remains on every desktop OS with bounded shards", () => {
   const ui = read("e2e-ui.yml");
   const shardWorkflow = read("ui-shards.yml");
-  assert.match(step(shardWorkflow, "Install dependencies"), /npm ci --no-audit --no-fund/u);
+  assert.match(step(shardWorkflow, "Install dependencies"), /timeout-minutes: 5\s+run: npm ci --no-audit --no-fund --prefer-offline/u);
   assert.match(read("check-health.yml"), /run: npm run audit:ci/u);
   const baseline = shardWorkflow.split("  e2e:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
   assert.match(ui, /operating_systems: '\["ubuntu-24.04"\]'/);
@@ -417,7 +417,7 @@ test("full browser coverage remains on every desktop OS with bounded shards", ()
   assert.match(ui, /operating_systems: '\["windows-latest"\]'/);
   const mac = ui.split("  desktop:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
   const windows = ui.split("  desktop-windows:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
-  assert.match(mac, /needs: \[health, portable, scope\]/);
+  assert.match(mac, /needs: \[health, portable-shards, scope\]/);
   assert.doesNotMatch(mac, /windows-latest/);
   assert.match(windows, /needs: \[health, scope\]/);
   assert.doesNotMatch(windows, /portable|max_parallel:/);
@@ -997,4 +997,13 @@ test("Linux sealed tool identity permits a consumer rerun without accepting anot
     });
     assert.equal(result.status === 0 ? 0 : 1, expected, `${identity}: ${result.stderr}`);
   }
+});
+
+test("Intel Mac compiles native backend fixtures before timed scenario execution", () => {
+  const job = workflowJob(read("e2e-backend.yml"), "backend-platform");
+  const build = step(job, "Build native backend scenario binaries");
+  assert.match(build, /runner.os == 'macOS'/u);
+  assert.match(build, /timeout-minutes: 35/u);
+  assert.match(build, /backend-runner\.mjs --build-native/u);
+  assert.ok(job.indexOf(build) < job.indexOf("name: Run multi-process E2E"));
 });
