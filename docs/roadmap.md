@@ -232,6 +232,11 @@ for optional forum content, files or cache forwarding. Basic chat retains its
 normal service regardless of contribution. Existing authorization and content
 integrity checks still apply.
 
+- **Design goal:** Give peers who make resources available to others earlier
+  access to optional shared content when demand is high. A peer may enable
+  sharing and receive no requests. When designing the preference, consider
+  how to recognize that availability alongside completed transfers, and whether
+  contributors experience shorter waits for content.
 - **Open decisions:** Define eligible work, how to verify it, who evaluates
   contributions, and whether any reputation can travel between nodes. Points,
   signed receipts and broader reputation aggregation are research options.
