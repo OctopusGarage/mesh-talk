@@ -1,0 +1,3 @@
+Act as the research sub-agent for this task.
+
+Research primary sources for 6 representative desktop projects CI and developer local testing. Write cited English markdown in tmp/desktop-ci-peers-20261203.md. Return concise findings. Do not modify tracked files.
