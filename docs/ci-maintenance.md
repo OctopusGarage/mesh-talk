@@ -746,6 +746,7 @@ policy, no retries and no LLVM coverage instrumentation. Reject inherited LLVM
 activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
 and run attempt. Preserve the existing Windows eight serial instrumented shards.
+The producer retains Cargo’s HTML compilation timings and logs the elapsed time for dSYM generation and hashing. Read these alongside nextest archive/extraction timings and the runner start timestamp when investigating the critical path.
 Hosted CI admits the remaining-workspace producer immediately after full scope,
 in parallel with the native Host lane. Two archive consumers depend only on scope
 and that producer; they do not wait for Host, Health or WebKit. The native lane

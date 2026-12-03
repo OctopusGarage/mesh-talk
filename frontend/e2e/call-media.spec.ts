@@ -386,13 +386,22 @@ for (const scenario of [
             canvas.width = 640;
             canvas.height = 480;
             const context = canvas.getContext("2d")!;
-            context.fillStyle = "#ff00ff";
             const stream = canvas.captureStream(10);
             const track =
               stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
             track.getSettings = () => ({ displaySurface: "window" });
-            context.fillRect(0, 0, canvas.width, canvas.height);
-            track.requestFrame();
+            // Keep producing frames after replaceTrack attaches the sender.
+            // A single frame captured before attachment can be missed.
+            let alternate = false;
+            const draw = () => {
+              if (track.readyState === "ended") return;
+              context.fillStyle = alternate ? "#eb00eb" : "#ff00ff";
+              alternate = !alternate;
+              context.fillRect(0, 0, canvas.width, canvas.height);
+              track.requestFrame();
+              window.setTimeout(draw, 100);
+            };
+            draw();
             window.__testWindowTrack = track;
             return stream;
           };
@@ -405,7 +414,7 @@ for (const scenario of [
             .locator("video")
             .first()
             .evaluate((video: HTMLVideoElement) => {
-              if (!video.videoWidth) return false;
+              if (!video.videoWidth || video.readyState < 2) return null;
               const canvas = document.createElement("canvas");
               canvas.width = canvas.height = 1;
               const context = canvas.getContext("2d")!;

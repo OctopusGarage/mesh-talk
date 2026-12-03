@@ -176,7 +176,12 @@ Use the workflow's `capabilities` input for the same selection, one ID per line.
 The temporary source, lockfile and default build directory are reclaimed on exit.
 
 For shared evidence dispatch **Foundation consumer compatibility** on the consumer
-candidate ref with the full SDK commit SHA. Use the same capabilities or explicit package, target and filter as the local run. Record the selectors alongside the SHA pair. A baseline consumer
+candidate ref with the full SDK commit SHA. The hosted job fetches and executes
+the SDK inside a disposable container with a read-only consumer checkout. Pass
+only the public SDK SHA and selectors to the container. Keep runner credentials,
+the Docker socket and shared build caches outside it. Use the same capabilities
+or explicit package, target and filter as the local run. Record the selectors
+alongside the SHA pair. A baseline consumer
 exercises compatibility with existing calls. Adoption evidence requires the selected
 consumer test to reach the new API through a committed adapter. Keep application
 IDs, historical wire vectors and rejection/retry assertions in the consumer.

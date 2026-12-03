@@ -79,7 +79,7 @@ jobs:
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
       - name: Install Playwright browser
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps --only-shell chromium
       # Fresh browser contexts repeatedly load Vite's module graph. Windows'
       # default 16K outbound ports can exhaust before TIME_WAIT sockets expire,
       # leaving unrelated tests with ERR_NO_BUFFER_SPACE and a blank login page.

@@ -565,7 +565,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: macos-remaining-producer-log-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/macos-remaining-producer.log
+          path: |
+            ${{ runner.temp }}/macos-remaining-producer.log
+            target/cargo-timings/cargo-timing.html
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload transient test binaries

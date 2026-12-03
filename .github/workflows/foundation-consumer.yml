@@ -38,15 +38,12 @@ jobs:
           path: consumer
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: OctopusGarage/mesh-foundation
-          ref: ${{ inputs.sdk_sha }}
-          path: foundation
-          persist-credentials: false
+      - name: Build isolated consumer environment
+        run: docker build --target consumer-tools --build-arg RUST_IMAGE=rust:1-bookworm -t foundation-consumer - < consumer/scripts/pr-platform/Dockerfile
       - name: Exercise the committed consumer
         working-directory: consumer
         env:
+          SDK_SHA: ${{ inputs.sdk_sha }}
           CAPABILITIES: ${{ inputs.capabilities }}
           TEST_PACKAGE: ${{ inputs.package }}
           TEST_TARGET: ${{ inputs.target }}
@@ -59,4 +56,16 @@ jobs:
           [[ -z "$TEST_PACKAGE" ]] || args+=(--package "$TEST_PACKAGE")
           [[ -z "$TEST_TARGET" ]] || args+=(--target "$TEST_TARGET")
           [[ -z "$TEST_FILTER" ]] || args+=(--filter "$TEST_FILTER")
-          python3 scripts/ci/foundation-consumer.py --sdk ../foundation "${args[@]}"
+          # The candidate can run arbitrary build scripts. Mount only the
+          # credential-free consumer checkout and keep runner credentials outside.
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$PWD,dst=/consumer,readonly" \
+            -w /consumer foundation-consumer bash -euc '
+              git config --global --add safe.directory /consumer
+              git init -q /tmp/foundation
+              git -C /tmp/foundation fetch -q --depth=1 https://github.com/OctopusGarage/mesh-foundation.git "$1"
+              git -C /tmp/foundation checkout -q --detach FETCH_HEAD
+              test "$(git -C /tmp/foundation rev-parse HEAD)" = "$1"
+              shift
+              exec python3 scripts/ci/foundation-consumer.py --sdk /tmp/foundation "$@"
+            ' bash "$SDK_SHA" "${args[@]}"

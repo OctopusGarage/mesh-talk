@@ -752,6 +752,7 @@ export async function produce(
     archiveConfigArgs = [];
   const selectedBinaries = await list([
     ...profile.buildArgs,
+    ...(profile.name === "macos-remaining" ? ["--timings"] : []),
     "--list-type",
     "binaries-only",
   ]);
@@ -766,6 +767,7 @@ export async function produce(
     extras.push(...fingerprints);
   }
   if (!profile.instrumented) {
+    const symbolsStarted = performance.now();
     debugSymbols = [];
     for (const binary of macDebugSymbolPaths(selectedBinaries, process.cwd())) {
       const bundle = `${binary}.dSYM`;
@@ -786,6 +788,7 @@ export async function produce(
         ),
       });
     }
+    console.log(`Generated and hashed ${debugSymbols.length} dSYMs in ${Math.round(performance.now() - symbolsStarted)} ms.`);
     extras.push(...debugSymbols.map((row) => `${row.binary}.dSYM`));
   }
   if (extras.length) {
