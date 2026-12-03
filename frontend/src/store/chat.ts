@@ -1,3 +1,4 @@
+import { forgetContactLastSeen } from "./presence";
 import { isNativeWindowMinimized } from "@/lib/nativeWindowVisibility";
 import {
   resetOutgoingMediaPreviews,
@@ -1817,6 +1818,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       );
       if (!lease.current() || get().myAccountId !== expectedAccount)
         return false;
+      forgetContactLastSeen(lease.owner, expectedAccount, account);
       // A snapshot read before the explicit deletion cannot reopen its row.
       accountObservationFloor = ++rosterObservationSequence;
       if (clearHistory)

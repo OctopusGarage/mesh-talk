@@ -355,3 +355,9 @@ Support summaries contain fixed fields and counts. The raw local preview remains
 available for deeper investigation. Managed macOS relay output rotates in the
 node that owns the file descriptor. Both paths reclaim space on writes without
 an idle maintenance timer. See [operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
+## Offline contact timestamps survive desktop restarts
+
+Persist the local observation time for known contacts so offline labels include
+time spent outside the app. Fresh discovery still owns every online indication.
+See the [network design reference](network-design-reference.md).

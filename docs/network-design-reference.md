@@ -353,8 +353,11 @@ session retirement, and never accept a superseded response. It does not infer
 loss of LAN connectivity from Internet availability or claim everyone signed out.
 A stopped discovery producer is reported as unavailable; silent packet loss is
 not proof of a local network outage. Normal discovery/runtime recovery restores
-observations. Last-seen history is bounded, session-local, and clears on lock,
-logout, or account/runtime replacement; absence of history is not evidence that
+observations. The desktop saves up to 1024 contact observation timestamps per local login and
+mesh account. It checkpoints on first observation, on withdrawal and during
+continued observations at one-minute intervals. Lock or logout clears the live
+projection. Restored history supplies only an offline age, never a presence lease;
+explicit contact deletion removes the timestamp; absence of history is not evidence that
 the person has never run the application.
 
 In A↔B↔C group recovery, A observing B or receiving C's historical events through

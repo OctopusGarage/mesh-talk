@@ -17,6 +17,31 @@ import type { PresenceStatus } from "@/lib/presence";
 import { errorMessage } from "@/lib/error";
 import { captureRuntimeOwner } from "./ownership";
 
+import {
+  openContactLastSeen,
+  forgetStoredContactLastSeen,
+} from "@/lib/contactLastSeen";
+import type { AccountInfo } from "@/lib/types";
+
+type ContactScope = { account: string; contacts: () => readonly AccountInfo[] };
+let activeHistory:
+  | {
+      owner: string;
+      account: string;
+      journal: ReturnType<typeof openContactLastSeen>;
+    }
+  | undefined;
+
+export function forgetContactLastSeen(
+  owner: string,
+  account: string,
+  id: string,
+) {
+  if (activeHistory?.owner === owner && activeHistory.account === account)
+    activeHistory.journal.forget(id);
+  else forgetStoredContactLastSeen(owner, account, id);
+}
+
 const POLL_MS = 2000;
 const MAX_HISTORY = 1024;
 const RECOVERY_STABLE_MS = 5000;
@@ -31,7 +56,7 @@ interface PresenceState {
   unavailable: boolean;
   failure: PresenceFailure | null;
   clear: () => void;
-  start: () => () => void;
+  start: (scope?: ContactScope) => () => void;
 }
 export const OFFLINE: PresenceInfo = { online: false, last_seen_secs: null };
 const EMPTY: PresenceMap = {};
@@ -235,10 +260,12 @@ export const usePresence = create<PresenceState>((set, get) => ({
   unavailable: false,
   failure: null,
   clear: () => {
+    activeHistory?.journal.checkpoint(Math.floor(Date.now() / 1000), true);
+    activeHistory = undefined;
     epoch++;
     set({ map: EMPTY, unavailable: false, failure: null });
   },
-  start: () => {
+  start: (scope) => {
     const lease = captureRuntimeOwner();
     get().clear();
     const session = ++epoch;
@@ -249,6 +276,21 @@ export const usePresence = create<PresenceState>((set, get) => ({
     let dirty = false;
     let pendingTicket: RosterTicket | undefined;
     let baseline: PresenceMap = {};
+    const journal =
+      scope && lease.owner && scope.account
+        ? openContactLastSeen(lease.owner, scope.account)
+        : undefined;
+    if (journal && scope && lease.owner) {
+      activeHistory = { owner: lease.owner, account: scope.account, journal };
+      const now = Math.floor(Date.now() / 1000);
+      for (const [id, at] of journal.entries)
+        baseline[id] = {
+          online: false,
+          last_seen_secs: Math.max(0, now - at),
+          devices: [],
+        };
+      set({ map: baseline });
+    }
     let groups: PresenceMap = {};
     let groupsRevision = "";
     let lastGroupsApplied = 0;
@@ -404,6 +446,23 @@ export const usePresence = create<PresenceState>((set, get) => ({
         }
         if (current() && pollId > lastApplied) {
           const old = age();
+          if (journal && scope) {
+            const now = Math.floor(Date.now() / 1000);
+            const latency = Math.max(
+              0,
+              Math.floor((performance.now() - requested) / 1000),
+            );
+            let immediate = false;
+            for (const { account_id: id } of scope.contacts()) {
+              const value = next[id];
+              if (value?.last_seen_secs != null && !value.member_keys)
+                immediate =
+                  journal.observe(id, now - latency - value.last_seen_secs) ||
+                  immediate;
+              if (old[id]?.online && !value?.online) immediate = true;
+            }
+            journal.checkpoint(now, immediate);
+          }
           // A successful empty snapshot withdraws presence immediately, while
           // retaining only bounded, session-local history that was actually observed.
           const history: PresenceMap = {};

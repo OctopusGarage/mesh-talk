@@ -1,3 +1,4 @@
+import { openContactLastSeen } from "@/lib/contactLastSeen";
 import { createRosterObservation } from "@/lib/rosterObservation";
 import i18n, { i18nReady, prepareAccountLanguage } from "@/lib/i18n";
 import type { PresenceMap } from "@/lib/types";
@@ -18,6 +19,7 @@ import {
 } from "@/lib/syncInvalidation";
 import {
   agePresence,
+  forgetContactLastSeen,
   hasReconnectingPresence,
   presenceStatus,
   presenceLabel,
@@ -1428,5 +1430,102 @@ it("keeps the newest applied groups and revision when an older unchanged ticket 
     expect(usePresence.getState().map.old).toBeUndefined();
   } finally {
     stop();
+  }
+});
+
+it("restores only offline observation age after restart and isolates local accounts", async () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => data.set(key, value),
+    removeItem: (key: string) => data.delete(key),
+  });
+  const contact = "a".repeat(32);
+  const self = "b".repeat(32);
+  const contacts = () => [{ account_id: contact, device_count: 1, names: [] }];
+  const scope = { account: self, contacts };
+  getPresence
+    .mockResolvedValueOnce({
+      [contact]: { online: true, last_seen_secs: 12 },
+    })
+    .mockResolvedValue({});
+  let stop = usePresence.getState().start(scope);
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(data.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(usePresence.getState().map[contact].online).toBe(false);
+    stop();
+    vi.setSystemTime(Date.now() + 3_600_000);
+    stop = usePresence.getState().start({ ...scope, account: "c".repeat(32) });
+    expect(usePresence.getState().map[contact]).toBeUndefined();
+    stop();
+    stop = usePresence.getState().start(scope);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(usePresence.getState().map[contact]).toMatchObject({
+      online: false,
+      devices: [],
+      last_seen_secs: 3614,
+    });
+    forgetContactLastSeen("alice", self, contact);
+    stop();
+    stop = usePresence.getState().start(scope);
+    expect(usePresence.getState().map[contact]).toBeUndefined();
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("recovers malformed contact history and retries failed writes on the next checkpoint", () => {
+  const self = "b".repeat(32);
+  const contact = "a".repeat(32);
+  const getItem = vi
+    .fn()
+    .mockReturnValueOnce("{}")
+    .mockReturnValueOnce("bad json");
+  const setItem = vi.fn().mockImplementationOnce(() => {
+    throw new Error("quota");
+  });
+  vi.stubGlobal("localStorage", { getItem, setItem });
+  try {
+    expect(openContactLastSeen("alice", self).entries.size).toBe(0);
+    const journal = openContactLastSeen("alice", self);
+    for (const [id, at] of [
+      [self, 100],
+      ["bad", 100],
+      [contact, 0],
+    ] as const)
+      expect(journal.observe(id, at)).toBe(false);
+    expect(journal.entries.size).toBe(0);
+    expect(journal.observe(contact, 100)).toBe(true);
+    journal.checkpoint(100, true);
+    journal.checkpoint(160, false);
+    expect(setItem).toHaveBeenCalledTimes(2);
+    expect(journal.observe(contact, 90)).toBe(false);
+    journal.observe(contact, 161);
+    journal.checkpoint(161, false);
+    expect(setItem).toHaveBeenCalledTimes(2);
+    journal.checkpoint(220, false);
+    expect(JSON.parse(setItem.mock.lastCall![1])).toEqual([[contact, 161]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reclaims the least recently updated timestamp at the history limit", () => {
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  try {
+    const journal = openContactLastSeen("alice", "a".repeat(32));
+    const id = (i: number) => i.toString(16).padStart(32, "0");
+    for (let i = 0; i < 1024; i++) journal.observe(id(i), 1);
+    journal.observe(id(0), 2);
+    journal.observe(id(1024), 3);
+    expect(journal.entries.size).toBe(1024);
+    expect(journal.entries.has(id(1))).toBe(false);
+    expect(journal.entries.get(id(0))).toBe(2);
+    expect(journal.entries.get(id(1024))).toBe(3);
+  } finally {
+    vi.unstubAllGlobals();
   }
 });

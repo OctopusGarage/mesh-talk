@@ -1200,6 +1200,7 @@
     {
       "id": "frontend-presence-recovery",
       "paths": [
+        "frontend/src/lib/contactLastSeen.ts",
         "frontend/src/store/presence.ts",
         "frontend/src/store/presence.test.ts",
         "frontend/src/lib/presence.ts",

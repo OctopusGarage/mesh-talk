@@ -84,13 +84,13 @@
   "private": true,
   "overrides": {
     "eslint": {
-      "minimatch": "11.0.7"
+      "minimatch": "11.0.8"
     },
     "@eslint/config-array": {
-      "minimatch": "11.0.7"
+      "minimatch": "11.0.8"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.7"
+      "minimatch": "11.0.8"
     }
   }
 }

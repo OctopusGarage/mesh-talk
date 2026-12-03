@@ -1365,7 +1365,7 @@ retain their existing references so a poll does not redraw conversation rows.
 retaining devices, source and expiry independently of routes and connection state.
 The isolated `store/presence.ts` ages those lifetimes during silence or IPC errors,
 protects owner/runtime generations and response ordering, and retains bounded
-session-local last-seen history. Online/Offline are client-relative observations;
+device-local last-seen timestamps scoped to the login and mesh account. Online/Offline are client-relative observations;
 recent history remains secondary to Offline. A global notice reports failed
 presence refresh or terminated discovery producers without asserting an Internet
 or LAN outage. Public device observations have a 15-second presence lease, separate
