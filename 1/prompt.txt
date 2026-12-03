@@ -1,0 +1,5 @@
+再看看个新问题：历史记录搜索怎么做的，什么原理？analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+使用什么原理，什么搜索原理，怎么做索引的，效率和性能如何的，analyze；analyze；analyze；analyze；analyze；analyze；
