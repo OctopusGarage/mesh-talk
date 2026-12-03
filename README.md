@@ -121,7 +121,8 @@ make tauri-dev
 ```
 
 `make dev` prepares locked Rust and frontend dependencies and configures contributor
-hooks. The Tauri CLI comes from those local dependencies; no global `cargo-tauri`
+hooks. On macOS it also installs a per-user [build-cache cleanup schedule](docs/build-retention.md).
+The Tauri CLI comes from those local dependencies; no global `cargo-tauri`
 installation is needed. `make tauri-dev` runs the development app with hot reload
 and keeps its terminal open; it does not install the app.
 

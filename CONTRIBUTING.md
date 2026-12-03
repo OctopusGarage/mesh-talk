@@ -91,9 +91,7 @@ discovery, reconnection) should mirror the docs under `specifications/`.
 
 ## Commit & pull request guidelines
 
-- **Sign commits with GPG** (`git commit -S`). `make dev` enables `commit.gpgsign`; the
-  `commit-msg` and `pre-push` hooks reject unsigned commits. No key yet?
-  `gpg --full-generate-key`, then `git config --global user.signingkey <KEY_ID>`.
+- Sign commits with GPG (`git commit -S`). See [signing and hooks](specifications/git_standards.md#signing--hooks) for key setup and enforcement.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) with scopes,
   e.g. `feat(network): …`, `fix(contacts): …`. See
   `specifications/git_standards.md`.
@@ -117,8 +115,8 @@ Managed builds and tests share a five-build archive limit and a 40 GiB compiler
 cache budget across registered checkouts/worktrees. Preview with
 `make clean-builds-dry-run`; apply with `make clean-builds`. The coordinated policy
 protects active builds and preserves binaries, bundles and application data.
-See [build retention](docs/build-retention.md) for configuration and the optional
-macOS schedule. `MT_TARGET_CLEAN=0` disables cleanup.
+See [build retention](docs/build-retention.md) for configuration and the macOS
+cleanup schedule installed by `make dev`. `MT_TARGET_CLEAN=0` disables cleanup.
 
 ## Sharing customization packs
 

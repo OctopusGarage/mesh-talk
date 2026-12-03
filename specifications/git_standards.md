@@ -70,8 +70,9 @@ fix(ratchet): resolve session establishment failure
 ## Signing & Hooks
 
 Commits **must be GPG-signed**. `scripts/setup-hooks.sh` (run by `make dev`) points
-`core.hooksPath` at `hooks/` and enables `commit.gpgsign`; the `pre-push` hook rejects any
-commit lacking a `gpgsig`. The `pre-commit` hook checks staged whitespace and
+`core.hooksPath` at `hooks/` and sets `commit.gpgsign=true` when the setting is absent.
+The commit-message hook checks that signing is enabled. The pre-push hook checks
+outgoing commits for a signature header. The `pre-commit` hook checks staged whitespace and
 source formatting, ownership, hygiene and changed-script/workflow syntax; run
 affected tests during development and the required gates before merge. Hook
 installation does not run comprehensive health. Generate a key with `gpg --full-generate-key` and set it via
