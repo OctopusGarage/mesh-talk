@@ -75,8 +75,25 @@ test("public site builds share the manual and honor a custom project subpath", a
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-discovery-"));
   t.after(() => rm(out, { recursive: true, force: true }));
-  const url = "https://example.test/products/chat/";
+  const url = "https://example.test/products/chat-$$/";
   const data = await buildPublicSite({ out, url });
+  const recovery = await readFile(join(out, "404.html"), "utf8");
+  const links = [...recovery.matchAll(/(?:href|src)="([^"]+)"/g)].map(
+    ([, target]) => new URL(target, new URL("missing/deep/page", url)).href,
+  );
+  for (const path of [
+    "theme.css",
+    "landing.css",
+    "i18n.js",
+    "",
+    "help/index.html",
+    "#download",
+  ]) {
+    assert.ok(
+      links.includes(new URL(path, url).href),
+      `Missing recovery target: ${path}`,
+    );
+  }
   const html = await readFile(join(out, "index.html"), "utf8");
   assert.match(html, /rel="alternate" type="text\/markdown" href="index.md"/);
   assert.match(html, /rel="describedby" type="text\/plain" href="llms.txt"/);
