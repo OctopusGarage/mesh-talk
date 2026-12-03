@@ -185,10 +185,23 @@ impl MediaIndex {
         file: ConversationId,
         after: Option<&str>,
     ) -> std::io::Result<Vec<MediaEntry>> {
-        self.profile.database().read(|c|{
-   let mut query=c.prepare("SELECT name,file,legacy,partial,revision FROM media_files WHERE namespace=?1 AND file=?2 AND name>coalesce(?3,'') ORDER BY name LIMIT 32")?;
-   let mut rows=query.query(params![self.namespace,file.as_bytes().as_slice(),after])?;let mut page=Vec::new();while let Some(row)=rows.next()?{page.push(entry(row)?);}Ok(page)
-  }).map_err(io)
+        self.profile
+            .database()
+            .read(|c| {
+                let mut query = c.prepare_cached(
+                    "SELECT name,file,legacy,partial,revision FROM media_files
+                 WHERE namespace=CAST(?1 AS INTEGER) AND file=CAST(?2 AS BLOB)
+                 AND name>coalesce(?3,'') ORDER BY name LIMIT 32",
+                )?;
+                let mut rows =
+                    query.query(params![self.namespace, file.as_bytes().as_slice(), after])?;
+                let mut page = Vec::new();
+                while let Some(row) = rows.next()? {
+                    page.push(entry(row)?);
+                }
+                Ok(page)
+            })
+            .map_err(io)
     }
     pub(super) fn page(
         &self,
@@ -238,15 +251,15 @@ impl MediaIndex {
     pub(super) fn schedule_gc(&self) -> std::io::Result<()> {
         self.profile.database().transaction(|c|{c.execute("UPDATE media_namespaces SET gc_requested=revision,gc_through=CASE WHEN gc_active=0 THEN revision ELSE gc_through END,gc_after=CASE WHEN gc_active=0 THEN NULL ELSE gc_after END,gc_active=1 WHERE id=?1",[self.namespace])?;Ok(())}).map_err(io)
     }
-    pub(super) fn gc_page(&self) -> std::io::Result<Vec<MediaEntry>> {
+    pub(super) fn gc_page(&self) -> std::io::Result<Option<Vec<MediaEntry>>> {
         self.profile.database().read(|c|{
    let (active,after):(bool,Option<String>)=c.query_row("SELECT gc_active,gc_after FROM media_namespaces WHERE id=?1",[self.namespace],|r|Ok((r.get(0)?,r.get(1)?)))?;
-   if !active{return Ok(Vec::new());}
+   if !active{return Ok(None);}
    // Limit scanned metadata, including post-cutoff rows, before filtering.
    let mut query=c.prepare("SELECT name,file,legacy,partial,revision FROM media_files WHERE namespace=?1 AND name>coalesce(?2,'') ORDER BY name LIMIT 32")?;
    let mut rows=query.query(params![self.namespace,after])?;let mut page=Vec::new();
    while let Some(row)=rows.next()?{let item=entry(row)?;page.push(item);}
-   Ok(page)
+   Ok(Some(page))
   }).map_err(io)
     }
     pub(super) fn gc_eligible(&self, entry: &MediaEntry) -> std::io::Result<bool> {

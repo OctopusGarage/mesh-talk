@@ -42,6 +42,7 @@ impl std::fmt::Debug for SessionInfo {
 pub struct SessionState {
     inner: Arc<Mutex<Option<SessionInfo>>>,
     generation: Arc<AtomicU64>,
+    changes: tokio::sync::watch::Sender<()>,
 }
 
 /// Private host-session authority; never serialized or exposed to the frontend.
@@ -111,6 +112,15 @@ impl SessionState {
     pub(crate) fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
+    // Generation transitions hold the session mutex until publication completes.
+    fn advance_generation(&self) -> u64 {
+        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        self.changes.send_replace(());
+        generation
+    }
+    pub(crate) fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.changes.subscribe()
+    }
     pub fn set(&self, token: String, user: User, password: String) {
         self.publish(token, user, password);
     }
@@ -127,7 +137,7 @@ impl SessionState {
         user: User,
         password: String,
     ) -> SessionLease {
-        let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
+        let generation = self.advance_generation();
         let lease = SessionLease {
             owner: user.user_id.clone(),
             generation,
@@ -172,14 +182,14 @@ impl SessionState {
         if info.token != token {
             return Err(SessionTransitionError::InvalidToken);
         }
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.advance_generation();
         *guard = None;
         Ok(())
     }
 
     pub fn clear(&self) {
         let mut guard = self.inner.lock().unwrap();
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        self.advance_generation();
         *guard = None;
     }
 

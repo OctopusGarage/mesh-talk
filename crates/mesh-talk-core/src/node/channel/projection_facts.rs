@@ -1,7 +1,6 @@
 //! Indexed per-event channel authority and bounded resumable reducer state.
-pub(crate) const SOURCE_REVISION_SQL: &str = "SELECT source_revision FROM event_order_current WHERE domain=?1 AND conversation=?2 AND order_kind=0 AND job=?3";
-pub(crate) const LOAD_PROJECTION_SQL: &str =
-    "SELECT next_rank,state,context FROM channel_projection_work WHERE job=?1 AND channel=?2";
+pub(crate) const SOURCE_REVISION_SQL: &str = "SELECT source_revision FROM event_order_current WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND order_kind=0 AND job=CAST(?3 AS BLOB)";
+pub(crate) const LOAD_PROJECTION_SQL: &str = "SELECT next_rank,state,context FROM channel_projection_work WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB)";
 use super::{graph::AuthorityGraph, projection::MembershipReducer, *};
 use crate::{
     eventlog::{LogError, repository::EventHeader},

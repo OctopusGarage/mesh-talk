@@ -35,10 +35,12 @@ import { useChat } from "@/store/chat";
 import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { useCopyFeedback } from "./useCopyFeedback";
 import { useDiagnosticsController } from "./diagnostics/useDiagnosticsController";
-import type { DiagNetworkInfo, DiagPeerInfo } from "@/lib/types";
+import { HostResourceMonitor } from "./diagnostics/HostResourceMonitor";
+import type { DiagNetworkInfo, DiagPeerInfo, PresenceMap } from "@/lib/types";
 
 /** A peer seen within this window reads as "online" (breathing teal). */
 const ONLINE_SECS = 30;
+const EMPTY_PRESENCE: PresenceMap = {};
 
 /** A monospace value that copies itself to the clipboard when clicked. */
 function CopyValue({ value, label }: { value: string; label?: string }) {
@@ -84,10 +86,10 @@ function Panel({
   return (
     <section className="space-y-2 rounded-lg border bg-card/40 p-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="flex items-center gap-2 font-display text-sm font-semibold tracking-tight">
+        <h3 className="flex items-center gap-2 font-display text-sm font-semibold tracking-tight">
           <span className="text-signal">{icon}</span>
           {title}
-        </p>
+        </h3>
         {action}
       </div>
       {children}
@@ -149,7 +151,7 @@ export function DiagnosticsDialog({
       solo.push(p);
     }
   }
-  const presenceMap = usePresence((s) => s.map);
+  const presenceMap = usePresence((s) => (open ? s.map : EMPTY_PRESENCE));
   const onlineAccounts = new Set(
     peers
       .filter(
@@ -262,6 +264,34 @@ export function DiagnosticsDialog({
           <div className="max-h-[60vh] overflow-y-auto pr-0.5">
             {/* Overview: this device + environment */}
             <TabsContent value="overview" className="space-y-4">
+              <Panel
+                icon={<Activity className="h-4 w-4" />}
+                title={t("diagnostics.resources.title")}
+              >
+                {open && <HostResourceMonitor />}
+                {(env?.desktop_ready_ms != null ||
+                  env?.initial_interface_ms != null) && (
+                  <section className="grid gap-1 border-t border-border/65 pt-2">
+                    <h4 className="text-xs font-medium">
+                      {t("diagnostics.resources.sections.startup")}
+                    </h4>
+                    {env?.desktop_ready_ms != null && (
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {t("diagnostics.resources.startup", {
+                          ms: env.desktop_ready_ms,
+                        })}
+                      </p>
+                    )}
+                    {env?.initial_interface_ms != null && (
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        {t("diagnostics.resources.presentation", {
+                          ms: env.initial_interface_ms,
+                        })}
+                      </p>
+                    )}
+                  </section>
+                )}
+              </Panel>
               <Panel
                 icon={<Wifi className="h-4 w-4" />}
                 title={t("diagnostics.thisDevice")}
@@ -597,8 +627,9 @@ function CommandLine({ cmd }: { cmd: string }) {
 function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
   const { t } = useTranslation();
   const [offlineOpen, setOfflineOpen] = useState(false);
-  const udp = info?.discovery_port ?? 47474;
-  const tcp = info?.listen_tcp_port ?? 0;
+  const udp = info?.discovery_port;
+  const tcp = info?.listen_tcp_port;
+  const hasPorts = !!udp && !!tcp;
   const noNetwork = info?.interfaces.length === 0;
   const app = "mesh-talk";
   return (
@@ -606,9 +637,11 @@ function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
       icon={<ShieldAlert className="h-4 w-4" />}
       title={t("diagnostics.troubleshoot")}
     >
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {t("diagnostics.troubleshootHint", { udp, tcp })}
-      </p>
+      {hasPorts && (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {t("diagnostics.troubleshootHint", { udp, tcp })}
+        </p>
+      )}
       <Button
         variant="secondary"
         size="sm"
@@ -624,25 +657,29 @@ function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
         noNetwork={noNetwork}
       />
       <div className="space-y-3">
-        <div className="space-y-1">
-          <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            Windows
-          </p>
-          <CommandLine
-            cmd={`netsh advfirewall firewall add rule name="${app} UDP discovery" dir=in action=allow protocol=UDP localport=${udp}\nnetsh advfirewall firewall add rule name="${app} TCP" dir=in action=allow protocol=TCP localport=${tcp}`}
-          />
-        </div>
-        <div className="space-y-1">
-          <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            Linux (ufw / firewalld)
-          </p>
-          <CommandLine
-            cmd={`sudo ufw allow ${udp}/udp comment '${app} discovery'\nsudo ufw allow ${tcp}/tcp comment '${app}'`}
-          />
-          <CommandLine
-            cmd={`sudo firewall-cmd --add-port=${udp}/udp --permanent\nsudo firewall-cmd --add-port=${tcp}/tcp --permanent\nsudo firewall-cmd --reload`}
-          />
-        </div>
+        {hasPorts && (
+          <>
+            <div className="space-y-1">
+              <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                Windows
+              </p>
+              <CommandLine
+                cmd={`netsh advfirewall firewall add rule name="${app} UDP discovery" dir=in action=allow protocol=UDP localport=${udp}\nnetsh advfirewall firewall add rule name="${app} TCP" dir=in action=allow protocol=TCP localport=${tcp}`}
+              />
+            </div>
+            <div className="space-y-1">
+              <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                Linux (ufw / firewalld)
+              </p>
+              <CommandLine
+                cmd={`sudo ufw allow ${udp}/udp comment '${app} discovery'\nsudo ufw allow ${tcp}/tcp comment '${app}'`}
+              />
+              <CommandLine
+                cmd={`sudo firewall-cmd --add-port=${udp}/udp --permanent\nsudo firewall-cmd --add-port=${tcp}/tcp --permanent\nsudo firewall-cmd --reload`}
+              />
+            </div>
+          </>
+        )}
         <div className="space-y-1">
           <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             macOS
@@ -690,6 +727,14 @@ export function PeerRow({ p }: { p: DiagPeerInfo }) {
             <CopyValue value={p.user_id} label={shortId(p.user_id, 12)} />
             {p.via_gateway && <span>{t("diagnostics.viaGateway")}</span>}
             <CopyValue value={`${p.ip}:${p.tcp_port}`} />
+            <span>
+              {p.routed_latency
+                ? t("diagnostics.resources.routedLatency", {
+                    ms: p.routed_latency.round_trip_ms,
+                    age: p.routed_latency.age_secs,
+                  })
+                : t("diagnostics.resources.noLatency")}
+            </span>
           </div>
         </div>
       </div>

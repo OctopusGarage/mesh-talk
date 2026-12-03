@@ -11,17 +11,15 @@ Device privacy, invisible mode and hidden contacts solve different problems.
 The page also shows saved-login preferences and actual local-agent status, with
 a link to manage its selected conversations. A preset selection takes effect
 only after **Apply preset** succeeds. Weakening protections requires
-[identity verification](../../privacy-controls.md#verify-sensitive-operations).
+[identity verification](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/privacy-controls.md#verify-sensitive-operations).
 
 Use **More → Lock now** to hide chat content while background delivery continues. Unlock with the account password or supported configured device authentication.
 
 ## Send a message with concealed content
 
 1. Write a text message or text reply, or prepare an image.
-2. Open the protection control beside the composer and choose **Click to view**
-   or **Verify to view**.
-3. Send the text, or select, paste, drop or capture an image. The composer returns
-   to **Normal** after acceptance.
+2. Open the protection control beside the composer and choose **Click to view** or **Verify to view**.
+3. Send the text, or select, paste, drop or capture an image. The composer returns to **Normal** after acceptance.
 
 The message stays visible as a placeholder. Choose its view button to reveal it
 for 30 seconds, or **Hide** to conceal it sooner. Verify to view uses the existing

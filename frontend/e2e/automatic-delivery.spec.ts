@@ -68,6 +68,24 @@ async function observeLocalDelivery(page: Page) {
   });
 }
 
+async function notifyDeliveryChanged(page: Page) {
+  await page.evaluate(async () => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke(command: string, args: Record<string, unknown>): Promise<object>;
+      };
+      __mockEmit(event: string, payload: unknown): void;
+    };
+    const identity = await host.__TAURI_INTERNALS__.invoke(
+      "owner_node_identity",
+      {
+        owner: "u_self",
+      },
+    );
+    host.__mockEmit("node-state-changed", { ...identity, kind: "delivery" });
+  });
+}
+
 for (const viewport of [
   { width: 1280, height: 800, theme: "dark" },
   { width: 760, height: 620, theme: "light" },
@@ -184,6 +202,7 @@ for (const viewport of [
         reason: "no_known_route",
       };
     });
+    await notifyDeliveryChanged(page);
     await trigger.focus();
     await trigger.press("Enter");
     await expect(details).toContainText(
@@ -206,6 +225,7 @@ for (const viewport of [
         }
       ).__deliveryDetailsFixture.observation = null;
     });
+    await notifyDeliveryChanged(page);
     await expect(details).toContainText(
       "No current local attempt details are available.",
     );
@@ -219,6 +239,7 @@ for (const viewport of [
         age_ms: 0,
       };
     });
+    await notifyDeliveryChanged(page);
     await expect
       .poll(() =>
         page.evaluate(
@@ -234,7 +255,7 @@ for (const viewport of [
     await expect(details).toContainText(
       "No current local attempt details are available.",
     );
-    await page.evaluate((account) => {
+    await page.evaluate(async (account) => {
       const scope = window as unknown as {
         __TAURI_INTERNALS__: {
           invoke: (
@@ -248,7 +269,7 @@ for (const viewport of [
           status: string,
         ) => void;
       };
-      void scope.__TAURI_INTERNALS__
+      await scope.__TAURI_INTERNALS__
         .invoke("owner_account_history", {
           owner: "u_self",
           account,
@@ -262,6 +283,7 @@ for (const viewport of [
           );
         });
     }, BOB.account);
+    await notifyDeliveryChanged(page);
     await expect(details).toBeHidden();
     await expect(trigger).toHaveCount(0);
     await expect(bubble.locator('[data-delivery="delivered"]')).toBeVisible();
@@ -589,6 +611,83 @@ for (const accepted of [true, false]) {
   });
 }
 
+test("private message shows a mailbox only for its confirmed custody", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openBobDm(page);
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke(
+          command: string,
+          args: Record<string, unknown>,
+        ): Promise<unknown>;
+      };
+      __mockEmit(event: string, payload: unknown): void;
+      __setCustody: (custody?: string, delivered?: boolean) => Promise<void>;
+    };
+    const original = host.__TAURI_INTERNALS__.invoke.bind(
+      host.__TAURI_INTERNALS__,
+    );
+    let id: unknown;
+    let custody: string | undefined;
+    let delivered = false;
+    host.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (
+        command === "owner_delivery_statuses" &&
+        (args.ids as unknown[]).includes(id)
+      ) {
+        return [{ id, status: delivered ? "delivered" : "awaiting", custody }];
+      }
+      const result = await original(command, args);
+      if (command === "owner_enqueue_text") id = result;
+      return result;
+    };
+    host.__setCustody = async (next, confirmed = false) => {
+      custody = next;
+      delivered = confirmed;
+      const identity = (await original("owner_node_identity", {
+        owner: "u_self",
+      })) as Record<string, unknown>;
+      host.__mockEmit("node-state-changed", { ...identity, kind: "delivery" });
+    };
+  });
+  await page.getByTestId("composer-input").fill("exact mailbox confirmation");
+  await page.getByTestId("composer-send").click();
+  const bubble = page
+    .getByTestId("message-bubble")
+    .filter({ hasText: "exact mailbox confirmation" });
+  await expect(bubble.locator('[data-delivery="awaiting"]')).toBeVisible();
+  await expect(bubble.locator("[data-delivery-custody]")).toHaveCount(0);
+  for (const custody of [
+    "post_office",
+    "recipient_registered_office",
+    "post_office",
+  ]) {
+    await page.evaluate(
+      (value) =>
+        (
+          window as unknown as { __setCustody(value: string): Promise<void> }
+        ).__setCustody(value),
+      custody,
+    );
+    await expect(
+      bubble.locator(`[data-delivery-custody="${custody}"]`),
+    ).toBeVisible();
+    await expect(bubble.locator('[data-delivery="delivered"]')).toHaveCount(0);
+  }
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        __setCustody(value: string, delivered: boolean): Promise<void>;
+      }
+    ).__setCustody("recipient_registered_office", true),
+  );
+  await expect(bubble.locator('[data-delivery="delivered"]')).toBeVisible();
+  await expect(bubble.locator("[data-delivery-custody]")).toHaveCount(0);
+});
+
 test("a scoped native delivery invalidation refreshes status without a polling response", async ({
   page,
 }) => {
@@ -686,15 +785,21 @@ test("delivery recovery survives its receipt and returns focus safely, then reti
         invoke(
           command: string,
           args: Record<string, unknown>,
-        ): Promise<{ id: string }[]>;
+        ): Promise<unknown>;
       };
+      __mockEmit(event: string, payload: unknown): void;
       __mockSetDelivery(account: string, id: string, status: string): void;
     };
-    const rows = await scope.__TAURI_INTERNALS__.invoke(
+    const rows = (await scope.__TAURI_INTERNALS__.invoke(
       "owner_account_history",
       { owner: "u_self", account, limit: 500 },
-    );
+    )) as { id: string }[];
+    const identity = (await scope.__TAURI_INTERNALS__.invoke(
+      "owner_node_identity",
+      { owner: "u_self" },
+    )) as Record<string, string>;
     scope.__mockSetDelivery(account, rows[rows.length - 1].id, "delivered");
+    scope.__mockEmit("node-state-changed", { ...identity, kind: "delivery" });
   }, BOB.account);
   await expect(trigger).toHaveCount(0);
   await expect(settings).toBeVisible();

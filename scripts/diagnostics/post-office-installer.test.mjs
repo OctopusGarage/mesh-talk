@@ -330,6 +330,17 @@ test(
     );
     assert.equal(parsed.status, 0, parsed.stderr);
     const args = JSON.parse(parsed.stdout);
+    const policy = spawnSync(
+      "python3",
+      [
+        "-c",
+        "import plistlib,sys; p=plistlib.load(open(sys.argv[1],'rb')); assert 'StandardOutPath' not in p and 'StandardErrorPath' not in p; print(p['EnvironmentVariables']['MESH_TALK_SERVICE_LOG_DIR'])",
+        plist,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(policy.status, 0, policy.stderr);
+    assert.equal(policy.stdout.trim(), path.dirname(plist));
     assert.equal(args[args.indexOf("--discovery-port") + 1], "47478");
     assert.ok(args.includes("--lan-announce-port"));
     assert.equal(args[args.indexOf("--lan-announce-port") + 1], "47474");

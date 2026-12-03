@@ -1,20 +1,38 @@
 // @vitest-environment jsdom
 import "@/lib/i18n";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { chat } from "@/lib/api";
+import { useAuth } from "@/store/auth";
 import { useChat, type ChatMessage } from "@/store/chat";
 
-const observed = vi.hoisted(() => ({ viewport: vi.fn() }));
+const observed = vi.hoisted(() => ({
+  viewport: vi.fn(),
+  renderRows: false,
+  jump: vi.fn((_id: string) => false),
+}));
 vi.mock("react-virtuoso", () => ({
-  Virtuoso: (props: { data: ChatMessage[] }) => {
+  Virtuoso: (props: {
+    data: ChatMessage[];
+    itemContent: (index: number, message: ChatMessage) => ReactNode;
+  }) => {
     observed.viewport();
     return createElement(
       "div",
       { "data-testid": "message-viewport" },
-      props.data.map((message) => message.text).join("|"),
+      observed.renderRows
+        ? props.data.map((message, index) => props.itemContent(index, message))
+        : props.data.map((message) => message.text).join("|"),
     );
   },
+}));
+vi.mock("./MessageBubble", () => ({
+  MessageBubble: (props: { onNavigateToParent: (id: string) => void }) =>
+    createElement("button", {
+      "data-testid": "open-parent",
+      onClick: () => props.onNavigateToParent("older"),
+    }),
 }));
 vi.mock("./Composer", () => ({ Composer: () => null }));
 vi.mock("./ConversationHeaders", () => ({
@@ -41,7 +59,7 @@ vi.mock("./attachments/useAttachmentIntake", () => ({
 }));
 vi.mock("./useConversationViewport", async (original) => ({
   ...(await original<typeof import("./useConversationViewport")>()),
-  useConversationViewport: () => ({}),
+  useConversationViewport: () => ({ jumpToMessage: observed.jump }),
 }));
 
 import { ConversationView } from "./ConversationView";
@@ -118,6 +136,27 @@ it("updates peer-check status without rerendering the message viewport, while ne
     expect(observed.viewport).toHaveBeenCalledTimes(renders);
     await act(async () =>
       useChat.setState({
+        expiryNow: useChat.getState().expiryNow + 1000,
+        searchTarget: {
+          key: "account:unrelated",
+          request: 1,
+          wallClock: first.wallClock,
+          text: first.text,
+          fromMe: first.fromMe,
+        },
+        channels: [
+          {
+            channel_id: "unrelated",
+            name: "Unrelated group",
+            owner: "remote",
+            member_count: 2,
+          },
+        ],
+      }),
+    );
+    expect(observed.viewport).toHaveBeenCalledTimes(renders);
+    await act(async () =>
+      useChat.setState({
         messages: {
           [key]: [first, { ...first, id: "second", text: "New message" }],
         },
@@ -127,9 +166,37 @@ it("updates peer-check status without rerendering the message viewport, while ne
       host.querySelector('[data-testid="message-viewport"]')?.textContent,
     ).toContain("New message");
     expect(observed.viewport.mock.calls.length).toBeGreaterThan(renders);
+    const expiresAt = useChat.getState().expiryNow + 1000;
+    await act(async () =>
+      useChat.setState({
+        searchTarget: {
+          key,
+          request: 1,
+          reference: { kind: "account", target: "me", message_id: "expiry" },
+          context: [
+            {
+              ...first,
+              id: "expiry",
+              text: "Expiring",
+              expiresAtMs: expiresAt,
+            },
+            { ...first, id: "delete", text: "Will be deleted" },
+            { ...first, id: "keep", text: "Keeps its place" },
+          ],
+        },
+      }),
+    );
+    const viewportText = () =>
+      host.querySelector('[data-testid="message-viewport"]')?.textContent;
+    expect(viewportText()).toBe("Expiring|Will be deleted|Keeps its place");
+    await act(async () => useChat.setState({ expiryNow: expiresAt }));
+    expect(viewportText()).toBe("Will be deleted|Keeps its place");
+    await act(async () => useChat.setState({ deleted: { [key]: ["delete"] } }));
+    expect(viewportText()).toBe("Keeps its place");
     await act(async () =>
       useChat.setState({
         active: { kind: "account", id: "other", name: "Other" },
+        searchTarget: null,
         messages: {
           "account:other": [
             { ...first, id: "other", text: "Other conversation" },
@@ -145,5 +212,196 @@ it("updates peer-check status without rerendering the message viewport, while ne
     ).toBe("Other conversation");
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("keeps a newer unread jump from being replaced by an earlier deferred jump", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const beforeAuth = useAuth.getState();
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  const key = "account:me";
+  const revealUnread = vi.fn().mockResolvedValue(true);
+  observed.jump.mockReset().mockReturnValue(false);
+  useChat.setState({
+    active: { kind: "account", id: "me", name: "Me" },
+    myAccountId: "me",
+    messages: { [key]: [] },
+    unreadIds: { [key]: ["old", "new"] },
+    lateUnreadIds: { [key]: ["old"] },
+    revealUnread,
+    ready: true,
+    loading: false,
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    const click = (id: string) =>
+      act(async () =>
+        host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click(),
+      );
+    await click("earlier-messages");
+    expect(revealUnread).toHaveBeenCalledWith(key, "old");
+
+    observed.jump.mockImplementation((id) => id === "new");
+    await click("new-messages");
+    expect(observed.jump).toHaveBeenLastCalledWith("new");
+
+    observed.jump.mockClear().mockReturnValue(true);
+    await act(async () => {
+      useChat.setState({
+        messages: {
+          [key]: [
+            {
+              id: "old",
+              fromMe: false,
+              who: "Me",
+              text: "Earlier message",
+              wallClock: Date.now(),
+              replyTo: null,
+            },
+          ],
+        },
+      });
+    });
+    expect(observed.jump).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    observed.jump.mockReset().mockReturnValue(false);
+    useChat.setState(before);
+    useAuth.setState(beforeAuth);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("discards an unread lookup result after a runtime restart in the same conversation", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const beforeAuth = useAuth.getState();
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  const key = "account:me";
+  let finish!: (found: boolean) => void;
+  const revealUnread = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  useChat.setState({
+    active: { kind: "account", id: "me", name: "Me" },
+    myAccountId: "me",
+    messages: { [key]: [] },
+    unreadIds: { [key]: ["pending"] },
+    lateUnreadIds: {},
+    revealUnread,
+    ready: true,
+    loading: false,
+  });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    const jump = () =>
+      act(async () =>
+        host
+          .querySelector<HTMLButtonElement>('[data-testid="new-messages"]')!
+          .click(),
+      );
+    await jump();
+    expect(revealUnread).toHaveBeenCalledWith(key, "pending");
+    await act(async () => useChat.setState({ runEpoch: before.runEpoch + 1 }));
+    await act(async () => finish(false));
+    expect(host.querySelector('[data-testid="unread-unavailable"]')).toBeNull();
+
+    await jump();
+    await act(async () => finish(false));
+    expect(
+      host.querySelector('[data-testid="unread-unavailable"]'),
+    ).not.toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    useChat.setState(before);
+    useAuth.setState(beforeAuth);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retires a held reply query when its view unmounts", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const beforeAuth = useAuth.getState();
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  const active = { kind: "account", id: "me", name: "Me" } as const;
+  const reference = {
+    kind: "account",
+    target: "me",
+    message_id: "older",
+  } as const;
+  const open = vi.fn().mockResolvedValue(undefined);
+  const reply: ChatMessage = {
+    id: "reply",
+    fromMe: false,
+    who: "me",
+    text: "reply",
+    wallClock: 2,
+    replyTo: "older",
+  };
+  useChat.setState({
+    active,
+    myAccountId: "me",
+    ready: true,
+    loading: false,
+    messages: { "account:me": [reply] },
+    open,
+  });
+  observed.renderRows = true;
+  observed.jump.mockReset().mockReturnValue(false);
+  type Response = Awaited<ReturnType<typeof chat.searchContext>>;
+  let finish!: (result: Response) => void;
+  const read = vi.spyOn(chat, "searchContext").mockReturnValue(
+    new Promise<Response>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="open-parent"]')!
+        .click(),
+    );
+    expect(read).toHaveBeenCalledWith("me", reference);
+    await act(async () => root.render(null));
+    await act(async () =>
+      finish({
+        status: "found",
+        newer_entries: 1,
+        reference,
+        messages: [
+          {
+            id: "older",
+            from_me: false,
+            who: "me",
+            text: "original",
+            wall_clock: 1,
+            reply_to: null,
+            file: null,
+            recalled: false,
+            recalled_text: null,
+            sticker: null,
+          },
+        ],
+      }),
+    );
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    observed.renderRows = false;
+    await act(async () => root.unmount());
+    useChat.setState(before, true);
+    useAuth.setState(beforeAuth, true);
+    vi.unstubAllGlobals();
   }
 });

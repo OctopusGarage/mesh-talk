@@ -16,6 +16,12 @@ export function createBadgeSync(ports: BadgePorts) {
   let applied = -1;
   let failures = 0;
   let pending = 0;
+  const capacity = 4;
+  const releaseSlot = () => {
+    const wasFull = pending === capacity;
+    pending--;
+    if (wasFull && !busy) void flush();
+  };
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const current = () => active && ports.current();
@@ -37,10 +43,7 @@ export function createBadgeSync(ports: BadgePorts) {
   const flush = async () => {
     if (!current() || busy || desired === null || applied === revision) return;
     // A webview deadline cannot cancel native work. Never admit unlimited hung writes.
-    if (pending >= 4) {
-      schedule();
-      return;
-    }
+    if (pending >= capacity) return;
     busy = true;
     const attempt = revision;
     const count = desired;
@@ -54,16 +57,16 @@ export function createBadgeSync(ports: BadgePorts) {
         try {
           Promise.resolve(ports.write(count)).then(
             () => {
-              pending--;
+              releaseSlot();
               resolve();
             },
             (error: unknown) => {
-              pending--;
+              releaseSlot();
               reject(error);
             },
           );
         } catch (error) {
-          pending--;
+          releaseSlot();
           reject(error);
         }
       });
@@ -80,17 +83,16 @@ export function createBadgeSync(ports: BadgePorts) {
       deadline = undefined;
       busy = false;
       if (current() && attempt !== revision) void flush();
-      else if (current() && applied !== revision) schedule();
+      else if (current() && applied !== revision && pending < capacity)
+        schedule();
     }
   };
   return {
     update(count: number, force = false) {
       if (!current()) return;
-      if (desired !== count || force) {
-        desired = count;
-        revision++;
-      }
-      if (applied === revision) return;
+      if (desired === count && !force) return;
+      desired = count;
+      revision++;
       cancelRetry();
       void flush();
     },

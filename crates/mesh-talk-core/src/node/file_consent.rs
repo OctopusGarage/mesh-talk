@@ -214,6 +214,9 @@ impl Node {
         offers: &[(ConversationId, EventId)],
         include_pending: bool,
     ) -> Result<Vec<ConsentControlOutcome>, LogError> {
+        if offers.is_empty() {
+            return Ok(Vec::new());
+        }
         if offers.len() > 8 {
             return Err(LogError::InvalidPageBudget);
         }
@@ -253,10 +256,11 @@ impl Node {
             } else {
                 false
             };
-            let group_offer = if direct_only {
-                None
-            } else {
-                self.group_file_offer(file, manifest, sender)?
+            let group_offer = match parent {
+                Some(channel) if !direct_only => {
+                    self.group_file_offer_in(channel, file, manifest, sender)?
+                }
+                _ => None,
             };
             if !(parent == Some(scope) && self.known_account_allowed(sender))
                 && group_offer.is_none()
@@ -382,10 +386,6 @@ impl Node {
                 .sender_account
                 .as_deref()
                 .is_some_and(|id| id != self.account_id())
-            || (!self.known_account_allowed(peer)
-                && self
-                    .group_file_offer(payload.file, payload.manifest, peer)?
-                    .is_none())
             || self.historical_author(&peer.ed25519_pub).is_none_or(|p| {
                 p.public() != *peer
                     || p.account_id()
@@ -394,15 +394,17 @@ impl Node {
         {
             return Ok(true);
         }
-        if let Some((original, row)) =
-            self.group_file_offer(payload.file, payload.manifest, peer)?
-        {
+        let group_offer = self.group_file_offer(payload.file, payload.manifest, peer)?;
+        if group_offer.is_none() && !self.known_account_allowed(peer) {
+            return Ok(true);
+        }
+        if let Some((original, row)) = group_offer {
             let invalid_completion = if let Some(id) = payload.completion {
                 let log = self.log.lock().expect("log lock");
-                let chunks = log.events(&payload.file)?;
+                let (count, last) = log.count_and_last_id(&payload.file)?;
                 let expected = super::files::validated_manifest(&row.plaintext)
-                    .map(|m| m.chunk_count() as usize);
-                Some(chunks.len()) != expected || chunks.last().map(|event| event.id) != Some(id)
+                    .map(|m| u64::from(m.chunk_count()));
+                Some(count) != expected || last != Some(id)
             } else {
                 false
             };
@@ -476,7 +478,7 @@ impl Node {
                 .expect("outgoing consent lock not poisoned")
                 .insert((card, payload.manifest), status(payload.decision));
             self.delivery_notify.notify_one();
-            self.note_file_change();
+            self.note_file_progress_change();
         }
         Ok(true)
     }
@@ -560,7 +562,7 @@ impl Node {
             .expect("outgoing consent lock not poisoned")
             .insert((card, manifest), answer);
         if previous != Some(answer) {
-            self.note_file_change();
+            self.note_file_progress_change();
             self.delivery_notify.notify_one();
         }
         Ok(())
@@ -596,26 +598,23 @@ impl Node {
             .file_consent
             .lock()
             .expect("file consent lock not poisoned")
-            .received_control(binding.event_id)?;
-        Ok(control
-            .as_ref()
-            .and_then(Decision::open)
-            .is_some_and(|payload| {
-                payload.file == file.file_conversation
-                    && payload.manifest == binding.event_id
-                    && payload.sender == self.identity.public()
-                    && payload.recipient == binding.device
-                    && payload
-                        .sender_account
-                        .as_deref()
-                        .is_none_or(|id| id == self.account_id())
-                    && binding
-                        .account
-                        .as_ref()
-                        .is_none_or(|id| id == &payload.recipient_account)
-                    && payload.completion.is_some()
-                    && payload.completion == file.final_chunk
-            }))
+            .unique_received_decision(binding.event_id)?;
+        Ok(control.as_ref().is_some_and(|(_, payload)| {
+            payload.file == file.file_conversation
+                && payload.manifest == binding.event_id
+                && payload.sender == self.identity.public()
+                && payload.recipient == binding.device
+                && payload
+                    .sender_account
+                    .as_deref()
+                    .is_none_or(|id| id == self.account_id())
+                && binding
+                    .account
+                    .as_ref()
+                    .is_none_or(|id| id == &payload.recipient_account)
+                && payload.completion.is_some()
+                && payload.completion == file.final_chunk
+        }))
     }
 }
 

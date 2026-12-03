@@ -78,19 +78,27 @@ impl Bucket {
         profile.database().read(|c| {
             let sql = format!("SELECT value FROM {} WHERE key=?1", self.table);
             let mut statement = c.prepare_cached(&sql)?;
-            let mut rows = statement.query([key])?;
-            let Some(row) = rows.next()? else {
-                return Ok(None);
-            };
-            let value = row
-                .get_ref(0)?
-                .as_blob()
-                .map_err(|_| invalid("invalid opaque cache blob"))?;
-            if value.len() > self.value_limit {
-                return Err(invalid("opaque cache blob limit"));
-            }
-            Ok(Some(value.to_vec()))
+            self.read_value(&mut statement, key)
         })
+    }
+
+    fn read_value(
+        &self,
+        statement: &mut rusqlite::Statement<'_>,
+        key: &[u8],
+    ) -> Result<Option<Vec<u8>>, LogError> {
+        let mut rows = statement.query([key])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let value = row
+            .get_ref(0)?
+            .as_blob()
+            .map_err(|_| invalid("invalid opaque cache blob"))?;
+        if value.len() > self.value_limit {
+            return Err(invalid("opaque cache blob limit"));
+        }
+        Ok(Some(value.to_vec()))
     }
     fn put(&self, cache: &OpaqueReceiveCache, key: &[u8], value: &[u8]) -> Result<bool, LogError> {
         self.key(key)?;
@@ -263,6 +271,26 @@ impl OpaqueReceiveCache {
     ) -> Result<Option<Vec<u8>>, LogError> {
         WRAPPERS.get(self, key)
     }
+    /// One selected history page shares a publication barrier and SQL read.
+    /// The caller must still authenticate each optional mapping under its key.
+    pub(in crate::node) fn get_wrapper_hint_page(
+        &self,
+        keys: &[Vec<u8>],
+    ) -> Result<Vec<Option<Vec<u8>>>, LogError> {
+        if keys.len() > crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS {
+            return Err(invalid("opaque wrapper page limit"));
+        }
+        for key in keys {
+            WRAPPERS.key(key)?;
+        }
+        self.checkpoint_profile()?.database().read(|c| {
+            let mut statement =
+                c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
+            keys.iter()
+                .map(|key| WRAPPERS.read_value(&mut statement, key))
+                .collect()
+        })
+    }
     pub(in crate::node) fn put_wrapper_hint(
         &self,
         key: &[u8],
@@ -291,6 +319,39 @@ impl OpaqueReceiveCache {
         log: &PersistentEventLog,
     ) -> Result<HashSet<EventId>, LogError> {
         self.selected_hints(mailbox, ids, log, false)
+    }
+
+    /// Verify a bounded, consecutive prefix under fresh retained-log authority.
+    pub(in crate::node) fn retained_seen_prefix(
+        &self,
+        mailbox: ConversationId,
+        ids: &[EventId],
+        log: &PersistentEventLog,
+    ) -> Result<usize, LogError> {
+        let Some(source) = &self.source else {
+            return Ok(0);
+        };
+        let inner_ids = source.profile().database().read(|c| {
+            let mut statement = c.prepare_cached(
+                "SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2",
+            )?;
+            let mut inner_ids = Vec::with_capacity(ids.len());
+            for outer in ids {
+                let mut rows = statement.query(params![
+                    mailbox.as_bytes().as_slice(),
+                    outer.as_bytes().as_slice(),
+                ])?;
+                let Some(row) = rows.next()? else {
+                    break;
+                };
+                inner_ids.push(id(row, 0)?);
+            }
+            Ok(inner_ids)
+        })?;
+        if inner_ids.is_empty() {
+            return Ok(0);
+        }
+        log.retained_prefix_len(&inner_ids)
     }
 
     fn selected_hints(

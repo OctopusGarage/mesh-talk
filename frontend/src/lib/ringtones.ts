@@ -29,38 +29,65 @@ interface Ring {
 
 // --- tone primitives ---
 
-/** The classic dual-tone phone bell: two close sines whose beat (|f2 − f1| Hz) IS the iconic
- * "brrring" warble, band-limited to the telephone band, with click-free attack/release. */
-function burst(
+interface Envelope {
+  peak: number;
+  attack: number;
+  release?: number;
+}
+
+function scheduleEnvelope(
+  gain: AudioParam,
+  at: number,
+  end: number,
+  { peak, attack, release }: Envelope,
+) {
+  gain.setValueAtTime(0.0001, at);
+  gain.exponentialRampToValueAtTime(peak, at + attack);
+  if (release !== undefined) gain.setValueAtTime(peak, end - release);
+  gain.exponentialRampToValueAtTime(0.0001, end);
+}
+
+const PHONE_BELL = {
+  waveform: "sine",
+  lowPass: 2000,
+  peak: 1,
+  attack: 0.02,
+  release: 0.04,
+} as const;
+const DIGITAL_BLEEP = {
+  waveform: "square",
+  lowPass: 3500,
+  peak: 0.6,
+  attack: 0.005,
+  release: 0.02,
+} as const;
+const MARIMBA_PLUCK = { peak: 1, attack: 0.012 } as const;
+
+function filteredTone(
   ctx: AudioContext,
   dest: AudioNode,
-  f1: number,
-  f2: number,
+  tone: Envelope & { waveform: OscillatorType; lowPass: number },
+  frequencies: readonly number[],
   at: number,
-  dur: number,
+  duration: number,
 ) {
-  const o1 = ctx.createOscillator();
-  const o2 = ctx.createOscillator();
-  const lp = ctx.createBiquadFilter();
-  const env = ctx.createGain();
-  o1.type = "sine";
-  o2.type = "sine";
-  o1.frequency.value = f1;
-  o2.frequency.value = f2;
-  lp.type = "lowpass";
-  lp.frequency.value = 2000;
-  o1.connect(env);
-  o2.connect(env);
-  env.connect(lp);
-  lp.connect(dest);
-  env.gain.setValueAtTime(0.0001, at);
-  env.gain.exponentialRampToValueAtTime(1, at + 0.02);
-  env.gain.setValueAtTime(1, at + dur - 0.04);
-  env.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  o1.start(at);
-  o2.start(at);
-  o1.stop(at + dur + 0.02);
-  o2.stop(at + dur + 0.02);
+  const filter = ctx.createBiquadFilter();
+  filter.type = "lowpass";
+  filter.frequency.value = tone.lowPass;
+  const level = ctx.createGain();
+  level.connect(filter);
+  filter.connect(dest);
+
+  const end = at + duration;
+  scheduleEnvelope(level.gain, at, end, tone);
+  for (const frequency of frequencies) {
+    const oscillator = ctx.createOscillator();
+    oscillator.type = tone.waveform;
+    oscillator.frequency.value = frequency;
+    oscillator.connect(level);
+    oscillator.start(at);
+    oscillator.stop(end + 0.02);
+  }
 }
 
 /** A bell/marimba note: sine + quiet octave partial with a fast-attack / exponential-decay
@@ -71,7 +98,6 @@ function pluck(
   freq: number,
   at: number,
   dur: number,
-  level = 1,
 ) {
   const osc = ctx.createOscillator();
   const partial = ctx.createOscillator();
@@ -86,39 +112,11 @@ function pluck(
   partial.connect(partialGain);
   partialGain.connect(env);
   env.connect(dest);
-  env.gain.setValueAtTime(0.0001, at);
-  env.gain.exponentialRampToValueAtTime(level, at + 0.012);
-  env.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  scheduleEnvelope(env.gain, at, at + dur, MARIMBA_PLUCK);
   osc.start(at);
   partial.start(at);
   osc.stop(at + dur + 0.05);
   partial.stop(at + dur + 0.05);
-}
-
-/** A short retro feature-phone bleep (square through a mild low-pass). */
-function blip(
-  ctx: AudioContext,
-  dest: AudioNode,
-  freq: number,
-  at: number,
-  dur: number,
-) {
-  const osc = ctx.createOscillator();
-  const lp = ctx.createBiquadFilter();
-  const env = ctx.createGain();
-  osc.type = "square";
-  osc.frequency.value = freq;
-  lp.type = "lowpass";
-  lp.frequency.value = 3500;
-  osc.connect(env);
-  env.connect(lp);
-  lp.connect(dest);
-  env.gain.setValueAtTime(0.0001, at);
-  env.gain.exponentialRampToValueAtTime(0.6, at + 0.005);
-  env.gain.setValueAtTime(0.6, at + dur - 0.02);
-  env.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  osc.start(at);
-  osc.stop(at + dur + 0.02);
 }
 
 // --- the ringtones ---
@@ -128,21 +126,21 @@ const RINGTONES: Record<RingtoneId, Ring> = {
   classic: {
     periodMs: 3000,
     render: (ctx, d, t) => {
-      burst(ctx, d, 400, 450, t, 0.4);
-      burst(ctx, d, 400, 450, t + 0.6, 0.4);
+      filteredTone(ctx, d, PHONE_BELL, [400, 450], t, 0.4);
+      filteredTone(ctx, d, PHONE_BELL, [400, 450], t + 0.6, 0.4);
     },
   },
   // North-American single long ring (440 + 480 Hz, the network ring tones).
   oldPhone: {
     periodMs: 3000,
-    render: (ctx, d, t) => burst(ctx, d, 440, 480, t, 1.2),
+    render: (ctx, d, t) => filteredTone(ctx, d, PHONE_BELL, [440, 480], t, 1.2),
   },
   // Retro feature-phone: four quick alternating bleeps.
   digital: {
     periodMs: 2200,
     render: (ctx, d, t) =>
       [988, 1319, 988, 1319].forEach((f, i) =>
-        blip(ctx, d, f, t + i * 0.12, 0.09),
+        filteredTone(ctx, d, DIGITAL_BLEEP, [f], t + i * 0.12, 0.09),
       ),
   },
   // Warm marimba chime: a bright ascending arpeggio.
@@ -159,7 +157,7 @@ const RINGTONES: Record<RingtoneId, Ring> = {
  * of the callee's chosen ringtone (which they never hear). */
 const RINGBACK: Ring = {
   periodMs: 4000,
-  render: (ctx, d, t) => burst(ctx, d, 440, 480, t, 1.2),
+  render: (ctx, d, t) => filteredTone(ctx, d, PHONE_BELL, [440, 480], t, 1.2),
 };
 
 function master(ctx: AudioContext, volume: number): GainNode {
@@ -169,47 +167,55 @@ function master(ctx: AudioContext, volume: number): GainNode {
   return g;
 }
 
-/** Start looping the ring for `phase`. Returns a stop function that silences it and releases
- * the audio context. No-op (returns a no-op stopper) where Web Audio is unavailable. */
-export function playCallTone(
-  phase: "incoming" | "outgoing",
-  ringtone: RingtoneId,
-): () => void {
+function startTone(ring: Ring, volume: number, repeat: boolean): () => void {
   const Ctx = window.AudioContext;
   if (!Ctx) return () => {};
-  // `new AudioContext()` can throw (e.g. the browser's max-contexts limit) — a ringtone is
-  // never worth crashing a call over, so fail silent.
+
   let ctx: AudioContext;
   try {
     ctx = new Ctx();
   } catch {
     return () => {};
   }
-  void ctx.resume(); // browsers may start it suspended until a gesture
-  const ring = phase === "incoming" ? RINGTONES[ringtone] : RINGBACK;
-  const out = master(ctx, phase === "incoming" ? 0.18 : 0.13);
-  const tick = () => ring.render(ctx, out, ctx.currentTime + 0.02);
-  tick();
-  const id = setInterval(tick, ring.periodMs);
-  return () => {
-    clearInterval(id);
-    void ctx.close();
+
+  let cancelSchedule = () => {};
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelSchedule();
+    void ctx.close().catch(() => {});
   };
+
+  try {
+    const out = master(ctx, volume);
+    const tick = () => ring.render(ctx, out, ctx.currentTime + 0.02);
+    tick();
+    if (repeat) {
+      const timer = setInterval(tick, ring.periodMs);
+      cancelSchedule = () => clearInterval(timer);
+    } else {
+      const timer = setTimeout(stop, ring.periodMs + 400);
+      cancelSchedule = () => clearTimeout(timer);
+    }
+    void ctx.resume().catch(stop);
+  } catch {
+    stop();
+  }
+  return stop;
 }
 
-/** Play a single cycle of `ringtone` for the Settings preview, then release the context. */
-export function previewRingtone(ringtone: RingtoneId): void {
-  const Ctx = window.AudioContext;
-  if (!Ctx) return;
-  // Tapping preview repeatedly can exhaust the browser's AudioContext budget; never throw.
-  let ctx: AudioContext;
-  try {
-    ctx = new Ctx();
-  } catch {
-    return;
-  }
-  void ctx.resume();
-  const ring = RINGTONES[ringtone];
-  ring.render(ctx, master(ctx, 0.18), ctx.currentTime + 0.02);
-  setTimeout(() => void ctx.close(), ring.periodMs + 400);
+/** Loop while the call rings and return its idempotent stopper. */
+export function playCallTone(
+  phase: "incoming" | "outgoing",
+  ringtone: RingtoneId,
+): () => void {
+  return phase === "incoming"
+    ? startTone(RINGTONES[ringtone], 0.18, true)
+    : startTone(RINGBACK, 0.13, true);
+}
+
+/** Play one cycle in Settings and allow the view to cancel it early. */
+export function previewRingtone(ringtone: RingtoneId): () => void {
+  return startTone(RINGTONES[ringtone], 0.18, false);
 }

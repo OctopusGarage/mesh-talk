@@ -248,6 +248,18 @@ async fn offline_dm_file_custody_precedes_consent_and_survives_sender_shutdown()
     recipient.drain_from_post_office().await;
     assert_eq!(offers.try_recv().unwrap().file_conv, file);
     assert_eq!(recipient.file_progress(file).unwrap().unwrap().done, 0);
+    let before = recipient.received_files.lock().unwrap().body_reads();
+    assert!(
+        recipient
+            .group_file_offer(file, manifest, &ap.public())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        recipient.received_files.lock().unwrap().body_reads(),
+        before,
+        "classifying a private offer must not fetch the attachment transcript"
+    );
     assert!(recipient.read_file(file).is_err());
     recipient.decide_attachment(file, true).unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -890,7 +902,11 @@ async fn direct_file_approval_shares_signed_revision_with_relay_delivery() {
         .await
         .unwrap();
     a.flush_delivery(card).await;
-    assert_eq!(offers.try_recv().unwrap().file_conv, file);
+    let offer = tokio::time::timeout(std::time::Duration::from_secs(3), offers.recv())
+        .await
+        .expect("the real receiver must project the admitted signed file offer")
+        .expect("the receiver offer stream remains open");
+    assert_eq!(offer.file_conv, file);
     a.flush_file_delivery(card).await;
     b.decide_attachment(file, true).unwrap();
     a.file_consent

@@ -374,8 +374,34 @@ impl Node {
         delivery: &mut super::delivery_store::DeliveryStore,
     ) -> Result<usize, NodeError> {
         use super::transcript_repository::{FILES, RECEIVED, SENT, TranscriptPageLimit};
-        let channels: std::collections::HashSet<_> =
-            self.list_channels()?.into_iter().map(|c| c.id).collect();
+        let mut channels: HashSet<_> = self
+            .channels
+            .lock()
+            .expect("channels mutex")
+            .channel_ids()
+            .into_iter()
+            .chain(self.archived_channels.iter().map(|channel| channel.id))
+            .collect();
+        // Erasure needs known identities even when a retained channel's display
+        // projection is pending. Membership events are readable at that boundary.
+        {
+            let log = self.log.lock().expect("log mutex");
+            let repository = log.repository()?;
+            for conversation in repository.collect_conversations()? {
+                if repository.has_kind(&conversation, EventKind::MembershipChange)? {
+                    channels.insert(conversation);
+                }
+            }
+        }
+        for reference in self
+            .group_inventory_references_excluding_local(&channels)
+            .into_values()
+        {
+            let mut id = [0; 32];
+            if hex::decode_to_slice(&reference.channel_id, &mut id).is_ok() {
+                channels.insert(ConversationId::new(id));
+            }
+        }
         self.recover_delivery(delivery)?;
         let mut after = None;
         let mut additional = 0;
@@ -623,7 +649,7 @@ mod personal_scope_tests {
     use std::sync::{Arc, Mutex};
 
     #[tokio::test]
-    async fn local_delete_uses_channel_identity_while_display_projection_is_pending() {
+    async fn local_erasure_uses_channel_identity_while_display_projection_is_pending() {
         let dir = tempfile::tempdir().unwrap();
         let identity = DeviceIdentity::generate();
         let account = Account::generate();
@@ -794,8 +820,38 @@ mod personal_scope_tests {
                 .contains(group, message.id)
                 .unwrap()
         );
+        // Retain two signed messages with no plaintext projection. Retention
+        // and clear-history must suppress them even while the roster is stale.
+        let retained = [12, 13].map(|wall_clock| {
+            let event = Event::new(
+                &remote,
+                group,
+                wall_clock - 9,
+                vec![message.id],
+                wall_clock - 9,
+                wall_clock,
+                EventKind::Message,
+                vec![1],
+            );
+            let id = event.id;
+            node.log.lock().unwrap().append_durable(event).unwrap();
+            id
+        });
+        let suppressed = |node: &Node, id| {
+            node.account_suppression
+                .lock()
+                .unwrap()
+                .contains(group, id)
+                .unwrap()
+        };
+        assert_eq!(node.prune_older_than(13).unwrap(), 0);
+        assert!(suppressed(&node, retained[0]));
+        assert!(!suppressed(&node, retained[1]));
+        assert_eq!(node.clear_conversation(group).unwrap(), 0);
+        assert!(suppressed(&node, retained[1]));
         drop(node);
         let restored = open();
+        assert!(retained.into_iter().all(|id| suppressed(&restored, id)));
         assert!(
             restored
                 .account_suppression

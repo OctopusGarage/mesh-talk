@@ -29,6 +29,8 @@ pub struct PeerEndpoint {
     pub source: RouteSource,
     pub last_seen: Instant,
     pub last_authenticated: Option<Instant>,
+    /// Round trip of a nonce-bound signed discovery reply at last_seen.
+    pub routed_rtt: Option<Duration>,
     /// Public observation deadline for authenticated/directory evidence, never a route lease.
     pub presence_expires_at: Option<Instant>,
     /// Original directory expiry in Unix seconds, retained across repeated old-relay evidence.
@@ -282,6 +284,8 @@ pub struct Roster {
     #[cfg(test)]
     pub(crate) metadata_rebuilds: usize,
     changes: std::sync::Arc<Notify>,
+    online_notify: std::sync::Arc<Notify>,
+    online_peers: HashMap<UserId, (PublicIdentity, std::time::SystemTime)>,
     observations: tokio::sync::watch::Sender<u64>,
 }
 
@@ -297,6 +301,8 @@ impl Default for Roster {
             #[cfg(test)]
             metadata_rebuilds: 0,
             changes: std::sync::Arc::new(Notify::new()),
+            online_notify: Default::default(),
+            online_peers: HashMap::new(),
             observations: tokio::sync::watch::channel(0).0,
         }
     }
@@ -337,6 +343,7 @@ impl Roster {
     }
 
     fn remove_live(&mut self, id: &str) {
+        self.online_peers.remove(id);
         if self.announcements.remove(id).is_some() {
             self.metadata_digest = None;
         }
@@ -347,6 +354,38 @@ impl Roster {
             self.metadata_digest = None;
             self.historical
                 .insert(announce.user_id.clone(), announce.clone());
+        }
+    }
+
+    /// The delivery worker is the sole consumer. Heartbeats update presence but
+    /// only a fresh offline-to-online edge admits a retained retry.
+    pub(crate) fn online_notifications(&self) -> std::sync::Arc<Notify> {
+        self.online_notify.clone()
+    }
+
+    pub(crate) fn take_online_peers(&mut self) -> Vec<(PublicIdentity, std::time::SystemTime)> {
+        let now = Instant::now();
+        self.online_peers
+            .drain()
+            .filter_map(|(id, (public, observed))| {
+                self.peers
+                    .get(&id)
+                    .filter(|p| p.public == public && p.presence_deadline(now).is_some())
+                    .map(|_| (public, observed))
+            })
+            .collect()
+    }
+
+    fn record_online_edge(&mut self, id: &str, was_online: bool, now: Instant) {
+        if !was_online
+            && let Some(peer) = self.peers.get(id)
+            && peer.presence_deadline(now).is_some()
+        {
+            self.online_peers.insert(
+                id.to_owned(),
+                (peer.public.clone(), std::time::SystemTime::now()),
+            );
+            self.online_notify.notify_one();
         }
     }
 
@@ -427,10 +466,8 @@ impl Roster {
     }
 
     pub(crate) fn historical_announcement(&self, public: &PublicIdentity) -> Option<&Announce> {
-        let id = public.user_id();
-        self.historical
-            .get(&id)
-            .filter(|a| !self.conflicting_history.contains(&id) && a.public() == *public)
+        self.historical_by_id(&public.user_id())
+            .filter(|a| a.public() == *public)
     }
     pub(crate) fn next_historical_after(&self, cursor: Option<&str>) -> Option<Announce> {
         let start = cursor.map_or(std::ops::Bound::Unbounded, std::ops::Bound::Excluded);
@@ -443,11 +480,15 @@ impl Roster {
             .find(|(id, _)| !self.conflicting_history.contains(*id))
             .map(|(_, a)| a.clone())
     }
-    pub(crate) fn historical_by_author(&self, author: &[u8; 32]) -> Option<Announce> {
-        let id = PublicIdentity::user_id_from(author);
+    pub(crate) fn historical_by_id(&self, id: &str) -> Option<&Announce> {
         self.historical
-            .get(&id)
-            .filter(|a| a.ed25519_pub == *author && !self.conflicting_history.contains(&id))
+            .get(id)
+            .filter(|_| !self.conflicting_history.contains(id))
+    }
+
+    pub(crate) fn historical_by_author(&self, author: &[u8; 32]) -> Option<Announce> {
+        self.historical_by_id(&PublicIdentity::user_id_from(author))
+            .filter(|a| a.ed25519_pub == *author)
             .cloned()
     }
     /// Verify and record an announce received from `source_ip`. Returns an
@@ -503,11 +544,16 @@ impl Roster {
         expiry: Instant,
         origin_secs: u64,
     ) {
+        let now = Instant::now();
+        let was_online = self
+            .peers
+            .get(id)
+            .and_then(|p| p.presence_deadline(now))
+            .is_some();
         let mut changed = false;
         if let Some(peer) = self.peers.get_mut(id) {
             for route in &mut peer.routes {
                 if route.addr == relay && route.source == RouteSource::PostOffice {
-                    let now = Instant::now();
                     let capped = expiry.min(now + PUBLIC_PRESENCE_TTL);
                     // Only a newer origin registration can renew the shorter public
                     // lease. Compare original wire seconds, without conversion jitter.
@@ -527,6 +573,7 @@ impl Roster {
                 }
             }
         }
+        self.record_online_edge(id, was_online, now);
         if changed {
             self.publish_observation();
         }
@@ -638,6 +685,7 @@ impl Roster {
                 .find(|r| r.source == RouteSource::RoutedQuery && r.addr.ip() == source_ip)
         {
             route.presence_expires_at = Some(route.last_seen + lease);
+            route.routed_rtt = Some(rtt);
         }
         outcome
     }
@@ -707,6 +755,7 @@ impl Roster {
             source: RouteSource::PostOffice,
             last_seen: now,
             last_authenticated: None,
+            routed_rtt: None,
             presence_expires_at: prior_expiry,
             presence_origin_expires_at: prior_origin,
             origin_hops: prior_hops,
@@ -889,6 +938,7 @@ impl Roster {
             peer.public != announce.public() || !peer.routes.iter().any(|route| route.addr == addr)
         });
         let now = Instant::now();
+        let was_online = previous.and_then(|p| p.presence_deadline(now)).is_some();
         let mut routes = previous
             .filter(|peer| peer.public == announce.public())
             .map(|peer| peer.routes.clone())
@@ -905,6 +955,7 @@ impl Roster {
             source,
             last_seen: now,
             last_authenticated: previous_auth,
+            routed_rtt: None,
             presence_expires_at: (source == RouteSource::Authenticated)
                 .then_some(now + PUBLIC_PRESENCE_TTL),
             presence_origin_expires_at: None,
@@ -942,6 +993,7 @@ impl Roster {
                 last_seen: now,
             },
         );
+        self.record_online_edge(&announce.user_id, was_online, now);
         if route_changed {
             self.changes.notify_one();
         }
@@ -979,6 +1031,7 @@ impl Roster {
                 source: RouteSource::Authenticated,
                 last_seen: now,
                 last_authenticated: Some(now),
+                routed_rtt: None,
                 presence_expires_at: None,
                 presence_origin_expires_at: None,
                 origin_hops: None,
@@ -1017,7 +1070,11 @@ impl Roster {
     }
 
     pub fn peers(&self) -> Vec<PeerRecord> {
-        self.peers.values().cloned().collect()
+        self.peer_records().cloned().collect()
+    }
+
+    pub(crate) fn peer_records(&self) -> impl Iterator<Item = &PeerRecord> {
+        self.peers.values()
     }
 
     /// The known peers that advertise the post-office role.
@@ -1067,6 +1124,8 @@ impl Roster {
                 now.saturating_duration_since(r.last_seen) < ttl
             }
         });
+        self.online_peers
+            .retain(|id, _| self.peers.contains_key(id));
         let live_before = self.announcements.len();
         self.announcements
             .retain(|id, _| self.peers.contains_key(id));
@@ -1476,6 +1535,45 @@ mod routed_tests {
     }
 
     #[test]
+    fn online_retry_edges_require_live_presence_and_coalesce_heartbeats() {
+        let device = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&device, &Account::generate(), "member", 1);
+        let mut roster = Roster::default();
+        let relay = "127.0.0.1:47479".parse().unwrap();
+        roster.update_relayed(&proof, relay, "self");
+        assert!(roster.take_online_peers().is_empty());
+        roster.set_directory_expiry(
+            &proof.user_id,
+            relay,
+            Instant::now() + PUBLIC_PRESENCE_TTL,
+            100,
+        );
+        assert_eq!(
+            roster
+                .take_online_peers()
+                .into_iter()
+                .map(|(peer, _)| peer)
+                .collect::<Vec<_>>(),
+            vec![device.public()]
+        );
+        roster.update(&proof, relay.ip(), "self");
+        assert!(roster.take_online_peers().is_empty());
+        roster.forget(&device.public());
+        roster.update(&proof, relay.ip(), "self");
+        roster.update(&proof, relay.ip(), "self");
+        assert_eq!(
+            roster
+                .take_online_peers()
+                .into_iter()
+                .map(|(peer, _)| peer)
+                .collect::<Vec<_>>(),
+            vec![device.public()]
+        );
+        roster.update(&proof, relay.ip(), "self");
+        assert!(roster.take_online_peers().is_empty());
+    }
+
+    #[test]
     fn relayed_name_change_publishes_observation_without_route_change() {
         let device = DeviceIdentity::generate();
         let account = Account::generate();
@@ -1616,6 +1714,7 @@ mod routed_tests {
         roster.update_routed_with_latency(&proof, ip, "self", Duration::from_millis(500));
         let peer = roster.get(&proof.user_id).unwrap();
         let route = &peer.routes[0];
+        assert_eq!(route.routed_rtt, Some(Duration::from_millis(500)));
         assert_eq!(
             route.presence_expires_at.unwrap() - route.last_seen,
             Duration::from_secs(60)

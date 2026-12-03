@@ -390,14 +390,16 @@ test("invalid payload and failed Git execution reject", async (t) => {
   );
   await assert.rejects(resolve({ ...f, root: tmpdir() }));
 });
-test("registered guide in actual inventory is authoritative", async (t) => {
-  const f = await fixture(t, async (root) =>
-    writeFile(path.join(root, "docs/updates.md"), "changed"),
-  );
-  for (const file of contractFiles)
-    await copyFile(path.join(repository, file), path.join(f.root, file));
-  assert.equal((await resolve(f)).full, true);
-});
+for (const guide of ["docs/updates.md", "docs/post-office-release.md"]) {
+  test(`release input ${guide} selects full CI scope`, async (t) => {
+    const f = await fixture(t, async (root) =>
+      writeFile(path.join(root, guide), "changed"),
+    );
+    for (const file of contractFiles)
+      await copyFile(path.join(repository, file), path.join(f.root, file));
+    assert.equal((await resolve(f)).full, true);
+  });
+}
 
 test("fork PR retains full provider verification", async (t) => {
   const f = await fixture(t);

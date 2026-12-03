@@ -58,6 +58,7 @@ pub(crate) mod channels;
 pub(crate) mod conversation;
 mod delivery_observation;
 pub(crate) mod delivery_receipt;
+mod delivery_replay;
 mod delivery_retry;
 mod delivery_runtime;
 #[cfg(test)]
@@ -173,7 +174,7 @@ pub use channel::checkpoint::activity::{
 };
 pub use channel::{ChannelActivity, ReceivedChannelMessage};
 pub use delivery_observation::{
-    DeliveryObservation, DeliveryObservationKind, DeliveryRecoveryReason,
+    DeliveryCustody, DeliveryObservation, DeliveryObservationKind, DeliveryRecoveryReason,
 };
 pub use delivery_store::DeliveryStatus;
 pub use discovery_origin::{OriginConsent, RegistrationOrigin};
@@ -226,8 +227,12 @@ mod account_profile_data;
 pub use account_profile_data::AccountProfile;
 
 mod account_profile_io;
+mod current_profile_page;
 
 pub use favorites::{
     FavoriteFile, FavoriteInspection, FavoriteMessage, FavoriteMetadata, FavoriteSource,
-    MessageFavorite, MessageFavoriteList,
+    LanReviewText, MessageFavorite, MessageFavoriteList,
 };
+
+mod remote_history;
+pub use remote_history::{RemoteHistoryPage, RemoteHistoryStatus};

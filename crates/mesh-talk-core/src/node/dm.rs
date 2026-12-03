@@ -5,7 +5,14 @@ use super::node::{now_millis, random_msg_id};
 use super::sentlog::SentEntry;
 use super::*;
 use crate::discovery::roster::PeerRecord;
-use crate::eventlog::event::{Author, Event, EventId, EventKind};
+use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
+use crate::identity::device::PublicIdentity;
+
+/// Application controls using the historical per-device v1 envelope.
+pub(super) enum AccountControl {
+    Reaction(ReactionEnvelope),
+    Recall(RecallEnvelope),
+}
 
 impl Node {
     pub(in crate::node) fn account_fanout_targets(
@@ -13,6 +20,137 @@ impl Node {
         target_account_id: &str,
     ) -> Vec<PeerRecord> {
         self.select_account_fanout_targets(target_account_id, self.routing_peers())
+    }
+
+    pub(super) async fn publish_device_reaction(
+        self: &std::sync::Arc<Self>,
+        recipient: &str,
+        payload: ReactionPayload,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
+        + Send,
+    ) -> Result<(), NodeError> {
+        let peer = self
+            .roster
+            .lock()
+            .expect("roster mutex not poisoned")
+            .get(recipient)
+            .cloned()
+            .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
+        let conv = dm_conversation_id(&self.identity.public(), &peer.public);
+        let sealed = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &payload.encode())
+            .map_err(NodeError::Seal)?;
+        super::message_actions::commit_control_if(authorize, || {
+            self.append_event(conv, EventKind::React, sealed)?;
+            self.record_my_reaction(conv, now_millis(), payload)
+        })?;
+        self.sync_published_device_events([(peer, conv)]).await;
+        Ok(())
+    }
+
+    pub(super) async fn publish_account_control(
+        self: &std::sync::Arc<Self>,
+        control: AccountControl,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
+        + Send,
+        commit_effect: impl FnOnce() -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        // Sample reaction destinations before host admission. Recalls sample
+        // inside the commit and retain their local tombstone on fanout failure.
+        let route = match &control {
+            AccountControl::Reaction(action) => &action.route,
+            AccountControl::Recall(action) => &action.route,
+        };
+        let select_targets = || self.account_fanout_targets(&route.recipient_account);
+        let is_reaction = matches!(control, AccountControl::Reaction(_));
+        let reaction_targets = is_reaction.then(select_targets);
+        let mut accepted = Vec::new();
+        super::message_actions::commit_control_if(authorize, || {
+            let targets = reaction_targets.unwrap_or_else(select_targets);
+            let failure = self.append_account_controls(&targets, &control, &mut accepted);
+            if is_reaction
+                && accepted.is_empty()
+                && let Some(error) = failure
+            {
+                return Err(error);
+            }
+            commit_effect()
+        })?;
+        self.sync_published_device_events(accepted).await;
+        Ok(())
+    }
+
+    /// Append each sealed control inside the caller's authorization boundary.
+    /// The caller owns the local effect and decides how to handle append failures.
+    pub(super) fn append_account_controls(
+        &self,
+        targets: &[PeerRecord],
+        control: &AccountControl,
+        accepted: &mut Vec<(PeerRecord, ConversationId)>,
+    ) -> Option<NodeError> {
+        let own = self.identity.public();
+        let (kind, envelope) = match control {
+            AccountControl::Reaction(action) => (EventKind::React, action.encode()),
+            AccountControl::Recall(action) => (EventKind::Delete, action.encode()),
+        };
+        let mut last_error = None;
+        for peer in targets {
+            let conv = dm_conversation_id(&own, &peer.public);
+            let result = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &envelope)
+                .map_err(NodeError::Seal)
+                .and_then(|wire| self.append_event(conv, kind, wire));
+            match result {
+                Ok(_) => accepted.push((peer.clone(), conv)),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        last_error
+    }
+
+    /// Prepare the signed device offers from one synchronized log snapshot.
+    /// File admission commits all destinations together with the logical message.
+    pub(super) fn prepare_dm_manifest_destinations(
+        &self,
+        peers: &[PeerRecord],
+        target_account: Option<&str>,
+        clock: u64,
+        plaintext: &[u8],
+    ) -> Result<Vec<DeliveryDestination>, NodeError> {
+        let own = self.identity.public();
+        let author = Author::from_ed25519(own.ed25519_pub);
+        let mut destinations = Vec::with_capacity(peers.len());
+        let log = self.log.lock().expect("log lock not poisoned");
+        for peer in peers {
+            let conv = dm_conversation_id(&own, &peer.public);
+            let (parents, lamport) = log.prepare(&conv).map_err(NodeError::Log)?;
+            let seq = log.next_sequence(&conv, &author).map_err(NodeError::Log)?;
+            let wire = crate::dm::seal(&self.identity, &peer.public.x25519_pub, plaintext)
+                .map_err(NodeError::Seal)?;
+            let event = crate::eventlog::Event::new(
+                &self.identity,
+                conv,
+                seq,
+                parents,
+                lamport,
+                clock,
+                EventKind::FileManifest,
+                wire,
+            );
+            if !super::session::event_fits_frame(&event) {
+                return Err(NodeError::InvalidInput(
+                    "file manifest exceeds transport frame".into(),
+                ));
+            }
+            destinations.push(DeliveryDestination {
+                device: peer.public.clone(),
+                account: peer.account_id.clone(),
+                event,
+                receipt_eligible: peer.account_id.is_some()
+                    && peer.account_id.as_deref() == target_account
+                    && peer.account_id.as_deref() != Some(self.account_id().as_str()),
+            });
+        }
+        log.sync().map_err(NodeError::Log)?;
+        Ok(destinations)
     }
 
     fn select_account_fanout_targets(
@@ -206,7 +344,20 @@ impl Node {
         text: &[u8],
         reply_to: Option<EventId>,
     ) -> Result<(), NodeError> {
-        let id = self.enqueue_to_account(target, text, reply_to).await?;
+        self.send_to_account_if(target, text, reply_to, |accept| accept())
+            .await
+    }
+
+    pub async fn send_to_account_if(
+        self: &std::sync::Arc<Self>,
+        target: &str,
+        text: &[u8],
+        reply_to: Option<EventId>,
+        authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
+        let id = self
+            .enqueue_to_account_if(target, text, reply_to, authorize)
+            .await?;
         self.flush_delivery(id).await;
         Ok(())
     }
@@ -217,8 +368,28 @@ impl Node {
         sticker_id: &str,
         fallback: &[u8],
     ) -> Result<(), NodeError> {
+        self.send_sticker_to_account_expiring_if(target, sticker_id, fallback, None, |accept| {
+            accept()
+        })
+        .await
+    }
+
+    pub async fn send_sticker_to_account_expiring_if(
+        self: &std::sync::Arc<Self>,
+        target: &str,
+        sticker_id: &str,
+        fallback: &[u8],
+        expires_at_ms: Option<u64>,
+        authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
         let id = self
-            .enqueue_sticker_to_account(target, sticker_id, fallback)
+            .enqueue_sticker_to_account_expiring_if(
+                target,
+                sticker_id,
+                fallback,
+                expires_at_ms,
+                authorize,
+            )
             .await?;
         self.flush_delivery(id).await;
         Ok(())
@@ -284,6 +455,107 @@ impl Node {
         accepted.ok_or_else(|| {
             NodeError::Authorization("authorization did not execute acceptance".into())
         })
+    }
+
+    pub(super) fn prepare_online_account_copy(
+        &self,
+        peer: &PublicIdentity,
+        account: &str,
+        observed: u64,
+        after: Option<(u64, EventId)>,
+    ) -> Result<Option<(u64, EventId)>, NodeError> {
+        let mut store = self.delivery.lock().expect("delivery lock");
+        self.recover_delivery(&mut store)?;
+        let Some(key) = store.next_account_retry(account, observed, after) else {
+            return Ok(None);
+        };
+        let Some(proof) = self.historical_author(&peer.ed25519_pub).filter(|p| {
+            p.public() == *peer && p.account_id().as_deref() == Some(account) && p.verify()
+        }) else {
+            return Ok(None);
+        };
+        if account == self.account_id()
+            || !self.known_account_allowed(peer)
+            || !self.personal_peer_allowed(peer, Some(&proof))
+            || !self.routing_peer(&peer.user_id()).is_some_and(|p| {
+                p.public == *peer
+                    && p.account_id.as_deref() == Some(account)
+                    && p.presence_deadline(std::time::Instant::now()).is_some()
+            })
+        {
+            return Ok(None);
+        }
+        let m = store.message(key.1).expect("pending account index");
+        if m.destinations.iter().any(|d| d.device == *peer) {
+            return Ok(Some(key));
+        }
+        if store.destination_limit_reached(m) {
+            log::debug!(
+                "skipping full destination list for pending account message {}",
+                m.logical_id.to_hex()
+            );
+            return Ok(Some(key));
+        }
+        let Some(sent) = self
+            .sentlog
+            .lock()
+            .expect("sent lock")
+            .account_entry(&m.conversation, *m.logical_id.as_bytes())?
+        else {
+            return Ok(Some(key));
+        };
+        let Some(envelope) = super::dm_envelope::DmEnvelope::decode_ref(&sent.plaintext) else {
+            return Ok(Some(key));
+        };
+        if envelope.msg_id != *m.logical_id.as_bytes()
+            || envelope.route.sender_account != self.account_id()
+            || envelope.route.recipient_account != account
+            || crate::expiry::deadline(envelope.body).is_some_and(|ms| ms <= now_millis())
+            || self.message_recalled_selected(
+                m.conversation,
+                m.logical_id,
+                Some(account),
+                Some(&self.account_id()),
+            )?
+        {
+            return Ok(Some(key));
+        }
+        let mut message = m.clone();
+        let (wire, prepared) = self
+            .dm_ratchet
+            .lock()
+            .expect("ratchet lock")
+            .prepare_encrypt(&self.identity, peer, &sent.plaintext)?;
+        let conv = dm_conversation_id(&self.identity.public(), peer);
+        let event = {
+            let log = self.log.lock().expect("log lock");
+            let (parents, lamport) = log.prepare(&conv)?;
+            let author = Author::from_ed25519(self.identity.public().ed25519_pub);
+            Event::new(
+                &self.identity,
+                conv,
+                log.next_sequence(&conv, &author)?,
+                parents,
+                lamport,
+                message.wall_clock,
+                EventKind::Message,
+                wire,
+            )
+        };
+        message.destinations.push(DeliveryDestination {
+            device: peer.clone(),
+            account: Some(account.to_owned()),
+            event,
+            receipt_eligible: true,
+        });
+        let copy =
+            DeliveryTransaction::AccountDeviceCopy(Box::new(DeliveryTransaction::Outgoing {
+                message,
+                sent,
+                ratchets: vec![prepared],
+            }));
+        self.commit_outgoing_transaction(&mut store, copy)?;
+        Ok(Some(key))
     }
 
     // Host authority precedes the delivery journal across preparation and WAL.

@@ -37,10 +37,17 @@ def run_fuzz(manifest, seconds, cargo=("cargo",)):
     actual = discovered.stdout.splitlines()
     if len(actual) != len(set(actual)) or set(actual) != set(expected):
         raise ValueError(f"Fuzz inventory mismatch: expected={expected!r}, discovered={actual!r}")
+    target_platform = "x86_64-unknown-linux-gnu"
+    subprocess.run(
+        [*cargo, "+nightly", "metadata", "--locked", "--format-version", "1",
+         "--manifest-path", str(manifest), "--filter-platform", target_platform],
+        check=True,
+        stdout=subprocess.DEVNULL,
+    )
     for target in expected:
         print(f"::group::fuzz {target} ({seconds}s)", flush=True)
         try:
-            subprocess.run([*cargo, "+nightly", "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", target, "--", f"-max_total_time={seconds}", "-rss_limit_mb=4096"], check=True)
+            subprocess.run([*cargo, "+nightly", "fuzz", "run", "--target", target_platform, target, "--", f"-max_total_time={seconds}", "-rss_limit_mb=4096"], check=True)
         finally:
             print("::endgroup::", flush=True)
 

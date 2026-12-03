@@ -69,48 +69,26 @@ review before renaming.
 
 ## Rust Language Standards
 
-1. **Clippy Linting**: Enable all clippy lints in `Cargo.toml`
-2. **Rustfmt**: Use standard rustfmt for code formatting
-3. **Error Handling**: Use `Result` and `Option` types appropriately
+From the repository root, use `cargo fmt --all -- --check` to check formatting
+and `make lint` to run workspace Clippy on all targets with warnings treated as
+errors. To check the React client, use `npm run lint --prefix frontend`.
 
-## Tooling Standards
+## Changes and review
 
-1. **Cargo**:
-   - Keep dependencies minimal and up-to-date
-   - Use features to enable optional functionality
-   - Consider workspace organization for multi-crate projects
-2. **Git Hooks**:
-   - The pre-commit hook checks repository hygiene, staged whitespace and source formatting
-   - Run affected tests during development; run the full suite before PR submission
-
-## Git Workflow
-
-1. **Branch Naming**: Use descriptive branch names (e.g., `feature/user-authentication`)
-2. **Commit Messages**: Follow the commit message standards in `git_standards.md`
-3. **Pull Requests**: Create pull requests for all changes, with appropriate descriptions and reviewers
-4. **Feature Branches**: Use feature branches for development work
-5. **Branch Syncing**: Keep branches regularly synced with the main branch
-
-## Code Review
-
-1. **Review Process**: All code changes must be reviewed before merging
-2. **Review Checklist**: Use a code review checklist to ensure consistency and quality
-3. **Constructive Feedback**: Provide constructive feedback during code reviews
-
-## Continuous Integration
-
-1. **Automated Testing**: All CI pipelines should run tests automatically
-2. **Code Quality**: CI pipelines should include code quality checks (linting, formatting)
-3. **Security Scans**: CI pipelines should include security scans for dependencies
-4. **CI Checks**: Ensure all CI checks pass before merging
+Keep dependencies minimal and use features for optional functionality.
+Follow the [contributor workflow](../CONTRIBUTING.md#commit--pull-request-guidelines)
+and [Git standards](git_standards.md) for branches, signed commits and review.
+Use the [validation stages](../docs/testing-feedback-loop.md#validation-stages-and-agent-responsibilities)
+to select checks. CI applies the [documentation-only scope](../docs/ci-maintenance.md#documentation-only-pr-scope)
+to qualifying changes.
 
 ## Security Best Practices
 
 1. **Key Management**:
    - Never store private keys in plain text
-   - Identity/account keystores and all stores are encrypted at rest with
-     PBKDF2-HMAC-SHA256 (600k rounds) + AES-256-GCM under the login password
-     (`storage/encryption.rs`); zeroize sensitive material on drop
+   - Use the existing keystore, indexed database or encrypted media owner for
+     the data being persisted. Follow the [local storage design](../docs/ARCHITECTURE.md#local-storage-design)
+     and zeroize sensitive key material on drop.
    - Forward secrecy via the Double Ratchet (DMs) and the sender-key ratchet (channels);
      rotate channel epochs on membership change
 2. **Data Protection**:
@@ -118,8 +96,8 @@ review before renaming.
    - Use secure communication channels (Noise protocol) for data in transit
    - Implement proper access controls for sensitive operations
 3. **Input Validation**:
-   - Validate all user inputs and re-verify every decoded wire payload (hash + signature
-     on ingest); treat all network input as untrusted
+   - Validate decoded input against its protocol contract before accepting it.
+     Verify content hashes and author signatures when ingesting signed events.
    - Bound allocations driven by attacker-controlled lengths when decoding frames
 4. **Error Handling**:
    - Never expose sensitive information in error messages
@@ -128,18 +106,15 @@ review before renaming.
 
 ## Performance Best Practices
 
-1. **Storage**:
-   - There is no database — state is held in encrypted, append-only file logs
-     (`storage::EncryptedRecordLog`); keep on-disk formats versioned and forward-compatible
-   - Page large histories at the API boundary rather than loading everything at once
-2. **Network Efficiency**:
-   - Wire formats are versioned **bincode** (magic + version byte, multi-version decode);
-     keep them compact and stable
-   - Sync large conversations in bounded rounds (frame-budgeted) rather than one payload
-3. **Resource Management**:
-   - Properly manage memory allocation and deallocation
-   - Close connections and files when no longer needed
-   - Implement timeouts for network operations
+- Extend the existing storage owner. Indexed profile stores use SQLCipher;
+  managed media and legacy record logs have their own formats. Preserve
+  compatibility and page large histories at the storage and API boundaries.
+- Preserve the framing of each wire format, including legacy untagged payloads.
+  Budget synchronization rounds against the transport frame limit. See the
+  [SDK ownership and compatibility guide](../docs/sdk-business-boundary.md).
+- Bound network waits and release resources when the owning operation ends.
+  Apply the [performance requirements](../docs/performance-requirements.md)
+  when changing startup, background work or active operations.
 
 ## User Experience Best Practices
 

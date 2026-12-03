@@ -19,7 +19,15 @@ use crate::{
 };
 use std::{path::Path, sync::Arc};
 
+struct EmptyIdentityScan {
+    peer_host: Option<ConversationId>,
+    personal_host: ConversationId,
+    stamp: crate::storage::database::WorkStamp,
+    next: Option<i64>,
+}
+
 pub(crate) struct ReceivedStore {
+    empty_identity_scans: std::collections::VecDeque<EmptyIdentityScan>,
     repository: TranscriptRepository,
     reception_owner: Option<ParticipantEventOwner>,
     #[cfg(test)]
@@ -107,6 +115,7 @@ impl ReceivedStore {
             }
         })?;
         Ok(Self {
+            empty_identity_scans: Default::default(),
             repository,
             reception_owner,
             #[cfg(test)]
@@ -284,6 +293,9 @@ impl ReceivedStore {
             )
         })?;
         self.note_channel_commit(usize::from(inserted));
+        if inserted {
+            note_message_reception(entry, metadata, false, None);
+        }
         Ok(())
     }
     #[cfg(test)]
@@ -327,7 +339,7 @@ impl ReceivedStore {
             return Err(repository::invalid("file reception requires FILES owner"));
         }
         self.check_write()?;
-        let inserted = self.repository.profile.database().transaction(|c| {
+        let (inserted, manifest) = self.repository.profile.database().transaction(|c| {
             self.check_reception_owner_on(c)?;
             let stored;
             let original = match original {
@@ -341,10 +353,8 @@ impl ReceivedStore {
                     &stored
                 }
             };
-            let inserted = Self::install_file_on(c, entry, original, metadata)?;
+            let (inserted, manifest) = Self::install_file_on(c, entry, original, metadata)?;
             if !scopes.is_empty() {
-                let manifest = super::files::validated_manifest(&entry.plaintext)
-                    .ok_or_else(|| repository::invalid("invalid file manifest"))?;
                 for scope in scopes {
                     if scope.kind != crate::eventlog::EventKind::FileManifest
                         || scope.author != original.author
@@ -364,28 +374,29 @@ impl ReceivedStore {
                     )?;
                 }
             }
-            Ok(inserted)
+            Ok((inserted, manifest))
         })?;
         self.note_channel_commit(usize::from(inserted));
+        if inserted && let Some(metadata) = metadata {
+            note_message_reception(entry, metadata, false, Some(&manifest));
+        }
         Ok(())
     }
     /// The channel owner calls this after its receiver CAS and before batch
-    /// progress, all in one transaction. Return value counts newly retained rows.
+    /// progress, all in one transaction. Return the validated manifest alongside
+    /// whether a row was inserted so consumers can reuse the parsed result.
     pub(crate) fn install_file_on(
         c: &rusqlite::Connection,
         entry: &ReceivedEntry,
         original: &crate::eventlog::Event,
         metadata: Option<&super::reception_effects::ReceptionMetadata>,
-    ) -> Result<bool, LogError> {
-        if super::files::eligible_manifest_row(entry, Some(original), None).is_none() {
-            return Err(LogError::AdmissionRejected(
-                "invalid signed file reception".into(),
-            ));
-        }
+    ) -> Result<(bool, crate::file::AnyManifest), LogError> {
+        let manifest = super::files::eligible_manifest_row(entry, Some(original), None)
+            .ok_or_else(|| LogError::AdmissionRejected("invalid signed file reception".into()))?;
         if super::file_message_identity::IndexedFileMessageIdentities::row_suppressed_on(c, entry)?
         {
             super::filebook::indexed::mark_processed_on(c, entry.event_id)?;
-            return Ok(false);
+            return Ok((false, manifest));
         }
         let inserted = TranscriptRepository::put_on(
             c,
@@ -411,7 +422,7 @@ impl ReceivedStore {
                 metadata,
             )?;
         }
-        Ok(inserted)
+        Ok((inserted, manifest))
     }
     pub(crate) fn record(
         &mut self,
@@ -490,6 +501,12 @@ impl ReceivedStore {
     ) -> Result<Option<TranscriptHeader>, LogError> {
         self.repository.lookup_header(conversation, id.as_bytes())
     }
+    pub(crate) fn populated_file_hosts(
+        &self,
+        hosts: &[ConversationId],
+    ) -> Result<Vec<ConversationId>, LogError> {
+        self.repository.populated_file_hosts(hosts)
+    }
     pub(crate) fn file_headers(
         &self,
         file: &ConversationId,
@@ -546,6 +563,98 @@ impl ReceivedStore {
         conversation: &ConversationId,
     ) -> Result<u64, LogError> {
         self.repository.conversation_revision(conversation)
+    }
+    pub(super) fn authored_manifest_page(
+        &self,
+        sender: &str,
+        after: Option<i64>,
+        limit: TranscriptPageLimit,
+    ) -> Result<TranscriptScanPage<(i64, EventId, ConversationId)>, LogError> {
+        self.repository.authored_manifest_page(sender, after, limit)
+    }
+    /// Advance across the original bounded archive page, including rows already
+    /// repaired. Only plausible missing identities need a manifest body.
+    pub(super) fn missing_file_identity_page(
+        &mut self,
+        peer_host: Option<&ConversationId>,
+        personal_host: ConversationId,
+        after: Option<i64>,
+        limit: TranscriptPageLimit,
+    ) -> Result<TranscriptScanPage<ReceivedEntry>, LogError> {
+        if self.repository.kind != FILES {
+            return Err(repository::invalid(
+                "identity repair requires file transcript",
+            ));
+        }
+        let stamp = self.repository.profile.database().work_hint_stamp()?;
+        let prior = self
+            .empty_identity_scans
+            .iter()
+            .position(|scan| {
+                scan.personal_host == personal_host && scan.peer_host.as_ref() == peer_host
+            })
+            .and_then(|index| self.empty_identity_scans.remove(index))
+            .filter(|scan| Some(scan.stamp) == stamp);
+        let contiguous = match prior {
+            Some(scan) if scan.next.is_none() => {
+                self.empty_identity_scans.push_back(scan);
+                return Ok(TranscriptScanPage {
+                    rows: Vec::new(),
+                    next: None,
+                });
+            }
+            Some(scan) => after.is_none() || scan.next == after,
+            None => after.is_none(),
+        };
+        let page = self.repository.profile.database().read(|c| {
+            let (headers, more) = self.repository.select_scan_on(c, None, after, limit)?;
+            let next = if more {
+                headers.last().map(|h| h.ordinal)
+            } else {
+                None
+            };
+            let mut rows = Vec::new();
+            for header in headers {
+                if header.file_conversation.is_none()
+                    || header.conversation == personal_host
+                    || peer_host.is_some_and(|target| header.conversation != *target)
+                {
+                    continue;
+                }
+                let id = EventId::new(
+                    header
+                        .key
+                        .as_slice()
+                        .try_into()
+                        .map_err(|_| repository::invalid("invalid received event id"))?,
+                );
+                if !super::file_message_identity::IndexedFileMessageIdentities::contains_on(
+                    c,
+                    header.conversation,
+                    id,
+                )? {
+                    rows.push(decode(self.repository.load_on(c, header)?)?);
+                }
+            }
+            Ok(TranscriptScanPage { rows, next })
+        })?;
+        // Only a contiguous empty prefix can qualify EOF. A page with a live
+        // candidate stays retryable even when the caller later rejects its body.
+        if contiguous
+            && page.rows.is_empty()
+            && let Some(stamp) = stamp
+        {
+            if self.empty_identity_scans.len() == 16 {
+                self.empty_identity_scans.pop_front();
+            }
+            self.empty_identity_scans.push_back(EmptyIdentityScan {
+                peer_host: peer_host.copied(),
+                personal_host,
+                stamp,
+                next: page.next,
+            });
+        }
+        Ok(page)
     }
     pub(crate) fn scan_page(
         &self,
@@ -605,6 +714,7 @@ impl ReceivedStore {
         self.repository
             .remove_where(|row| Ok(predicate(&decode(row)?)))
     }
+    #[cfg(test)]
     pub(crate) fn count(&self, conversation: Option<&ConversationId>) -> Result<usize, LogError> {
         self.repository.count(conversation)
     }
@@ -687,6 +797,61 @@ impl ReceivedStore {
             result.extend(page);
         }
     }
+}
+
+pub(in crate::node) fn note_message_reception(
+    entry: &ReceivedEntry,
+    metadata: &super::reception_effects::ReceptionMetadata,
+    group: bool,
+    manifest: Option<&crate::file::AnyManifest>,
+) {
+    use super::reception_effects::ArrivalKind;
+    use crate::transport::diagnostics::{self, ContentKind};
+
+    if !diagnostics::observing_messages() {
+        return;
+    }
+    // Keep decoding outside the diagnostics lock; no work when the lease is off.
+    if metadata.own_device || metadata.arrival_kind == ArrivalKind::HistorySync {
+        diagnostics::record_message(|metrics| {
+            let counter = if metadata.own_device {
+                &mut metrics.own_device_sync
+            } else {
+                &mut metrics.history_sync
+            };
+            *counter = counter.saturating_add(1);
+        });
+        return;
+    }
+    let (kind, size) = if let Some(manifest) = manifest {
+        let kind = if super::media_store::manifest_is_media(manifest) {
+            ContentKind::Media
+        } else {
+            ContentKind::Attachment
+        };
+        (kind, manifest.size())
+    } else {
+        let envelope = (!group)
+            .then(|| super::DmEnvelope::decode(&entry.plaintext))
+            .flatten();
+        let bytes = envelope
+            .as_ref()
+            .map_or(entry.plaintext.as_slice(), |envelope| {
+                envelope.body.as_slice()
+            });
+        let body = super::MessageBody::decode(bytes);
+        if let Some(sticker) = body.sticker {
+            (ContentKind::Sticker, sticker.len() as u64)
+        } else {
+            (ContentKind::Text, body.text.len() as u64)
+        }
+    };
+    diagnostics::record_message(|metrics| {
+        if metadata.arrival_kind == ArrivalKind::CatchUp {
+            metrics.catch_up = metrics.catch_up.saturating_add(1);
+        }
+        metrics.received(group, kind, size);
+    });
 }
 
 #[cfg(test)]

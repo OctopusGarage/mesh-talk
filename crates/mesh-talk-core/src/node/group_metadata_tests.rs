@@ -143,10 +143,28 @@ async fn initial_metadata_read_does_not_hold_log_while_waiting_for_channel_book(
 }
 
 #[tokio::test]
+async fn skipped_group_commit_rejects_creation_and_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(dir.path());
+    let skipped = owner
+        .create_channel_invited_if("skipped", vec![], |_| Ok(()))
+        .await;
+    assert!(matches!(skipped, Err(NodeError::Authorization(_))));
+    let group = owner.create_channel("original", vec![]).await.unwrap();
+    let skipped = owner.rename_channel_if(group, "skipped", |_| Ok(())).await;
+    assert!(matches!(skipped, Err(NodeError::Authorization(_))));
+}
+
+#[tokio::test]
 async fn independent_cover_and_announcement_survive_restart_with_clear_tombstone() {
     let dir = tempfile::tempdir().unwrap();
     let owner = node(dir.path());
     let group = owner.create_channel("metadata", vec![]).await.unwrap();
+    let skipped = owner
+        .set_channel_announcement_if(group, Some("skipped"), None, |_| Ok(()))
+        .await;
+    assert!(matches!(skipped, Err(NodeError::Authorization(_))));
+    assert!(metadata(&owner, group).announcement.is_none());
     let image = cover();
     owner
         .set_channel_cover_if(group, Some(&image), None, |commit| commit())
@@ -331,6 +349,12 @@ async fn removed_member_cannot_receive_updates_until_reinvitation_is_accepted() 
         .await
         .unwrap();
     copy(&owner, &member, group);
+    let before = metadata(&member, group);
+    assert_eq!(
+        before.announcement.unwrap().content.as_deref(),
+        Some("Before removal")
+    );
+    let stale_events = owner.metadata_events(group).unwrap();
     let previous = owner
         .metadata_events(group)
         .unwrap()
@@ -350,6 +374,11 @@ async fn removed_member_cannot_receive_updates_until_reinvitation_is_accepted() 
         .await
         .unwrap();
     copy(&owner, &member, group);
+    assert!(member.channel_metadata(group).is_err());
+    for event in stale_events.into_iter().rev() {
+        member.log.lock().unwrap().append(event).unwrap();
+    }
+    settle_channel(&member, group);
     assert!(member.channel_metadata(group).is_err());
     assert!(owner.retry_group_metadata().unwrap().is_empty());
     owner

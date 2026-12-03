@@ -1,4 +1,4 @@
-//! Opt-in pager-write attribution. Stores static operation classes, never SQL or values.
+//! Opt-in pager-write and cache-miss attribution. Stores static operation classes, never SQL or values.
 //! SQLite page writes are not OS/NAND bytes or evidence of business acceptance.
 use rusqlite::{Connection, ffi};
 use std::{
@@ -8,7 +8,7 @@ use std::{
 };
 
 const LIMIT: usize = 64;
-const NAMES: [&str; 12] = [
+const NAMES: [&str; 21] = [
     "other",
     "participant_sync",
     "file_receive",
@@ -21,6 +21,15 @@ const NAMES: [&str; 12] = [
     "reclaim",
     "checkpoint",
     "schema",
+    "order_rows",
+    "order_binding",
+    "event_scope",
+    "account_documents",
+    "participant_revisions",
+    "retained_hints",
+    "custody",
+    "channel_checkpoint",
+    "message_scan",
 ];
 const FAMILIES: usize = NAMES.len();
 struct Entry {
@@ -28,6 +37,8 @@ struct Entry {
     last: u64,
     family: usize,
     pages: [u64; FAMILIES],
+    last_misses: u64,
+    misses: [u64; FAMILIES],
 }
 #[derive(Default)]
 struct State {
@@ -35,13 +46,19 @@ struct State {
     entries: BTreeMap<usize, Entry>,
     closed: Vec<Entry>,
     overflow_pages: u64,
+    overflow_misses: u64,
 }
 fn state() -> &'static Mutex<State> {
     static STATE: OnceLock<Mutex<State>> = OnceLock::new();
     STATE.get_or_init(Default::default)
 }
 fn retire(s: &mut State, entry: Entry) {
-    if entry.pages.iter().all(|pages| *pages == 0) {
+    if entry
+        .pages
+        .iter()
+        .chain(&entry.misses)
+        .all(|pages| *pages == 0)
+    {
         return;
     }
     if s.closed.len() == LIMIT {
@@ -50,6 +67,10 @@ fn retire(s: &mut State, entry: Entry) {
             .pages
             .iter()
             .fold(s.overflow_pages, |sum, n| sum.saturating_add(*n));
+        s.overflow_misses = old
+            .misses
+            .iter()
+            .fold(s.overflow_misses, |sum, n| sum.saturating_add(*n));
     }
     s.closed.push(entry);
 }
@@ -60,6 +81,31 @@ fn contains(sql: &[u8], part: &[u8]) -> bool {
 fn family(sql: &[u8]) -> usize {
     let sql = &sql[..sql.len().min(2048)];
     for (index, needles) in [
+        (12, &[b"event_order_rows".as_slice()][..]),
+        (
+            13,
+            &[b"event_order_current".as_slice(), b"event_order_jobs"][..],
+        ),
+        (14, &[b"event_retirement_jobs".as_slice()][..]),
+        (15, &[b"account_document".as_slice()][..]),
+        (
+            16,
+            &[
+                b"participant_kind_".as_slice(),
+                b"participant_policy_revisions",
+                b"participant_destructive_revisions",
+            ][..],
+        ),
+        (
+            17,
+            &[b"opaque_retained_".as_slice(), b"opaque_wrapper_ids"][..],
+        ),
+        (18, &[b"custody".as_slice()][..]),
+        (19, &[b"channel_checkpoint".as_slice()][..]),
+        (
+            20,
+            &[b"SELECT lamport,id FROM retained_events".as_slice()][..],
+        ),
         (1, &[b"participant_sync_".as_slice()][..]),
         (2, &[b"file_receive_".as_slice()][..]),
         (3, &[b"file_download_".as_slice()][..]),
@@ -87,18 +133,10 @@ fn family(sql: &[u8]) -> usize {
 }
 // The caller owns the live SQLite connection; this is scalar status inspection,
 // not SQL execution, and it neither resets counters nor changes pager policy.
-unsafe fn written_pages(db: *mut ffi::sqlite3) -> Option<u64> {
+unsafe fn pager_counter(db: *mut ffi::sqlite3, operation: i32) -> Option<u64> {
     let (mut current, mut high) = (0, 0);
     // SAFETY: db is live for the owning connection/SQLite trace callback.
-    let result = unsafe {
-        ffi::sqlite3_db_status(
-            db,
-            ffi::SQLITE_DBSTATUS_CACHE_WRITE,
-            &mut current,
-            &mut high,
-            0,
-        )
-    };
+    let result = unsafe { ffi::sqlite3_db_status(db, operation, &mut current, &mut high, 0) };
     if result != ffi::SQLITE_OK {
         return None;
     }
@@ -142,10 +180,18 @@ unsafe extern "C" fn trace(kind: u32, _: *mut c_void, pointer: *mut c_void, _: *
             entry.family = family(sql);
         }
     } else if kind == ffi::SQLITE_TRACE_PROFILE {
-        if let Some(current) = unsafe { written_pages(db) } {
+        if let Some(current) = unsafe { pager_counter(db, ffi::SQLITE_DBSTATUS_CACHE_WRITE) } {
             let pages = current.checked_sub(entry.last).unwrap_or(current);
             entry.last = current;
             entry.pages[entry.family] = entry.pages[entry.family].saturating_add(pages);
+        }
+        if let Some(current) = unsafe { pager_counter(db, ffi::SQLITE_DBSTATUS_CACHE_MISS) } {
+            let misses = current.checked_sub(entry.last_misses).unwrap_or(current);
+            entry.last_misses = current;
+            if misses != 0 {
+                let group = family(sql);
+                entry.misses[group] = entry.misses[group].saturating_add(misses);
+            }
         }
         if sql.starts_with(b"COMMIT") || sql.starts_with(b"ROLLBACK") {
             entry.family = 0;
@@ -159,10 +205,13 @@ pub(super) fn install(connection: &mut Connection) {
     // SAFETY: exclusive connection borrow; handle remains SQLite-owned. CLOSE
     // removes its bounded registration and the callback context is static/null.
     let db = unsafe { connection.handle() };
-    let Some(last) = (unsafe { written_pages(db) }) else {
+    let Some(last) = (unsafe { pager_counter(db, ffi::SQLITE_DBSTATUS_CACHE_WRITE) }) else {
         return;
     };
     let Ok(mut s) = state().try_lock() else {
+        return;
+    };
+    let Some(last_misses) = (unsafe { pager_counter(db, ffi::SQLITE_DBSTATUS_CACHE_MISS) }) else {
         return;
     };
     if let Some(old) = s.entries.remove(&(db as usize)) {
@@ -178,6 +227,8 @@ pub(super) fn install(connection: &mut Connection) {
         Entry {
             id,
             last,
+            last_misses,
+            misses: [0; FAMILIES],
             family: 0,
             pages: [0; FAMILIES],
         },
@@ -216,11 +267,28 @@ pub(crate) fn snapshot() -> Option<String> {
             }
         }
     }
-    let _ = write!(result, " overflow_pages={}", s.overflow_pages);
+    for entry in s.closed.iter().chain(s.entries.values()) {
+        for (index, misses) in entry.misses.iter().enumerate() {
+            if *misses != 0 {
+                let _ = write!(
+                    result,
+                    " [db={} kind={} cache_misses={}]",
+                    entry.id, NAMES[index], misses
+                );
+            }
+        }
+    }
+    let _ = write!(
+        result,
+        " overflow_pages={} overflow_misses={}",
+        s.overflow_pages, s.overflow_misses
+    );
+    s.overflow_misses = 0;
     s.closed.clear();
     s.overflow_pages = 0;
     for entry in s.entries.values_mut() {
         entry.pages = [0; FAMILIES];
+        entry.misses = [0; FAMILIES];
     }
     Some(result)
 }
@@ -237,6 +305,12 @@ mod tests {
             .unwrap();
         install(&mut connection);
         connection.execute_batch("CREATE TABLE file_receive_pending(id INTEGER PRIMARY KEY, value TEXT); INSERT INTO file_receive_pending VALUES(1,'first');").unwrap();
+        // Evict clean pages after checkpoint so this tests actual pager misses.
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory;")
+            .unwrap();
+        let key = unsafe { connection.handle() } as usize;
+        let cold_before = state().lock().unwrap().entries[&key].misses[2];
         let before = observed_for_test(&connection);
         assert!(
             before > 0,
@@ -247,6 +321,17 @@ mod tests {
                 row.get::<_, String>(0)
             })
             .unwrap();
+        let cold_after = state().lock().unwrap().entries[&key].misses[2];
+        assert!(
+            cold_after > cold_before,
+            "cold read must be attributed to file_receive"
+        );
+        connection
+            .query_row("SELECT value FROM file_receive_pending", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap();
+        assert_eq!(state().lock().unwrap().entries[&key].misses[2], cold_after);
         connection
             .execute(
                 "UPDATE file_receive_pending SET value='ignored' WHERE id=2",
@@ -296,6 +381,8 @@ mod bounds_tests {
                 Entry {
                     id: id as u64,
                     last: 0,
+                    last_misses: 0,
+                    misses: pages,
                     family: 1,
                     pages,
                 },
@@ -303,5 +390,6 @@ mod bounds_tests {
         }
         assert_eq!(s.closed.len(), LIMIT);
         assert_eq!(s.overflow_pages, 12);
+        assert_eq!(s.overflow_misses, 12);
     }
 }

@@ -37,6 +37,7 @@ export async function prepareCallMedia(
       window.__vite_plugin_react_preamble_installed__ = true;
       const { mountCallDialog } = await import('/e2e/call-dialog-harness.tsx');
       import { useCalls } from '/src/store/calls.ts';
+      import { useChat } from '/src/store/chat.ts';
       import { useAuth } from '/src/store/auth.ts';
       import { useSettings } from '/src/store/settings.ts';
       const connections = [], tracks = [];
@@ -70,6 +71,7 @@ export async function prepareCallMedia(
       }};
       useAuth.setState({ user: { id: ${JSON.stringify(id)}, display_name: ${JSON.stringify(id)} } });
       useSettings.setState({ callsEnabled: true });
+      useChat.setState({ ready: true, myAccountId: ${JSON.stringify(id)} });
       mountCallDialog();
       useCalls.subscribe(state => {
         for (const track of state.localStream?.getTracks() ?? []) {

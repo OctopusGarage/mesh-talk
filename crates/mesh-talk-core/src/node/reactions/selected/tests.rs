@@ -215,7 +215,9 @@ fn selected_reaction_continuations_bind_targets_and_source_and_reject_invalid_bu
         peer: None,
         channel: false,
     };
-    let snapshot = node.reaction_snapshot(&store, &scope, &[target]).unwrap();
+    let snapshot = node
+        .reaction_snapshot(&store, &scope, &[target], &mut Default::default())
+        .unwrap();
     let (state, _) = store.begin(snapshot.query, &[target], None).unwrap();
     let cursor = store::Store::cursor(state.id, 0);
     let remove = ReactionPayload {
@@ -407,6 +409,33 @@ fn selected_reaction_summary_pages_seek_and_reject_oversize_before_output() {
         ),
         "a fabricated cursor cannot hydrate an oversize key"
     );
+}
+
+#[tokio::test]
+async fn empty_channel_reaction_page_finishes_without_per_target_continuations() {
+    let (_directory, node, _peer, _) = selected_fixture();
+    let channel = node
+        .create_account_channel_invited_if("empty reactions", vec![], |commit| commit())
+        .await
+        .unwrap();
+    assert!(
+        complete(&node, channel, EventId::new([250; 32]))
+            .items
+            .is_empty()
+    );
+    let targets: Vec<_> = (0..64).map(|n| EventId::new([n; 32])).collect();
+    let mut cursor = None;
+    for _ in 0..10 {
+        let page = node
+            .reaction_summaries(channel, &targets, cursor.as_deref())
+            .unwrap();
+        assert!(page.items.is_empty());
+        if !page.pending {
+            return;
+        }
+        cursor = page.next;
+    }
+    panic!("empty selected channel page performed per-target continuation work");
 }
 
 #[tokio::test]

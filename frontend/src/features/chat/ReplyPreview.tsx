@@ -6,7 +6,7 @@ import { messageSticker, messageSummary } from "@/lib/messagePresentation";
 import type { ChatMessage } from "@/store/chat";
 import { usePacks } from "@/store/packs";
 import { useFileStatus } from "@/store/fileAvailability";
-import { useSavedDownloads } from "@/lib/savedDownloads";
+import { useSavedDownloadPath } from "@/lib/savedDownloads";
 import { blobMime, useFileObjectUrl, withinInlineCap } from "./mediaFile";
 
 /** Compact content shared by sent quotes and the composer; never reveals protected bytes. */
@@ -31,7 +31,7 @@ export function ReplyPreview({
     !messageSticker(message, packs);
   const fileConv = image ? file.fileConv : "";
   const status = useFileStatus(fileConv || undefined);
-  const savedPath = useSavedDownloads()[fileConv];
+  const savedPath = useSavedDownloadPath(fileConv);
   const available = !!savedPath || !!status?.ready;
   const url = useFileObjectUrl(
     fileConv,

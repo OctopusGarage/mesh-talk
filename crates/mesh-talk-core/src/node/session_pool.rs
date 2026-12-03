@@ -139,6 +139,7 @@ pub(in crate::node) enum AuthenticationPriority {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::node) enum SessionProtocol {
+    Directory(u64),
     Sync,
     Account,
 }
@@ -527,6 +528,13 @@ impl SessionPool {
             .lock()
             .unwrap()
             .retain(|entry| entry.returned.elapsed() < IDLE_TTL && entry.channel.io_admitted());
+    }
+
+    pub(in crate::node) fn clear_directory(&self) {
+        self.idle
+            .lock()
+            .unwrap()
+            .retain(|entry| !matches!(entry.protocol, SessionProtocol::Directory(_)));
     }
 
     pub(in crate::node) fn clear(&self) {
@@ -960,6 +968,11 @@ pub(in crate::node) fn local_capacity_busy(error: &TransportError) -> bool {
         "peer authentication capacity busy" | "TCP connection capacity busy" | "historical route capacity busy" | "historical route retry deferred"))
 }
 
+/// Only the deadline around the admitted TCP/Noise exchange signals a remote timeout.
+pub(in crate::node) fn remote_dial_timed_out(error: &TransportError) -> bool {
+    matches!(error, TransportError::Noise(message) if message == "dial timed out")
+}
+
 pub(in crate::node) fn retryable_transport_error(error: &TransportError) -> bool {
     matches!(error, TransportError::Io(error) if matches!(error.kind(),
         std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset |
@@ -980,7 +993,9 @@ impl Node {
         let public = channel.peer_identity();
         let identity_only = channel.peer_announcement().is_none();
         // Resolve durable membership before taking roster/privacy locks.
-        let certified = identity_only && self.certified_sibling(public);
+        let certified = identity_only
+            && !matches!(protocol, SessionProtocol::Directory(_))
+            && self.certified_sibling(public);
         if protocol == SessionProtocol::Sync && certified {
             return false;
         }
@@ -988,11 +1003,16 @@ impl Node {
             channel.peer_announcement().map_or_else(
                 || {
                     latest.public() == *public
-                        && !latest.post_office
                         && match protocol {
-                            SessionProtocol::Sync => latest.account_id().is_none(),
+                            SessionProtocol::Directory(_) => {
+                                latest.post_office && latest.valid_presence()
+                            }
+                            SessionProtocol::Sync => {
+                                !latest.post_office && latest.account_id().is_none()
+                            }
                             SessionProtocol::Account => {
-                                certified
+                                !latest.post_office
+                                    && certified
                                     && latest.valid_presence()
                                     && latest.account_id().as_deref()
                                         == Some(self.account_id().as_str())
@@ -1152,37 +1172,46 @@ impl Node {
                 .privacy
                 .generation
                 .load(std::sync::atomic::Ordering::SeqCst);
-            let announce = self.roster.lock().unwrap().announcement(expected).cloned();
-            let permitted = self.privacy_route_candidates(addr, expected, announce.as_ref());
-            let key = PeerEndpointKey {
-                identity: expected.clone(),
-                address: addr,
-                generation,
+            let checkout = |endpoint| {
+                self.sessions
+                    .checkout(protocol, endpoint, expected, generation)
+                    .filter(|channel| self.pooled_presence_current(protocol, channel))
             };
-            let fallback = self
-                .sessions
-                .route_affinities
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|(candidate, _, _)| candidate == &key)
-                .map(|(_, actual, _)| *actual)
-                .filter(|actual| *actual != addr && permitted.contains(actual));
-            for addr in std::iter::once(addr).chain(fallback) {
-                if let Some(channel) = self.sessions.checkout(protocol, addr, expected, generation)
-                    && self.pooled_presence_current(protocol, &channel)
+            // Most checkouts use the requested endpoint. Resolve current routes only
+            // when an authenticated alternate endpoint could actually be reused.
+            let channel = checkout(addr).or_else(|| {
+                let key = PeerEndpointKey {
+                    identity: expected.clone(),
+                    address: addr,
+                    generation,
+                };
+                let alternate = self
+                    .sessions
+                    .route_affinities
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|(candidate, _, _)| candidate == &key)
+                    .map(|(_, actual, _)| *actual)
+                    .filter(|actual| *actual != addr)?;
+                let announce = self.roster.lock().unwrap().announcement(expected).cloned();
+                let permitted = self.privacy_route_candidates(addr, expected, announce.as_ref());
+                permitted
+                    .contains(&alternate)
+                    .then(|| checkout(alternate))
+                    .flatten()
+            });
+            if let Some(channel) = channel {
+                if !self.account_allowed(expected, channel.peer_announcement())
+                    && !self
+                        .group_member(expected)
+                        .map_err(|error| TransportError::Io(std::io::Error::other(error)))?
+                    && !self.group_departure_peer(expected)
                 {
-                    if !self.account_allowed(expected, channel.peer_announcement())
-                        && !self
-                            .group_member(expected)
-                            .map_err(|error| TransportError::Io(std::io::Error::other(error)))?
-                        && !self.group_departure_peer(expected)
-                    {
-                        return Err(TransportError::AdmissionDenied);
-                    }
-                    self.note_dialed_route(addr, &channel);
-                    return Ok(Some(channel));
+                    return Err(TransportError::AdmissionDenied);
                 }
+                self.note_dialed_route(addr, &channel);
+                return Ok(Some(channel));
             }
             // A valid new certificate or role announcement invalidates the old
             // auth snapshot. Drop it and require a fresh, verified handshake.
@@ -1214,7 +1243,11 @@ impl Node {
         self.recycle_channel(SessionProtocol::Account, channel);
     }
 
-    fn recycle_channel(&self, protocol: SessionProtocol, channel: SecureChannel<TcpStream>) {
+    pub(in crate::node) fn recycle_channel(
+        &self,
+        protocol: SessionProtocol,
+        channel: SecureChannel<TcpStream>,
+    ) {
         let Some(generation) = channel.host_generation() else {
             return;
         };
@@ -1225,6 +1258,10 @@ impl Node {
             return;
         };
         let mut idle = self.sessions.idle.lock().unwrap();
+        if matches!(protocol, SessionProtocol::Directory(epoch) if epoch != self.bridge_generation.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return;
+        }
         // Keep at most one idle channel per exact identity/route. Do not keep
         // the final outbound slot idle while other work is awaiting capacity.
         if self.sessions.outbound.available_permits() == 0

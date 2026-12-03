@@ -10,6 +10,7 @@ import type {
   ChannelInfo,
 } from "@/lib/types";
 import "@/lib/i18n";
+import * as memberProjection from "./channelMemberProjection";
 
 const {
   chatState,
@@ -125,10 +126,13 @@ vi.mock("@/store/auth", () => ({
     },
   ),
 }));
-vi.mock("@/store/contactPolicy", () => ({
-  useContactPolicy: (selector: (state: unknown) => unknown) =>
-    selector({ contacts: {}, loaded: true }),
-}));
+vi.mock("@/store/contactPolicy", () => {
+  const state = { contacts: {}, loaded: true };
+  return {
+    useContactPolicy: (selector: (state: unknown) => unknown) =>
+      selector(state),
+  };
+});
 vi.mock("@/store/presence", () => ({
   usePresence: (selector: (state: unknown) => unknown) =>
     selector({ map: presenceMap }),
@@ -404,6 +408,46 @@ it("deduplicates invite people and never offers existing-account devices as extr
     expect(chatState.addMember).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
+  }
+});
+
+it("reuses invite candidates until their inputs change and skips projection for a non-owner", async () => {
+  const projectInvites = vi.spyOn(memberProjection, "channelInviteAccounts");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = async () => {
+    await act(async () => root.render(createElement(MembersDialog)));
+  };
+  const invites = () =>
+    container.querySelectorAll('[data-testid^="member-invite-"]');
+  try {
+    await render();
+    expect(invites()).toHaveLength(1);
+    expect(projectInvites).toHaveBeenCalledOnce();
+
+    await render();
+    expect(projectInvites).toHaveBeenCalledOnce();
+
+    chatState.peers = [
+      ...chatState.peers,
+      {
+        ...defaultPeers[0],
+        user_id: "new-device",
+        account_id: "new-account",
+        name: "New peer",
+      },
+    ];
+    await render();
+    expect(invites()).toHaveLength(2);
+    expect(projectInvites).toHaveBeenCalledTimes(2);
+
+    chatState.channelOwner = "other-device";
+    await render();
+    expect(invites()).toHaveLength(0);
+    expect(projectInvites).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    projectInvites.mockRestore();
   }
 });
 

@@ -20,7 +20,7 @@ test:
 # Normal development: select the affected crate and test filter, or one integration
 # target. Keep `make test` as the explicit comprehensive pre-PR/CI command.
 test-focused:
-	@test -n "$(TEST_PACKAGE)" && { test -n "$(TEST_FILTER)" || test -n "$(TEST_TARGET)"; } || { echo "Usage: make test-focused TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync [TEST_TARGET=bridge_cross_lan]" >&2; exit 2; }
+	@test -n "$(TEST_PACKAGE)" && { test -n "$(TEST_FILTER)" || test -n "$(TEST_TARGET)"; } || { echo "Usage: make test-focused TEST_PACKAGE=mesh-talk-core (TEST_FILTER=<unit-test-filter> | TEST_TARGET=<integration-target> [TEST_FILTER=<test-filter>])" >&2; exit 2; }
 	@if [ -n "$(TEST_TARGET)" ]; then \
 		$(MANAGED_BUILD) node scripts/validation/stage.mjs rust-focused --profile shared --resource heavy -- cargo test -p "$(TEST_PACKAGE)" --test "$(TEST_TARGET)" "$(TEST_FILTER)"; \
 	else \
@@ -147,7 +147,8 @@ help:
 	@echo "  make dev              Set up the development environment"
 	@echo "  make build            Build the application for release"
 	@echo "  make test             Run the workspace unit/integration tests"
-	@echo "  make test-focused TEST_PACKAGE=... TEST_FILTER=...  Run affected Rust tests"
+	@echo "  make test-focused TEST_PACKAGE=... TEST_FILTER=...  Run matching Rust unit tests"
+	@echo "  make test-focused TEST_PACKAGE=... TEST_TARGET=...  Run one Rust integration target"
 	@echo "  make test-plan        Preview affected development tests and selection reasons"
 	@echo "  make test-changed     Run the affected plan; block unknown/no-test selections"
 	@echo "  make version-check    Verify canonical product version and generated projections"

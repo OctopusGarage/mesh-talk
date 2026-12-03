@@ -1,9 +1,10 @@
 import { messageFavorites } from "./api/messageFavorites";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { chat } from "./api";
 import { defaultSavePath, effectiveDownloadDir } from "./download";
 import { isDirectoryAttachment } from "./directoryAttachment";
-import { rememberSavedDownload } from "./savedDownloads";
+import { rememberSavedDownload, savedDownloadPath } from "./savedDownloads";
 import {
   refreshFileAvailability,
   useFileAvailability,
@@ -109,4 +110,20 @@ export async function saveAttachment(
   if (!lease.current()) return null;
   rememberSavedDownload(file.fileConv, path);
   return path;
+}
+
+/** Resolve the destination at activation, since the rendered path can outlive its owner. */
+export async function revealSavedAttachment(
+  fileConv: string,
+  lease: { current: () => boolean },
+  reportError: (error: unknown) => void,
+): Promise<void> {
+  if (!lease.current()) return;
+  const path = savedDownloadPath(fileConv);
+  if (!path) return;
+  try {
+    await revealItemInDir(path);
+  } catch (error) {
+    if (lease.current()) reportError(error);
+  }
 }

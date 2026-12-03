@@ -34,7 +34,7 @@ impl IndexedFileBook {
     ) -> Result<bool, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            let mut statement = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM file_book_offers o JOIN file_book_custody_dispatch d ON d.account=o.account AND d.ordinal=o.ordinal WHERE o.account=?1 AND o.file=?2 AND o.event=?3 AND d.recipient_ed=?4 AND d.recipient_x=?5 AND d.demand IS ?6)")?;
+            let mut statement = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM file_book_offers o JOIN file_book_custody_dispatch d ON d.account=o.account AND d.ordinal=o.ordinal WHERE o.account=CAST(?1 AS BLOB) AND o.file=CAST(?2 AS BLOB) AND o.event=CAST(?3 AS BLOB) AND d.recipient_ed=CAST(?4 AS BLOB) AND d.recipient_x=CAST(?5 AS BLOB) AND d.demand IS CAST(?6 AS BLOB))")?;
             Ok(statement.query_row(params![self.account.as_slice(), file.as_bytes().as_slice(), manifest.as_bytes().as_slice(), recipient.ed25519_pub.as_slice(), recipient.x25519_pub.as_slice(), demand.as_ref().map(|id| id.as_bytes().as_slice())], |r| r.get(0))?)
         })
     }

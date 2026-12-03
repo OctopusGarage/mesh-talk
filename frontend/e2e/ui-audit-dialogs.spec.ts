@@ -189,7 +189,13 @@ test("settings navigation keeps the dialog header and sidebar in place", async (
   await expect.poll(() => dialog.evaluate((node) => node.scrollTop)).toBe(0);
 
   await selectSettingsCategory(page, "connection");
-  await expect(dialog.getByTestId("invisible-switch")).toBeInViewport();
+  await expect(
+    dialog.locator("select#setting-discovery-scope"),
+  ).toBeInViewport();
+  await expect(
+    dialog.getByRole("heading", { name: "Settings" }),
+  ).toBeInViewport();
+  await expect(page.getByTestId("settings-nav-connection")).toBeInViewport();
 });
 
 async function expectSurfaceMotionSettled(surface: Locator) {

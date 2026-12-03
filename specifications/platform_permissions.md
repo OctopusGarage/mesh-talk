@@ -2,33 +2,30 @@
 
 This document describes the platform-specific permissions and configurations implemented for Mesh-Talk to ensure proper operation across different operating systems.
 
-> **Networking note (all platforms):** Mesh-Talk discovers peers via signed UDP
+> **Desktop networking (all platforms):** Mesh-Talk discovers peers via signed UDP
 > **multicast** (group `224.0.0.167`, port `47474` by default) and connects over
 > Noise-encrypted TCP on an OS-assigned port. The host firewall must permit UDP 47474
-> and the chosen TCP port.
+> and the chosen TCP port. For headless participants and post offices, see the
+> [role-specific listener defaults](deployment_guide.md#running-the-node).
 >
-> **At-rest secrets (all platforms):** identity/account keystores and protocol stores
-> are encrypted with PBKDF2-HMAC-SHA256 (600k rounds) + AES-256-GCM under the login
-> password and held as files under `~/.mesh-talk/`. If **Stay signed in** is enabled,
-> the resumable login credential is saved separately in the OS credential store.
-> On macOS, reading it requires Touch ID on supported systems.
+> **Local storage:** the desktop profile contains password-encrypted keystores,
+> a SQLCipher database and encrypted managed media. See the
+> [local storage design](../docs/ARCHITECTURE.md#local-storage-design).
+> With **Stay signed in**, the app stores the resumable login credential separately
+> in the platform credential store described below.
 
 ## Windows
 
 ### Permissions and Configurations
 
-1. **Code Signing**: The Windows configuration includes settings for code signing with a certificate thumbprint. This is essential for distributing trusted applications on Windows.
-
-2. **Digest Algorithm**: SHA-256 is specified as the digest algorithm for code signing, which is the current industry standard.
-
-3. **Timestamp Server**: A timestamp URL can be configured to ensure the signature remains valid even after the certificate expires.
-
-4. **Webview Installation Mode**: The application is configured to download the WebView2 bootstrapper, which is the recommended approach for distributing Tauri applications on Windows.
+The Windows installer downloads the WebView2 bootstrapper. The checked-in
+Tauri configuration selects SHA-256 and leaves the signing certificate and
+timestamp server unset. For the published installer, follow the
+[release verification procedure](../docs/updates.md#download-verification-and-installation).
 
 ### Secure Storage
 
-Protocol secrets are stored as PBKDF2 + AES-256-GCM encrypted files (see the
-at-rest note above). Optional saved-session credentials use Windows Credential Manager.
+Optional saved-session credentials use Windows Credential Manager.
 
 ### Notifications
 
@@ -54,8 +51,7 @@ temporary output is removed on success or failure. See the
 
 ### Secure Storage
 
-Protocol secrets are stored as PBKDF2 + AES-256-GCM encrypted files (see the
-at-rest note above). Optional saved-session credentials use the Secret Service API.
+Optional saved-session credentials use the Secret Service API.
 
 ### Notifications
 
@@ -73,17 +69,18 @@ notifications).
    - Network server access (`com.apple.security.network.server`)
    - **Multicast networking** (`com.apple.developer.networking.multicast`) — required so
      the sandbox permits the UDP multicast discovery (group `224.0.0.167`)
+   - Camera and microphone access (`com.apple.security.device.camera` and
+     `com.apple.security.device.audio-input`)
    - File-system access for user-selected files
      (`com.apple.security.files.user-selected.read-write`) — used by file send/save
 
-2. **Code Signing**: Configuration for code signing with a developer ID and provider short name.
+2. **Code signing**: For local installation, follow the [ad-hoc macOS build instructions](deployment_guide.md#local-macos-source-package). For distributed packages, verify the release archive.
 
 3. **Minimum System Version**: Specifies the minimum macOS version required to run the application.
 
 ### Secure Storage
 
-Protocol secrets are stored as PBKDF2 + AES-256-GCM encrypted files (see the
-at-rest note above). Optional saved-session credentials use a device-local Keychain
+Optional saved-session credentials use a device-local Keychain
 item protected by the current Touch ID enrollment on supported macOS versions.
 
 ### Notifications

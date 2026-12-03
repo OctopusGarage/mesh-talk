@@ -1,11 +1,14 @@
 //! Atomic DM acceptance and control receipt dispatch. Network hooks take owned
 //! immutable snapshots; no delivery or ratchet guard crosses a transport await.
+use super::delivery_receipt::ReceiptSource;
+use super::delivery_store::SendTrigger;
 use super::delivery_store::{DeliveryDestination, ReceiptDelivery};
 use super::delivery_store::{DeliveryStore, DeliveryTransaction, OutgoingDelivery};
 #[cfg(test)]
 use super::sentlog::SentEntry;
 use super::session::SessionError;
 use super::*;
+use crate::eventlog::repository::VerifiedRetainedEvent;
 use crate::eventlog::{ConversationId, Event, EventId, LogError};
 use crate::identity::device::PublicIdentity;
 use std::sync::Arc;
@@ -23,7 +26,9 @@ const MAX_FILE_TRANSFERS: usize = 8;
 const MAX_FILE_SOCKETS: usize = super::session_pool::MAX_DIRECTION_CONNECTIONS - 1;
 const MAX_RELAY_CUSTODY_HINTS: usize = 256;
 const FILE_TRANSFER_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
-const FILE_CONSENT_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
+// Signed decisions wake delivery immediately. This fallback also serves peers
+// that only answer direct consent queries and cannot publish their decision.
+const FILE_CONSENT_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 pub(in crate::node) const FILE_EXCHANGE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(15);
 pub(in crate::node) const RELAY_EXCHANGE_TIMEOUT: std::time::Duration =
@@ -40,6 +45,18 @@ pub(super) const QUIET_REPAIR_INTERVAL: std::time::Duration =
 
 const CONTROL_EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+// One cursor per device. A transient read or worker failure must not consume
+// the only online edge that can introduce this device to parked messages.
+#[derive(Clone)]
+struct AccountCopyScan {
+    peer: PublicIdentity,
+    account: String,
+    observed: u64,
+    after: Option<(u64, EventId)>,
+}
+
+const ACCOUNT_COPY_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DeliveryAttemptContext {
     ImmediateFlush,
@@ -52,13 +69,22 @@ enum DeliveryAttemptContext {
 pub(in crate::node) enum Reconciliation {
     Advanced,
     Quiet,
+    /// A clean bounded exchange has retained work; no storage/delivery claim.
+    More,
+    /// Source policy/capacity blocks progress; retain pending state for sparse repair.
+    Limited,
     Deferred,
+    /// A retained destination has no usable route or a full exchange timed out.
+    Unreachable,
 }
 impl Reconciliation {
     fn combine(self, other: Self) -> Self {
         match (self, other) {
             (Self::Advanced, _) | (_, Self::Advanced) => Self::Advanced,
+            (Self::More, _) | (_, Self::More) => Self::More,
             (Self::Deferred, _) | (_, Self::Deferred) => Self::Deferred,
+            (Self::Unreachable, _) | (_, Self::Unreachable) => Self::Unreachable,
+            (Self::Limited, _) | (_, Self::Limited) => Self::Limited,
             _ => Self::Quiet,
         }
     }
@@ -70,17 +96,59 @@ impl Reconciliation {
         now: std::time::Instant,
     ) {
         match self {
+            Self::More => retries.settled(key, routes, std::time::Duration::ZERO, now),
+            Self::Limited => retries.settled(key, routes, QUIET_REPAIR_INTERVAL, now),
             Self::Quiet => retries.settled(key, routes, QUIET_REPAIR_INTERVAL, now),
+            Self::Unreachable => {
+                retries.failed_with_ceiling(key, routes, QUIET_REPAIR_INTERVAL, now)
+            }
             other => retries.finished(key, routes, other == Self::Advanced, now),
         }
     }
-    fn from_progress(progress: bool) -> Self {
-        if progress {
-            Self::Advanced
+    fn schedule_destination_peer<K: Eq + std::hash::Hash + Clone, R: Eq + Clone>(
+        self,
+        retries: &mut super::delivery_retry::RetrySchedule<K, R>,
+        key: K,
+        routes: R,
+        now: std::time::Instant,
+    ) {
+        if self == Self::Quiet {
+            // Quiet custody belongs to the exact event's receipt hints. A healthy
+            // completed poll must not park a newly queued event on this peer.
+            retries.forget(&key);
         } else {
-            Self::Deferred
+            self.schedule(retries, key, routes, now);
         }
     }
+    fn receipt_result(custody: bool, failed: bool, continuation: TransferContinuation) -> Self {
+        if failed {
+            Self::Deferred
+        } else if custody {
+            Self::Advanced
+        } else {
+            match continuation {
+                TransferContinuation::None => Self::Deferred,
+                TransferContinuation::More => Self::More,
+                TransferContinuation::Limited => Self::Limited,
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TransferOutcome {
+    DialTimedOut,
+    Held,
+    More,
+    Limited,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TransferContinuation {
+    None,
+    More,
+    Limited,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -130,33 +198,51 @@ struct ControlRoutes {
     demand_generation: u64,
 }
 
+struct ActiveControl {
+    trigger: Option<SendTrigger>,
+    task: tokio::task::AbortHandle,
+    routes: ControlRoutes,
+}
+
 /// Task IDs distinguish an aborted route owner from its same-key replacement.
 #[derive(Default)]
 struct ControlTaskOwners {
-    current: std::collections::HashMap<ControlWork, tokio::task::AbortHandle>,
+    current: std::collections::HashMap<ControlWork, ActiveControl>,
     owners: std::collections::HashMap<tokio::task::Id, ControlWork>,
 }
 impl ControlTaskOwners {
-    fn insert(&mut self, key: ControlWork, task: tokio::task::AbortHandle) {
+    fn insert(
+        &mut self,
+        key: ControlWork,
+        routes: ControlRoutes,
+        task: tokio::task::AbortHandle,
+    ) -> &mut ActiveControl {
         self.owners.insert(task.id(), key.clone());
-        self.current.insert(key, task);
+        self.current
+            .entry(key)
+            .insert_entry(ActiveControl {
+                task,
+                routes,
+                trigger: None,
+            })
+            .into_mut()
     }
-    fn finished(&mut self, task: tokio::task::Id) -> Option<ControlWork> {
+    fn finished(&mut self, task: tokio::task::Id) -> Option<(ControlWork, ControlRoutes)> {
         let key = self.owners.remove(&task)?;
         if self
             .current
             .get(&key)
-            .is_some_and(|current| current.id() == task)
+            .is_some_and(|current| current.task.id() == task)
         {
-            self.current.remove(&key);
-            Some(key)
+            let current = self.current.remove(&key)?;
+            Some((key, current.routes))
         } else {
             None
         }
     }
     fn cancel(&mut self, key: &ControlWork) {
-        if let Some(task) = self.current.remove(key) {
-            task.abort();
+        if let Some(current) = self.current.remove(key) {
+            current.task.abort();
         }
     }
     fn clear(&mut self) {
@@ -178,7 +264,88 @@ impl ControlWork {
     }
 }
 
+type DestinationRetryKey = (EventId, [u8; 32], [u8; 32]);
+
+struct ControlCompletion {
+    key: ControlWork,
+    persistence_failed: bool,
+    progress: Reconciliation,
+    observation: Option<(
+        super::delivery_observation::AttemptToken,
+        Option<DeliveryRecoveryReason>,
+    )>,
+    fresh_hold: bool,
+}
+
+impl ControlCompletion {
+    fn exchange(key: ControlWork, progress: Reconciliation) -> Self {
+        Self {
+            key,
+            persistence_failed: false,
+            progress,
+            observation: None,
+            fresh_hold: false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ControlRetries {
+    peers: super::delivery_retry::RetrySchedule<(u8, String), ControlRouteInput>,
+    custody: super::delivery_retry::RetrySchedule<DestinationRetryKey, ControlRouteInput>,
+    receipts: super::delivery_retry::RetrySchedule<DestinationRetryKey, ControlRouteInput>,
+}
+
+impl ControlRetries {
+    fn clear(&mut self) {
+        self.peers.clear();
+        self.custody.clear();
+        self.receipts.clear();
+    }
+
+    fn record_completion(
+        &mut self,
+        key: &ControlWork,
+        routes: &ControlRoutes,
+        current: &ControlRoutes,
+        progress: Reconciliation,
+        fresh_hold: bool,
+        now: std::time::Instant,
+    ) {
+        // Presence expiry and unrelated demand do not invalidate a fresh Have.
+        // Endpoint, relay and policy changes do.
+        let qualified_hold = fresh_hold
+            && routes.same_endpoints(current)
+            && routes.policy_generation == current.policy_generation;
+        let input = if qualified_hold { current } else { routes }.retry_routes();
+        let peer_key = key.retry_key(&routes.peer);
+        if let ControlWork::Destination(event) = key {
+            let hint = (*event, routes.peer.ed25519_pub, routes.peer.x25519_pub);
+            if qualified_hold {
+                self.receipts.forget(&hint);
+                self.custody
+                    .settled(hint, input.clone(), QUIET_REPAIR_INTERVAL, now);
+            }
+            if progress == Reconciliation::Quiet {
+                let delay = self
+                    .custody
+                    .remaining(&hint, &input, now)
+                    .unwrap_or(std::time::Duration::from_millis(500));
+                self.receipts.settled(hint, input.clone(), delay, now);
+            }
+            // Exact-event custody and receipt timing cannot block another event.
+            progress.schedule_destination_peer(&mut self.peers, peer_key, input, now);
+        } else {
+            progress.schedule(&mut self.peers, peer_key, input, now);
+        }
+    }
+}
+
 impl ControlRoutes {
+    fn same_endpoints(&self, other: &Self) -> bool {
+        self.endpoints == other.endpoints && self.relays == other.relays
+    }
+
     fn retry_routes(&self) -> ControlRouteInput {
         ControlRouteInput {
             endpoints: self.endpoints.clone(),
@@ -460,7 +627,7 @@ impl RelayHeldObservation {
     }
 }
 enum FileHoldKind {
-    ConsentWait,
+    ConsentWait { observed_files: Option<u64> },
     RelayHeld(Box<RelayHeldObservation>),
 }
 struct FileHold {
@@ -489,6 +656,17 @@ struct FileScan {
     slots: usize,
 }
 
+struct DeliverySnapshot {
+    destination: Option<(
+        EventId,
+        super::delivery_store::DeliveryReference,
+        SendTrigger,
+    )>,
+    receipt: Option<ReceiptDelivery>,
+    files: Vec<FileWork>,
+    file_cursor: Option<FileKey>,
+}
+
 impl FileScan {
     fn read(self, store: &DeliveryStore) -> (Vec<FileWork>, Option<FileKey>) {
         let mut files = Vec::with_capacity(self.slots);
@@ -511,6 +689,15 @@ impl FileScan {
 }
 
 impl FileDeliveryScheduler {
+    async fn reset_network(&mut self) {
+        self.workers.shutdown().await;
+        self.running_sockets.clear();
+        self.transfers.clear();
+        self.relay_cooldowns.clear();
+        self.retries.clear();
+        self.parked.clear();
+    }
+
     fn scan(&mut self, node: &Node) -> FileScan {
         self.scan_at(node, std::time::Instant::now())
     }
@@ -520,7 +707,7 @@ impl FileDeliveryScheduler {
         let roster = node.roster.lock().expect("roster lock not poisoned");
         self.relay_cooldowns
             .retain_mut(|hold| match &mut hold.kind {
-                FileHoldKind::ConsentWait => true,
+                FileHoldKind::ConsentWait { .. } => true,
                 FileHoldKind::RelayHeld(observation) => !observation.refresh(&roster, now),
             });
         self.relay_cooldowns.len() < before
@@ -529,25 +716,29 @@ impl FileDeliveryScheduler {
     fn scan_at(&mut self, node: &Node, now: std::time::Instant) -> FileScan {
         node.prune_file_transfers(&mut self.transfers);
         let generation = node.privacy.generation.load(Ordering::Acquire);
-        self.relay_cooldowns.retain(|hold| {
-            let key = hold.key;
-            hold.until > now
-                && match &hold.kind {
-                    FileHoldKind::RelayHeld(observation) => {
-                        observation.policy_generation == generation
+        let files = *node.file_changes.borrow();
+        self.relay_cooldowns.retain_mut(|hold| {
+            if hold.until <= now {
+                return false;
+            }
+            match &mut hold.kind {
+                FileHoldKind::RelayHeld(observation) => observation.policy_generation == generation,
+                FileHoldKind::ConsentWait { observed_files } => {
+                    if *observed_files == Some(files) {
+                        return true;
                     }
-                    FileHoldKind::ConsentWait => true,
-                }
-                && (!matches!(hold.kind, FileHoldKind::ConsentWait)
-                    || match node.outgoing_file_consent_status(key.0, key.1) {
+                    match node.outgoing_file_consent_status(hold.key.0, hold.key.1) {
                         Ok(status) => {
+                            *observed_files = Some(files);
                             status != Some(crate::eventlog::sync::FileConsentStatus::Accepted)
                         }
                         Err(error) => {
                             log::warn!("file consent retry observation failed: {error}");
                             true
                         }
-                    })
+                    }
+                }
+            }
         });
         node.prune_outgoing_file_acks();
         FileScan {
@@ -571,27 +762,23 @@ impl FileDeliveryScheduler {
         node.prune_file_transfers(&mut self.transfers);
         for (file, destination) in files {
             let key = (file.id, destination.binding.event_id);
-            // Scan owns expiry and consent wakeups. A retained hold cannot
-            // admit work, so avoid preparing routes and reading consent for it.
-            if self.relay_cooldowns.iter().any(|hold| hold.key == key) {
+            // Queued transfers and workers own their next authority check.
+            // A held destination must wait for scan to release it.
+            if self.transfers.contains_key(&key)
+                || self.running_sockets.contains(&key)
+                || self.relay_cooldowns.iter().any(|hold| hold.key == key)
+            {
                 continue;
             }
             let routes = node.file_retry_routes(&file, &destination);
             if !routes.current {
                 self.parked.remove(&key);
-                // The in-flight worker still owns its matching completion and
-                // socket marker even after authority is revoked. Forget only
-                // inactive hints; otherwise completion cannot release its owner.
-                if !self.running_sockets.contains(&key) {
-                    self.retries.forget(&key);
-                }
+                self.retries.forget(&key);
                 continue;
             }
             if self.transfers.len() + self.workers.len() < MAX_FILE_TRANSFERS
                 && self.retries.ready(&key, &routes, now)
                 && node.file_destination_current(&file, &destination)
-                && !self.transfers.contains_key(&key)
-                && !self.running_sockets.contains(&key)
             {
                 let mut transfer = FileTransfer::new(file, destination);
                 if let Some(continuation) = self
@@ -685,8 +872,8 @@ impl FileDeliveryScheduler {
         node: &Node,
         result: Result<FileStepResult, tokio::task::JoinError>,
         diagnostic: &mut DeliveryDiagnosticThrottle,
-    ) {
-        self.finish_at(node, result, diagnostic, std::time::Instant::now());
+    ) -> bool {
+        self.finish_at(node, result, diagnostic, std::time::Instant::now())
     }
 
     fn finish_at(
@@ -695,16 +882,16 @@ impl FileDeliveryScheduler {
         result: Result<FileStepResult, tokio::task::JoinError>,
         diagnostic: &mut DeliveryDiagnosticThrottle,
         now: std::time::Instant,
-    ) {
+    ) -> bool {
         let Ok((key, mut transfers, completion)) = result else {
             // Never retain reservations after a panicked child; drop cancels the
             // other workers and the owning accept loop retires on this failure.
             self.running_sockets.clear();
             self.workers.abort_all();
-            return;
+            return false;
         };
         if !self.retries.owns(&key, completion.token) {
-            return;
+            return false;
         }
         self.running_sockets.remove(&key);
         let mut failed = matches!(completion.outcome, FileStepOutcome::Failed);
@@ -745,7 +932,7 @@ impl FileDeliveryScheduler {
                 );
             }
             // Failure never manufactures an immediate wake.
-            return;
+            return false;
         }
         if let Some(transfer) = transfers.remove(&key) {
             let kind = match transfer.phase {
@@ -758,15 +945,18 @@ impl FileDeliveryScheduler {
                     (!changed && observation.policy_generation == generation)
                         .then_some(FileHoldKind::RelayHeld(Box::new(observation)))
                 }),
-                FilePhase::ConsentWait => Some(FileHoldKind::ConsentWait),
+                FilePhase::ConsentWait => Some(FileHoldKind::ConsentWait {
+                    observed_files: None,
+                }),
                 _ => {
                     self.transfers.insert(key, transfer);
-                    node.delivery_notify.notify_one();
-                    return;
+                    // This admitted transfer owns its next exchange. The
+                    // durable destination, receipt and peer queues did not change.
+                    return true;
                 }
             };
             if let Some(kind) = kind {
-                let delay = if matches!(kind, FileHoldKind::ConsentWait) {
+                let delay = if matches!(kind, FileHoldKind::ConsentWait { .. }) {
                     FILE_CONSENT_RETRY
                 } else {
                     FILE_RELAY_RETRY
@@ -791,6 +981,7 @@ impl FileDeliveryScheduler {
                 node.delivery_notify.notify_one();
             }
         }
+        false
     }
 }
 
@@ -1001,7 +1192,22 @@ impl Node {
             .pending_transactions()
             .iter()
             .any(|pending| pending.id() == transaction.id());
-        let id = store.begin(transaction)?;
+        use crate::transport::diagnostics;
+        let tracks_message = matches!(
+            transaction.body(),
+            DeliveryTransaction::Outgoing { .. }
+                | DeliveryTransaction::OutgoingManifest { .. }
+                | DeliveryTransaction::ChannelOutgoing { .. }
+        );
+        let result = store.begin(transaction);
+        if tracks_message {
+            diagnostics::record_message(|metrics| match &result {
+                Ok(_) if !already_pending => metrics.accepted = metrics.accepted.saturating_add(1),
+                Err(_) => metrics.rejected = metrics.rejected.saturating_add(1),
+                _ => {}
+            });
+        }
+        let id = result?;
         if !already_pending {
             self.note_delivery_demand();
         }
@@ -1048,7 +1254,13 @@ impl Node {
         {
             return Err(LogError::CorruptFile("invalid manifest device pair".into()));
         }
+        if !self.personal_peer_allowed(&peer, Some(proof)) {
+            return Err(LogError::AdmissionRejected(
+                "personal communication denied".into(),
+            ));
+        }
         if self.files.lock().expect("files lock").processed(event.id)? {
+            crate::transport::diagnostics::note_duplicate_receive();
             return Ok(());
         }
         let manifest = super::files::validated_manifest(&received.plaintext)
@@ -1108,16 +1320,16 @@ impl Node {
                 // The former collector sorted by sequence. Exact author/sequence
                 // seeks retain that rule, and missing or mixed-author slots fail.
                 for index in 0..count {
-                    let header = log
+                    let chunk = log
                         .repository()?
-                        .authored_header(&manifest.file_conv(), first.author, index + 1)?
+                        .authored_file_chunk(
+                            &manifest.file_conv(),
+                            first.author,
+                            index as u32,
+                            4 * 1024 * 1024,
+                        )?
                         .ok_or_else(|| {
                             LogError::CorruptFile("conflicting file chunk conversation".into())
-                        })?;
-                    let chunk = log
-                        .get_bounded(&header.id, 4 * 1024 * 1024)?
-                        .ok_or_else(|| {
-                            LogError::CorruptFile("selected file chunk disappeared".into())
                         })?;
                     if !chain.accept(&chunk)
                         || crate::file::open_chunk_for(&manifest, index as u32, &chunk.ciphertext)
@@ -1326,7 +1538,7 @@ impl Node {
     }
     pub(in crate::node) fn accept_dm_event(
         &self,
-        event: &Event,
+        event: &VerifiedRetainedEvent,
         proof: &crate::discovery::Announce,
         store: &mut DeliveryStore,
     ) -> Result<Option<()>, LogError> {
@@ -1335,11 +1547,12 @@ impl Node {
 
     pub(in crate::node) fn accept_dm_event_with_author(
         &self,
-        event: &Event,
+        retained: &VerifiedRetainedEvent,
         public: &PublicIdentity,
         proof: Option<&crate::discovery::Announce>,
         store: &mut DeliveryStore,
     ) -> Result<Option<()>, LogError> {
+        let event = retained.event();
         let peer = public.clone();
         let sibling = self.certified_sibling(&peer);
         // Offline replay can use the already persisted exact sibling certificate.
@@ -1350,14 +1563,12 @@ impl Node {
         let own = self.identity.public();
         if event.conversation_id == super::delivery_receipt::delivery_conversation_id(&own, &peer) {
             if let Some(proof) = proof {
-                self.process_delivery_control(event, proof, store);
+                self.process_delivery_control(ReceiptSource::Retained(retained), proof, store);
             }
             return Ok(None);
         }
         if event.conversation_id != super::conversation::dm_conversation_id(&own, &peer)
             || event.author.ed25519_pub() != &peer.ed25519_pub
-            || !event.verify_integrity()
-            || !event.verify_signature()
             || event.ciphertext.len() > 256 * 1024
             || event.parents.len() > 1024
         {
@@ -1369,7 +1580,11 @@ impl Node {
             .expect("received mutex")
             .processed(event.id)?
         {
+            crate::transport::diagnostics::note_duplicate_receive();
             return Ok(Some(()));
+        }
+        if !sibling && !self.personal_peer_allowed(&peer, proof) {
+            return Ok(None);
         }
         if sibling && !self.device_sync_policy().history {
             return Ok(None);
@@ -1682,6 +1897,7 @@ impl Node {
                         DeliveryTransaction::Requested { .. }
                         | DeliveryTransaction::GroupRequested { .. }
                         | DeliveryTransaction::AccountGroupFile { .. }
+                        | DeliveryTransaction::AccountDeviceCopy(_)
                         | DeliveryTransaction::AccountInvitation { .. } => false,
                     });
             let transaction_id = store.pending_transactions().first().map(|tx| tx.id());
@@ -1717,27 +1933,16 @@ impl Node {
                         }
                         _ => None,
                     });
-            let control_channel =
-                store
-                    .pending_transactions()
-                    .first()
-                    .and_then(|tx| match tx.body() {
-                        DeliveryTransaction::ChannelControl { events }
-                        | DeliveryTransaction::AccountSelfControl { events, .. }
-                        | DeliveryTransaction::LegacyMemberLeave { events, .. }
-                        | DeliveryTransaction::AccountOwnerControl { events, .. } => {
-                            events.first().map(|event| event.conversation_id)
-                        }
-                        _ => None,
-                    });
             #[cfg(test)]
             recovery_phase("guards_begin");
-            let installed = {
+            let (installed, control_channel) = {
                 let mut ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
                 let mut log = self.log.lock().expect("log lock not poisoned");
-                if let Some(tx) = store.pending_transactions().first() {
-                    store.validate_message_action_transaction(tx, &log, &self.identity)?;
-                }
+                let replay = super::delivery_replay::PendingDeliveryReplay::prepare(
+                    store,
+                    &log,
+                    &self.identity,
+                )?;
                 #[cfg(test)]
                 {
                     let hook = self.before_recovery_sent_hook.lock().unwrap().take();
@@ -1748,13 +1953,6 @@ impl Node {
                 let mut sent = self.sentlog.lock().expect("sent lock not poisoned");
                 let mut received = self.received.lock().expect("received lock not poisoned");
                 let mut files = self.received_files.lock().expect("files lock not poisoned");
-                let recall = store
-                    .pending_transactions()
-                    .first()
-                    .and_then(|tx| match tx.body() {
-                        DeliveryTransaction::ChannelMessageAction { recall, .. } => recall.clone(),
-                        _ => None,
-                    });
                 let mut complete =
                     |operation: &super::account_group::operations::journal::OperationReference,
                      events: &[Event]| {
@@ -1762,19 +1960,22 @@ impl Node {
                         // durable sidecar rule before completing the original ID.
                         #[cfg(test)]
                         recovery_phase("completion_begin");
-                        super::account_group::operations::persist_action_recall_completion(
+                        replay.complete_group_operation(
                             operation,
-                            recall.as_ref(),
-                            &mut self.recalls.lock().expect("recalls lock"),
-                        )?;
-                        let result = self.complete_account_group_operation(operation, events);
-                        #[cfg(test)]
-                        recovery_phase("completion_returned");
-                        result
+                            events,
+                            self.recalls.lock().expect("recalls lock"),
+                            |operation, events| {
+                                let result =
+                                    self.complete_account_group_operation(operation, events);
+                                #[cfg(test)]
+                                recovery_phase("completion_returned");
+                                result
+                            },
+                        )
                     };
                 #[cfg(test)]
                 recovery_phase("replay_begin");
-                store.recover_next_with_group_operations(
+                let installed = store.recover_next_with_group_operations(
                     &mut ratchet,
                     &mut log,
                     &mut *sent,
@@ -1782,7 +1983,8 @@ impl Node {
                     Some(&mut *files),
                     Some(&mut self.channel_senders.lock().expect("sender store lock")),
                     Some(&mut complete),
-                )
+                );
+                (installed, replay.control_channel)
             };
             #[cfg(test)]
             recovery_phase("replay_returned");
@@ -1931,6 +2133,15 @@ impl Node {
         Ok(())
     }
 
+    /// Read existing direct outbox state without waiting on an active writer.
+    pub fn diagnostic_delivery_backlog(&self) -> Option<(usize, Option<u64>)> {
+        let (count, oldest) = self.delivery.try_lock().ok()?.diagnostic_backlog();
+        Some((
+            count,
+            oldest.and_then(|time| super::node::now_millis().checked_sub(time)),
+        ))
+    }
+
     /// Current profile's local durable acceptance / authenticated delivery state.
     pub fn delivery_status(&self, id: EventId) -> Option<DeliveryStatus> {
         self.delivery
@@ -2070,15 +2281,19 @@ impl Node {
 
     pub(in crate::node) fn process_delivery_control(
         &self,
-        event: &Event,
+        source: ReceiptSource<'_>,
         proof: &crate::discovery::Announce,
         store: &mut DeliveryStore,
     ) {
         #[cfg(test)]
         self.trace_account_client(&proof.public(), || "delivery_receipt_open".into());
-        let Some(opened) =
-            super::delivery_receipt::open_receipt(&self.identity, &self.account_id(), proof, event)
-        else {
+        let event = source.event();
+        let Some(opened) = super::delivery_receipt::open_receipt_source(
+            &self.identity,
+            &self.account_id(),
+            proof,
+            source,
+        ) else {
             return;
         };
         if store
@@ -2109,6 +2324,13 @@ impl Node {
             }
         };
         let Some(message) = message else {
+            if matches!(source, ReceiptSource::Retained(_)) {
+                store.defer_retained_receipt(
+                    event.id,
+                    opened.logical_id(),
+                    opened.original_event_id(),
+                );
+            }
             return;
         };
         let Some(authenticated) = opened.authenticate(&message) else {
@@ -2124,6 +2346,8 @@ impl Node {
         {
             return;
         }
+        let first_delivery =
+            store.status(authenticated.logical_id()) == Some(DeliveryStatus::Awaiting);
         if store
             .mark_delivered_for(
                 authenticated.logical_id(),
@@ -2131,6 +2355,11 @@ impl Node {
             )
             .is_ok()
         {
+            if first_delivery {
+                crate::transport::diagnostics::record_message(|metrics| {
+                    metrics.delivered(super::node::now_millis().checked_sub(message.wall_clock));
+                });
+            }
             self.retire_retained_delivery_control(event.id);
             self.delivery_observations
                 .lock()
@@ -2213,6 +2442,9 @@ impl Node {
                 log::warn!("delivery recovery deferred: {error}");
                 return;
             }
+            if !store.has_first_attempt(id) {
+                return;
+            }
             match self.immutable_delivery(&store, id) {
                 Ok(message) => message,
                 Err(error) => {
@@ -2227,6 +2459,14 @@ impl Node {
         let transfer =
             async {
                 for destination in message.destinations {
+                    if !self
+                        .delivery
+                        .lock()
+                        .expect("delivery lock")
+                        .claim_destination(destination.event.id, SendTrigger::Accepted)
+                    {
+                        continue;
+                    }
                     Box::pin(self.retry_one_destination(
                         &destination,
                         DeliveryAttemptContext::ImmediateFlush,
@@ -2283,8 +2523,10 @@ impl Node {
             destination,
             conversation,
             super::session_pool::AuthenticationAdmission::Backpressure,
+            false,
         )
         .await
+        .0 == TransferOutcome::Held
     }
 
     async fn transfer_delivery_destination_with_admission(
@@ -2293,7 +2535,8 @@ impl Node {
         destination: &DeliveryDestination,
         conversation: ConversationId,
         admission: super::session_pool::AuthenticationAdmission,
-    ) -> bool {
+        follow_receipts: bool,
+    ) -> (TransferOutcome, bool) {
         for fresh in [false, true] {
             let started = std::time::Instant::now();
             let dial = if fresh {
@@ -2304,8 +2547,20 @@ impl Node {
                 self.privacy_sync_dial_with_admission(peer.addr, &destination.device, admission)
                     .await
             };
-            let Ok((mut channel, reused)) = dial else {
-                return false;
+            let (mut channel, reused) = match dial {
+                Ok(channel) => channel,
+                Err(error) => {
+                    #[cfg(test)]
+                    self.trace_account_client(&peer.public, || {
+                        format!("delivery_range_failed stage=dial error={error}")
+                    });
+                    let outcome = if super::session_pool::remote_dial_timed_out(&error) {
+                        TransferOutcome::DialTimedOut
+                    } else {
+                        TransferOutcome::Failed
+                    };
+                    return (outcome, false);
+                }
             };
             if !self.delivery_destination_allowed(destination)
                 || channel.peer_announcement().is_some_and(|p| {
@@ -2317,7 +2572,7 @@ impl Node {
                     .expect("delivery lock not poisoned")
                     .contains_work_event(destination.event.id)
             {
-                return false;
+                return (TransferOutcome::Failed, false);
             }
             let exchange = async {
                 let store = self.sync_store(channel.peer_identity());
@@ -2327,34 +2582,150 @@ impl Node {
                 let _reception = self
                     .request_reception_scope(&store, &channel)
                     .ok_or(SessionError::UnexpectedMessage)?;
-                let result =
-                    super::session::request_round_paged(&mut channel, &store, conversation).await;
-                self.dispatch_received_sync_work(&store);
-                result?;
-                if conversation != destination.event.conversation_id {
-                    return Ok(false);
+                let mut remaining_turns = 3;
+                loop {
+                    let result =
+                        super::session::request_sync_turn_paged(&mut channel, &store, conversation)
+                            .await;
+                    self.dispatch_received_sync_work(&store);
+                    #[cfg(test)]
+                    self.trace_account_client(&peer.public, || match &result {
+                        Ok(outcome) => format!(
+                            "delivery_range_done message={} complete={} limited={} applied={}",
+                            conversation == destination.event.conversation_id,
+                            outcome.complete,
+                            outcome.limited,
+                            outcome.applied
+                        ),
+                        Err(error) => format!("delivery_range_failed stage=sync error={error}"),
+                    });
+                    let outcome = result?;
+                    // This framed range turn has actually completed. Publish its
+                    // measured cost before the separate Have RPC, so the existing
+                    // adaptive owner can use its existing deadline ceiling in time.
+                    self.observe_control_exchange(&channel, started);
+                    let (complete, limited) = (outcome.complete, outcome.limited);
+                    if conversation != destination.event.conversation_id {
+                        return Ok((false, complete, limited));
+                    }
+                    let held = super::session::request_durable_have(
+                        &mut channel,
+                        conversation,
+                        destination.event.id,
+                    )
+                    .await?;
+                    if held
+                        || complete
+                        || limited
+                        || remaining_turns == 0
+                        || !self.delivery_destination_allowed(destination)
+                        || !self
+                            .delivery
+                            .lock()
+                            .expect("delivery lock")
+                            .contains_work_event(destination.event.id)
+                    {
+                        return Ok((held, complete, limited));
+                    }
+                    // Preparation can finish before the peer receives the event. Continue
+                    // this admitted attempt on the same stream under its original deadline.
+                    remaining_turns -= 1;
+                    tokio::task::yield_now().await;
                 }
-                super::session::request_durable_have(
-                    &mut channel,
-                    conversation,
-                    destination.event.id,
-                )
-                .await
             }
             .await;
             match exchange {
-                Ok(held) => {
+                Ok((held, complete, limited)) => {
+                    #[cfg(test)]
+                    self.trace_account_client(&peer.public, || {
+                        format!(
+                            "delivery_range_have message={} held={held} complete={complete} limited={limited}",
+                            conversation == destination.event.conversation_id
+                        )
+                    });
                     self.observe_control_exchange(&channel, started);
-                    if held || conversation != destination.event.conversation_id {
+                    let held = held && self.delivery_destination_allowed(destination);
+                    if held && follow_receipts {
+                        self.emit_new_messages(conversation);
+                    }
+                    // This authenticated original stream owns its follow-up.
+                    // A separate early receipt probe can remain blocked on a
+                    // different snapshot or connection; it is not a prerequisite.
+                    let follow_receipt = held
+                        && follow_receipts
+                        && self.delivery_destination_allowed(destination)
+                        && self
+                            .delivery
+                            .lock()
+                            .expect("delivery lock not poisoned")
+                            .contains_work_event(destination.event.id);
+                    if follow_receipt {
+                        // Keep the exact authenticated stream after positive Have.
+                        // The enclosing attempt still owns its original deadline.
+                        let control = super::delivery_receipt::delivery_conversation_id(
+                            &self.identity.public(),
+                            &destination.device,
+                        );
+                        let store = self.sync_store(channel.peer_identity());
+                        let Some(_reception) = self.request_reception_scope(&store, &channel)
+                        else {
+                            return (TransferOutcome::Held, false);
+                        };
+                        for tick in 0..4 {
+                            let result = super::session::request_sync_turn_paged(
+                                &mut channel,
+                                &store,
+                                control,
+                            )
+                            .await;
+                            #[cfg(test)]
+                            self.trace_account_client(&peer.public, || match &result {
+                                Ok(outcome) => format!(
+                                    "delivery_receipt_followup complete={} limited={} applied={}",
+                                    outcome.complete, outcome.limited, outcome.applied
+                                ),
+                                Err(error) => format!("delivery_receipt_followup error={error}"),
+                            });
+                            self.dispatch_received_sync_work(&store);
+                            self.emit_new_messages(control);
+                            match result {
+                                Err(_) => return (TransferOutcome::Held, false),
+                                Ok(outcome)
+                                    if !outcome.complete
+                                        && !outcome.limited
+                                        && tick + 1 < 4
+                                        && self.delivery_destination_allowed(destination) =>
+                                {
+                                    // Preparation and comparison are separate bounded
+                                    // turns. Preserve the authenticated stream and its
+                                    // original outer deadline while work remains.
+                                    tokio::task::yield_now().await;
+                                }
+                                Ok(_) => break,
+                            }
+                        }
+                    }
+                    if held || !complete || conversation != destination.event.conversation_id {
                         self.recycle_sync_channel(channel);
                     }
-                    return held && self.delivery_destination_allowed(destination);
+                    let outcome = if !self.delivery_destination_allowed(destination) {
+                        TransferOutcome::Failed
+                    } else if held {
+                        TransferOutcome::Held
+                    } else if limited {
+                        TransferOutcome::Limited
+                    } else if !complete {
+                        TransferOutcome::More
+                    } else {
+                        TransferOutcome::Failed
+                    };
+                    return (outcome, follow_receipt);
                 }
                 Err(error) if reused && super::session_pool::retryable_sync_error(&error) => {}
-                Err(_) => return false,
+                Err(_) => return (TransferOutcome::Failed, false),
             }
         }
-        false
+        (TransferOutcome::Failed, false)
     }
 
     pub(in crate::node) async fn replicate_delivery_destination(
@@ -2380,6 +2751,10 @@ impl Node {
         use futures_util::StreamExt;
         let scope = format!("upload:{}", destination.device.user_id());
         let candidates = self.relay_candidate_batch(&scope, candidates);
+        let generation = self
+            .privacy
+            .generation
+            .load(std::sync::atomic::Ordering::SeqCst);
         let attempts = futures_util::stream::iter(candidates)
             .map(|po| async move {
                 if po.public == self.identity.public()
@@ -2388,7 +2763,7 @@ impl Node {
                 {
                     return false;
                 }
-                let success = self
+                let result = self
                     .adaptive_control_timeout(&po.public, async {
                         for fresh in [false, true] {
                             let started = std::time::Instant::now();
@@ -2405,7 +2780,7 @@ impl Node {
                                     .await
                             };
                             let Ok((mut channel, reused)) = dial else {
-                                return false;
+                                return Ok(false);
                             };
                             if !self.delivery_destination_allowed(destination)
                                 || !self.relay_send_allowed(&po.public)
@@ -2418,60 +2793,40 @@ impl Node {
                                     .expect("delivery lock not poisoned")
                                     .contains_work_event(destination.event.id)
                             {
-                                return false;
+                                return Ok(false);
                             }
-                            let exchange = async {
-                                let uploaded = self
-                                    .opaque_history_publication_round_for(
-                                        &mut channel,
-                                        &destination.device,
-                                        destination.event.conversation_id,
-                                        Some(destination.event.id),
-                                    )
-                                    .await?;
-                                let Some((_, outer_id)) = uploaded
-                                    .iter()
-                                    .find(|(inner_id, _)| *inner_id == destination.event.id)
-                                else {
-                                    return Ok(false);
-                                };
-                                let Ok(mailbox) = crate::postoffice::opaque::RelayMailbox::new(
-                                    &self.identity,
-                                    &destination.device,
-                                    &po.public,
-                                ) else {
-                                    return Ok(false);
-                                };
-                                super::session::request_durable_have(
+                            let exchange = self
+                                .confirm_history_relay_custody(
                                     &mut channel,
-                                    mailbox.id(),
-                                    *outer_id,
+                                    &destination.device,
+                                    destination.event.conversation_id,
+                                    destination.event.id,
                                 )
-                                .await
-                            }
-                            .await;
+                                .await;
                             match exchange {
                                 Ok(held) => {
                                     self.observe_control_exchange(&channel, started);
                                     if held {
                                         self.recycle_sync_channel(channel);
                                     }
-                                    return held
+                                    return Ok(held
                                         && self.delivery_destination_allowed(destination)
-                                        && self.relay_send_allowed(&po.public);
+                                        && self.relay_send_allowed(&po.public));
                                 }
                                 Err(error)
                                     if reused
                                         && super::session_pool::retryable_sync_error(&error) => {}
-                                Err(_) => return false,
+                                Err(error) => return Err(error),
                             }
                         }
-                        false
+                        Ok(false)
                     })
                     .await
-                    .unwrap_or(false);
-                self.record_relay_attempt(&po.public, success);
-                success
+                    .unwrap_or(Ok(false));
+                if matches!(result, Ok(true)) {
+                    self.observe_exact_relay_custody(destination, &po.public, generation);
+                }
+                self.record_relay_attempt_result(&po.public, result.as_ref().copied())
             })
             .buffer_unordered(2);
         tokio::pin!(attempts);
@@ -2547,6 +2902,24 @@ impl Node {
         }
     }
 
+    /// A local pause preserves the relay's current health and leaves retry
+    /// pacing to the operation that owns the interrupted exchange.
+    pub(super) fn record_relay_attempt_result(
+        &self,
+        relay: &PublicIdentity,
+        result: Result<bool, &SessionError>,
+    ) -> bool {
+        if matches!(
+            result,
+            Err(SessionError::ResourceUnavailable | SessionError::Store(LogError::StaleCursor))
+        ) {
+            return false;
+        }
+        let success = result.unwrap_or(false);
+        self.record_relay_attempt(relay, success);
+        success
+    }
+
     fn control_routes(&self, peer: &PublicIdentity) -> ControlRoutes {
         let roster = self.roster.lock().expect("roster mutex not poisoned");
         let mut relays = std::collections::BTreeSet::new();
@@ -2588,7 +2961,8 @@ impl Node {
     }
 
     fn control_budget(&self, peer: &PublicIdentity) -> std::time::Duration {
-        self.routing_peer(&peer.user_id())
+        let observed = self
+            .routing_peer(&peer.user_id())
             .filter(|p| p.public == *peer)
             .map_or(CONTROL_EXCHANGE_TIMEOUT, |record| {
                 record
@@ -2603,7 +2977,16 @@ impl Node {
                     ))
                     .max()
                     .unwrap_or(CONTROL_EXCHANGE_TIMEOUT)
-            })
+            });
+        let preferred = self
+            .preferred_routes
+            .lock()
+            .expect("routes lock not poisoned")
+            .get(&peer.user_id())
+            .copied();
+        preferred.map_or(observed, |address| {
+            observed.max(self.sessions.control_timeout(peer, address))
+        })
     }
 
     pub(super) async fn adaptive_control_timeout<T>(
@@ -2642,25 +3025,32 @@ impl Node {
         }
     }
 
-    fn cancel_changed_delivery_routes(
-        &self,
-        active: &mut std::collections::HashMap<ControlWork, ControlRoutes>,
-        owners: &mut ControlTaskOwners,
-    ) {
-        let changed: Vec<_> = active
+    fn cancel_changed_delivery_routes(&self, owners: &mut ControlTaskOwners) -> bool {
+        let changed: Vec<_> = owners
+            .current
             .iter()
-            .filter(|(_, routes)| {
+            .filter(|(_, current)| {
+                let routes = &current.routes;
                 let current = self.control_routes(&routes.peer);
-                current.endpoints != routes.endpoints || current.relays != routes.relays
+                !routes.same_endpoints(&current)
             })
-            .map(|(key, _)| key.clone())
+            .map(|(key, active)| (key.clone(), active.trigger))
             .collect();
-        for key in changed {
+        let interrupted = !changed.is_empty();
+        for (key, trigger) in changed {
             owners.cancel(&key);
-            active.remove(&key);
             // A completed-but-unjoined old task may have moved its observation
             // token out of its Drop guard. Remove only that exact destination.
             if let ControlWork::Destination(event) = key {
+                if let Some(trigger) = trigger {
+                    self.delivery
+                        .lock()
+                        .expect("delivery lock")
+                        .restore_interrupted_destination(event, trigger);
+                }
+                crate::transport::diagnostics::record_message(|metrics| {
+                    metrics.route_restarts = metrics.route_restarts.saturating_add(1);
+                });
                 self.delivery_observations
                     .lock()
                     .expect("delivery observations lock not poisoned")
@@ -2668,6 +3058,106 @@ impl Node {
                 self.delivery_status_notify.notify_waiters();
             }
         }
+        interrupted
+    }
+
+    async fn finish_delivery_control(
+        &self,
+        result: Option<Result<(tokio::task::Id, ControlCompletion), tokio::task::JoinError>>,
+        owners: &mut ControlTaskOwners,
+        retries: &mut ControlRetries,
+        diagnostic: &mut DeliveryDiagnosticThrottle,
+    ) -> bool {
+        match result {
+            Some(Ok((task, completion))) => {
+                let ControlCompletion {
+                    key,
+                    persistence_failed,
+                    progress,
+                    observation,
+                    fresh_hold,
+                } = completion;
+                if let Some((owner, routes)) = owners.finished(task)
+                    && owner == key
+                {
+                    if matches!(key, ControlWork::Pull(_)) {
+                        use super::work_observation::reason;
+                        let reason = match progress {
+                            Reconciliation::Advanced => reason::PULL_ADVANCED,
+                            Reconciliation::Quiet => reason::PULL_QUIET,
+                            Reconciliation::Limited
+                            | Reconciliation::More
+                            | Reconciliation::Unreachable
+                            | Reconciliation::Deferred => reason::PULL_DEFERRED,
+                        };
+                        self.observe_mailbox_work(reason, None);
+                    }
+                    let now = std::time::Instant::now();
+                    let current_routes = self.control_routes(&routes.peer);
+                    retries.record_completion(
+                        &key,
+                        &routes,
+                        &current_routes,
+                        progress,
+                        fresh_hold,
+                        now,
+                    );
+                    if let Some((token, reason)) = observation {
+                        self.finish_delivery_observation_with_reason(token, reason);
+                    }
+                    if progress == Reconciliation::More {
+                        // Return retained work through normal cursor and capacity admission.
+                        tokio::task::yield_now().await;
+                        self.delivery_notify.notify_one();
+                    }
+                }
+                if persistence_failed {
+                    diagnostic.warn_if_due();
+                }
+            }
+            Some(Err(error)) => {
+                owners.finished(error.id());
+                // A panicked child retires the worker and its remaining lanes.
+                if !error.is_cancelled() {
+                    log::error!("automatic delivery control task failed: {error}");
+                    return false;
+                }
+            }
+            None => {}
+        }
+        true
+    }
+
+    fn read_delivery_snapshot(
+        &self,
+        destination_cursor: Option<Option<EventId>>,
+        receipt_cursor: Option<Option<EventId>>,
+        file_scan: FileScan,
+    ) -> Result<DeliverySnapshot, LogError> {
+        #[cfg(test)]
+        if let Some(hook) = self.delivery_snapshot_hook.lock().unwrap().take() {
+            hook();
+        }
+        let mut store = self.delivery.lock().expect("delivery lock not poisoned");
+        self.recover_delivery(&mut store)?;
+        // Parked destinations need only a durable reference until retry admission.
+        let now = super::node::now_millis();
+        let destination =
+            destination_cursor.and_then(|cursor| store.next_ready_destination(cursor, now));
+        let receipt = receipt_cursor.and_then(|cursor| {
+            store
+                .retry_receipts_after(cursor, 1)
+                .into_iter()
+                .next()
+                .or_else(|| store.retry_receipts_after(None, 1).into_iter().next())
+        });
+        let (files, file_cursor) = file_scan.read(&store);
+        Ok(DeliverySnapshot {
+            destination,
+            receipt,
+            files,
+            file_cursor,
+        })
     }
 
     /// Shared by desktop, CLI and SDK accept-loop hosts. The future owns all
@@ -2677,6 +3167,7 @@ impl Node {
         let _observation_scope = ObservationScope(self.clone());
         let mut interval = tokio::time::interval(Duration::from_millis(500));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut idle_repair = None;
         let mut destination_cursor = None;
         let mut receipt_cursor = None;
         let mut peer_cursor = None;
@@ -2686,116 +3177,164 @@ impl Node {
         // every control dial/exchange. Never detach work from this lifetime.
         let mut controls = tokio::task::JoinSet::new();
         let mut control_owners = ControlTaskOwners::default();
-        let mut active: std::collections::HashMap<ControlWork, ControlRoutes> =
-            std::collections::HashMap::new();
-        let mut retries = super::delivery_retry::RetrySchedule::default();
-        // Custody qualifies one exact destination, whereas failures pace the
-        // peer lane. One held event must not park another queued event.
-        let mut quiet_destinations = super::delivery_retry::RetrySchedule::default();
+        let mut retries = ControlRetries::default();
         let mut network = self.network_changes.subscribe();
         let mut roster_changes = self.subscribe_roster_changes();
+        let online_notify = self
+            .roster
+            .lock()
+            .expect("roster lock")
+            .online_notifications();
+        let mut account_scans = std::collections::VecDeque::<AccountCopyScan>::new();
+        let mut deferred_scans =
+            std::collections::VecDeque::<(tokio::time::Instant, AccountCopyScan)>::new();
         let mut roster_open = true;
         loop {
             tokio::select! {
                 result = file_scheduler.workers.join_next(), if !file_scheduler.workers.is_empty() => {
                     if let Some(result) = result {
                         if let Err(error) = &result { log::error!("automatic file delivery task failed: {error}"); return; }
-                        file_scheduler.finish(&self, result, &mut diagnostic);
+                        if file_scheduler.finish(&self, result, &mut diagnostic) {
+                            file_scheduler.advance(&self);
+                        }
                     }
                     continue;
                 },
                 changed = roster_changes.changed(), if roster_open => {
                     if changed.is_ok() {
-                        if !file_scheduler.refresh_held(&self, std::time::Instant::now()) { continue; }
+                        // An empty queue has no route-dependent destination. New
+                        // durable intents and verified pull demand wake delivery_notify.
+                        if !file_scheduler.refresh_held(&self, std::time::Instant::now()) && !self.cancel_changed_delivery_routes(&mut control_owners) {
+                            continue;
+                        }
                     } else { roster_open = false; continue; }
                 },
-                _ = interval.tick() => {},
+                _ = interval.tick(), if idle_repair.is_none() => {},
+                _ = async {
+                    match idle_repair {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => {},
+                _ = async {
+                    match deferred_scans.front() {
+                        Some((deadline, _)) => tokio::time::sleep_until(*deadline).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some((_, scan)) = deferred_scans.pop_front() {
+                        account_scans.push_back(scan);
+                    }
+                },
+                _ = online_notify.notified() => {
+                    let edges = self.roster.lock().expect("roster lock").take_online_peers();
+                    let peers: Vec<_> = edges.into_iter().map(|(peer, observed)| {
+                        let ms = observed.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+                        (peer, ms)
+                    }).collect();
+                    for (peer, observed) in &peers {
+                        let account = self.roster.lock().expect("roster lock")
+                            .get(&peer.user_id()).filter(|p| p.public == *peer)
+                            .and_then(|p| p.account_id.clone());
+                        if let Some(account) = account
+                            && self.delivery.lock().expect("delivery lock")
+                                .next_account_retry(&account, *observed, None).is_some()
+                        {
+                            account_scans.retain(|scan| &scan.peer != peer);
+                            deferred_scans.retain(|(_, scan)| &scan.peer != peer);
+                            account_scans.push_back(AccountCopyScan {
+                                peer: peer.clone(), account, observed: *observed, after: None,
+                            });
+                        }
+                    }
+                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() {
+                        continue;
+                    }
+                },
                 _ = self.delivery_notify.notified() => {},
                 _ = network.changed() => {
                     self.clear_delivery_observations();
                     self.sessions.network_changed();
-                    file_scheduler.workers.shutdown().await;
-                    file_scheduler.running_sockets.clear();
-                    file_scheduler.transfers.clear();
-                    file_scheduler.relay_cooldowns.clear();
-                    file_scheduler.retries.clear();
-                    file_scheduler.parked.clear();
+                    file_scheduler.reset_network().await;
                     self.relay_retry_after.lock().expect("relay retry lock not poisoned").clear();
                     controls.shutdown().await;
                     self.clear_delivery_observations();
                     control_owners.clear();
-                    active.clear();
                     retries.clear();
-                    quiet_destinations.clear();
                     self.channel_recovery_notify.notify_one();
                     self.account_sync_notify.notify_one();
                     self.bridge_notify.notify_one();
-                    continue;
+                    if idle_repair.is_none() {
+                        continue;
+                    }
                 },
                 result = controls.join_next_with_id(), if !controls.is_empty() => {
-                    match result {
-                        Some(Ok((task, (key, persistence_failed, progress, observation)))) => {
-                            if control_owners.finished(task).as_ref() == Some(&key)
-                                && let Some(routes) = active.remove(&key) {
-                                if matches!(key, ControlWork::Pull(_)) {
-                                    let reason = match progress {
-                                        Reconciliation::Advanced => super::work_observation::reason::PULL_ADVANCED,
-                                        Reconciliation::Quiet => super::work_observation::reason::PULL_QUIET,
-                                        Reconciliation::Deferred => super::work_observation::reason::PULL_DEFERRED,
-                                    };
-                                    self.observe_mailbox_work(reason, None);
-                                }
-                                let now = std::time::Instant::now();
-                                let input = routes.retry_routes();
-                                if let (Reconciliation::Quiet, ControlWork::Destination(event)) = (progress, &key) {
-                                    quiet_destinations.settled(
-                                        (*event, routes.peer.ed25519_pub, routes.peer.x25519_pub),
-                                        input.clone(), QUIET_REPAIR_INTERVAL, now,
-                                    );
-                                    // Release the peer after its ordinary short
-                                    // pacing turn; only this event owns quietness.
-                                    retries.settled(key.retry_key(&routes.peer), input, Duration::from_millis(500), now);
-                                } else {
-                                    progress.schedule(&mut retries, key.retry_key(&routes.peer), input, now);
-                                }
-                                if let Some((token, reason)) = observation { self.finish_delivery_observation_with_reason(token, reason); }
-                            }
-                            if persistence_failed {
-                                diagnostic.warn_if_due();
-                            }
-                        }
-                        // A panicked child cannot leave a permanently occupied
-                        // lane. Retire this worker and cancel its remaining work.
-                        Some(Err(error)) => {
-                            if let Some(key) = control_owners.finished(error.id()) { active.remove(&key); }
-                            if !error.is_cancelled() {
-                                log::error!("automatic delivery control task failed: {error}");
-                                return;
-                            }
-                        }
-                        None => {}
+                    if !self
+                        .finish_delivery_control(result, &mut control_owners, &mut retries, &mut diagnostic)
+                        .await
+                    {
+                        return;
                     }
                     continue;
                 },
             }
+            // Only a successful empty turn may park. Errors fall back to
+            // the existing active pace and preserve repair progress.
+            idle_repair = None;
+            if let Some(mut scan) = account_scans.pop_front() {
+                let Some(work) = self.runtime_work.admit() else {
+                    return;
+                };
+                let node = self.clone();
+                let attempt = scan.clone();
+                let result = work
+                    .spawn_blocking(move || {
+                        node.prepare_online_account_copy(
+                            &attempt.peer,
+                            &attempt.account,
+                            attempt.observed,
+                            attempt.after,
+                        )
+                    })
+                    .await;
+                let result = result
+                    .map(|work| work.into_inner())
+                    .map_err(|err| err.to_string())
+                    .and_then(|result| result.map_err(|err| err.to_string()));
+                match result {
+                    Ok(Some(key)) => {
+                        scan.after = Some(key);
+                        account_scans.push_back(scan);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("account device copy deferred: {error}");
+                        #[cfg(test)]
+                        self.trace_account_client(&scan.peer, || "account_copy_deferred".into());
+                        deferred_scans
+                            .push_back((tokio::time::Instant::now() + ACCOUNT_COPY_RETRY, scan));
+                    }
+                }
+            }
             // A new route for an active peer/eligible relay must not wait behind
             // an exchange still blocked on its old endpoint. Refresh timestamps
             // and unrelated peers do not invalidate the bounded control batch.
-            self.cancel_changed_delivery_routes(&mut active, &mut control_owners);
+            self.cancel_changed_delivery_routes(&mut control_owners);
             self.prune_delivery_observations();
             // Reading next_destination advances its per-message cursor. Only
             // select work when its lane can admit it, so busy lanes preserve
             // the next queued turn instead of repeatedly skipping it.
-            let destination_capacity = active
+            let destination_capacity = control_owners
+                .current
                 .keys()
                 .filter(|key| matches!(key, ControlWork::Destination(_)))
                 .count()
                 < 2;
-            let receipt_capacity = !active
+            let receipt_capacity = !control_owners
+                .current
                 .keys()
                 .any(|key| matches!(key, ControlWork::Receipt(_)));
             let file_scan = file_scheduler.scan(&self);
-            let node = self.clone();
             let Some(work) = self.runtime_work.admit() else {
                 return;
             };
@@ -2803,37 +3342,24 @@ impl Node {
             self.trace_account_client(&self.identity.public(), || {
                 "file_delivery_snapshot_started".into()
             });
+            let node = self.clone();
             let snapshot = work
                 .spawn_blocking(move || {
-                    #[cfg(test)]
-                    if let Some(hook) = node.delivery_snapshot_hook.lock().unwrap().take() {
-                        hook();
-                    }
-                    let mut store = node.delivery.lock().expect("delivery lock not poisoned");
-                    node.recover_delivery(&mut store)?;
-                    let next = destination_capacity
-                        .then(|| store.next_destination(destination_cursor))
-                        .flatten();
-                    // Scheduling needs only the durable reference. Loading its
-                    // ciphertext here would hydrate every parked destination on
-                    // each scan before the owner checks its retry deadline.
-                    let destination = next;
-                    let receipt = if receipt_capacity {
-                        store
-                            .retry_receipts_after(receipt_cursor, 1)
-                            .into_iter()
-                            .next()
-                            .or_else(|| store.retry_receipts_after(None, 1).into_iter().next())
-                    } else {
-                        None
-                    };
-                    let (files, cursor) = file_scan.read(&store);
-                    Ok::<_, crate::eventlog::LogError>(Some((destination, receipt, files, cursor)))
+                    node.read_delivery_snapshot(
+                        destination_capacity.then_some(destination_cursor),
+                        receipt_capacity.then_some(receipt_cursor),
+                        file_scan,
+                    )
                 })
                 .await
-                .map(|value| value.into_inner());
-            let (destination, receipt, files, cursor) = match snapshot {
-                Ok(Ok(Some(snapshot))) => snapshot,
+                .map(|result| result.into_inner());
+            let DeliverySnapshot {
+                destination,
+                receipt,
+                files,
+                file_cursor: cursor,
+            } = match snapshot {
+                Ok(Ok(snapshot)) => snapshot,
                 Ok(Err(error)) => {
                     log::warn!("delivery snapshot deferred: {error}");
                     diagnostic.warn_if_due();
@@ -2844,159 +3370,197 @@ impl Node {
                     diagnostic.warn_if_due();
                     continue;
                 }
-                Ok(Ok(None)) => {
-                    diagnostic.warn_if_due();
-                    continue;
-                }
             };
-            if let Some((id, destination)) = destination {
-                destination_cursor = Some(id);
+            let has_durable_work = destination.is_some() || receipt.is_some() || !files.is_empty();
+            if let Some((id, destination, trigger)) = destination {
+                destination_cursor = Some(destination.event_id);
                 let key = ControlWork::Destination(destination.event_id);
                 let routes = self.control_routes(&destination.device);
                 let input = routes.retry_routes();
-                if active
+                if trigger == SendTrigger::PeerOnline && !routes.publicly_observed {
+                    self.delivery
+                        .lock()
+                        .expect("delivery lock")
+                        .claim_destination(destination.event_id, trigger);
+                } else if control_owners
+                    .current
                     .keys()
                     .filter(|key| matches!(key, ControlWork::Destination(_)))
                     .count()
                     < 2
-                    && !active.contains_key(&key)
-                    && !active.iter().any(|(key, routes)| {
+                    && !control_owners.current.contains_key(&key)
+                    && !control_owners.current.iter().any(|(key, current)| {
                         matches!(key, ControlWork::Destination(_))
-                            && routes.peer == destination.device
+                            && current.routes.peer == destination.device
                     })
-                    && retries.ready(
-                        &key.retry_key(&destination.device),
-                        &input,
-                        std::time::Instant::now(),
-                    )
-                    && quiet_destinations.ready(
-                        &(
-                            destination.event_id,
-                            destination.device.ed25519_pub,
-                            destination.device.x25519_pub,
-                        ),
-                        &input,
-                        std::time::Instant::now(),
-                    )
                 {
-                    let Some(work) = self.runtime_work.admit() else {
-                        return;
-                    };
-                    let reading = self.clone();
-                    let payload = work
-                        .spawn_blocking(move || {
-                            let event = reading
-                                .log
-                                .lock()
-                                .expect("log lock not poisoned")
-                                .get(&destination.event_id)?;
-                            Ok::<_, crate::eventlog::LogError>(event.map(|event| {
-                                DeliveryDestination {
-                                    device: destination.device,
-                                    account: destination.account,
-                                    event,
-                                    receipt_eligible: destination.receipt_eligible,
+                    let hint = (
+                        destination.event_id,
+                        destination.device.ed25519_pub,
+                        destination.device.x25519_pub,
+                    );
+                    let held = retries
+                        .custody
+                        .remaining(&hint, &input, std::time::Instant::now())
+                        .is_some();
+                    if held
+                        && destination.receipt_eligible
+                        && self
+                            .delivery
+                            .lock()
+                            .expect("delivery lock")
+                            .claim_destination(destination.event_id, trigger)
+                    {
+                        let Some(work) = self.runtime_work.admit() else {
+                            return;
+                        };
+                        let node = self.clone();
+                        let owner = key.clone();
+                        let task = controls.spawn(work.track(async move {
+                            let progress = node.collect_destination_receipt(id, &destination).await;
+                            ControlCompletion::exchange(key, progress)
+                        }));
+                        control_owners.insert(owner, routes, task).trigger = Some(trigger);
+                    } else if !held || !destination.receipt_eligible {
+                        let Some(work) = self.runtime_work.admit() else {
+                            return;
+                        };
+                        let reading = self.clone();
+                        let payload = work
+                            .spawn_blocking(move || {
+                                let event = reading
+                                    .log
+                                    .lock()
+                                    .expect("log lock not poisoned")
+                                    .get(&destination.event_id)?;
+                                Ok::<_, crate::eventlog::LogError>(event.map(|event| {
+                                    DeliveryDestination {
+                                        device: destination.device,
+                                        account: destination.account,
+                                        event,
+                                        receipt_eligible: destination.receipt_eligible,
+                                    }
+                                }))
+                            })
+                            .await;
+                        let destination = match payload {
+                            Ok(payload) => match payload.into_inner() {
+                                Ok(Some(destination)) => destination,
+                                Ok(None) => continue,
+                                Err(error) => {
+                                    log::warn!("delivery payload read deferred: {error}");
+                                    diagnostic.warn_if_due();
+                                    continue;
                                 }
-                            }))
-                        })
-                        .await;
-                    let destination = match payload {
-                        Ok(payload) => match payload.into_inner() {
-                            Ok(Some(destination)) => destination,
-                            Ok(None) => continue,
+                            },
                             Err(error) => {
-                                log::warn!("delivery payload read deferred: {error}");
+                                log::warn!("delivery payload worker failed: {error}");
                                 diagnostic.warn_if_due();
                                 continue;
                             }
-                        },
-                        Err(error) => {
-                            log::warn!("delivery payload worker failed: {error}");
-                            diagnostic.warn_if_due();
-                            continue;
-                        }
-                    };
-                    let Some(work) = self.runtime_work.admit() else {
-                        return;
-                    };
-                    // This attempt supersedes any earlier quiet observation,
-                    // including when it later fails or is cancelled. Returning
-                    // to an older route input must not revive the old hint.
-                    quiet_destinations.forget(&(
-                        destination.event.id,
-                        destination.device.ed25519_pub,
-                        destination.device.x25519_pub,
-                    ));
-                    let node = self.clone();
-                    // Capture the exact admitted attempt before spawning. A
-                    // cancelled task may never be polled; it still owns cleanup,
-                    // and cannot publish a new hint after its parent is dropped.
-                    let attempt = ObservationAttempt {
-                        node: node.clone(),
-                        token: node.begin_delivery_observation(id, &destination),
-                    };
-                    active.insert(key.clone(), routes);
-                    let owner = key.clone();
-                    let task = controls.spawn(work.track(async move {
-                        // Move the entire Drop owner into the future. Capturing
-                        // only its Copy token would drop the guard at admission.
-                        let mut attempt = attempt;
-                        let live = node
+                        };
+                        if !self
                             .delivery
                             .lock()
-                            .expect("delivery lock not poisoned")
-                            .contains_destination(id, destination.event.id);
-                        let (progress, reason) = if live {
-                            node.retry_one_destination_with_reason(
-                                &destination,
-                                DeliveryAttemptContext::RetainedRecovery,
-                            )
-                            .await
-                        } else {
-                            (false, None)
+                            .expect("delivery lock")
+                            .claim_destination(destination.event.id, trigger)
+                        {
+                            continue;
+                        }
+                        let Some(work) = self.runtime_work.admit() else {
+                            return;
                         };
-                        let (failed, advanced) = if progress {
-                            let mut store =
-                                node.delivery.lock().expect("delivery lock not poisoned");
-                            let failed = store.completed_work(id).is_some()
-                                && store.retire_destination(id, destination.event.id).is_err();
-                            // An unchanged positive remote-have proof is storage
-                            // evidence, not new queue progress. Keep awaiting the
-                            // recipient's receipt with the existing bounded backoff.
-                            let advanced =
-                                !failed && !store.contains_destination(id, destination.event.id);
-                            (failed, advanced)
-                        } else {
-                            (false, false)
+                        // This attempt supersedes any earlier quiet observation,
+                        // including when it later fails or is cancelled. Returning
+                        // to an older route input must not revive the old hint.
+                        retries.custody.forget(&(
+                            destination.event.id,
+                            destination.device.ed25519_pub,
+                            destination.device.x25519_pub,
+                        ));
+                        let node = self.clone();
+                        // Capture the exact admitted attempt before spawning. A
+                        // cancelled task may never be polled; it still owns cleanup,
+                        // and cannot publish a new hint after its parent is dropped.
+                        let attempt = ObservationAttempt {
+                            node: node.clone(),
+                            token: node.begin_delivery_observation(id, &destination),
                         };
-                        let reconciliation = if failed {
-                            Reconciliation::Deferred
-                        } else if advanced {
-                            Reconciliation::Advanced
-                        } else if progress {
-                            // Positive custody with an unchanged queue is an
-                            // observed success, not a failed delivery attempt.
-                            // Keep Awaiting until the recipient's real receipt;
-                            // new demand and changed routes retain their wakes.
-                            Reconciliation::Quiet
-                        } else {
-                            Reconciliation::Deferred
-                        };
-                        let observation = attempt.token.take().map(|token| (token, reason));
-                        (key, failed, reconciliation, observation)
-                    }));
-                    control_owners.insert(owner, task);
+                        let owner = key.clone();
+                        let task = controls.spawn(work.track(async move {
+                            // Move the entire Drop owner into the future. Capturing
+                            // only its Copy token would drop the guard at admission.
+                            let mut attempt = attempt;
+                            let live = node
+                                .delivery
+                                .lock()
+                                .expect("delivery lock not poisoned")
+                                .contains_destination(id, destination.event.id);
+                            let (progress, reason, continuation) = if live {
+                                node.retry_one_destination_outcome(
+                                    &destination,
+                                    DeliveryAttemptContext::RetainedRecovery,
+                                )
+                                .await
+                            } else {
+                                (false, None, TransferContinuation::None)
+                            };
+                            let (failed, advanced) = if progress {
+                                let mut store =
+                                    node.delivery.lock().expect("delivery lock not poisoned");
+                                let failed = store.completed_work(id).is_some()
+                                    && store.retire_destination(id, destination.event.id).is_err();
+                                // An unchanged positive remote-have proof is storage
+                                // evidence, not new queue progress. Keep awaiting the
+                                // recipient's receipt with the existing bounded backoff.
+                                let advanced = !failed
+                                    && !store.contains_destination(id, destination.event.id);
+                                (failed, advanced)
+                            } else {
+                                (false, false)
+                            };
+                            let reconciliation = if failed {
+                                Reconciliation::Deferred
+                            } else if advanced {
+                                Reconciliation::Advanced
+                            } else if continuation == TransferContinuation::More {
+                                Reconciliation::More
+                            } else if continuation == TransferContinuation::Limited {
+                                Reconciliation::Limited
+                            } else if progress {
+                                // Positive custody with an unchanged queue is an
+                                // observed success, not a failed delivery attempt.
+                                // Keep Awaiting until the recipient's real receipt;
+                                // new demand and changed routes retain their wakes.
+                                Reconciliation::Quiet
+                            } else if reason.is_some() {
+                                Reconciliation::Unreachable
+                            } else {
+                                Reconciliation::Deferred
+                            };
+                            let observation = attempt.token.take().map(|token| (token, reason));
+                            ControlCompletion {
+                                key,
+                                persistence_failed: failed,
+                                progress: reconciliation,
+                                observation,
+                                fresh_hold: progress,
+                            }
+                        }));
+                        control_owners.insert(owner, routes, task).trigger = Some(trigger);
+                    }
                 }
             }
             if let Some(receipt) = receipt {
                 receipt_cursor = Some(receipt.destination.event.id);
                 let key = ControlWork::Receipt(receipt.destination.event.id);
                 let routes = self.control_routes(&receipt.destination.device);
-                if !active
+                if !control_owners
+                    .current
                     .keys()
                     .any(|key| matches!(key, ControlWork::Receipt(_)))
-                    && !active.contains_key(&key)
-                    && retries.ready(
+                    && !control_owners.current.contains_key(&key)
+                    && retries.peers.ready(
                         &key.retry_key(&receipt.destination.device),
                         &routes.retry_routes(),
                         std::time::Instant::now(),
@@ -3006,11 +3570,10 @@ impl Node {
                         return;
                     };
                     let node = self.clone();
-                    active.insert(key.clone(), routes);
                     let owner = key.clone();
                     let task = controls.spawn(work.track(async move {
-                        let progress = node
-                            .retry_one_destination(
+                        let (progress, _, continuation) = node
+                            .retry_one_destination_outcome(
                                 &receipt.destination,
                                 DeliveryAttemptContext::ReceiptRecovery,
                             )
@@ -3022,21 +3585,43 @@ impl Node {
                                 .expect("delivery lock not poisoned")
                                 .finish_receipt(receipt.conversation, receipt.original_event_id)
                                 .is_err();
-                        (
+                        ControlCompletion {
                             key,
-                            failed,
-                            Reconciliation::from_progress(progress && !failed),
-                            None,
-                        )
+                            persistence_failed: failed,
+                            progress: Reconciliation::receipt_result(
+                                progress,
+                                failed,
+                                continuation,
+                            ),
+                            observation: None,
+                            fresh_hold: false,
+                        }
                     }));
-                    control_owners.insert(owner, task);
+                    control_owners.insert(owner, routes, task);
                 }
             }
             file_scheduler.admit(&self, files, cursor);
             file_scheduler.advance(&self);
             // Historical identity authorizes a control pull even with its sender
             // offline. The cursor advances before any bounded network await.
-            let peer = if active.keys().any(|key| matches!(key, ControlWork::Pull(_))) {
+            let explicitly_verified = !self
+                .verified_dm_pull_peers
+                .lock()
+                .expect("verified DM pull mutex not poisoned")
+                .is_empty();
+            let has_pull_demand = explicitly_verified
+                || (self.bridge_directory_allowed()
+                    && !self
+                        .bridge_dm_pull_peers
+                        .lock()
+                        .expect("bridge peers mutex not poisoned")
+                        .is_empty());
+            let peer = if !has_pull_demand
+                || control_owners
+                    .current
+                    .keys()
+                    .any(|key| matches!(key, ControlWork::Pull(_)))
+            {
                 None
             } else {
                 let state = self
@@ -3053,6 +3638,21 @@ impl Node {
                         .next_historical_after(peer_cursor.as_deref())
                 }
             };
+            // Preserve the circular reconciliation scan and pacing whenever
+            // a verified-device or bridge policy can authorize proactive pulls.
+            // Check real worker ownership before parking on an empty snapshot.
+            if account_scans.is_empty()
+                && !has_durable_work
+                && controls.is_empty()
+                && file_scheduler.workers.is_empty()
+                && file_scheduler.transfers.is_empty()
+                && !has_pull_demand
+            {
+                // Sparse repair covers a missed local notification or an
+                // externally replaced journal. Accepted work and route
+                // changes still wake the existing owner immediately.
+                idle_repair = Some(tokio::time::Instant::now() + Duration::from_secs(300));
+            }
             if let Some(peer) = peer {
                 peer_cursor = Some(peer.user_id.clone());
                 if peer.post_office
@@ -3064,9 +3664,12 @@ impl Node {
                 }
                 let key = ControlWork::Pull(peer.user_id.clone());
                 let routes = self.control_routes(&peer.public());
-                if !active.keys().any(|key| matches!(key, ControlWork::Pull(_)))
-                    && !active.contains_key(&key)
-                    && retries.ready(
+                if !control_owners
+                    .current
+                    .keys()
+                    .any(|key| matches!(key, ControlWork::Pull(_)))
+                    && !control_owners.current.contains_key(&key)
+                    && retries.peers.ready(
                         &key.retry_key(&peer.public()),
                         &routes.retry_routes(),
                         std::time::Instant::now(),
@@ -3076,13 +3679,12 @@ impl Node {
                         return;
                     };
                     let node = self.clone();
-                    active.insert(key.clone(), routes);
                     let owner = key.clone();
                     let task = controls.spawn(work.track(async move {
                         let progress = node.reconcile_delivery_peer(&peer).await;
-                        (key, false, progress, None)
+                        ControlCompletion::exchange(key, progress)
                     }));
-                    control_owners.insert(owner, task);
+                    control_owners.insert(owner, routes, task);
                 }
             }
         }
@@ -3104,19 +3706,12 @@ impl Node {
             let (direct, relay) = tokio::join!(
                 async {
                     let (messages, receipts) = tokio::join!(
-                        Box::pin(self.pull_delivery_scope(peer, dm, false)),
-                        Box::pin(self.pull_delivery_scope(peer, conv, false)),
+                        Box::pin(self.pull_delivery_scope(peer, dm, None)),
+                        Box::pin(self.pull_delivery_scope(peer, conv, None)),
                     );
                     messages.combine(receipts)
                 },
-                async {
-                    // Each relay call drains the same pairwise mailbox; conv
-                    // only selects its subsequent local projection. Preserve
-                    // serial relay drains instead of duplicating them in flight.
-                    let messages = Box::pin(self.pull_delivery_scope(peer, dm, true)).await;
-                    let receipts = Box::pin(self.pull_delivery_scope(peer, conv, true)).await;
-                    messages.combine(receipts)
-                }
+                self.pull_delivery_scope(peer, dm, Some(conv))
             );
             direct.combine(relay)
         })
@@ -3128,8 +3723,12 @@ impl Node {
         self: &std::sync::Arc<Self>,
         proof: &crate::discovery::Announce,
         conv: ConversationId,
-        relay: bool,
+        relay_receipt_scope: Option<ConversationId>,
     ) -> Reconciliation {
+        // Direct exchanges address one conversation. One relay mailbox carries
+        // both conversations, so drain it once per candidate and retry both
+        // local projections after that same successful exchange.
+        let relay = relay_receipt_scope.is_some();
         let current = || {
             self.verified_dm_pull_peer(&proof.user_id)
                 && self.historical_author(&proof.ed25519_pub).is_some_and(|p| {
@@ -3144,7 +3743,7 @@ impl Node {
         }
         let peers = if relay {
             let roster = self.roster.lock().expect("roster lock not poisoned");
-            self.post_office_candidates(&roster)
+            self.post_office_candidates_for(&roster, &proof.public())
         } else {
             self.routing_peer(&proof.public().user_id())
                 .into_iter()
@@ -3190,7 +3789,7 @@ impl Node {
                     {
                         return Err(SessionError::UnexpectedMessage);
                     }
-                    let (advanced, dispatched) = if relay {
+                    let (advanced, dispatched, complete, limited) = if relay {
                         // Upload confirmations are not incoming progress. A bounded
                         // scalar source observation also sees accepted relay controls.
                         let before = self
@@ -3207,16 +3806,25 @@ impl Node {
                             .expect("log lock")
                             .repository()?
                             .source_revision()?;
-                        (before != after, false)
+                        (before != after, false, true, false)
                     } else {
                         let store = self.pull_sync_store(channel.peer_identity());
                         let _reception = self
                             .request_reception_scope(&store, &channel)
                             .ok_or(SessionError::UnexpectedMessage)?;
                         let result =
-                            super::session::request_round_paged(&mut channel, &store, conv).await;
+                            super::session::request_sync_turn_paged(&mut channel, &store, conv)
+                                .await;
                         let dispatched = self.dispatch_received_sync_work(&store);
-                        (result?.applied > 0, dispatched)
+                        {
+                            let outcome = result?;
+                            (
+                                outcome.report.applied > 0,
+                                dispatched,
+                                outcome.complete,
+                                outcome.limited,
+                            )
+                        }
                     };
                     // A quiet success still retires the framed exchange and retries
                     // local projections. It never certifies new data or custody.
@@ -3225,16 +3833,27 @@ impl Node {
                     if !dispatched {
                         self.emit_new_messages(conv);
                         self.process_file_events(conv);
+                        if let Some(receipts) = relay_receipt_scope {
+                            self.emit_new_messages(receipts);
+                            self.process_file_events(receipts);
+                        }
                     }
-                    Ok::<_, SessionError>(advanced)
+                    Ok::<_, SessionError>((advanced, complete, limited))
                 })
                 .await;
             if relay {
-                self.record_relay_attempt(&peer.public, matches!(result, Some(Ok(_))));
+                self.record_relay_attempt_result(
+                    &peer.public,
+                    result
+                        .as_ref()
+                        .map_or(Ok(false), |outcome| outcome.as_ref().map(|_| true)),
+                );
             }
             completed = completed.combine(match result {
-                Some(Ok(true)) => Reconciliation::Advanced,
-                Some(Ok(false)) => Reconciliation::Quiet,
+                Some(Ok((true, _, _))) => Reconciliation::Advanced,
+                Some(Ok((false, false, true))) => Reconciliation::Limited,
+                Some(Ok((false, false, false))) => Reconciliation::More,
+                Some(Ok((false, true, _))) => Reconciliation::Quiet,
                 _ => Reconciliation::Deferred,
             });
         }
@@ -3256,8 +3875,147 @@ impl Node {
         destination: &DeliveryDestination,
         context: DeliveryAttemptContext,
     ) -> (bool, Option<DeliveryRecoveryReason>) {
+        let (held, reason, _) = self
+            .retry_one_destination_outcome(destination, context)
+            .await;
+        (held, reason)
+    }
+
+    /// A fresh storage hint changes scheduling only. A real signed receipt is
+    /// still required to retire the exact pending destination.
+    async fn collect_destination_receipt(
+        self: &Arc<Self>,
+        logical: EventId,
+        destination: &super::delivery_store::DeliveryReference,
+    ) -> Reconciliation {
+        let current = || {
+            !self.delivery_suspended.load(Ordering::Acquire)
+                && self.known_account_allowed(&destination.device)
+                && self
+                    .historical_author(&destination.device.ed25519_pub)
+                    .is_some_and(|proof| {
+                        proof.public() == destination.device
+                            && (destination.account.is_none()
+                                || proof.account_id() == destination.account)
+                    })
+                && self
+                    .delivery
+                    .lock()
+                    .expect("delivery lock not poisoned")
+                    .contains_destination(logical, destination.event_id)
+        };
+        if !current() {
+            return Reconciliation::Deferred;
+        }
+        let Some(peer) = self
+            .routing_peer(&destination.device.user_id())
+            .filter(|peer| {
+                peer.public == destination.device
+                    && (destination.account.is_none() || peer.account_id == destination.account)
+            })
+        else {
+            return Reconciliation::Deferred;
+        };
+        let control = super::delivery_receipt::delivery_conversation_id(
+            &self.identity.public(),
+            &destination.device,
+        );
+        let exchange = self.adaptive_control_timeout(&peer.public, async {
+            for fresh in [false, true] {
+                let started = std::time::Instant::now();
+                let admission = super::session_pool::AuthenticationAdmission::RouteProgress;
+                let dial = if fresh {
+                    self.privacy_dial_with_admission(peer.addr, &peer.public, admission)
+                        .await
+                        .map(|channel| (channel, false))
+                } else {
+                    self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
+                        .await
+                };
+                let (mut channel, reused) = dial.map_err(SessionError::from)?;
+                if !current()
+                    || channel.peer_announcement().is_some_and(|proof| {
+                        destination.account.is_some() && proof.account_id() != destination.account
+                    })
+                {
+                    return Err(SessionError::UnexpectedMessage);
+                }
+                // Receipt publication has its own owner. This collector only
+                // pulls the pairwise control scope; it never reopens DM history.
+                let store = self.pull_sync_store(channel.peer_identity());
+                let _reception = self
+                    .request_reception_scope(&store, &channel)
+                    .ok_or(SessionError::UnexpectedMessage)?;
+                let received = store.lock().expect("sync store lock").reception_notify();
+                for tick in 0..4 {
+                let result = {
+                    let turn =
+                        super::session::request_sync_turn_paged(&mut channel, &store, control);
+                    tokio::pin!(turn);
+                    loop {
+                        tokio::select! {
+                            result = &mut turn => break result,
+                            _ = received.notified() => { self.dispatch_received_sync_work(&store); }
+                        }
+                    }
+                };
+                self.dispatch_received_sync_work(&store);
+                match result {
+                    Ok(outcome) => {
+                        self.observe_control_exchange(&channel, started);
+                        if current() && !outcome.complete && !outcome.limited && tick + 1 < 4 {
+                            // This clean four-turn receipt exchange still has bounded
+                            // work. Retry pacing belongs to the scheduling boundary,
+                            // not between its preparation and comparison turns.
+                            tokio::task::yield_now().await;
+                            continue;
+                        }
+                        self.recycle_sync_channel(channel);
+                        return Ok(if !current() {
+                            Reconciliation::Advanced
+                        } else if outcome.limited {
+                            Reconciliation::Limited
+                        } else if !outcome.complete {
+                            Reconciliation::More
+                        } else {
+                            Reconciliation::Quiet
+                        });
+                    }
+                    Err(error) if reused && super::session_pool::retryable_sync_error(&error) => break,
+                    Err(error) => {
+                        #[cfg(test)]
+                        self.trace_account_client(&peer.public, || {
+                            format!("receipt_collect_failed error={error}")
+                        });
+                        return Err(error);
+                    }
+                }
+                }
+            }
+            Err(SessionError::UnexpectedMessage)
+        });
+        tokio::pin!(exchange);
+        loop {
+            let changed = self.delivery_status_notify.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if !current() {
+                return Reconciliation::Advanced;
+            }
+            tokio::select! {
+                result = &mut exchange => return result.and_then(Result::ok).unwrap_or(Reconciliation::Deferred),
+                _ = &mut changed => {},
+            }
+        }
+    }
+
+    async fn retry_one_destination_outcome(
+        self: &Arc<Self>,
+        destination: &DeliveryDestination,
+        context: DeliveryAttemptContext,
+    ) -> (bool, Option<DeliveryRecoveryReason>, TransferContinuation) {
         if !self.delivery_destination_allowed(destination) {
-            return (false, None);
+            return (false, None, TransferContinuation::None);
         }
         let direct_peer = self
             .routing_peer(&destination.device.user_id())
@@ -3297,75 +4055,105 @@ impl Node {
             destination.receipt_eligible && context == DeliveryAttemptContext::RetainedRecovery;
         let started = std::time::Instant::now();
         let budget = super::route_timing::MAX_CONTROL_DEADLINE;
+        let direct_more = std::sync::atomic::AtomicBool::new(false);
+        let direct_limited = std::sync::atomic::AtomicBool::new(false);
         let direct = async {
             let mut held = false;
             let mut timed_out = false;
             if let Some(peer) = direct_peer {
-                let outcome = self
-                    .adaptive_control_timeout(&peer.public, async {
-                        let messages = async {
-                            let held = self
-                                .transfer_delivery_destination_with_admission(
-                                    &peer,
-                                    destination,
-                                    destination.event.conversation_id,
-                                    super::session_pool::AuthenticationAdmission::RouteProgress,
-                                )
-                                .await;
+                let control = super::delivery_receipt::delivery_conversation_id(
+                    &self.identity.public(),
+                    &peer.public,
+                );
+                // A signed receipt already travels in this control conversation.
+                // Its exact durable Have covers this publication in one exchange.
+                let distinct_control = destination.event.conversation_id != control;
+                let outcome = Box::pin(self.adaptive_control_timeout(&peer.public, async {
+                    let messages = async {
+                        let held = self
+                            .transfer_delivery_destination_with_admission(
+                                &peer,
+                                destination,
+                                destination.event.conversation_id,
+                                super::session_pool::AuthenticationAdmission::RouteProgress,
+                                distinct_control,
+                            )
+                            .await;
+                        // A positive Have with a distinct follow-up ran local recovery
+                        // on the original stream. All other paths still own that turn.
+                        if held.0 != TransferOutcome::Held || !distinct_control {
                             self.emit_new_messages(destination.event.conversation_id);
-                            held
-                        };
-                        let receipts = || async {
-                            let control = super::delivery_receipt::delivery_conversation_id(
-                                &self.identity.public(),
-                                &peer.public,
-                            );
+                        }
+                        if held.0 == TransferOutcome::More {
+                            direct_more.store(true, Ordering::Release);
+                        }
+                        if held.0 == TransferOutcome::Limited {
+                            direct_limited.store(true, Ordering::Release);
+                        }
+                        held
+                    };
+                    let receipts = || async {
+                        let control_outcome =
                             Box::pin(self.transfer_delivery_destination_with_admission(
                                 &peer,
                                 destination,
                                 control,
                                 super::session_pool::AuthenticationAdmission::RouteProgress,
+                                false,
                             ))
                             .await;
-                            self.emit_new_messages(control);
-                        };
-                        if independent_receipts {
-                            // Existing receipt evidence must not wait behind
-                            // ordinary history, and new messages must not wait
-                            // behind receipt history. Both scopes remain owned
-                            // by this one deadline/cancellation boundary and
-                            // the shared TCP capacity. Only receipt validation
-                            // may retire this exact destination as delivered.
-                            let held = tokio::join!(Box::pin(messages), receipts()).0;
-                            if held
-                                && self
-                                    .delivery
-                                    .lock()
-                                    .expect("delivery lock not poisoned")
-                                    .contains_work_event(destination.event.id)
-                            {
-                                // The early independent control round can finish
-                                // empty before this first send creates a receipt.
-                                // Preserve the existing post-send control pull
-                                // inside this same bounded owner.
-                                receipts().await;
-                            }
-                            held
-                        } else {
-                            // Immediate flushes, own copies and receipt transfers
-                            // keep their payload-before-control exchange contract.
-                            let held = messages.await;
-                            if held {
-                                receipts().await;
-                            }
-                            held
+                        if control_outcome.0 == TransferOutcome::More {
+                            direct_more.store(true, Ordering::Release);
                         }
-                    })
-                    .await;
-                timed_out = outcome.is_none();
-                held = outcome.unwrap_or(false);
+                        if control_outcome.0 == TransferOutcome::Limited {
+                            direct_limited.store(true, Ordering::Release);
+                        }
+                        self.emit_new_messages(control);
+                    };
+                    if independent_receipts && distinct_control {
+                        // Existing receipt evidence must not wait behind
+                        // ordinary history, and new messages must not wait
+                        // behind receipt history. Both scopes remain owned
+                        // by this one deadline/cancellation boundary and
+                        // the shared TCP capacity. Only receipt validation
+                        // may retire this exact destination as delivered.
+                        tokio::pin!(messages);
+                        let early = receipts();
+                        tokio::pin!(early);
+                        let held = tokio::select! {
+                            result = &mut messages => {
+                                if result.0 != TransferOutcome::Held { early.await; }
+                                result.0
+                            }
+                            _ = &mut early => messages.await.0,
+                        };
+                        // Positive Have finishes the original-message phase.
+                        // The same bounded destination lane collects receipts
+                        // separately without reading/resending its ciphertext.
+                        if held == TransferOutcome::Held {
+                            direct_more.store(true, Ordering::Release);
+                        }
+                        held
+                    } else {
+                        // Immediate flushes and own copies keep payload-before-control ordering.
+                        let (held, followed) = messages.await;
+                        if held == TransferOutcome::Held && distinct_control && !followed {
+                            receipts().await;
+                        }
+                        held
+                    }
+                }))
+                .await;
+                timed_out = matches!(outcome, None | Some(TransferOutcome::DialTimedOut));
+                held = outcome == Some(TransferOutcome::Held);
             }
-            (held, started.elapsed(), timed_out)
+            (
+                held,
+                started.elapsed(),
+                timed_out,
+                direct_more.load(Ordering::Acquire),
+                direct_limited.load(Ordering::Acquire),
+            )
         };
         let relay = async {
             let outcome =
@@ -3420,26 +4208,42 @@ impl Node {
         }
         // Dropping an unfinished alternative releases its socket and peer lane.
         // Custody or another destination's receipt leaves this event pending.
-        let (held, direct_elapsed, direct_timeout) =
-            direct_result.unwrap_or((false, started.elapsed(), false));
+        let (held, direct_elapsed, direct_timeout, more, limited) =
+            direct_result.unwrap_or((false, started.elapsed(), false, false, false));
         let (relay_held, relay_elapsed, relay_timeout) =
             relay_result.unwrap_or((false, started.elapsed(), false));
         if started.elapsed() >= std::time::Duration::from_secs(10) {
             log::warn!(target: "mesh_talk::delivery",
-                "slow delivery attempt direct_ms={} relay_ms={} direct_held={} relay_held={} budget_ms={}",
-                direct_elapsed.as_millis(), relay_elapsed.as_millis(), held, relay_held, budget.as_millis());
+                "slow delivery attempt direct_ms={} relay_ms={} direct_held={} relay_held={} direct_timeout={} relay_timeout={} retained={} more={} limited={} budget_ms={}",
+                direct_elapsed.as_millis(), relay_elapsed.as_millis(), held, relay_held, direct_timeout, relay_timeout, context == DeliveryAttemptContext::RetainedRecovery, more, limited, budget.as_millis());
         }
         // This return value is remote storage evidence. The scheduling owner
         // separately checks whether durable destination work actually advanced.
+        if context != DeliveryAttemptContext::ReceiptRecovery && (held || relay_held) {
+            crate::transport::diagnostics::record_message(|metrics| {
+                metrics.direct_storage_holds =
+                    metrics.direct_storage_holds.saturating_add(u64::from(held));
+                metrics.relay_storage_holds = metrics
+                    .relay_storage_holds
+                    .saturating_add(u64::from(relay_held));
+            });
+        }
         let held = held || relay_held;
         (
             held,
-            if held {
+            if held || more || limited {
                 None
             } else if direct_timeout || relay_timeout {
                 Some(DeliveryRecoveryReason::AttemptTimedOut)
             } else {
                 reason
+            },
+            if more {
+                TransferContinuation::More
+            } else if limited {
+                TransferContinuation::Limited
+            } else {
+                TransferContinuation::None
             },
         )
     }
@@ -3579,13 +4383,21 @@ impl Node {
         destination: &super::delivery_store::FileDestination,
     ) -> bool {
         self.file_destination_current(file, destination)
-            && match self.outgoing_file_consent_status(file.id, destination.binding.event_id) {
-                Ok(status) => status != Some(crate::eventlog::sync::FileConsentStatus::Declined),
-                Err(error) => {
-                    log::warn!("file custody deferred after consent read failure: {error}");
-                    false
-                }
+            && self.file_relay_consent_allows(file, destination)
+    }
+
+    fn file_relay_consent_allows(
+        &self,
+        file: &super::delivery_store::FileCard,
+        destination: &super::delivery_store::FileDestination,
+    ) -> bool {
+        match self.outgoing_file_consent_status(file.id, destination.binding.event_id) {
+            Ok(status) => status != Some(crate::eventlog::sync::FileConsentStatus::Declined),
+            Err(error) => {
+                log::warn!("file custody deferred after consent read failure: {error}");
+                false
             }
+        }
     }
 
     fn file_retry_routes(
@@ -3596,7 +4408,7 @@ impl Node {
         #[cfg(test)]
         FILE_RETRY_ROUTE_READS.with(|reads| reads.set(reads.get() + 1));
         let current = self.file_destination_current(file, destination);
-        let custody = self.file_relay_custody_current(file, destination);
+        let custody = current && self.file_relay_consent_allows(file, destination);
         let binding = &destination.binding;
         let mut relay_inputs = std::collections::BTreeSet::new();
         let mut endpoints = std::collections::BTreeSet::new();
@@ -3930,7 +4742,10 @@ impl Node {
                 let reception = self
                     .request_reception_scope(&store, channel)
                     .ok_or(SessionError::UnexpectedMessage)?;
-                let result = transfer.sync.step(channel, &store, conversation).await;
+                let result = transfer
+                    .sync
+                    .step_burst_paged(channel, &store, conversation, 1)
+                    .await;
                 self.dispatch_received_sync_work(&store);
                 drop(reception);
                 if result? {
@@ -4036,7 +4851,11 @@ impl Node {
                         if status == crate::eventlog::sync::FileConsentStatus::Accepted {
                             transfer.phase = FilePhase::InitialCustody;
                         } else {
-                            transfer.channel = None;
+                            // The consent reply ended this request. Return a
+                            // healthy channel to the bounded, policy-fenced pool.
+                            if let Some(channel) = transfer.channel.take() {
+                                self.recycle_sync_channel(channel);
+                            }
                             transfer.sync = super::session::SyncProgress::default();
                             // A pending local download must not pin this file on
                             // its direct route while encrypted custody is available.
@@ -4090,7 +4909,7 @@ impl Node {
                         .expect("outgoing file progress lock not poisoned")
                         .insert((file.id, binding.event_id), confirmed);
                     if previous != Some(confirmed) {
-                        self.note_file_change();
+                        self.note_file_progress_change();
                     }
                 }
                 if complete {
@@ -4197,12 +5016,15 @@ impl Node {
             } else {
                 super::conversation::dm_conversation_id(&self.identity.public(), &binding.device)
             };
-            transfer.opaque = Some(super::opaque_relay::OpaqueMailboxProgress::new(
-                &relay.public,
-                &binding.device,
-                Some(conversation),
-                mailbox,
-            ));
+            transfer.opaque = Some(
+                super::opaque_relay::OpaqueMailboxProgress::new_file_dispatch(
+                    &relay.public,
+                    &binding.device,
+                    conversation,
+                    mailbox,
+                    Some((file.file_conversation, binding.event_id)),
+                ),
+            );
         }
         let opaque = transfer.opaque.as_mut().unwrap();
         let complete = self
@@ -4235,13 +5057,7 @@ impl Node {
                     return Err(SessionError::UnexpectedMessage);
                 }
                 let outer = outer.ok_or(SessionError::NoProgress)?;
-                let mailbox = if federated {
-                    RelayMailbox::federated(&self.identity, &binding.device)
-                } else {
-                    RelayMailbox::new(&self.identity, &binding.device, &relay.public)
-                }
-                .map_err(|error| SessionError::Serialization(error.to_string()))?;
-                transfer.relay_custody = Some((mailbox.id(), outer));
+                transfer.relay_custody = Some((opaque.mailbox_id(), outer));
             }
             transfer.opaque = None;
             transfer.phase = match transfer.phase {
@@ -4784,8 +5600,7 @@ mod diagnostic_tests {
         let task = tasks.spawn(std::future::pending::<()>());
         let id = task.id();
         let mut owners = super::ControlTaskOwners::default();
-        owners.insert(key.clone(), task);
-        let mut active = std::collections::HashMap::from([(key.clone(), initial)]);
+        owners.insert(key.clone(), initial, task);
         let baseline = node
             .roster
             .lock()
@@ -4814,13 +5629,13 @@ mod diagnostic_tests {
                 assert_ne!(record.addr, preferred);
                 preferred = record.addr;
             }
-            node.cancel_changed_delivery_routes(&mut active, &mut owners);
+            node.cancel_changed_delivery_routes(&mut owners);
             assert!(
-                active.contains_key(&key),
+                owners.current.contains_key(&key),
                 "known route preference must not cancel current control owner"
             );
-            assert_eq!(owners.current[&key].id(), id);
-            assert!(!owners.current[&key].is_finished());
+            assert_eq!(owners.current[&key].task.id(), id);
+            assert!(!owners.current[&key].task.is_finished());
             let refreshed = node.control_routes(&peer.public()).retry_routes();
             assert_eq!(refreshed, input);
             assert!(
@@ -4837,12 +5652,11 @@ mod diagnostic_tests {
             &node.control_routes(&peer.public()).retry_routes(),
             now
         ));
-        node.cancel_changed_delivery_routes(&mut active, &mut owners);
+        node.cancel_changed_delivery_routes(&mut owners);
         assert!(
-            !active.contains_key(&key),
+            !owners.current.contains_key(&key),
             "new eligible endpoint must retire old control owner"
         );
-        assert!(!owners.current.contains_key(&key));
         let before_policy = node.control_routes(&peer.public()).retry_routes();
         node.privacy
             .generation
@@ -5006,19 +5820,87 @@ mod diagnostic_tests {
         let key = super::ControlWork::Pull("fixture".into());
         let mut tasks = tokio::task::JoinSet::new();
         let mut owners = super::ControlTaskOwners::default();
+        let routes = |policy_generation| super::ControlRoutes {
+            peer: crate::identity::device::DeviceIdentity::generate().public(),
+            relays: Default::default(),
+            endpoints: Default::default(),
+            publicly_observed: false,
+            policy_generation,
+            demand_generation: 0,
+        };
         let old = tasks.spawn(std::future::pending::<()>());
         let old_id = old.id();
-        owners.insert(key.clone(), old);
+        owners.insert(key.clone(), routes(1), old);
         owners.cancel(&key);
         let replacement = tasks.spawn(std::future::pending::<()>());
         let replacement_id = replacement.id();
-        owners.insert(key.clone(), replacement);
+        owners.insert(key.clone(), routes(2), replacement);
         let error = tasks.join_next_with_id().await.unwrap().unwrap_err();
         assert!(error.is_cancelled());
         assert_eq!(error.id(), old_id);
         assert!(owners.finished(error.id()).is_none());
-        assert_eq!(owners.current[&key].id(), replacement_id);
+        assert_eq!(owners.current[&key].task.id(), replacement_id);
+        assert_eq!(owners.current[&key].routes.policy_generation, 2);
         tasks.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn stale_control_completion_cannot_retire_replacement_or_wake_delivery() {
+        use super::super::test_support::node_with_files;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let key = super::ControlWork::Pull(peer.user_id());
+        let mut owners = super::ControlTaskOwners::default();
+        let mut jobs = tokio::task::JoinSet::new();
+        let mut retries = super::ControlRetries::default();
+        let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
+
+        let old_key = key.clone();
+        let old = jobs.spawn(async move {
+            super::ControlCompletion::exchange(old_key, super::Reconciliation::More)
+        });
+        owners.insert(key.clone(), node.control_routes(&peer.public()), old);
+        let stale = jobs.join_next_with_id().await;
+        let replacement_key = key.clone();
+        let replacement = jobs.spawn(async move {
+            super::ControlCompletion::exchange(replacement_key, super::Reconciliation::More)
+        });
+        owners.insert(
+            key.clone(),
+            node.control_routes(&peer.public()),
+            replacement,
+        );
+
+        assert!(
+            node.finish_delivery_control(stale, &mut owners, &mut retries, &mut diagnostic)
+                .await
+        );
+        assert!(owners.current.contains_key(&key));
+        assert!(
+            tokio::time::timeout(std::time::Duration::ZERO, node.delivery_notify.notified())
+                .await
+                .is_err()
+        );
+
+        let current = jobs.join_next_with_id().await;
+        assert!(
+            node.finish_delivery_control(current, &mut owners, &mut retries, &mut diagnostic)
+                .await
+        );
+        assert!(owners.current.is_empty());
+        tokio::time::timeout(std::time::Duration::ZERO, node.delivery_notify.notified())
+            .await
+            .expect("retained work wakes admission once the current owner completes");
     }
 
     #[tokio::test]
@@ -5092,10 +5974,8 @@ mod diagnostic_tests {
                 }
             }
         });
-        let mut active = std::collections::HashMap::new();
         let mut owners = super::ControlTaskOwners::default();
         let mut controls = tokio::task::JoinSet::new();
-        active.insert(healthy.clone(), sender.control_routes(&bp.public()));
         let attempt = super::ObservationAttempt {
             node: sender.clone(),
             token: sender.begin_delivery_observation(logical, &destination),
@@ -5104,24 +5984,50 @@ mod diagnostic_tests {
         let sending = Arc::clone(&sender);
         let task = controls.spawn(async move {
             let _attempt = attempt;
-            sending
+            let held = sending
                 .retry_one_destination_with_reason(
                     &destination,
                     super::DeliveryAttemptContext::RetainedRecovery,
                 )
                 .await
-                .0
+                .0;
+            if held {
+                let reference = super::super::delivery_store::DeliveryReference {
+                    device: destination.device.clone(),
+                    account: destination.account.clone(),
+                    event_id: destination.event.id,
+                    receipt_eligible: destination.receipt_eligible,
+                };
+                // Preserve this exact task/observation while driving the new
+                // receipt phase. No repeat original scope or source rescue.
+                while sending.delivery_status(logical) != Some(super::DeliveryStatus::Delivered) {
+                    let progress = sending
+                        .collect_destination_receipt(logical, &reference)
+                        .await;
+                    if progress != super::Reconciliation::More {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }
+            // A signed receipt can retire this exact destination before the
+            // concurrent storage-confirmation branch returns. Both outcomes
+            // represent progress; custody alone still cannot mark Delivered.
+            held || sending.delivery_status(logical) == Some(super::DeliveryStatus::Delivered)
         });
         let healthy_task = task.id();
-        owners.insert(healthy.clone(), task);
+        owners.insert(healthy.clone(), sender.control_routes(&bp.public()), task);
         tokio::time::timeout(Duration::from_secs(3), accepted_rx)
             .await
             .unwrap()
             .unwrap();
         for port in 10..13 {
-            active.insert(changing.clone(), sender.control_routes(&unrelated.public()));
             let pull = controls.spawn(std::future::pending::<bool>());
-            owners.insert(changing.clone(), pull);
+            owners.insert(
+                changing.clone(),
+                sender.control_routes(&unrelated.public()),
+                pull,
+            );
             let relocated = Announce::new_with_account(
                 &unrelated_identity,
                 &unrelated_account,
@@ -5133,13 +6039,13 @@ mod diagnostic_tests {
                 "127.0.0.1".parse().unwrap(),
                 &sender.user_id(),
             );
-            sender.cancel_changed_delivery_routes(&mut active, &mut owners);
+            sender.cancel_changed_delivery_routes(&mut owners);
             assert!(
-                active.contains_key(&healthy),
+                owners.current.contains_key(&healthy),
                 "an unrelated Pull route must not cancel the healthy destination"
             );
-            assert_eq!(owners.current[&healthy].id(), healthy_task);
-            assert!(!owners.current[&healthy].is_finished());
+            assert_eq!(owners.current[&healthy].task.id(), healthy_task);
+            assert!(!owners.current[&healthy].task.is_finished());
             assert!(
                 sender.account_delivery_observations(&recipient.account_id(), &[logical])[0]
                     .2
@@ -5152,7 +6058,10 @@ mod diagnostic_tests {
             loop {
                 match controls.join_next_with_id().await.unwrap() {
                     Ok((task, progress)) => {
-                        assert_eq!(owners.finished(task), Some(healthy.clone()));
+                        assert_eq!(
+                            owners.finished(task).map(|(key, _)| key),
+                            Some(healthy.clone())
+                        );
                         assert!(progress);
                         break;
                     }
@@ -5237,7 +6146,21 @@ mod diagnostic_tests {
             node.post_office_candidates(&node.roster.lock().unwrap())[0].public,
             fastest.public
         );
-        node.record_relay_attempt(&fastest.public, false);
+        for error in [
+            crate::node::session::SessionError::ResourceUnavailable,
+            crate::node::session::SessionError::Store(crate::eventlog::LogError::StaleCursor),
+        ] {
+            assert!(!node.record_relay_attempt_result(&fastest.public, Err(&error)));
+            assert!(node.relay_retry_due(&fastest.public));
+            assert_eq!(
+                node.post_office_candidates(&node.roster.lock().unwrap())[0].public,
+                fastest.public
+            );
+        }
+        let failure = crate::node::session::SessionError::Transport(
+            crate::transport::TransportError::Io(std::io::ErrorKind::ConnectionRefused.into()),
+        );
+        assert!(!node.record_relay_attempt_result(&fastest.public, Err(&failure)));
         assert_ne!(
             node.post_office_candidates(&node.roster.lock().unwrap())[0].public,
             fastest.public
@@ -5247,6 +6170,64 @@ mod diagnostic_tests {
             node.post_office_candidates(&node.roster.lock().unwrap())[0].public,
             fastest.public
         );
+    }
+
+    #[tokio::test]
+    async fn targeted_relay_rank_balances_origin_distance_and_responsiveness() {
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let peer = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Remote sender",
+            5000,
+        );
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let near = DeviceIdentity::generate();
+        let far = DeviceIdentity::generate();
+        let near_addr = "127.0.0.1:5001".parse().unwrap();
+        let far_addr = "127.0.0.1:5002".parse().unwrap();
+        let mut roster = crate::discovery::roster::Roster::default();
+        for (relay, addr, hops) in [(&near, near_addr, 0), (&far, far_addr, 2)] {
+            let addr: std::net::SocketAddr = addr;
+            roster.update(
+                &Announce::new_post_office(relay, "Relay", addr.port()),
+                addr.ip(),
+                &node.user_id(),
+            );
+            roster.update_relayed(&peer, addr, &node.user_id());
+            roster.set_directory_expiry(
+                &peer.user_id,
+                addr,
+                std::time::Instant::now() + Duration::from_secs(15),
+                1,
+            );
+            roster.set_directory_origin_hops(&peer.user_id, addr, 1, Some(hops));
+        }
+
+        let first = || {
+            node.post_office_candidates_for(&roster, &peer.public())[0]
+                .public
+                .clone()
+        };
+        assert_eq!(first(), near.public());
+
+        node.sessions
+            .control_succeeded(&near.public(), near_addr, Duration::from_millis(400));
+        node.sessions
+            .control_succeeded(&far.public(), far_addr, Duration::from_millis(20));
+        assert_eq!(first(), far.public());
+
+        node.sessions.control_timed_out(&far.public(), far_addr);
+        assert_eq!(first(), near.public());
     }
 
     #[tokio::test]
@@ -5329,7 +6310,13 @@ mod diagnostic_tests {
                     .expect("Dial worker missing").expect("Dial worker panicked")
             }
         };
-        scheduler.finish(&a, Ok(result), &mut diagnostics);
+        use futures_util::FutureExt as _;
+        let _ = a.delivery_notify.notified().now_or_never();
+        assert!(scheduler.finish(&a, Ok(result), &mut diagnostics));
+        assert!(
+            a.delivery_notify.notified().now_or_never().is_none(),
+            "a successful dial must advance its file without waking every delivery queue"
+        );
         // Each phase gets one existing exchange budget, shared by all of its
         // turns. Fixed phase order rejects redials and bounds total work.
         for phase in [
@@ -5510,7 +6497,17 @@ mod diagnostic_tests {
         assert!(scheduler.relay_cooldowns.is_empty());
         scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
         assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+        for _ in 0..4 {
+            scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
+        }
         assert!(scheduler.transfers.remove(&key).is_some());
+        scheduler.running_sockets.insert(key);
+        for _ in 0..4 {
+            scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
+        }
+        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+        assert!(scheduler.transfers.is_empty());
+        scheduler.running_sockets.remove(&key);
 
         // Independent roster watch: same-endpoint heartbeats refresh the
         // baseline without rearming a held file; unrelated peers do not rearm it.
@@ -5558,9 +6555,19 @@ mod diagnostic_tests {
         // An actual signed, durable Accepted decision releases ConsentWait in scan.
         scheduler.relay_cooldowns.push_back(super::FileHold {
             key,
-            until,
-            kind: super::FileHoldKind::ConsentWait,
+            until: now + super::FILE_CONSENT_RETRY,
+            kind: super::FileHoldKind::ConsentWait {
+                observed_files: None,
+            },
         });
+        scheduler.scan(&node);
+        let observed = *node.file_changes.borrow();
+        assert!(matches!(
+            scheduler.relay_cooldowns.front().map(|hold| &hold.kind),
+            Some(super::FileHoldKind::ConsentWait { observed_files: Some(files) }) if *files == observed
+        ));
+        scheduler.scan_at(&node, now + std::time::Duration::from_secs(4));
+        assert_eq!(scheduler.relay_cooldowns.len(), 1);
         let accepted = super::super::file_consent::Decision {
             file: card.file_conversation,
             manifest: destination.binding.event_id,
@@ -5619,6 +6626,46 @@ mod diagnostic_tests {
             assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
             assert!(scheduler.transfers.is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn file_scheduler_network_reset_joins_workers_and_keeps_scan_positions() {
+        use crate::eventlog::EventId;
+
+        let key = (EventId::new([1; 32]), EventId::new([2; 32]));
+        let mut scheduler = super::FileDeliveryScheduler {
+            pending_cursor: Some(key),
+            active_cursor: Some(key),
+            ..Default::default()
+        };
+        scheduler.running_sockets.insert(key);
+        scheduler.relay_cooldowns.push_back(super::FileHold {
+            key,
+            until: std::time::Instant::now(),
+            kind: super::FileHoldKind::ConsentWait {
+                observed_files: None,
+            },
+        });
+        let (started, entered) = tokio::sync::oneshot::channel();
+        let (owner, mut released) = tokio::sync::oneshot::channel::<()>();
+        scheduler.workers.spawn(async move {
+            let _owner = owner;
+            started.send(()).unwrap();
+            std::future::pending().await
+        });
+        entered.await.unwrap();
+
+        scheduler.reset_network().await;
+
+        assert!(scheduler.workers.is_empty());
+        assert!(scheduler.running_sockets.is_empty());
+        assert!(scheduler.relay_cooldowns.is_empty());
+        assert!(matches!(
+            released.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert_eq!(scheduler.pending_cursor, Some(key));
+        assert_eq!(scheduler.active_cursor, Some(key));
     }
 
     #[tokio::test]
@@ -6069,6 +7116,15 @@ mod diagnostic_tests {
         );
         let (a, _, _) = node_with_files(source.path(), alice, aa, &bp);
         let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        for (node, dir, proof) in [(&a, &source, &ap), (&b, &target, &bp)] {
+            node.configure_privacy(
+                dir.path(),
+                "pw",
+                proof,
+                std::sync::Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
+            )
+            .unwrap();
+        }
         let path = source.path().join("waiting.bin");
         std::fs::write(&path, b"offer awaiting approval").unwrap();
         let (id, _) = a
@@ -6090,6 +7146,20 @@ mod diagnostic_tests {
                 break;
             }
         }
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], bp.tcp_port));
+        let reusable = a
+            .checkout_reusable_channel(
+                super::super::session_pool::SessionProtocol::Sync,
+                address,
+                &bp.public(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            reusable.is_some(),
+            "a clean pending reply leaves a reusable sync session"
+        );
+        drop(reusable);
         server.abort();
         let _ = server.await;
         assert!(
@@ -6368,19 +7438,24 @@ mod requester_reception_tests {
             let receiving = target.clone();
             target.replace_verified_dm_pull_peers(vec![source_proof.user_id.clone()]);
             let request = tokio::spawn(async move {
-                match mode {
-                    0 => {
-                        receiving
-                            .transfer_delivery_destination(&peer, &destination, conversation)
-                            .await
-                    }
-                    1 => receiving.deliver_direct(&peer, conversation).await.is_ok(),
-                    _ => {
-                        receiving
-                            .pull_delivery_scope(&source_proof, conversation, false)
-                            .await
-                            != Reconciliation::Deferred
-                    }
+                loop {
+                    match mode {
+                        0 => {
+                            receiving
+                                .transfer_delivery_destination(&peer, &destination, conversation)
+                                .await
+                        }
+                        1 => receiving.deliver_direct(&peer, conversation).await.is_ok(),
+                        _ => {
+                            receiving
+                                .pull_delivery_scope(&source_proof, conversation, None)
+                                .await
+                                != Reconciliation::Deferred
+                        }
+                    };
+                    // The cancellation boundary is actual ciphertext admission,
+                    // not the completion of one possibly deferred range turn.
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }
             });
             tokio::time::timeout(std::time::Duration::from_secs(5), ready)
@@ -6434,5 +7509,220 @@ mod requester_reception_tests {
                     .unwrap()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod bounded_sync_retry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn admitted_tcp_peer_stalling_noise_reports_delivery_dial_timeout() {
+        use crate::{
+            discovery::Announce,
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&peer, &account, "Peer", address.port());
+        let (node, _, _) = super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let id = node
+            .enqueue_to_account(&account.account_id(), b"pending", None)
+            .await
+            .unwrap();
+        let destination = node
+            .delivery
+            .lock()
+            .unwrap()
+            .message(id)
+            .unwrap()
+            .destinations[0]
+            .clone();
+        let record = node.routing_peer(&peer.user_id()).unwrap();
+        node.sessions.authentication_succeeded(
+            &peer.public(),
+            address,
+            std::time::Duration::from_millis(1),
+        );
+        let (outcome, followed) = node
+            .transfer_delivery_destination_with_admission(
+                &record,
+                &destination,
+                destination.event.conversation_id,
+                super::super::session_pool::AuthenticationAdmission::RouteProgress,
+                true,
+            )
+            .await;
+        assert_eq!(outcome, TransferOutcome::DialTimedOut);
+        assert!(!followed);
+        assert!(
+            node.delivery
+                .lock()
+                .unwrap()
+                .contains_destination(id, destination.event.id)
+        );
+    }
+
+    #[tokio::test]
+    async fn control_budget_includes_the_authenticated_preferred_fallback() {
+        use crate::{
+            discovery::Announce,
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let route = "127.0.0.1:42".parse().unwrap();
+        let before = node.control_budget(&peer.public());
+        node.preferred_routes
+            .lock()
+            .unwrap()
+            .insert(peer.user_id(), route);
+        node.sessions
+            .control_succeeded(&peer.public(), route, std::time::Duration::from_secs(12));
+        let measured = node.sessions.control_timeout(&peer.public(), route);
+        assert!(measured > before);
+        assert_eq!(node.control_budget(&peer.public()), measured);
+        assert!(measured <= super::super::route_timing::MAX_CONTROL_DEADLINE);
+    }
+
+    #[test]
+    fn limited_sync_parks_without_claiming_quiet_or_delivery() {
+        let now = std::time::Instant::now();
+        let mut retries = super::super::delivery_retry::RetrySchedule::default();
+        Reconciliation::Limited.schedule(&mut retries, "peer", (), now);
+        assert!(!retries.ready(&"peer", &(), now + std::time::Duration::from_secs(1)));
+        assert!(retries.ready(&"peer", &(), now + QUIET_REPAIR_INTERVAL));
+        assert_eq!(
+            Reconciliation::receipt_result(false, false, TransferContinuation::Limited),
+            Reconciliation::Limited
+        );
+        assert_eq!(
+            Reconciliation::Limited.combine(Reconciliation::Quiet),
+            Reconciliation::Limited
+        );
+        assert_eq!(
+            Reconciliation::Limited.combine(Reconciliation::More),
+            Reconciliation::More
+        );
+    }
+    #[test]
+    fn quiet_destination_keeps_exact_receipt_sparse_without_parking_new_event() {
+        let now = std::time::Instant::now();
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
+        let old = ControlWork::Destination(EventId::new([1; 32]));
+        let new = ControlWork::Destination(EventId::new([2; 32]));
+        let mut retries = super::super::delivery_retry::RetrySchedule::default();
+        let mut receipt_polls = super::super::delivery_retry::RetrySchedule::default();
+        let old_hint = ([1; 32], peer.ed25519_pub, peer.x25519_pub);
+        receipt_polls.settled(old_hint, (), QUIET_REPAIR_INTERVAL, now);
+        Reconciliation::Quiet.schedule_destination_peer(
+            &mut retries,
+            old.retry_key(&peer),
+            (),
+            now,
+        );
+        assert!(!receipt_polls.ready(&old_hint, &(), now));
+        assert!(retries.ready(&new.retry_key(&peer), &(), now));
+        // An actual failure still paces all destinations on this peer lane.
+        Reconciliation::Deferred.schedule_destination_peer(
+            &mut retries,
+            old.retry_key(&peer),
+            (),
+            now,
+        );
+        assert!(!retries.ready(&new.retry_key(&peer), &(), now));
+        assert!(!receipt_polls.ready(&old_hint, &(), now));
+    }
+    #[test]
+    fn unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate() {
+        use std::time::{Duration, Instant};
+        let mut retries = super::super::delivery_retry::RetrySchedule::default();
+        let start = Instant::now();
+        let mut now = start;
+        for failure in 1..=12 {
+            Reconciliation::Unreachable.schedule_destination_peer(&mut retries, "peer", 1, now);
+            let delay = retries.remaining(&"peer", &1, now).unwrap();
+            if failure == 1 {
+                assert!(delay < Duration::from_secs(2));
+            }
+            if failure == 12 {
+                assert_eq!(delay, QUIET_REPAIR_INTERVAL);
+            }
+            assert!(retries.ready(&"peer", &2, now));
+            assert!(!retries.ready(&"peer", &1, now));
+            now += delay;
+            assert!(retries.ready(&"peer", &1, now));
+        }
+        Reconciliation::More.schedule_destination_peer(&mut retries, "peer", 1, now);
+        assert!(retries.ready(&"peer", &1, now));
+        Reconciliation::Deferred.schedule_destination_peer(&mut retries, "peer", 1, now);
+        assert!(retries.remaining(&"peer", &1, now).unwrap() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn incomplete_receipt_is_continuation_without_custody() {
+        assert_eq!(
+            Reconciliation::receipt_result(false, false, TransferContinuation::More),
+            Reconciliation::More
+        );
+        assert_eq!(
+            Reconciliation::receipt_result(true, false, TransferContinuation::More),
+            Reconciliation::Advanced
+        );
+        assert_eq!(
+            Reconciliation::receipt_result(false, true, TransferContinuation::More),
+            Reconciliation::Deferred
+        );
+        assert_eq!(
+            Reconciliation::receipt_result(false, false, TransferContinuation::None),
+            Reconciliation::Deferred
+        );
+    }
+    #[test]
+    fn bounded_sync_continuation_resets_failure_backoff_without_claiming_delivery() {
+        let now = std::time::Instant::now();
+        let mut retries = super::super::delivery_retry::RetrySchedule::default();
+        for _ in 0..8 {
+            Reconciliation::Deferred.schedule(&mut retries, "peer", (), now);
+        }
+        Reconciliation::More.schedule(&mut retries, "peer", (), now);
+        assert!(retries.ready(&"peer", &(), now));
+        for paced in [
+            Reconciliation::Limited,
+            Reconciliation::Quiet,
+            Reconciliation::Deferred,
+        ] {
+            paced.schedule(&mut retries, "peer", (), now);
+            assert!(!retries.ready(&"peer", &(), now));
+            Reconciliation::More.schedule(&mut retries, "peer", (), now);
+            assert!(retries.ready(&"peer", &(), now));
+        }
+        assert_eq!(
+            Reconciliation::More.combine(Reconciliation::Quiet),
+            Reconciliation::More
+        );
+        assert_eq!(
+            Reconciliation::More.combine(Reconciliation::Deferred),
+            Reconciliation::More
+        );
+        assert_eq!(
+            Reconciliation::More.combine(Reconciliation::Advanced),
+            Reconciliation::Advanced
+        );
     }
 }

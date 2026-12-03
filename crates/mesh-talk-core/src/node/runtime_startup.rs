@@ -12,6 +12,7 @@ pub struct RuntimeStartup<'a> {
     pub(super) events: Option<RuntimeEvents>,
     pub(super) network: RuntimeNetworkOptions,
     pub(super) network_cost: super::NetworkCost,
+    pub(super) discovery_socket: Option<tokio::net::UdpSocket>,
     pub(super) lease: Option<ProfileStorageLease>,
     pub(super) work: Arc<RuntimeWork>,
     pub(super) root: WorkPermit,
@@ -34,6 +35,7 @@ impl<'a> RuntimeStartup<'a> {
             events,
             network: RuntimeNetworkOptions::default(),
             network_cost: super::NetworkCost::Unknown,
+            discovery_socket: None,
             lease: None,
             work,
             root,
@@ -45,6 +47,11 @@ impl<'a> RuntimeStartup<'a> {
     }
     pub fn with_network_cost(mut self, cost: super::NetworkCost) -> Self {
         self.network_cost = cost;
+        self
+    }
+    /// Transfer an already bound IPv4 discovery socket to the runtime.
+    pub fn with_discovery_socket(mut self, socket: tokio::net::UdpSocket) -> Self {
+        self.discovery_socket = Some(socket);
         self
     }
     pub fn with_lease(mut self, lease: ProfileStorageLease) -> Self {

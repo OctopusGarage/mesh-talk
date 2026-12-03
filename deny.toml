@@ -63,6 +63,9 @@ allow = ["MIT", "BSD-3-Clause", "blessing", "WTFPL"]
 # Tauri's tree legitimately pulls several duplicate versions; warn rather than fail.
 multiple-versions = "warn"
 wildcards = "allow"
+deny = [
+  { name = "curve25519-dalek", version = "<5.1.0" },
+]
 
 [sources]
 unknown-registry = "deny"

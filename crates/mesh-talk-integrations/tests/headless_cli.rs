@@ -127,13 +127,15 @@ async fn headless_cli_sends_once_revokes_credentials_and_restarts_cleanly() {
     cli(&admin, "audit-list", &[]).await;
     let grants = cli(&admin, "grant-list", &[]).await;
     let id = grants["grants"][0]["id"].as_str().unwrap();
+    let producer_client = LocalClient::from_file(&producer).unwrap();
     cli(&admin, "grant-revoke", &["--grant-id", id]).await;
-    assert!(
-        LocalClient::from_file(&producer)
-            .unwrap()
+    assert_eq!(
+        producer_client
             .call("context", json!({}))
             .await
-            .is_err()
+            .unwrap_err()
+            .code,
+        "UNAUTHENTICATED"
     );
     stop(&mut child).await;
     assert!(!admin.exists());
@@ -141,14 +143,17 @@ async fn headless_cli_sends_once_revokes_credentials_and_restarts_cleanly() {
 
     let (mut child, restarted) = start(&root, &password, &admin).await;
     assert_eq!(restarted["account_id"], ready["account_id"]);
-    assert!(
-        LocalClient::from_file(&producer)
-            .unwrap()
+    cli(&admin, "admin-context", &[]).await;
+    let grants = cli(&admin, "grant-list", &[]).await;
+    assert_eq!(grants["grants"], json!([]));
+    assert_eq!(
+        producer_client
             .call("context", json!({}))
             .await
-            .is_err()
+            .unwrap_err()
+            .code,
+        "UNAUTHENTICATED"
     );
-    cli(&admin, "admin-context", &[]).await;
     stop(&mut child).await;
     assert!(!admin.exists());
 }

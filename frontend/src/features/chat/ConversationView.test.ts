@@ -3,6 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
 import { useDrafts } from "@/store/drafts";
+import type { ChannelMemberInfo, PeerInfo } from "@/lib/types";
+
+const { authState, voiceEntry } = vi.hoisted(() => ({
+  authState: {
+    user: null as { id: string; display_name: string; username: string } | null,
+    generation: 0,
+  },
+  voiceEntry: vi.fn((_props: { memberDevices: () => string[] }) => null),
+}));
 
 const { chatState, policyState } = vi.hoisted(() => ({
   chatState: {
@@ -10,8 +19,8 @@ const { chatState, policyState } = vi.hoisted(() => ({
     accounts: [] as Array<{ account_id: string }>,
     channels: [] as import("@/lib/types").ChannelInfo[],
     favorites: {},
-    peers: [],
-    members: [],
+    peers: [] as PeerInfo[],
+    members: [] as ChannelMemberInfo[],
     messages: {},
     reactions: {},
     groupOperations: {} as Record<
@@ -64,7 +73,6 @@ vi.mock("@/store/chat", () => ({
   captureChatOwnership: () => ({ current: () => true }),
 }));
 vi.mock("@/store/auth", () => {
-  const authState = { user: null, generation: 0 };
   return {
     useAuth: Object.assign(
       (selector: (state: typeof authState) => unknown) => selector(authState),
@@ -72,6 +80,7 @@ vi.mock("@/store/auth", () => {
     ),
   };
 });
+vi.mock("./GroupVoiceControls", () => ({ GroupVoiceEntry: voiceEntry }));
 vi.mock("@/store/contactPolicy", () => ({
   useContactPolicy: (selector: (state: typeof policyState) => unknown) =>
     selector(policyState),
@@ -181,6 +190,48 @@ it("retains invitation actions for a current pending group", () => {
   );
 });
 
+it("starts group voice with current directly reachable accepted member devices", () => {
+  authState.user = { id: "local", display_name: "Local", username: "local" };
+  chatState.active = { kind: "channel", id: "group", name: "Group" };
+  chatState.channels = [
+    {
+      channel_id: "group",
+      name: "Group",
+      owner: "local-device",
+      member_count: 3,
+    },
+  ];
+  chatState.members = [
+    { user_id: "legacy", name: "Legacy" },
+    { user_id: "old-device", name: "Member", account_id: "member" },
+    {
+      user_id: "pending",
+      name: "Pending",
+      account_id: "invitee",
+      pending: true,
+    },
+  ];
+  renderToStaticMarkup(createElement(ConversationView));
+  expect(voiceEntry).toHaveBeenCalledOnce();
+  const { memberDevices } = voiceEntry.mock.calls[0][0];
+  const peer = (user_id: string, account_id: string | null): PeerInfo => ({
+    user_id,
+    account_id,
+    addr: "127.0.0.1:47474",
+    name: user_id,
+    post_office: false,
+  });
+  chatState.peers = [
+    peer("legacy", null),
+    peer("new-device", "member"),
+    peer("pending", "invitee"),
+    { ...peer("old-device", "member"), directly_reachable: false },
+    { ...peer("relay", "member"), post_office: true },
+    peer("other", null),
+  ];
+  expect(memberDevices()).toEqual(["legacy", "new-device"]);
+});
+
 beforeEach(async () => {
   useDrafts.setState({
     owner: null,
@@ -194,6 +245,10 @@ beforeEach(async () => {
   chatState.groupOperations = {};
   chatState.accounts = [];
   chatState.channels = [];
+  chatState.peers = [];
+  chatState.members = [];
+  authState.user = null;
+  voiceEntry.mockClear();
   chatState.ready = true;
   chatState.bootFailed = false;
   policyState.contacts = {};

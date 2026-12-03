@@ -12,10 +12,8 @@ For a CI miss or flaky fixture, identify the owning correction and focused regre
 ## Checklist
 
 - [ ] `make standards-check` passes (structural ownership/references only)
-- [ ] `make test` passes
-- [ ] `./scripts/check-health.sh` passes before requesting review
-- [ ] Strict workspace Clippy passes (`cargo clippy --workspace --all-targets -- -D warnings`)
-- [ ] `cargo fmt` applied (no formatting diff)
+- [ ] Affected tests and static checks are recorded below, with pending checks identified.
+- [ ] Before merge, required CI checks pass on the current PR head. For full-scope changes, verify the workspace tests and strict Clippy results. For a documentation-only selection, record the scope decision.
 - [ ] New behaviour is covered by assertions that fail for the old/incorrect behaviour
 - [ ] Applicable restart, revocation, persistence failure, boundary and account-switch races are covered (or gaps explained below)
 - [ ] Platform-specific changes have native evidence on affected platforms; browser mocks alone do not establish native correctness
@@ -35,7 +33,9 @@ separate. A follow-up does not waive required merge or release gates. -->
 
 ## Validation
 
-<!-- Paste the commands you ran and their result. -->
+<!-- List executed local checks and CI links separately. If you ran optional
+comprehensive local preparation (scripts/prepare-pr.sh or scripts/check-health.sh),
+include its result and tested revision here. -->
 
 <!-- See docs/quality-gates.md. Record the exact tested commit, platform,
 test names/actions links and failing-baseline evidence. Separate PASS, FAIL,

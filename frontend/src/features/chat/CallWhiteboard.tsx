@@ -1,0 +1,291 @@
+import { useEffect, useRef, useState } from "react";
+import {
+  ChevronDown,
+  Download,
+  Image as ImageIcon,
+  Presentation,
+  Send,
+} from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/button";
+import { useCallWhiteboard } from "@/store/callWhiteboard";
+import { captureChatOwnership, useChat } from "@/store/chat";
+import { rosterProjection } from "@/lib/rosterProjection";
+import { shortId } from "@/lib/format";
+import {
+  CallWhiteboardCanvas,
+  CallWhiteboardPicture,
+} from "./CallWhiteboardCanvas";
+import {
+  renderWhiteboardSnapshot,
+  saveWhiteboardSnapshot,
+  sendWhiteboardSnapshot,
+} from "./attachments/whiteboardSnapshot";
+
+export function CallWhiteboardEntry({
+  name,
+  reopen,
+}: {
+  name: string;
+  reopen: () => void;
+}) {
+  const { t } = useTranslation();
+  const phase = useCallWhiteboard((s) => s.phase);
+  const board = useCallWhiteboard.getState();
+  if (phase === "ready")
+    return (
+      <Button
+        variant="secondary"
+        data-testid="whiteboard-invite"
+        onClick={board.invite}
+      >
+        <Presentation />
+        {t("whiteboard.invite")}
+      </Button>
+    );
+  if (phase === "active")
+    return (
+      <Button variant="secondary" onClick={reopen}>
+        <Presentation />
+        {t("whiteboard.reopen")}
+      </Button>
+    );
+  if (phase === "inviting")
+    return (
+      <>
+        <span role="status" className="text-sm">
+          {t("whiteboard.waiting")}
+        </span>
+        <Button variant="ghost" size="sm" onClick={board.decline}>
+          {t("whiteboard.cancel")}
+        </Button>
+      </>
+    );
+  if (phase === "invited")
+    return (
+      <>
+        <span className="text-sm">{t("whiteboard.invitation", { name })}</span>
+        <Button
+          size="sm"
+          data-testid="whiteboard-accept"
+          onClick={board.accept}
+        >
+          {t("whiteboard.accept")}
+        </Button>
+        <Button size="sm" variant="ghost" onClick={board.decline}>
+          {t("whiteboard.decline")}
+        </Button>
+      </>
+    );
+  return null;
+}
+
+export function CallWhiteboard({
+  onCollapse,
+  hidden,
+}: {
+  onCollapse: () => void;
+  hidden?: boolean;
+}) {
+  const { t } = useTranslation();
+  const svg = useRef<SVGSVGElement>(null);
+  const phase = useCallWhiteboard((s) => s.phase);
+  const boardId = useCallWhiteboard((s) => s.boardId);
+  const peer = useCallWhiteboard((s) => s.peerAccountId);
+  const name = useChat(
+    (s) =>
+      peer &&
+      (rosterProjection(s.peers).contactForAccount(peer)?.name ||
+        shortId(peer, 12)),
+  );
+  const ended = phase === "ended";
+  const live = useRef(false);
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<
+    "exportError" | "saved" | "sent" | null
+  >(null);
+  const [preview, setPreview] = useState<{
+    blob: Blob;
+    url: string;
+    current: () => boolean;
+  } | null>(null);
+  const [savedPath, setSavedPath] = useState("");
+  const [sent, setSent] = useState(false);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  useEffect(
+    () => () => {
+      if (preview) URL.revokeObjectURL(preview.url);
+    },
+    [preview],
+  );
+
+  const run = async (action: "preview" | "send" | "save") => {
+    if (busyRef.current) return;
+    const lease = captureChatOwnership();
+    const current = () =>
+      live.current &&
+      lease.current() &&
+      useCallWhiteboard.getState().boardId === boardId &&
+      useCallWhiteboard.getState().phase === phase;
+    if (!current() || (preview && !preview.current())) return;
+    busyRef.current = true;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      if (action === "preview" && svg.current) {
+        const blob = await renderWhiteboardSnapshot(svg.current);
+        if (current()) {
+          setSent(false);
+          setPreview({ blob, url: URL.createObjectURL(blob), current });
+        }
+      } else if (preview && action === "save") {
+        const path = await saveWhiteboardSnapshot(preview.blob, current);
+        if (path && current()) {
+          setSavedPath(path);
+          setFeedback("saved");
+        }
+      } else if (preview && action === "send" && peer && !sent) {
+        if (
+          (await sendWhiteboardSnapshot(preview.blob, peer, current)) &&
+          current()
+        ) {
+          setFeedback("sent");
+          setSent(true);
+        }
+      }
+    } catch {
+      if (current()) setFeedback("exportError");
+    } finally {
+      busyRef.current = false;
+      if (live.current) setBusy(false);
+    }
+  };
+  if (phase === "ending")
+    return (
+      <section hidden={hidden}>
+        <p role="status" className="px-3 py-2 text-sm">
+          {t("whiteboard.ending")}
+        </p>
+        <CallWhiteboardPicture />
+      </section>
+    );
+  return (
+    <section hidden={hidden} aria-label={t("whiteboard.title")}>
+      <div className="flex flex-wrap items-center gap-1 px-3 py-2">
+        <Presentation
+          aria-hidden="true"
+          className="h-4 w-4 text-muted-foreground"
+        />
+        <h2 className="mr-auto text-sm font-semibold">
+          {t(ended ? "whiteboard.ended" : "whiteboard.title")}
+        </h2>
+        {ended ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={useCallWhiteboard.getState().dismiss}
+          >
+            {t(
+              sent || feedback === "saved"
+                ? "whiteboard.close"
+                : "whiteboard.discard",
+            )}
+          </Button>
+        ) : (
+          <>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onCollapse}
+              disabled={busy}
+            >
+              <ChevronDown />
+              {t("whiteboard.collapse")}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={useCallWhiteboard.getState().end}
+            >
+              {t("whiteboard.end")}
+            </Button>
+          </>
+        )}
+      </div>
+      {preview ? (
+        <>
+          <img
+            src={preview.url}
+            alt={t("whiteboard.preview")}
+            className="block aspect-video w-full object-contain"
+          />
+          <div className="flex flex-wrap items-center justify-end gap-2 p-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setPreview(null);
+                setFeedback(null);
+              }}
+            >
+              {t("whiteboard.back")}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void run("save")}
+            >
+              <Download />
+              {t("whiteboard.save")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={busy || !peer || sent}
+              onClick={() => void run("send")}
+            >
+              <Send />
+              {t("whiteboard.send", { name })}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          {ended ? (
+            <CallWhiteboardPicture svgRef={svg} />
+          ) : (
+            <CallWhiteboardCanvas svgRef={svg} />
+          )}
+          <div className="flex justify-end px-3 pb-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void run("preview")}
+            >
+              <ImageIcon />
+              {t("whiteboard.preview")}
+            </Button>
+          </div>
+        </>
+      )}
+      {feedback && (
+        <p
+          role={feedback === "exportError" ? "alert" : "status"}
+          className="break-all px-3 pb-2 text-sm"
+        >
+          {t(`whiteboard.${feedback}`, { path: savedPath })}
+        </p>
+      )}
+    </section>
+  );
+}

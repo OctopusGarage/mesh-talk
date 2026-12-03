@@ -338,6 +338,32 @@ impl Store {
         Ok((out,next))
     })
     }
+    /// Physical targets only. At most 64 indexed existence probes are needed.
+    pub fn has_selected_raw(
+        &self,
+        state: &State,
+        conversation: ConversationId,
+        stamp: [u8; 32],
+        through: i64,
+    ) -> Result<bool, LogError> {
+        self.checked(|c| {
+            Ok(c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM reaction_query_targets t WHERE t.query=?1
+                 AND EXISTS(SELECT 1 FROM reaction_decoded d WHERE d.account=?2
+                 AND d.scope=?3 AND d.stamp=?4 AND d.target=t.target AND d.ordinal<=?5))",
+            )?
+            .query_row(
+                params![
+                    state.id.as_slice(),
+                    self.owner.account().as_slice(),
+                    conversation.as_bytes().as_slice(),
+                    stamp.as_slice(),
+                    through
+                ],
+                |row| row.get(0),
+            )?)
+        })
+    }
     pub fn raw_page(
         &self,
         state: &State,

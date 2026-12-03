@@ -16,7 +16,9 @@ use super::node::{Node, now_millis};
 use crate::eventlog::LogError;
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::node::NodeError;
-use crate::node::conversation::{account_conversation_id, dm_conversation_id};
+use crate::node::conversation::account_conversation_id;
+#[cfg(test)]
+use crate::node::conversation::dm_conversation_id;
 use crate::node::dm_envelope::RecallEnvelope;
 #[cfg(test)]
 use crate::storage::record_log::EncryptedRecordLog;
@@ -287,35 +289,16 @@ impl Node {
             ));
         }
 
-        let envelope = RecallEnvelope::new(
+        let control = super::dm::AccountControl::Recall(RecallEnvelope::new(
             my_account.clone(),
             target_account_id.to_string(),
             *target.as_bytes(),
-        )
-        .encode();
-        let mut deliveries = Vec::new();
-        authorize(&mut || {
-            for peer in self.account_fanout_targets(target_account_id) {
-                let Ok(sealed) =
-                    crate::dm::seal(&self.identity, &peer.public.x25519_pub, &envelope)
-                else {
-                    continue;
-                };
-                let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-                if self.append_event(conv, EventKind::Delete, sealed).is_ok() {
-                    deliveries.push((peer, conv));
-                }
-            }
-            // Account recalls retain their best-effort fanout contract, including
-            // a durable local recall when every destination is currently unavailable.
+        ));
+        self.publish_account_control(control, authorize, || {
             self.record_my_recall(acct_conv, target, wall)?;
             self.publish_own_account_recall(target_account_id, target, wall)
-        })?;
-        for (peer, conv) in deliveries {
-            self.deliver_direct(&peer, conv).await.ok();
-            self.replicate_to_post_office(conv).await.ok();
-        }
-        Ok(())
+        })
+        .await
     }
 
     /// Recall (unsend) one of OUR OWN channel messages by its event id. Fails if the message
@@ -354,6 +337,11 @@ impl Node {
             let event = log
                 .get(&target)?
                 .ok_or_else(|| NodeError::Channel("unknown message".into()))?;
+            if event.conversation_id != channel {
+                return Err(NodeError::Channel(
+                    "recall target belongs to another group".into(),
+                ));
+            }
             if event.author != me {
                 return Err(NodeError::Channel(
                     "can only recall your own message".into(),
@@ -372,44 +360,12 @@ impl Node {
             ));
         }
 
-        let (members, epoch) = {
-            let book = self.channels.lock().expect("channels mutex not poisoned");
-            let state = book
-                .state(&channel)
-                .ok_or_else(|| NodeError::Channel(format!("unknown channel {channel:?}")))?;
-            if !self.channel_identity_is_current(state)? {
-                return Err(NodeError::Channel("not a channel member".into()));
-            }
-            (state.recipient_members(), state.epoch())
-        };
-        let payload = DeletePayload { target };
-        let sealed =
-            crate::node::channel::SealedPayload::seal(&self.identity, &members, &payload.encode())
-                .map_err(|e| NodeError::Channel(format!("recall seal failed: {e}")))?;
-        authorize(&mut || {
-            let _membership = self
-                .channel_membership_commit
-                .lock()
-                .expect("channel membership commit lock");
-            {
-                let book = self.channels.lock().expect("channels lock");
-                let state = book
-                    .state(&channel)
-                    .ok_or_else(|| NodeError::Channel("unknown channel".into()))?;
-                if state.epoch() != epoch || !self.channel_identity_is_current(state)? {
-                    return Err(NodeError::Channel(
-                        "channel membership changed; retry the operation".into(),
-                    ));
-                }
-            }
-            self.append_event(channel, EventKind::Delete, sealed.encode())?;
-            self.record_my_recall(channel, target, wall)
-        })?;
-        self.distribute_channel(channel, &members).await;
-        Ok(())
+        let action = super::message_actions::ChannelControl::Recall { target, wall };
+        self.publish_channel_control(channel, action, authorize)
+            .await
     }
 
-    fn record_my_recall(
+    pub(super) fn record_my_recall(
         &self,
         conv: ConversationId,
         target: EventId,
@@ -419,7 +375,9 @@ impl Node {
             .lock()
             .expect("recalls mutex not poisoned")
             .record(conv, target, wall_clock)
-            .map_err(NodeError::Log)
+            .map_err(NodeError::Log)?;
+        self.note_ui_change();
+        Ok(())
     }
 
     /// Selected-row visibility. The caller supplies the author from its already
@@ -821,6 +779,12 @@ mod acceptance_tests {
             target
         };
         super::super::test_support::settle_group_metadata(&node, channel);
+        let other = node.create_channel("other", vec![]).await.unwrap();
+        assert!(matches!(
+            node.recall_channel(other, target.id).await,
+            Err(NodeError::Channel(reason)) if reason == "recall target belongs to another group"
+        ));
+        assert!(node.recalls.lock().unwrap().targets(&other).is_empty());
         assert!(matches!(
             node.recall_channel(channel, target.id).await,
             Err(NodeError::Log(LogError::ClockExhausted))

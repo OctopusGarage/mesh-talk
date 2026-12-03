@@ -5,7 +5,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
 
-const { chatState, policyState } = vi.hoisted(() => ({
+const presenceState = vi.hoisted(() => ({
+  map: {} as import("@/lib/types").PresenceMap,
+}));
+
+const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
+  serialPoll: vi.fn(),
   chatState: {
     active: null as null | { kind: string; id: string; name: string },
     unread: { "account:alice": 2 },
@@ -87,11 +92,12 @@ vi.mock("@/store/auth", () => {
 });
 vi.mock("@/store/settings", () => ({
   useSettings: (selector: (state: unknown) => unknown) =>
-    selector({ callsEnabled: false }),
+    selector({ callsEnabled: false, mutedGroups: [] }),
 }));
 vi.mock("@/store/presence", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/store/presence")>()),
-  usePresence: (selector: (state: unknown) => unknown) => selector({ map: {} }),
+  usePresence: (selector: (state: typeof presenceState) => unknown) =>
+    selector(presenceState),
   usePresenceFor: () => ({ online: false, last_seen_secs: null }),
   presenceStatus: () => "offline",
   presenceLabel: () => "Offline",
@@ -118,7 +124,7 @@ vi.mock("@/components/GroupAvatar", () => ({
     createElement("span", {}, title),
 }));
 
-vi.mock("./useSerialPoll", () => ({ useSerialPoll: () => {} }));
+vi.mock("./useSerialPoll", () => ({ useSerialPoll: serialPoll }));
 vi.mock("./sidebar/SidebarUtilities", () => ({ SidebarUtilities: () => null }));
 import { Sidebar } from "./Sidebar";
 
@@ -153,9 +159,49 @@ beforeEach(async () => {
   chatState.myAccountId = "my-account";
   chatState.ready = true;
   chatState.favorites = {};
+  presenceState.map = {};
   policyState.contacts = {};
   policyState.loaded = true;
   await i18n.changeLanguage("en");
+});
+
+it("puts online contacts ahead of offline contacts while keeping pins and self first", () => {
+  chatState.accounts = ["away", "pinned", "zara", "unknown", "bob"].map(
+    (id) => ({ account_id: id, names: [id], device_count: 1 }),
+  );
+  chatState.favorites = { pinned: { pinned: true, custom_alias: null } };
+  presenceState.map = {
+    away: { online: false, last_seen_secs: 120 },
+    zara: { online: true, last_seen_secs: 0 },
+    bob: { online: true, last_seen_secs: 0 },
+  };
+  const order = () =>
+    Array.from(
+      renderToStaticMarkup(createElement(Sidebar)).matchAll(
+        /data-testid="conversation-row-([^"]+)"/g,
+      ),
+      (match) => match[1],
+    );
+  expect(order()).toEqual([
+    "pinned",
+    "my-account",
+    "zara",
+    "bob",
+    "away",
+    "unknown",
+  ]);
+  presenceState.map = {
+    ...presenceState.map,
+    zara: { online: false, last_seen_secs: 120 },
+  };
+  expect(order()).toEqual([
+    "pinned",
+    "my-account",
+    "bob",
+    "away",
+    "zara",
+    "unknown",
+  ]);
 });
 
 it("keeps previous-account history accessible outside the active group list", () => {
@@ -186,6 +232,24 @@ it("keeps previous-account history accessible outside the active group list", ()
   expect(history?.[1]).not.toMatch(/\bopen(?:=|\s|$)/u);
   expect(history?.[2]).toContain("<button");
   expect(history?.[2]).toContain("Prior group");
+});
+
+it("waits for the runtime before starting optional network probes", () => {
+  serialPoll.mockClear();
+  chatState.ready = false;
+  renderToStaticMarkup(createElement(Sidebar));
+  expect(serialPoll.mock.calls.map(([enabled]) => enabled)).toEqual([
+    false,
+    false,
+  ]);
+
+  serialPoll.mockClear();
+  chatState.ready = true;
+  renderToStaticMarkup(createElement(Sidebar));
+  expect(serialPoll.mock.calls.map(([enabled]) => enabled)).toEqual([
+    true,
+    true,
+  ]);
 });
 
 it("keeps Message Yourself available without peers or loaded contacts", () => {

@@ -290,14 +290,21 @@ impl OpaqueReceiveCache {
             (|| {
                 for page in pairs.chunks(128) {
                     source.check_barrier()?;
+                    let mut ids: Vec<_> = page.iter().map(|(outer, _)| outer.as_bytes()).collect();
+                    ids.sort_unstable();
+                    ids.dedup();
+                    let placeholders = vec!["?"; ids.len()].join(",");
                     let unchanged = source.profile().database().read(|c| {
-                        let mut statement = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2)")?;
-                        for (outer, _) in page {
-                            if !statement.query_row(params![mailbox.as_bytes().as_slice(), outer.as_bytes().as_slice()], |row| row.get::<_, bool>(0))? {
-                                return Ok(false);
-                            }
-                        }
-                        Ok(true)
+                        let mut statement = c.prepare_cached(&format!(
+                            "SELECT count(*) FROM opaque_retained_hints WHERE mailbox=? AND outer_id IN ({placeholders})"
+                        ))?;
+                        let bindings = std::iter::once(mailbox.as_bytes().as_slice())
+                            .chain(ids.iter().map(|id| id.as_slice()));
+                        let retained: i64 = statement.query_row(
+                            rusqlite::params_from_iter(bindings),
+                            |row| row.get(0),
+                        )?;
+                        Ok(retained == ids.len() as i64)
                     })?;
                     if unchanged {
                         continue;
@@ -305,14 +312,17 @@ impl OpaqueReceiveCache {
                     // put_on rechecks each existing key in the transaction.
                     // Parent synchronization stays outside the shared SQL guard.
                     source.check_write()?;
-                    let full = source.profile().database().transaction(|c| {
-                        for &(outer, inner) in page {
-                            if !Self::put_on(c, mailbox, outer, inner, self.record_bytes)? {
-                                return Ok(true);
+                    let full = source
+                        .profile()
+                        .database()
+                        .transport_hint_transaction(|c| {
+                            for &(outer, inner) in page {
+                                if !Self::put_on(c, mailbox, outer, inner, self.record_bytes)? {
+                                    return Ok(true);
+                                }
                             }
-                        }
-                        Ok(false)
-                    })?;
+                            Ok(false)
+                        })?;
                     if full {
                         return Ok(false);
                     }

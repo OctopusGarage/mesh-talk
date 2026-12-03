@@ -48,7 +48,10 @@ this classification does not prove that the author just composed it. Sender
 clock age is not used to guess network delay.
 
 Native catch-up alerts summarize unique external messages in each processing
-batch. Own-device/history replication is silent. Notification settings, focused
+batch. If the eight-receipt observation limit splits a batch, the alert worker
+continues from the last observed cursor after its one-second deadline, even
+without another incoming message. It parks again once the page is complete.
+Own-device/history replication is silent. Notification settings, focused
 conversation suppression, preview privacy and application lock rules still apply
 to summaries. Separate recovery passes can produce separate summaries; the app
 does not promise a single alert for an arbitrarily long disconnection.
@@ -116,10 +119,12 @@ still limits exact replay suppression; this is not an unlimited deletion journal
 
 Unread counters and pending-sender counters persist at the chat-store boundary,
 including explicit clear actions. The native badge writer coalesces changes to
-the latest total and reasserts it on focus/visibility changes. Failed writes retry
+the latest total. On foreground activation it reconciles unread state and writes
+the result once per frame, coalescing focus and visibility hints. Failed writes retry
 with exponential backoff from one second to thirty seconds. A five-second
 watchdog releases a stalled UI wait, with at most four unresolved native calls per
-installed writer. A stopped/replaced desktop, runtime or account cannot continue
+installed writer. When all four calls remain unresolved, the writer parks until a
+native call settles and then checks the latest total. A stopped/replaced desktop, runtime or account cannot continue
 its retry loop or update the replacement's diagnostic state. Native owner and
 revision admission still rejects obsolete commands. The unread review exposes
 update failures and a manual retry; an IPC acknowledgement does not prove the
@@ -147,12 +152,19 @@ estimates appear only for measured, incomplete progress.
 
 ## Local storage recovery
 
-A failed plaintext save pauses further group decryption instead of discarding a
-message whose receive key has already been consumed. Exact pending plaintext is
-retained with a 64-message, 8 MiB estimated-allocation budget, then retried
-with capped backoff even
+A failed plaintext save leaves the authoritative receiver checkpoint unchanged.
+The indexed path decrypts a bounded private candidate and installs the receiver
+checkpoint, transcript and reception evidence in the same transaction.
+Persisted ciphertext and the prior checkpoint remain available across process
+restart for work already durably admitted. Retry uses capped backoff even
 without a new peer connection. The uncommitted suffix stays ordered and recovery
 batch completion waits for persistence or an explicit suppression/expiry outcome.
+In-process retry covers recoverable failures with a usable database connection.
+A failed commit, failed rollback or fatal storage error invalidates that database
+owner. Recovery then requires reopening the profile after storage is restored.
+Local clear-history and retention identify retained channels through their
+membership evidence, independently of pending display projection, so they can
+suppress a durably admitted message before its plaintext becomes available.
 Successful rows are published in order; a separate metadata-only terminal
 completes the batch without retaining or republishing message plaintext. Desktop
 consumers handle this terminal before message deduplication or unread counting,
@@ -205,6 +217,9 @@ an exactly-once guarantee across arbitrary crashes or power loss.
   Initial presentation covers 200 rows; full snapshot coverage is tracked
   separately so expanding to 500 does not turn old history into fresh unread.
   Scoped coverage evidence survives lock/unlock without retaining message text.
+  The first durable-reception roster scan revisits retained baselines even
+  when the runtime revision is unchanged, so imports across a lock are visible.
+  Later rounds at that revision drain only the remaining queued work.
   Subsequent observed revisions discover newly imported external identities
   within retained snapshot coverage. This is not pagination over every retained
   historical row: imports outside that window do not receive exact unread

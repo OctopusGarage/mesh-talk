@@ -10,6 +10,15 @@ Use the marketplace or a local ZIP to extend your personal libraries.
 
 These screens offer marketplace installation and **Install ZIP** for a local pack. Read the offered version and choose the appropriate install, reinstall or replace action. Installed packs can be removed from their library.
 
+## Change the desktop app icon
+
+On macOS, Windows or Linux, open **Appearance & language → App icon → Browse
+icon packs**. Open a library and choose a design to apply it wherever the app
+and your desktop support its artwork. A design may include a Dock or shortcut
+icon, a menu bar or tray icon, a window icon, and the app's logo. Missing artwork
+uses the default. The selection is saved on this device. You can also import
+a local PNG or restore the default.
+
 ## Know what is shared
 
 The app starts without optional libraries. Install packs from the marketplace or a local ZIP. Installed packs remain available after upgrades; removed packs stay removed after restart.

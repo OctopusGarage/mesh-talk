@@ -4,7 +4,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
-import { useCalls } from "./calls";
+import { observeCallPeerRoster, useCalls } from "./calls";
+import { useCallWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
+import { applyChatCallSignal, stopChatCalls } from "./chatRuntimeEffects";
 import { useSettings } from "./settings";
 import { useAuth } from "./auth";
 
@@ -22,6 +24,9 @@ class FakePc extends EventTarget {
   ontrack: ((e: unknown) => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
   addTrack() {}
+  getTransceivers(): { sender: unknown; currentDirection: string }[] {
+    return [];
+  }
   async createOffer() {
     return { type: "offer", sdp: "OFFER" };
   }
@@ -77,6 +82,22 @@ afterEach(() => {
 });
 
 describe("onSignal — incoming offer", () => {
+  it("keeps group-protocol payloads out of the personal call receiver", () => {
+    useCalls.getState().onSignal({
+      from: "bob",
+      payload: JSON.stringify({
+        protocol: "group-voice-1",
+        group: "a".repeat(64),
+        kind: "offer",
+        callId: "unexpected",
+        sdp: "offer",
+        name: "Bob",
+        video: false,
+      }),
+    });
+    expect(useCalls.getState().phase).toBe("idle");
+  });
+
   it("a cancelled accept's late media failure cannot end a newer incoming call", async () => {
     let rejectMedia!: (error: unknown) => void;
     getUserMedia.mockImplementationOnce(
@@ -1194,6 +1215,396 @@ describe("terminal negotiation and timer ownership", () => {
     } finally {
       useCalls.getState().teardown();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe("window sharing", () => {
+  async function connectedVideo(direction = "sendrecv") {
+    const connections: FakePc[] = [];
+    const camera = { ...fakeTrack(), kind: "video" };
+    getUserMedia.mockResolvedValueOnce({
+      ...fakeStream(true),
+      getVideoTracks: () => [camera],
+    });
+    const sender = {
+      track: camera,
+      replaceTrack: vi.fn(async (_track: unknown) => {}),
+    };
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class extends FakePc {
+        constructor() {
+          super();
+          connections.push(this);
+        }
+        getTransceivers() {
+          return [{ sender, currentDirection: direction }];
+        }
+      },
+    );
+    useCalls.getState().onSignal(offer("bob", "window-call"));
+    await useCalls.getState().accept();
+    const [connection] = connections;
+    connection.connectionState = "connected";
+    connection.onconnectionstatechange?.();
+    return { camera, sender };
+  }
+
+  function capture(surface: string) {
+    const track = Object.assign(new EventTarget(), {
+      kind: "video",
+      readyState: "live",
+      stop: vi.fn(),
+      getSettings: () => ({ displaySurface: surface }),
+    });
+    return {
+      track,
+      stream: { getTracks: () => [track], getVideoTracks: () => [track] },
+    };
+  }
+
+  it("restores the camera when the selected window ends", async () => {
+    const { sender, camera } = await connectedVideo();
+    const { track, stream } = capture("window");
+    const getDisplayMedia = vi.fn(async () => stream);
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia },
+    });
+
+    await useCalls.getState().startWindowShare();
+    expect(getDisplayMedia).toHaveBeenCalledWith({
+      video: { displaySurface: "window", frameRate: { max: 15 } },
+      audio: false,
+    });
+    expect(sender.replaceTrack).toHaveBeenCalledWith(track);
+    expect(useCalls.getState().sharedWindow).toBe(stream);
+    track.dispatchEvent(new Event("ended"));
+    await flush();
+    expect(sender.replaceTrack).toHaveBeenLastCalledWith(camera);
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(useCalls.getState().sharedWindow).toBeNull();
+  });
+
+  it("rejects entire-screen capture before replacing the camera", async () => {
+    const { sender } = await connectedVideo();
+    const { track, stream } = capture("monitor");
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia,
+        getDisplayMedia: async () => stream,
+      },
+    });
+    await useCalls.getState().startWindowShare();
+    expect(sender.replaceTrack).not.toHaveBeenCalled();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(useCalls.getState().windowShareError).toBe("windowRequired");
+  });
+
+  it("does not request capture if video was never negotiated for sending", async () => {
+    const { sender } = await connectedVideo("inactive");
+    const getDisplayMedia = vi.fn();
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia },
+    });
+    await useCalls.getState().startWindowShare();
+    expect(useCalls.getState().windowShareAvailable).toBe(false);
+    expect(getDisplayMedia).not.toHaveBeenCalled();
+    expect(sender.replaceTrack).not.toHaveBeenCalled();
+  });
+
+  it("preserves the active call when the picker rejects capture", async () => {
+    const { sender } = await connectedVideo();
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia,
+        getDisplayMedia: async () => {
+          throw new DOMException("Denied", "NotAllowedError");
+        },
+      },
+    });
+    await useCalls.getState().startWindowShare();
+    expect(sender.replaceTrack).not.toHaveBeenCalled();
+    expect(useCalls.getState()).toMatchObject({
+      phase: "connected",
+      sharedWindow: null,
+      windowShareBusy: false,
+      windowShareError: "shareFailed",
+    });
+  });
+
+  it("releases a capture granted after hangup before using its track", async () => {
+    const { sender } = await connectedVideo();
+    const { track, stream } = capture("window");
+    let grant!: (value: typeof stream) => void;
+    vi.stubGlobal("navigator", {
+      mediaDevices: {
+        getUserMedia,
+        getDisplayMedia: () =>
+          new Promise<typeof stream>((resolve) => {
+            grant = resolve;
+          }),
+      },
+    });
+    const started = useCalls.getState().startWindowShare();
+    useCalls.getState().hangup();
+    grant(stream);
+    await started;
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(sender.replaceTrack).not.toHaveBeenCalled();
+    expect(useCalls.getState().sharedWindow).toBeNull();
+  });
+  it("ignores capture without a call and duplicate requests", async () => {
+    const getDisplayMedia = vi.fn();
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia },
+    });
+    await useCalls.getState().startWindowShare();
+    await useCalls.getState().stopWindowShare();
+    expect(getDisplayMedia).not.toHaveBeenCalled();
+    await connectedVideo();
+    const { stream } = capture("window");
+    getDisplayMedia.mockResolvedValue(stream);
+    await useCalls.getState().stopWindowShare();
+    await useCalls.getState().startWindowShare();
+    await useCalls.getState().startWindowShare();
+    expect(getDisplayMedia).toHaveBeenCalledOnce();
+  });
+  it("restores camera when capture ends during replacement", async () => {
+    const { sender, camera } = await connectedVideo();
+    const { stream, track } = capture("window");
+    sender.replaceTrack.mockImplementationOnce(async () => {
+      track.readyState = "ended";
+    });
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia: async () => stream },
+    });
+    await useCalls.getState().startWindowShare();
+    expect(sender.replaceTrack).toHaveBeenLastCalledWith(camera);
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(useCalls.getState()).toMatchObject({
+      sharedWindow: null,
+      windowShareBusy: false,
+    });
+  });
+  it("reports restoration failure and releases capture", async () => {
+    const { sender } = await connectedVideo();
+    const { stream, track } = capture("window");
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia: async () => stream },
+    });
+    await useCalls.getState().startWindowShare();
+    sender.replaceTrack.mockRejectedValueOnce(new Error("unavailable"));
+    await useCalls.getState().stopWindowShare();
+    expect(track.stop).toHaveBeenCalledOnce();
+    expect(useCalls.getState()).toMatchObject({
+      sharedWindow: null,
+      windowShareBusy: false,
+      windowShareError: "restoreFailed",
+    });
+  });
+  it.each(["resolve", "reject"])(
+    "ignores stale replacement %s",
+    async (outcome) => {
+      const { sender } = await connectedVideo();
+      const { stream, track } = capture("window");
+      let resolve!: () => void;
+      let reject!: (error: Error) => void;
+      sender.replaceTrack.mockImplementationOnce(
+        () =>
+          new Promise<void>((yes, no) => {
+            resolve = yes;
+            reject = no;
+          }),
+      );
+      vi.stubGlobal("navigator", {
+        mediaDevices: { getUserMedia, getDisplayMedia: async () => stream },
+      });
+      const started = useCalls.getState().startWindowShare();
+      await Promise.resolve();
+      useCalls.getState().hangup();
+      if (outcome === "resolve") resolve();
+      else reject(new Error("retired"));
+      await started;
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        sharedWindow: null,
+        windowShareError: null,
+      });
+    },
+  );
+});
+
+describe("call-owned collaborative whiteboard", () => {
+  it.each(["auth generation", "second call after declined ring", "teardown"])(
+    "retires the original peer snapshot on %s",
+    async (retirement) => {
+      const channel = {
+        label: WHITEBOARD_CHANNEL,
+        ordered: true,
+        readyState: "open",
+        bufferedAmount: 0,
+        close: vi.fn(),
+        send: vi.fn(),
+        onmessage: null as ((e: { data: string }) => void) | null,
+      };
+      class IncomingPc extends FakePc {
+        ondatachannel: ((e: { channel: typeof channel }) => void) | null = null;
+        async createAnswer() {
+          this.ondatachannel?.({ channel });
+          return super.createAnswer();
+        }
+      }
+      vi.stubGlobal("RTCPeerConnection", IncomingPc);
+      const advertise = (user_id: string, account_id: string) =>
+        observeCallPeerRoster([
+          { user_id, account_id, name: user_id, addr: "", post_office: false },
+        ]);
+      useCalls.getState().onSignal(offer("bob-device", "board-call"));
+      if (retirement === "teardown") advertise("bob-device", "bob-account");
+      await useCalls.getState().accept();
+      const late = channel.onmessage;
+      const receive = (kind: string) =>
+        late?.({ data: JSON.stringify({ kind, board: "original-board" }) });
+      if (retirement === "auth generation")
+        advertise("bob-device", "bob-account");
+      receive("hello");
+      receive("invite");
+      useCallWhiteboard.getState().accept();
+      expect(
+        useCallWhiteboard.getState().commit({
+          kind: "pen",
+          points: [{ x: 0, y: 0 }],
+          width: 1,
+          color: "#ffffff",
+        }),
+      ).toBe(true);
+      useCalls.getState().hangup();
+      if (retirement === "second call after declined ring") {
+        useCalls.getState().onSignal(offer("carol-device", "late-roster-call"));
+        advertise("carol-device", "carol-account");
+        expect(useCallWhiteboard.getState().peerAccountId).toBeNull();
+        advertise("bob-device", "bob-account");
+        useCalls.getState().decline();
+      }
+      advertise("bob-device", "different-account");
+      expect(useCallWhiteboard.getState()).toMatchObject({
+        phase: "ended",
+        peerAccountId: "bob-account",
+        objects: [expect.anything()],
+      });
+      if (retirement === "auth generation")
+        useAuth.setState((s) => ({ generation: s.generation + 1 }));
+      else if (retirement === "second call after declined ring") {
+        useCalls.getState().onSignal(offer("carol-device", "new-call"));
+        useCalls.getState().decline();
+        expect(useCallWhiteboard.getState()).toMatchObject({
+          phase: "ended",
+          peerAccountId: "bob-account",
+          objects: [expect.anything()],
+        });
+        useCalls.getState().onSignal(offer("carol-device", "another-call"));
+        await useCalls.getState().accept();
+        useCalls.getState().hangup();
+      } else useCalls.getState().teardown();
+      receive("hello");
+      expect(useCallWhiteboard.getState()).toMatchObject({
+        phase: "unavailable",
+        boardId: null,
+        peerAccountId: null,
+        objects: [],
+      });
+    },
+  );
+});
+
+describe("call data-channel negotiation", () => {
+  function channel() {
+    return {
+      label: WHITEBOARD_CHANNEL,
+      ordered: true,
+      readyState: "open",
+      bufferedAmount: 0,
+      close: vi.fn(),
+      send: vi.fn(),
+    };
+  }
+  const target = { name: "Bob", accountId: "bob", deviceIds: ["bob-device"] };
+
+  it("opens an ordered board for the account being called", async () => {
+    const board = channel();
+    const create = vi.fn(() => board);
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class extends FakePc {
+        createDataChannel = create;
+      },
+    );
+    await useCalls.getState().startCall(target, false);
+    expect(create).toHaveBeenCalledWith(WHITEBOARD_CHANNEL, { ordered: true });
+    expect(board.send).toHaveBeenCalledOnce();
+    expect(useCallWhiteboard.getState().peerAccountId).toBe("bob");
+    useAuth.setState((s) => ({ user: s.user }));
+    expect(board.close).not.toHaveBeenCalled();
+    stopChatCalls();
+    expect(board.close).toHaveBeenCalledOnce();
+  });
+
+  it("rejects duplicate and retired incoming channels", async () => {
+    let deliver!: (event: { channel: ReturnType<typeof channel> }) => void;
+    vi.stubGlobal(
+      "RTCPeerConnection",
+      class extends FakePc {
+        ondatachannel: typeof deliver | null = null;
+        async createAnswer() {
+          deliver = this.ondatachannel!;
+          return super.createAnswer();
+        }
+      },
+    );
+    const peer = {
+      user_id: "bob-device",
+      account_id: "bob",
+      name: "Bob",
+      addr: "",
+      post_office: false,
+    };
+    const direct = offer(peer.user_id, "incoming");
+    applyChatCallSignal(direct, "alice", [peer]);
+    await useCalls.getState().accept();
+    const accepted = channel();
+    deliver({ channel: accepted });
+    expect(useCallWhiteboard.getState().peerAccountId).toBe(peer.account_id);
+    const duplicate = channel();
+    deliver({ channel: duplicate });
+    expect(duplicate.close).toHaveBeenCalledOnce();
+    useCalls.getState().hangup();
+    const retired = channel();
+    deliver({ channel: retired });
+    expect(retired.close).toHaveBeenCalledOnce();
+    expect(accepted.close).toHaveBeenCalledOnce();
+  });
+
+  it("routes group signaling without passing it to the direct call receiver", () => {
+    const onSignal = vi.spyOn(useCalls.getState(), "onSignal");
+    try {
+      applyChatCallSignal(
+        {
+          from: "alice",
+          payload: JSON.stringify({
+            protocol: "group-voice-1",
+            kind: "leave",
+            group: "work",
+            meeting: "meeting",
+          }),
+        },
+        "alice",
+        [],
+      );
+      expect(onSignal).not.toHaveBeenCalled();
+    } finally {
+      onSignal.mockRestore();
     }
   });
 });

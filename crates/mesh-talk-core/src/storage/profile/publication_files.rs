@@ -46,6 +46,20 @@ pub(super) fn source_layout(root: &Path, event: &Path) -> Result<[PathBuf; 2], L
 }
 
 pub(crate) fn inspect_regular(path: &Path) -> Result<bool, LogError> {
+    let present = inspect_path_type(path)?;
+    #[cfg(windows)]
+    if present {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(0x0020_0000)
+            .open(path)?;
+        super::require_single_link(&file)?;
+    }
+    Ok(present)
+}
+
+fn inspect_path_type(path: &Path) -> Result<bool, LogError> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -60,10 +74,6 @@ pub(crate) fn inspect_regular(path: &Path) -> Result<bool, LogError> {
         if metadata.file_attributes() & 0x400 != 0 {
             return Err(invalid("publication path must not be a reparse point"));
         }
-        let mut options = OpenOptions::new();
-        use std::os::windows::fs::OpenOptionsExt;
-        options.read(true).custom_flags(0x0020_0000);
-        super::require_single_link(&options.open(path)?)?;
     }
     #[cfg(unix)]
     {
@@ -76,8 +86,14 @@ pub(crate) fn inspect_regular(path: &Path) -> Result<bool, LogError> {
 }
 
 pub(crate) fn reader(path: &Path) -> Result<File, LogError> {
-    if !inspect_regular(path)? {
-        return Err(invalid("missing publication source"));
+    open_regular(path)?
+        .map(|(file, _)| file)
+        .ok_or_else(|| invalid("missing publication source"))
+}
+
+fn open_regular(path: &Path) -> Result<Option<(File, fs::Metadata)>, LogError> {
+    if !inspect_path_type(path)? {
+        return Ok(None);
     }
     let mut options = OpenOptions::new();
     options.read(true);
@@ -92,10 +108,26 @@ pub(crate) fn reader(path: &Path) -> Result<File, LogError> {
         options.custom_flags(0x0020_0000);
     }
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(invalid("publication source changed type"));
     }
-    Ok(file)
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if metadata.nlink() != 1 {
+            return Err(invalid("publication path must not have hardlink aliases"));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if metadata.file_attributes() & 0x400 != 0 {
+            return Err(invalid("publication path must not be a reparse point"));
+        }
+        super::require_single_link(&file)?;
+    }
+    Ok(Some((file, metadata)))
 }
 
 pub(super) fn private_file(path: &Path) -> Result<File, LogError> {
@@ -111,58 +143,52 @@ pub(super) fn private_file(path: &Path) -> Result<File, LogError> {
 
 pub(crate) fn stream_identity(path: &Path) -> Result<(u64, Vec<u8>), LogError> {
     observe("hash");
-    let mut file = reader(path)?;
-    let mut hash = Sha256::new();
-    let mut size = 0u64;
-    let mut buffer = [0; 65536];
-    loop {
-        let n = file.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        size = size
-            .checked_add(n as u64)
-            .ok_or_else(|| invalid("source too large"))?;
-        hash.update(&buffer[..n]);
-    }
-    Ok((size, hash.finalize().to_vec()))
+    stream_identity_to(reader(path)?, std::io::sink())
 }
 
 pub(crate) fn copy(source: &Path, target: &Path) -> Result<(u64, Vec<u8>), LogError> {
-    let mut source = reader(source)?;
+    let source = reader(source)?;
     let mut target = private_file(target)?;
-    let mut buffer = [0; 65536];
+    let identity = stream_identity_to(source, &mut target)?;
+    target.sync_all()?;
+    Ok(identity)
+}
+
+fn stream_identity_to(
+    mut source: File,
+    mut target: impl Write,
+) -> Result<(u64, Vec<u8>), LogError> {
     let mut hash = Sha256::new();
     let mut size = 0u64;
+    let mut buffer = [0; 65536];
     loop {
         let n = source.read(&mut buffer)?;
         if n == 0 {
             break;
         }
         target.write_all(&buffer[..n])?;
-        hash.update(&buffer[..n]);
         size = size
             .checked_add(n as u64)
             .ok_or_else(|| invalid("source too large"))?;
+        hash.update(&buffer[..n]);
     }
-    target.sync_all()?;
     Ok((size, hash.finalize().to_vec()))
 }
 
 pub(super) fn matches_raw(path: &Path, source: &Source) -> Result<bool, LogError> {
-    if !inspect_regular(path)? {
+    let Some((file, _)) = open_regular(path)? else {
         return Ok(false);
-    }
-    let (size, hash) = stream_identity(path)?;
+    };
+    observe("hash");
+    let (size, hash) = stream_identity_to(file, std::io::sink())?;
     Ok(size == source.raw_size && Some(hash) == source.raw_hash)
 }
 
 pub(crate) fn matches_stub(path: &Path, stub: &[u8]) -> Result<bool, LogError> {
-    if !inspect_regular(path)? {
+    let Some((mut file, metadata)) = open_regular(path)? else {
         return Ok(false);
-    }
-    let mut file = reader(path)?;
-    if file.metadata()?.len() != stub.len() as u64 {
+    };
+    if metadata.len() != stub.len() as u64 {
         return Ok(false);
     }
     let mut actual = [0; 54];
@@ -352,5 +378,35 @@ pub(super) fn same_file(left: &Path, right: &Path) -> Result<bool, LogError> {
         Err(invalid(
             "platform cannot verify existing profile source aliases",
         ))
+    }
+}
+
+#[cfg(test)]
+mod reader_tests {
+    use super::*;
+
+    #[test]
+    fn published_stub_checks_current_file_type_length_and_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("source");
+        let stub = [1; 54];
+        assert!(!matches_stub(&path, &stub).unwrap());
+        fs::write(&path, stub).unwrap();
+        assert!(matches_stub(&path, &stub).unwrap());
+        fs::write(&path, [2; 54]).unwrap();
+        assert!(!matches_stub(&path, &stub).unwrap());
+        fs::write(&path, [1; 53]).unwrap();
+        assert!(!matches_stub(&path, &stub).unwrap());
+        fs::write(&path, stub).unwrap();
+        let alias = root.path().join("alias");
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(matches_stub(&path, &stub).is_err());
+        fs::remove_file(&alias).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&path, &alias).unwrap();
+            assert!(matches_stub(&alias, &stub).is_err());
+        }
+        assert!(matches_stub(root.path(), &stub).is_err());
     }
 }

@@ -1,5 +1,5 @@
 import { test, expect } from "./tauri-mock";
-import { enterChat } from "./helpers/session";
+import { BOB, enterChat } from "./helpers/session";
 import { expectDialogFitsViewport } from "./helpers/ui-audit";
 
 test.use({ viewport: { width: 760, height: 520 } });
@@ -280,6 +280,11 @@ test("a signed update offers one-click installation and retries authorization wi
   page,
 }) => {
   await enterChat(page);
+  const bob = page.getByTestId(`conversation-row-${BOB.account}`);
+  const composer = page.getByTestId("composer-input");
+  const draft = "Unfinished update draft 中文 👋";
+  await bob.click();
+  await composer.fill(draft);
   await page.evaluate(() => {
     const window_ = window as unknown as {
       __TAURI_INTERNALS__: {
@@ -322,6 +327,9 @@ test("a signed update offers one-click installation and retries authorization wi
         window_.__installedUpdate = {
           version: args.version,
           channel: args.updateChannel,
+          persistedDrafts: localStorage.getItem(
+            "mock-drafts-u_self:acc_self_aaaa1111",
+          ),
         };
         if (++window_.__updateInstallations === 1)
           throw new Error("Authorization canceled");
@@ -361,7 +369,18 @@ test("a signed update offers one-click installation and retries authorization wi
         result.__installedUpdate,
       ];
     }),
-  ).toEqual([1, 2, { version: "0.4.5", channel: "stable" }]);
+  ).toEqual([
+    1,
+    2,
+    {
+      version: "0.4.5",
+      channel: "stable",
+      persistedDrafts: expect.stringContaining(draft),
+    },
+  ]);
+  await enterChat(page);
+  await bob.click();
+  await expect(composer).toHaveValue(draft);
 });
 
 test("incremental preparation and full fallback show truthful progress and cancellation prevents installation", async ({

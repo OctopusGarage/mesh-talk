@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { parsePack, type PackBase, type CustomizationPack } from "@/lib/pack";
+import { digest } from "@/lib/marketplace";
 import { verifyPackImages } from "@/lib/packImages";
 import type { DocumentVersion } from "@/lib/api/accountDocuments";
 import { captureRuntimeOwner } from "./ownership";
@@ -24,10 +25,22 @@ export interface PackScope {
   account: string;
   session?: string;
 }
+export interface PackMarketplaceOrigin {
+  url: string;
+  sha256: string;
+}
+interface MarketplaceInstall {
+  expected: string;
+  origin: PackMarketplaceOrigin;
+  current: () => boolean;
+  allowSourceChange?: boolean;
+}
+
 export interface StoredPack {
   id: string;
   pack: CustomizationPack | null;
   archive: Uint8Array | null;
+  marketplaceOrigin?: PackMarketplaceOrigin;
   sequence: number;
   pending: boolean;
   version: DocumentVersion | null;
@@ -94,10 +107,22 @@ function catalogRow(row: StoredPack): PackCatalogRow {
   return {
     id: row.id,
     pack: row.pack ? packMetadata(row.pack) : null,
+    marketplaceOrigin: row.marketplaceOrigin,
     sequence: row.sequence,
     pending: row.pending,
     version: row.version,
   };
+}
+function catalogContentToken(
+  id: string,
+  row: PackCatalogRow | undefined,
+  publicVersion: string | undefined,
+): string {
+  return JSON.stringify(
+    row
+      ? [id, row.sequence, row.version, Boolean(row.pack)]
+      : [id, "public", publicVersion],
+  );
 }
 export interface PackStorage {
   setScope?(scope: PackScope | null): void;
@@ -133,6 +158,7 @@ interface PacksState {
   prepareTheme(id: string): Promise<boolean>;
   linkedVersion(id: string): DocumentVersion | null;
   contentToken(id: string): string;
+  marketplaceOrigin(id: string): PackMarketplaceOrigin | undefined;
   /** Selected point lookup settled for this exact scope, before full enumeration. */
   preparedThemeId: string | null;
   setScope(
@@ -144,6 +170,7 @@ interface PacksState {
   install(
     bytes: Uint8Array,
     requirePack?: (pack: CustomizationPack) => void,
+    marketplace?: MarketplaceInstall,
   ): Promise<CustomizationPack>;
   remove(id: string): Promise<void>;
   pendingChanges(): Promise<StoredPack[]>;
@@ -521,7 +548,7 @@ export function createPacksStore(
       };
       return { scope, current, requireCurrent };
     };
-    let rowsSnapshot: PackCatalogRow[] = [];
+    let rowsSnapshot = new Map<string, PackCatalogRow>();
     let themeRequest = 0;
     let desiredThemeId: string | undefined;
     let themeLoading: { key: string; task: Promise<boolean> } | undefined;
@@ -550,20 +577,31 @@ export function createPacksStore(
       const previous = new Map(
         get().packs.map((pack) => [
           pack.id,
-          { pack, token: get().contentToken(pack.id) },
+          {
+            pack,
+            token: catalogContentToken(
+              pack.id,
+              rowsSnapshot.get(pack.id),
+              pack.version,
+            ),
+          },
         ]),
       );
       publicSnapshot = bundled;
-      rowsSnapshot = rows;
-      const overrides = new Set(rows.map((row) => row.id));
+      rowsSnapshot = new Map(rows.map((row) => [row.id, row]));
       set({
         packs: ordered(
           [
-            ...publicSnapshot.filter((pack) => !overrides.has(pack.id)),
+            ...publicSnapshot.filter((pack) => !rowsSnapshot.has(pack.id)),
             ...rows.flatMap((row) => (row.pack ? [row.pack] : [])),
           ].map((pack) => {
             const old = previous.get(pack.id);
-            return old?.token === get().contentToken(pack.id) ? old.pack : pack;
+            const token = catalogContentToken(
+              pack.id,
+              rowsSnapshot.get(pack.id),
+              pack.version,
+            );
+            return old?.token === token ? old.pack : pack;
           }),
         ),
         loaded: true,
@@ -592,7 +630,7 @@ export function createPacksStore(
         io.setScope?.(owner && account ? { owner, account, session } : null);
         loading = undefined;
         busy.clear();
-        rowsSnapshot = [];
+        rowsSnapshot.clear();
         revisions.clear();
         desiredThemeId = undefined;
         themeLoading = undefined;
@@ -621,19 +659,18 @@ export function createPacksStore(
         }
       },
       contentToken(id) {
-        const row = rowsSnapshot.find((row) => row.id === id);
-        return JSON.stringify(
-          row
-            ? [id, row.sequence, row.version, Boolean(row.pack)]
-            : [
-                id,
-                "public",
-                get().packs.find((pack) => pack.id === id)?.version,
-              ],
+        const row = rowsSnapshot.get(id);
+        return catalogContentToken(
+          id,
+          row,
+          row ? undefined : get().packs.find((pack) => pack.id === id)?.version,
         );
       },
+      marketplaceOrigin(id) {
+        return rowsSnapshot.get(id)?.marketplaceOrigin;
+      },
       linkedVersion(id) {
-        const row = rowsSnapshot.find((row) => row.id === id);
+        const row = rowsSnapshot.get(id);
         return row && !row.pending ? row.version : null;
       },
       async readPack(id, current) {
@@ -739,7 +776,7 @@ export function createPacksStore(
           if (themeLoading?.task === task) themeLoading = undefined;
         }
       },
-      async install(bytes, requirePack) {
+      async install(bytes, requirePack, marketplace) {
         const lease = capture();
         if (!lease.scope) throw new Error("Account identity is not ready");
         const pack = parsePack(bytes);
@@ -756,18 +793,32 @@ export function createPacksStore(
             lease.requireCurrent();
             if (busy.get(pack.id) !== token)
               throw new Error("Library edit superseded");
+            const bundled = publicSnapshot.find((item) => item.id === pack.id);
             if (
-              conflict(
-                previous?.pack ??
-                  get().packs.find((item) => item.id === pack.id),
-                pack,
-              )
+              marketplace &&
+              (!marketplace.current() ||
+                catalogContentToken(pack.id, previous, bundled?.version) !==
+                  marketplace.expected)
             )
-              throw new PackIdConflictError();
+              throw new Error(
+                "Installed pack or marketplace changed. Review and try again.",
+              );
+            const installed = previous ? previous.pack : bundled;
+            if (
+              marketplace &&
+              installed &&
+              previous?.marketplaceOrigin?.url !== marketplace.origin.url &&
+              !marketplace.allowSourceChange
+            )
+              throw new Error(
+                "Confirm replacement from a different marketplace source.",
+              );
+            if (conflict(installed, pack)) throw new PackIdConflictError();
             return {
               id: pack.id,
               pack,
               archive: bytes.slice(),
+              marketplaceOrigin: marketplace?.origin,
               sequence: (previous?.sequence ?? 0) + 1,
               pending: true,
               version: previous?.version ?? null,
@@ -855,10 +906,8 @@ export function createPacksStore(
             return undefined;
           return { ...previous, pending: false, version };
         });
-        if (result && lease.current())
-          rowsSnapshot = rowsSnapshot.map((row) =>
-            row.id === id ? catalogRow(result) : row,
-          );
+        if (result && lease.current() && rowsSnapshot.has(id))
+          rowsSnapshot.set(id, catalogRow(result));
       },
       async applyLinked(id, bytes, version, current) {
         const lease = capture();
@@ -872,6 +921,7 @@ export function createPacksStore(
         if (!lease.current() || !current() || busy.has(id)) return false;
         // Fresh metadata is an admission optimization, never a stored authority
         // result. Mutations still reread the row atomically in the write transaction.
+        let matchingOrigin: PackMarketplaceOrigin | undefined;
         const inspect = io.getCatalog ?? io.get;
         if (inspect) {
           const revision = revisions.get(id);
@@ -889,6 +939,20 @@ export function createPacksStore(
             compareVersions(previous.version, version) >= 0
           )
             return true;
+          if (
+            bytes &&
+            previous?.marketplaceOrigin &&
+            (await digest(bytes).catch(() => undefined)) ===
+              previous.marketplaceOrigin.sha256
+          )
+            matchingOrigin = previous.marketplaceOrigin;
+          if (
+            !lease.current() ||
+            !current() ||
+            busy.has(id) ||
+            revisions.get(id) !== revision
+          )
+            return false;
         }
         invalidate(id);
         let applied = false;
@@ -915,6 +979,12 @@ export function createPacksStore(
             id,
             pack,
             archive: bytes?.slice() ?? null,
+            marketplaceOrigin:
+              matchingOrigin &&
+              matchingOrigin.url === previous?.marketplaceOrigin?.url &&
+              matchingOrigin.sha256 === previous.marketplaceOrigin.sha256
+                ? matchingOrigin
+                : undefined,
             sequence: previous?.sequence ?? 0,
             pending: false,
             version,

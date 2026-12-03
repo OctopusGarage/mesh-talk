@@ -160,7 +160,7 @@ impl Node {
         + Send,
     ) -> Result<(), NodeError> {
         let mut delivery = Vec::new();
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let mut store = self.profiles.lock().expect("profiles mutex not poisoned");
             if let Some(mut profile) = store.get(&self.account_id())? {
                 if profile.avatar == avatar {
@@ -179,7 +179,7 @@ impl Node {
                         NodeError::InvalidInput("account profile revision exhausted".into())
                     })?
                     .max(super::node::now_millis());
-                profile.avatar = avatar.clone();
+                profile.avatar = avatar;
                 profile.resign(&self.account);
                 if !store.record(profile.clone()).map_err(NodeError::Log)? {
                     return Err(NodeError::InvalidInput(
@@ -194,7 +194,7 @@ impl Node {
                         delivery.push((peer, conv));
                     }
                 }
-            } else if let Some(payload) = self.account_profiles.set_avatar(avatar.clone())? {
+            } else if let Some(payload) = self.account_profiles.set_avatar(avatar)? {
                 drop(store);
                 for peer in self.profile_fanout_targets() {
                     if let Some(conv) = self.prepare_profile_delivery(&peer, &payload.encode()) {
@@ -204,10 +204,7 @@ impl Node {
             }
             Ok(())
         })?;
-        for (peer, conv) in delivery {
-            let _ = self.deliver_direct(&peer, conv).await;
-            let _ = self.replicate_to_post_office(conv).await;
-        }
+        self.flush_published_profile(delivery).await;
         Ok(())
     }
 
@@ -218,11 +215,10 @@ impl Node {
             .lock()
             .expect("profiles mutex not poisoned")
             .version(&self.account_id())?;
-        let avatar = self
-            .account_profiles
-            .current()
-            .map(|profile| profile.updated_at);
-        Ok(card.into_iter().chain(avatar).max())
+        Ok(card
+            .into_iter()
+            .chain(self.account_profiles.current_revision())
+            .max())
     }
 
     /// Report whether direct reconciliation or relay publication completed, so
@@ -243,10 +239,11 @@ impl Node {
         conv: ConversationId,
     ) -> ProfilePublicationOutcome {
         let direct = async {
-            let delivered = self
-                .adaptive_control_timeout(&peer.public, self.deliver_direct(peer, conv))
-                .await
-                .is_some_and(|result| result.is_ok());
+            let delivered = Box::pin(
+                self.adaptive_control_timeout(&peer.public, self.deliver_direct(peer, conv)),
+            )
+            .await
+            .is_some_and(|result| result.is_ok());
             if delivered {
                 // Reconciliation can pull a newer sibling profile while pushing
                 // ours. Apply it before recording this publication as complete.
@@ -257,7 +254,7 @@ impl Node {
         let relay = async {
             tokio::time::timeout(
                 super::route_timing::MAX_CONTROL_DEADLINE,
-                self.observe_profile_relay(conv),
+                self.observe_profile_relay(&peer.public, conv),
             )
             .await
             .ok()
@@ -268,6 +265,18 @@ impl Node {
             ))
         };
         tokio::pin!(direct, relay);
+        // Give fast, recently observed routes a bounded head start. Unknown
+        // or penalized routes keep the concurrent relay path.
+        if let Some(cost) = self.sessions.routing_cost(&peer.public, peer.addr)
+            && cost <= std::time::Duration::from_millis(100)
+        {
+            let grace = (cost * 2).max(std::time::Duration::from_millis(20));
+            match tokio::time::timeout(grace, &mut direct).await {
+                Ok(true) => return ProfilePublicationOutcome::Complete,
+                Ok(false) => return profile_relay_outcome(self, relay.await),
+                Err(_) => {}
+            }
+        }
         // Either successful path completes this publication. Dropping the other
         // future closes its channel; retries reconstruct any round-local state.
         tokio::select! {
@@ -559,10 +568,10 @@ impl Node {
         // A causal repair keeps recovered Profile parents available until its
         // child has crossed admission. Serialize only the synchronous physical
         // compaction with lease acquisition; no database guard spans network I/O.
-        let leases = self.profile_compaction_leases.lock().map_err(|_| {
+        let mut leases = self.profile_compaction_leases.lock().map_err(|_| {
             LogError::CorruptFile("profile compaction lease owner unavailable".into())
         })?;
-        if *leases != 0 {
+        if leases.defer_if_active() {
             return Ok((None, cleanup_more));
         }
         self.log
@@ -665,12 +674,16 @@ impl Node {
         if let Some(deadline) = deadline {
             return Ok(ProfileTurn::Blocked(deadline));
         }
-        let leases = *self.profile_compaction_leases.lock().map_err(|_| {
-            NodeError::Log(LogError::CorruptFile(
-                "profile compaction lease owner unavailable".into(),
-            ))
-        })?;
-        if leases > 0 {
+        if self
+            .profile_compaction_leases
+            .lock()
+            .map_err(|_| {
+                NodeError::Log(LogError::CorruptFile(
+                    "profile compaction lease owner unavailable".into(),
+                ))
+            })?
+            .defer_if_active()
+        {
             return Ok(ProfileTurn::Blocked(
                 tokio::time::Instant::now() + PROFILE_REPAIR_INTERVAL,
             ));
@@ -874,6 +887,24 @@ mod compaction_lease_tests {
         );
         node
     }
+    #[tokio::test]
+    async fn profile_publication_requires_host_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = owner_node(dir.path());
+        node.set_profile_display_name("original").unwrap();
+        let account = node.account_id();
+        let original = node.account_profile(&account).unwrap().unwrap();
+        let avatar = node.set_avatar_if(Some(vec![1]), |_| Ok(())).await;
+        assert!(matches!(avatar, Err(NodeError::Authorization(_))));
+        let edit = node
+            .save_account_profile_if("changed".into(), "bio".into(), |_| Ok(()))
+            .await;
+        assert!(matches!(edit, Err(NodeError::Authorization(_))));
+        let current = node.account_profile(&account).unwrap().unwrap();
+        assert_eq!(current.revision, original.revision);
+        assert_eq!(current.signature, original.signature);
+    }
+
     fn start_owner(
         node: &Arc<Node>,
     ) -> (
@@ -1113,11 +1144,24 @@ mod compaction_lease_tests {
     async fn profile_owner_final_lease_release_retains_immediate_work() {
         let directory = tempfile::tempdir().unwrap();
         let node = owner_node(directory.path());
+        let mut maintenance = node.storage.database().subscribe_maintenance_changes();
+        for _ in 0..8 {
+            drop(node.acquire_profile_compaction_lease().unwrap());
+        }
+        assert!(
+            !maintenance.has_changed().unwrap(),
+            "unobserved leases woke maintenance"
+        );
         let lease = node.acquire_profile_compaction_lease().unwrap();
         let (owner, mut idle) = start_owner(&node);
+        let last = node.acquire_profile_compaction_lease().unwrap();
         let initial = wait_idle(&mut idle).await;
         let now = tokio::time::Instant::now();
+        let _ = maintenance.borrow_and_update();
         drop(lease);
+        assert!(!maintenance.has_changed().unwrap());
+        drop(last);
+        assert!(maintenance.has_changed().unwrap());
         let released = wait_idle(&mut idle).await;
         let clock = tokio::time::Instant::now();
         stop_owner(&node, owner).await;

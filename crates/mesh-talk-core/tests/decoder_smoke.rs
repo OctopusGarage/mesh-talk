@@ -20,6 +20,17 @@ fn run_all_decoders(data: &[u8]) {
     let _ = mesh_talk_core::channel::sender_key::SenderKeyDistribution::decode(data);
     let _ = mesh_talk_core::channel::model::ChannelMeta::decode(data);
     let _ = mesh_talk_core::file::manifest::FileManifest::decode(data);
+    let _ = mesh_talk_core::node::RecallEnvelope::decode(data);
+    if let Some(profile) = mesh_talk_core::node::ProfilePayload::decode(data) {
+        let _ = profile.verify();
+    }
+    let _ = mesh_talk_core::node::PairingRequest::decode(data);
+    let _ = mesh_talk_core::node::PairingResponse::decode(data);
+    let _ = mesh_talk_core::node::BackfillRecord::decode(data);
+    if let Ok(code) = std::str::from_utf8(data) {
+        let _ = mesh_talk_core::node::PairingCode::from_hex(code);
+    }
+    let _ = mesh_talk_core::node::CallSignal::decode(data);
 }
 
 #[test]
@@ -44,6 +55,11 @@ fn decoders_survive_arbitrary_bytes() {
         b"MTRX1".to_vec(),
         b"MTAN".to_vec(),
     ];
+    for magic in [b"MTRC1", b"MTPF1", b"MTPQ1", b"MTPS1", b"MTBF1", b"MTCS1"] {
+        patterns.push(magic.to_vec());
+        patterns.push([magic.as_slice(), &[0; 64]].concat());
+        patterns.push([magic.as_slice(), &[0xff; 64]].concat());
+    }
     // Each magic followed by a huge little-endian length prefix + a few bytes — the classic
     // "claim a giant Vec, deliver nothing" allocation-DoS probe.
     for magic in [&b"MTB1"[..], &b"MTDE1"[..], &b"MTRX1"[..]] {

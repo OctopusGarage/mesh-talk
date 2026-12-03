@@ -180,7 +180,10 @@ test("installs a verified marketplace download", async ({ page }) => {
   await page.getByText(/Choose from gallery/).click();
   const manager = page.getByTestId("pack-manager-avatar");
   await expect(
-    manager.getByRole("button", { name: "Reinstall", exact: true }),
+    manager.getByRole("button", {
+      name: "Replace from this source",
+      exact: true,
+    }),
   ).toBeVisible();
   await manager.getByRole("button", { name: "Remove Football stars" }).click();
   await manager.getByRole("button", { name: "Install", exact: true }).click();
@@ -220,7 +223,10 @@ test("can retry the marketplace after a temporary catalog failure", async ({
   recover = true;
   await retry.click();
   await expect(
-    manager.getByRole("button", { name: "Reinstall", exact: true }),
+    manager.getByRole("button", {
+      name: "Replace from this source",
+      exact: true,
+    }),
   ).toBeVisible();
   expect(requests).toBeGreaterThanOrEqual(2);
 });
@@ -326,4 +332,99 @@ test("rejects an image that has a PNG signature but cannot be decoded", async ({
   });
   await expect(manager.getByRole("alert")).toContainText("cannot be decoded");
   await expect(manager.getByText("Broken image")).toHaveCount(0);
+});
+
+test("downloads from the official and two subscribed markets with explicit same-ID replacement", async ({
+  page,
+}) => {
+  const entries = JSON.parse(
+    readFileSync(resolve("../site/market/catalog.json"), "utf8"),
+  ) as { id: string; file: string; name: string }[];
+  const nature = entries.find(({ id }) => id === "nature")!;
+  const barcelona = entries.find(({ id }) => id === "barcelona")!;
+  const official = "https://octopusgarage.github.io/marketplace";
+  const design = "https://design.example/market";
+  const friends = "https://friends.example/market";
+  const downloads: string[] = [];
+  let designOffline = false;
+  for (const [base, entry] of [
+    [official, nature],
+    [design, barcelona],
+    [friends, barcelona],
+  ] as const) {
+    await page.route(`${base}/catalog.json`, (route) =>
+      route.fulfill({
+        status: base === design && designOffline ? 503 : 200,
+        contentType: "application/json",
+        headers: { "access-control-allow-origin": "*" },
+        json: { schemaVersion: 1, packs: [entry] },
+      }),
+    );
+    await page.route(`${base}/${entry.file}`, (route) => {
+      downloads.push(base);
+      return route.fulfill({
+        contentType: "application/zip",
+        headers: { "access-control-allow-origin": "*" },
+        body: readFileSync(resolve(`../site/market/packs/${entry.id}.zip`)),
+      });
+    });
+  }
+
+  const openAppearance = async () => {
+    await openSidebarMenuAction(page, "sidebar-nav-settings");
+    await selectSettingsCategory(page, "appearance");
+  };
+  await enterChat(page);
+  await waitForPackBootstrap(page);
+  await openAppearance();
+  const manager = page.getByTestId("pack-manager-theme");
+  await manager.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(page.getByTestId("theme-nature")).toBeVisible();
+  await manager.getByRole("button", { name: "Manage marketplaces" }).click();
+
+  const add = async (base: string) => {
+    await manager
+      .getByRole("textbox", { name: "Marketplace catalog URL" })
+      .fill(`${base}/catalog.json`);
+    await manager.getByRole("button", { name: "Preview", exact: true }).click();
+    await manager
+      .getByRole("button", { name: "Add marketplace", exact: true })
+      .click();
+  };
+  await add(design);
+  await manager.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(page.getByTestId("theme-barcelona")).toBeVisible();
+  await add(friends);
+  await manager
+    .getByRole("button", { name: "Replace from this source", exact: true })
+    .click();
+  expect(downloads).toEqual([official, design]);
+  await manager.getByRole("button", { name: "Confirm replacement" }).click();
+  await expect.poll(() => downloads).toEqual([official, design, friends]);
+  await expect(
+    manager.getByRole("button", { name: "Reinstall", exact: true }),
+  ).toBeEnabled();
+
+  designOffline = true;
+  await enterChat(page);
+  await waitForPackBootstrap(page);
+  await openAppearance();
+  await expect(manager.getByRole("combobox")).toHaveValue("");
+  await expect(
+    manager
+      .getByText(barcelona.name, { exact: false })
+      .filter({ hasText: "v1." })
+      .first(),
+  ).toBeVisible();
+  await expect(manager.getByRole("status")).toContainText("design.example");
+  await manager.getByRole("button", { name: "Manage marketplaces" }).click();
+  await manager
+    .getByRole("listitem")
+    .filter({ hasText: friends })
+    .getByRole("button", { name: "Remove source" })
+    .click();
+  await expect(
+    manager.getByRole("option", { name: `${friends}/catalog.json` }),
+  ).toHaveCount(0);
+  await expect(page.getByTestId("theme-barcelona")).toBeVisible();
 });

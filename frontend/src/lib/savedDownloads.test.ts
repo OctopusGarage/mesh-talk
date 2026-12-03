@@ -1,5 +1,14 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { rememberSavedDownload, savedDownloadPath } from "./savedDownloads";
+import {
+  rememberSavedDownload,
+  rememberSavedDownloadForOwner,
+  savedDownloadPath,
+  useSavedDownloadPath,
+  useSavedDownloads,
+} from "./savedDownloads";
 import { useFileAvailability } from "@/store/fileAvailability";
 import { useAuth } from "@/store/auth";
 
@@ -29,8 +38,15 @@ it("invalidates a cached ready status when its saved path is evicted", () => {
     .getState()
     .merge([{ file_conv: "evicted-file", done: 1, total: 1, ready: true }]);
   rememberSavedDownload("evicted-file", "/Downloads/old.pdf");
-  for (let i = 0; i < 500; i++)
+  for (let i = 0; i < 499; i++)
     rememberSavedDownload(`new-file-${i}`, `/Downloads/${i}.pdf`);
+  expect(savedDownloadPath("evicted-file")).toBe("/Downloads/old.pdf");
+  expect(useFileAvailability.getState().statuses["evicted-file"]?.ready).toBe(
+    true,
+  );
+
+  rememberSavedDownload("new-file-499", "/Downloads/499.pdf");
+  expect(savedDownloadPath("new-file-0")).toBe("/Downloads/0.pdf");
   expect(savedDownloadPath("evicted-file")).toBeUndefined();
   expect(
     useFileAvailability.getState().statuses["evicted-file"],
@@ -129,9 +145,47 @@ it("ignores malformed saved paths for an account", () => {
   vi.unstubAllGlobals();
 });
 
-it("records a completed old-owner export without exposing it to a replacement owner", async () => {
-  const { rememberSavedDownloadForOwner } = await import("./savedDownloads");
-  const store = new Map<string, string>();
+it("keeps valid saved destinations and drops malformed values from persisted data", () => {
+  useAuth.setState({ user: null });
+  savedDownloadPath("good");
+  const store = new Map([
+    [
+      "mesh-talk-downloads:legacy-paths",
+      JSON.stringify({
+        good: "/Downloads/real.pdf",
+        empty: "",
+        invalid: { path: "/Downloads/not-a-string" },
+      }),
+    ],
+  ]);
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => store.get(key) ?? null,
+  });
+  try {
+    useAuth.setState({
+      user: { id: "legacy-paths", username: "legacy", display_name: "Legacy" },
+    });
+    expect(savedDownloadPath("good")).toBe("/Downloads/real.pdf");
+    expect(savedDownloadPath("empty")).toBeUndefined();
+    expect(savedDownloadPath("invalid")).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("records a completed old-owner export without exposing it to a replacement owner", () => {
+  const priorPaths = Object.fromEntries(
+    Array.from({ length: 500 }, (_, index) => [
+      `file-${index}`,
+      `/Original/${index}.pdf`,
+    ]),
+  );
+  const store = new Map([
+    ["mesh-talk-downloads:original", JSON.stringify(priorPaths)],
+  ]);
+  useFileAvailability
+    .getState()
+    .merge([{ file_conv: "file-0", done: 1, total: 1, ready: true }]);
   vi.stubGlobal("localStorage", {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => store.set(key, value),
@@ -152,5 +206,98 @@ it("records a completed old-owner export without exposing it to a replacement ow
   expect(JSON.parse(store.get("mesh-talk-downloads:original")!).completed).toBe(
     "/Downloads/completed.pdf",
   );
+  expect(
+    JSON.parse(store.get("mesh-talk-downloads:original")!)["file-0"],
+  ).toBeUndefined();
+  expect(useFileAvailability.getState().statuses["file-0"]?.ready).toBe(true);
   vi.unstubAllGlobals();
+});
+
+it("updates a file observer only when its saved path changes", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const originalUser = useAuth.getState().user;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const renders = vi.fn();
+  const Observer = () => {
+    const path = useSavedDownloadPath("observed-file");
+    renders(path);
+    return createElement("span", null, path);
+  };
+  try {
+    useAuth.setState({
+      user: {
+        id: "download-observer",
+        username: "observer",
+        display_name: "Observer",
+      },
+    });
+    act(() => root.render(createElement(Observer)));
+    expect(renders).toHaveBeenCalledTimes(1);
+    act(() => rememberSavedDownload("other-file", "/Downloads/unrelated"));
+    expect(renders).toHaveBeenCalledTimes(1);
+    act(() => rememberSavedDownload("observed-file", "/Downloads/observed"));
+    expect(host.textContent).toBe("/Downloads/observed");
+    act(() => useAuth.setState({ user: null }));
+    expect(host.textContent).toBe("");
+  } finally {
+    act(() => root.unmount());
+    useAuth.setState({ user: originalUser });
+    localStorage.removeItem("mesh-talk-downloads:download-observer");
+    vi.unstubAllGlobals();
+  }
+});
+
+it("observes the saved path collection only while its surface is open", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const originalUser = useAuth.getState().user;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const renders = vi.fn();
+  const Observer = ({ open }: { open: boolean }) => {
+    const paths = useSavedDownloads(open);
+    renders();
+    return createElement("span", null, paths.download);
+  };
+  const show = (open: boolean) =>
+    act(() => root.render(createElement(Observer, { open })));
+  try {
+    const user = {
+      id: "collection-observer",
+      username: "observer",
+      display_name: "Observer",
+    };
+    useAuth.setState({ user });
+    show(false);
+    act(() => rememberSavedDownload("download", "/Downloads/demo"));
+    expect(renders).toHaveBeenCalledOnce();
+    expect(host.textContent).toBe("");
+
+    show(true);
+    expect(host.textContent).toBe("/Downloads/demo");
+
+    show(false);
+    const closedRenders = renders.mock.calls.length;
+    act(() => rememberSavedDownload("download", "/Downloads/new-demo"));
+    expect(renders).toHaveBeenCalledTimes(closedRenders);
+    show(true);
+    expect(host.textContent).toBe("/Downloads/new-demo");
+
+    show(false);
+    act(() => useAuth.setState({ user: null }));
+    act(() =>
+      rememberSavedDownloadForOwner(user.id, "download", "/Downloads/late"),
+    );
+    act(() => useAuth.setState({ user }));
+    show(true);
+    expect(host.textContent).toBe("/Downloads/late");
+
+    act(() => useAuth.setState({ user: null }));
+    expect(host.textContent).toBe("");
+  } finally {
+    act(() => root.unmount());
+    useAuth.setState({ user: originalUser });
+    localStorage.removeItem("mesh-talk-downloads:collection-observer");
+    vi.unstubAllGlobals();
+  }
 });

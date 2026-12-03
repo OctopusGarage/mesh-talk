@@ -3,12 +3,20 @@
 use super::*;
 use crate::{
     discovery::Announce,
-    eventlog::{ConversationId, EventId, LogError},
+    eventlog::{ConversationId, EventId, EventKind, LogError},
     identity::device::{DeviceIdentity, PublicIdentity},
     node::account_devices::AccountDevice,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectionScope {
+    Display,
+    AccountChannelMaintenance,
+    FileAuthority,
+    ChannelCustody,
+}
+
 const MAX_MEMBERS: usize = 256;
 const MAX_GROUP_NAME_BYTES: usize = 1024;
 const PUBLICATION_SLICE: usize = 16;
@@ -271,7 +279,7 @@ impl GroupInventoryReference {
 
     /// Member facts are already ordered with owner/observer first. Budget each
     /// serialized fact once so large canonical names cannot hide the whole group.
-    fn bounded_payload(&mut self, limit: usize) -> Option<Vec<u8>> {
+    fn fit_members_to_payload_limit(&mut self, limit: usize) -> Option<()> {
         let mut members = std::mem::take(&mut self.members);
         let was_complete = self.members_complete;
         // `false` is one JSON byte longer than `true`, making the envelope budget
@@ -296,8 +304,7 @@ impl GroupInventoryReference {
         self.members_complete = was_complete && retained == members.len();
         members.truncate(retained);
         self.members = members;
-        let payload = serde_json::to_vec(self).ok()?;
-        (payload.len() <= limit).then_some(payload)
+        Some(())
     }
 }
 
@@ -518,8 +525,23 @@ impl Node {
     /// Scheduling reads share the serial repair owner; even bodyless metadata
     /// waits on storage and must not park a network reactor. Capacity and runtime
     /// admission remain with the actual worker through cancellation.
-    pub(in crate::node) async fn observe_group_projection_revision(
+    pub(in crate::node) async fn observe_account_channel_revision(
         self: &std::sync::Arc<Self>,
+    ) -> Result<[u8; 32], LogError> {
+        self.observe_projection_scope(ProjectionScope::AccountChannelMaintenance)
+            .await
+    }
+
+    pub(in crate::node) async fn observe_channel_custody_revision(
+        self: &std::sync::Arc<Self>,
+    ) -> Result<[u8; 32], LogError> {
+        self.observe_projection_scope(ProjectionScope::ChannelCustody)
+            .await
+    }
+
+    async fn observe_projection_scope(
+        self: &std::sync::Arc<Self>,
+        scope: ProjectionScope,
     ) -> Result<[u8; 32], LogError> {
         let retired = || LogError::AdmissionRejected("participant runtime retired".into());
         let capacity = self
@@ -529,25 +551,75 @@ impl Node {
             .ok_or_else(retired)?;
         let work = self.runtime_work.admit().ok_or_else(retired)?;
         let node = self.clone();
-        work.spawn_local_repair_blocking(capacity, move || node.group_projection_revision())
-            .await
-            .map_err(|error| LogError::Io(std::io::Error::other(error)))?
-            .into_inner()
+        work.spawn_local_repair_blocking(capacity, move || {
+            node.group_projection_work_revision(scope)
+        })
+        .await
+        .map_err(|error| LogError::Io(std::io::Error::other(error)))?
+        .into_inner()
     }
 
     /// Bodyless scheduling hint only; direct document integrity checks remain mandatory.
     pub fn group_projection_revision(&self) -> Result<[u8; 32], LogError> {
+        self.group_projection_work_revision(ProjectionScope::Display)
+    }
+
+    pub(in crate::node) fn channel_custody_projection_revision(
+        &self,
+    ) -> Result<[u8; 32], LogError> {
+        self.group_projection_work_revision(ProjectionScope::ChannelCustody)
+    }
+
+    pub(in crate::node) fn group_file_authority_revision(&self) -> Result<[u8; 32], LogError> {
+        self.group_projection_work_revision(ProjectionScope::FileAuthority)
+    }
+
+    fn group_projection_work_revision(&self, scope: ProjectionScope) -> Result<[u8; 32], LogError> {
         use std::sync::atomic::Ordering;
-        let source = {
+        let mut groups = self.channels.lock().expect("channels mutex").channel_ids();
+        groups.sort_by_key(|group| *group.as_bytes());
+        let (source, controls, destructive) = {
             let log = self.log.lock().expect("log mutex");
             let repository = log.repository()?;
-            (
-                repository.source_revision()?,
-                repository.destructive_policy_revision()?,
-            )
+            if matches!(
+                scope,
+                ProjectionScope::Display | ProjectionScope::AccountChannelMaintenance
+            ) {
+                (
+                    Some(repository.source_revision()?),
+                    None,
+                    repository.destructive_policy_revision()?,
+                )
+            } else {
+                let (source, destructive, mut controls) =
+                    if scope == ProjectionScope::ChannelCustody {
+                        repository.custody_work_revisions(&groups)?
+                    } else {
+                        repository.network_authority_revisions()?
+                    };
+                if let Some(revisions) = &mut controls {
+                    for kind in [
+                        EventKind::Message,
+                        EventKind::React,
+                        EventKind::ReadMarker,
+                        EventKind::Profile,
+                    ] {
+                        if kind != EventKind::Message || scope == ProjectionScope::FileAuthority {
+                            revisions[kind as usize] = -1;
+                        }
+                    }
+                }
+                (controls.is_none().then_some(source), controls, destructive)
+            }
         };
-        let profiles = self.profiles.lock().expect("profiles mutex").revision()?;
-        let avatars = self.account_profiles.revision()?;
+        let display = if scope == ProjectionScope::Display {
+            Some((
+                self.profiles.lock().expect("profiles mutex").revision()?,
+                self.account_profiles.revision()?,
+            ))
+        } else {
+            None
+        };
         let proofs = self
             .privacy
             .state
@@ -561,7 +633,16 @@ impl Node {
             proofs,
         );
         let policy = self.device_sync_policy_snapshot().1;
-        let documents = *self.account_document_updates.borrow();
+        let documents = match scope {
+            ProjectionScope::Display => *self.account_document_updates.borrow(),
+            ProjectionScope::FileAuthority => self
+                .group_file_delivery
+                .document_revision
+                .load(Ordering::Acquire),
+            ProjectionScope::AccountChannelMaintenance | ProjectionScope::ChannelCustody => self
+                .channel_custody_document_revision
+                .load(Ordering::Acquire),
+        };
         // Guards end independently. These owner-local hints exclude routes and leases;
         // current source, policy, privacy and authorization still remain fresh.
         let devices = self
@@ -574,15 +655,12 @@ impl Node {
             .lock()
             .expect("roster mutex")
             .metadata_digest()?;
-        let mut groups = self.channels.lock().expect("channels mutex").channel_ids();
-        groups.sort_by_key(|group| *group.as_bytes());
         let identity = (self.account_id(), self.user_id());
         let bytes = bincode::serialize(&(
-            b"mesh-talk-group-projection-content-v2".as_slice(),
+            b"mesh-talk-group-projection-content-v3".as_slice(),
             identity,
-            source,
-            profiles,
-            avatars,
+            (source, controls, destructive),
+            display,
             privacy,
             policy,
             documents,
@@ -645,33 +723,36 @@ impl Node {
         history_policy: crate::channel::HistoryPolicy,
     ) -> Result<GroupDirectoryObservation, NodeError> {
         let fingerprint = hex::encode(view.fingerprint);
-        let mut bindings: Vec<_> = self
-            .historical_peer_proofs()
-            .into_iter()
-            .chain(std::iter::once(self.own_group_proof()))
-            .filter(|proof| {
-                reference
-                    .members
-                    .iter()
-                    .any(|member| member.public == proof.public())
-                    && proof.verify()
+        let own = self.identity.public();
+        let includes_own = reference.members.iter().any(|member| member.public == own);
+        let mut bindings: Vec<_> = reference
+            .members
+            .iter()
+            .filter_map(|member| {
+                self.historical_identity_proof(&member.public.user_id())
+                    .filter(|proof| proof.public() == member.public)
             })
+            .chain(includes_own.then(|| self.own_group_proof()))
+            .filter(|proof| proof.verify())
             .collect();
         bindings.sort_by(|left, right| left.user_id.cmp(&right.user_id));
         bindings.dedup_by(|left, right| left.user_id == right.user_id);
         bindings.truncate(MAX_MEMBERS);
-        let mut certified = self
-            .account_devices
-            .lock()
-            .expect("account devices mutex")
-            .devices();
-        certified.push(reference.observer.clone());
-        certified.retain(|binding| {
+        let mut certified: Vec<_> = {
+            let devices = self.account_devices.lock().expect("account devices mutex");
             reference
                 .members
                 .iter()
-                .any(|member| member.public == binding.public)
-        });
+                .filter_map(|member| devices.certified_device(&member.public).cloned())
+                .collect()
+        };
+        if reference
+            .members
+            .iter()
+            .any(|member| member.public == reference.observer.public)
+        {
+            certified.push(reference.observer.clone());
+        }
         certified.sort_by_key(|binding| binding.public.user_id());
         certified.dedup_by(|left, right| left.public == right.public);
         // Retain exact acknowledgements of evaluated, incompatible heads. A
@@ -685,22 +766,14 @@ impl Node {
             .map(|ack| (ack.source.clone(), ack.clone()))
             .collect();
         {
-            let store = self.account_documents.lock().expect("documents mutex");
+            let mut store = self.account_documents.lock().expect("documents mutex");
             let mut considered = 0;
             for meta in store
                 .inventory_channel_rows(&reference.channel_id)
                 .into_iter()
                 .filter(|meta| !meta.tombstone && meta.writer_device != self.user_id())
             {
-                let Some(document) = store.get(&meta.key)? else {
-                    continue;
-                };
-                if !valid_payload(&meta, document.payload()) {
-                    continue;
-                }
-                let Ok(other) =
-                    serde_json::from_slice::<GroupInventoryReference>(document.payload())
-                else {
+                let Some(other) = store.read_inventory_reference(&meta)? else {
                     continue;
                 };
                 let Some(directory) = other.directory.as_ref() else {
@@ -711,16 +784,10 @@ impl Node {
                 }
                 let same =
                     directory.fingerprint == fingerprint && directory.event_count == view.count;
-                let mut frontier_present = directory.complete_frontier;
-                if frontier_present {
-                    for id in &directory.frontier {
-                        if !view.contains(self, id)? {
-                            frontier_present = false;
-                            break;
-                        }
-                    }
-                }
-                if !same && !frontier_present {
+                if !same
+                    && !(directory.complete_frontier
+                        && view.contains_all(self, &directory.frontier)?)
+                {
                     continue;
                 }
                 let compatible = !directory.unavailable
@@ -950,27 +1017,18 @@ impl Node {
             {
                 let same =
                     directory.fingerprint == fingerprint && directory.event_count == view.count;
-                let mut frontier_present = directory.complete_frontier;
-                if frontier_present {
-                    for id in &directory.frontier {
-                        if !view.contains(self, id)? {
-                            frontier_present = false;
-                            break;
-                        }
+                if !same
+                    && !(directory.complete_frontier
+                        && view.contains_all(self, &directory.frontier)?)
+                {
+                    let receipt_present = match &receipt {
+                        Some(ids) => view.contains_all(self, ids.iter().map(|id| id.to_hex()))?,
+                        None => false,
+                    };
+                    if !receipt_present {
+                        // An older public prefix cannot replace this source's exact signed floor.
+                        continue;
                     }
-                }
-                let mut receipt_present = receipt.is_some();
-                if let Some(receipt) = &receipt {
-                    for id in receipt {
-                        if !view.contains(self, &id.to_hex())? {
-                            receipt_present = false;
-                            break;
-                        }
-                    }
-                }
-                if !same && !frontier_present && !receipt_present {
-                    // An older public prefix cannot replace this source's exact signed floor.
-                    continue;
                 }
             }
             let eligible =
@@ -1042,10 +1100,9 @@ impl Node {
                         };
                         let name = account_id
                             .as_ref()
-                            .map(|account| self.account_profile(account))
+                            .map(|account| self.profile_display_name(account))
                             .transpose()?
                             .flatten()
-                            .map(|profile| profile.display_name)
                             .or_else(|| {
                                 self.historical_author(&public.ed25519_pub)
                                     .filter(|proof| {
@@ -1081,7 +1138,10 @@ impl Node {
             };
             reference.directory =
                 Some(self.inventory_directory(&reference, old.as_ref(), &view, history_policy)?);
-            if reference.bounded_payload(key.limit()).is_none() {
+            if reference
+                .fit_members_to_payload_limit(key.limit())
+                .is_none()
+            {
                 let directory = reference.directory.as_mut().expect("directory present");
                 directory.unavailable = true;
                 directory.complete = false;
@@ -1089,7 +1149,10 @@ impl Node {
                 directory.bindings.clear();
                 directory.certified.clear();
                 directory.acknowledgements.clear();
-                if reference.bounded_payload(key.limit()).is_none() {
+                if reference
+                    .fit_members_to_payload_limit(key.limit())
+                    .is_none()
+                {
                     continue;
                 }
             }

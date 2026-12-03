@@ -213,9 +213,10 @@ relays. Receipt timestamps, policy generations and rollback prevent canceled,
 expired or obsolete results from being published. The ninth relay is no longer
 permanently skipped. Directory concurrency is a separate scheduling bound. A client Node also shares
 eight managed TCP slots across incoming/outgoing handshakes, active sessions and
-retained idle sync sessions (at most seven per direction). Sequential sync may
-reuse an exact-identity/route/policy session for up to 15 idle seconds; one-shot
-protocols dial fresh. This is not one busy socket per relay. OS backlog, WebRTC
+retained idle sessions (at most seven per direction). Sequential sync and negotiated
+directory queries can reuse an authenticated session for the same identity, route
+and privacy generation. Each directory query renews consent under current policy.
+Older peers continue to use one-shot directory requests. This is not one busy socket per relay. OS backlog, WebRTC
 media and other processes are outside the Node budget.
 New directory registrations use a 15-second origin lease; forwarding does not
 renew its expiry. Deployed 45-second origin metadata remains accepted for
@@ -234,6 +235,10 @@ large graphs of slow or unreachable peers can still lengthen a reconciliation
 round.
 
 ## Indexed relay runtime and resource bounds
+
+Use the [headless post-office performance requirements](performance-requirements.md#headless-post-office-nodes)
+for startup, steady idle, active traffic and return-to-idle verification. Register
+new reception, custody and federation work with its [event or scheduling owner](event-driven-design.md#register-relay-work-with-its-owner).
 
 The dedicated CLI serves plain mailboxes, named bridges/gateways, pinned
 federation and approved-network federation through one encrypted indexed store
@@ -329,8 +334,8 @@ A proof binds both exact public keys and both immutable offered inventory stamps
 The local stamp covers the store identity, retained commit/source revisions,
 visibility and expiry policy, completed digest preparation and an endpoint-lifetime
 nonce. Due expiry or pending preparation cannot certify an unchanged stamp.
-Only a completed full comparison with zero mismatches, independently checked by
-both participants and explicitly acknowledged, creates a proof. A partial/full
+The initial proof requires a completed full comparison with zero mismatches,
+independently checked and explicitly acknowledged by both participants. A partial/full
 mailbox batch, origin correction, cancellation or uncertain completion cannot.
 Cache eviction or restart requires another complete comparison; these hints are
 never custody or authorization evidence.
@@ -338,9 +343,24 @@ never custody or authorization evidence.
 When both current stamps still match that proof, V5 refreshes origin-preserving
 presence without enumerating mailbox inventories, allocating persisted federation
 sessions or staging/deleting inventory rows. Both sides revalidate their stamp
-before acknowledging success. Changes select the existing bounded full exchange;
-the current presence lease, logout bound, exchange deadline and retry policy
-remain unchanged. Older peers continue to incur full inventory costs.
+before acknowledging success. Peers advertising append-tail support in their
+opaque stamp can extend a common proof. Each reads at most 16 consecutive
+commits against its previous checkpoint. The source revision must advance by
+exactly the append count, with identical visibility and expiry boundaries.
+Local-only arrivals then need just the presence exchange. For federated arrivals
+the peers compare the union of changed mailbox IDs through the existing staged
+inventory and transfer limits. They can publish a replacement proof after
+mutually confirming equality at the offered stamps. A missing common proof,
+noncontiguous tail, retirement, changed origin, larger backlog or unsupported
+peer uses the full comparison. Restart and cancellation retain the normal
+recovery and custody checks.
+
+Negotiated V6 federation permits sequential inventory rounds on a bounded set
+of authenticated connections. Active and retained outbound federation work share
+eight slots. A socket expires after 60 idle seconds, five minutes of total life,
+or 64 rounds. Each round still checks trust and establishes its
+own inventory outcome. Cancelling a partial round discards its socket. A route
+change, idle expiry or retirement forces a new handshake.
 
 The runtime schedules one exchange per exact relay identity, retaining at most
 eight address candidates within its existing bounded identity inventory. Successful
@@ -348,6 +368,11 @@ addresses remain preferred; alternate candidates retain their own backoff.
 Route aliases cannot create overlapping exchanges for one identity or erase a
 pending mail wake/full-batch continuation. A silent route retains the existing
 exchange deadline before fallback; this is not a new latency guarantee.
+
+The relay profile uses one demand-grown main SQLite page cache with a 16 MiB
+target. This retains hot covering-index leaves for scoped custody probes across
+mailboxes. Closing the profile releases its cache. Every probe checks current
+retention and eligibility in the owning transaction.
 
 Resource regressions measure actual SQLite row/page mutations and unchanged
 expiry/media selection work, separately from native release CPU, RSS, disk and

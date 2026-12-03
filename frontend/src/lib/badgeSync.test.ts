@@ -76,12 +76,46 @@ it("force-refreshes an unchanged count and cancels scheduled retries on stop", a
   expect(write).toHaveBeenCalledTimes(3);
 });
 
-it("bounds unresolved native calls even when every timed-out write never settles", async () => {
-  vi.useFakeTimers();
-  const write = vi.fn(() => new Promise<void>(() => {}));
-  const sync = createBadgeSync({ write, status: vi.fn(), current: () => true });
-  sync.update(1);
-  await vi.advanceTimersByTimeAsync(300_000);
-  expect(write).toHaveBeenCalledTimes(4);
-  sync.stop();
-});
+it.each(["resolve", "reject"] as const)(
+  "parks without timers when full and sends only the newest count after native %s",
+  async (settlement) => {
+    vi.useFakeTimers();
+    const held: { resolve: () => void; reject: (error?: Error) => void }[] = [];
+    const write = vi.fn(
+      (_count: number) =>
+        new Promise<void>((resolve, reject) => held.push({ resolve, reject })),
+    );
+    const sync = createBadgeSync({
+      write,
+      status: vi.fn(),
+      current: () => true,
+    });
+    sync.update(1);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(held).toHaveLength(4);
+    expect(vi.getTimerCount()).toBe(0);
+    sync.update(3);
+    sync.update(7);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(held).toHaveLength(4);
+    held[0][settlement]();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write.mock.calls.map(([count]) => count)).toEqual([1, 1, 1, 1, 7]);
+    held[4].reject(new Error("offline"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(1);
+    sync.update(7);
+    await vi.advanceTimersByTimeAsync(15_999);
+    expect(held).toHaveLength(5);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(held).toHaveLength(6);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(vi.getTimerCount()).toBe(0);
+    sync.stop();
+    held[1].resolve();
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(held).toHaveLength(6);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);

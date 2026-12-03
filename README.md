@@ -95,15 +95,15 @@ Pack Studio and sharing your own creations.
 Release archives include checksums, signatures, and build provenance instructions on the
 release page. Current macOS and Windows installers do not carry commercial OS signing,
 so first launch may need the platform's usual downloaded-app confirmation. The app's
-**About → Check for updates** action checks only when requested; it downloads a verified
-archive but leaves installation to you. Stable is the default update channel; opt into Nightly
+**About → Check for updates** action checks on demand. Eligible installations offer
+**Update and restart**; other installations offer a manual download. Stable is the default update channel; opt into Nightly
 in About to try recent main-branch builds without waiting for an official release. See the [install and update guide](docs/updates.md)
 for platform steps and the [troubleshooting guide](specifications/troubleshooting_guide.md)
 for connection issues.
 
 The interface supports English, Spanish, Portuguese, Japanese, Korean, Simplified
 Chinese, Traditional Chinese and Cantonese. Change it in
-**Settings → General → Language**; see [language preferences](docs/help/topics/language.md).
+**Settings → Appearance & language → Language**; see [language preferences](docs/help/topics/language.md).
 The website offers the same choices. Help articles are currently written in English.
 
 ### Build from source
@@ -121,7 +121,8 @@ make tauri-dev
 ```
 
 `make dev` prepares locked Rust and frontend dependencies and configures contributor
-hooks. The Tauri CLI comes from those local dependencies; no global `cargo-tauri`
+hooks. On macOS it also installs a per-user [build-cache cleanup schedule](docs/build-retention.md).
+The Tauri CLI comes from those local dependencies; no global `cargo-tauri`
 installation is needed. `make tauri-dev` runs the development app with hot reload
 and keeps its terminal open; it does not install the app.
 
@@ -130,14 +131,17 @@ To install a source build on macOS without Developer ID credentials, use the
 then open the generated DMG and drag the app to Applications. On Windows or Linux,
 run `make tauri-build` instead of `make tauri-dev` and install the EXE/MSI or
 DEB/RPM/AppImage under `target/release/bundle/`. The first build can take several
-minutes. The UI-free Rust core also runs as a headless node, with a separate keystore for each instance:
+minutes. The UI-free Rust core also runs as a headless node, with a separate profile directory for each instance.
+Before the first launch, create `~/.mesh-talk/alice/password` as a private file
+containing one nonempty line. On Unix, give the directory mode `0700` and the
+password file mode `0600`.
 
 ```bash
 cargo run -p mesh-talk-core --bin mesh-talk-node -- \
-  --keystore ./alice.keystore --password-file ./alice.password --name Alice
+  --keystore ~/.mesh-talk/alice/device.keystore --password-file ~/.mesh-talk/alice/password --name Alice
 ```
 
-Protect the password file; on Unix, use mode `0600`. For post-office flags, service
+For post-office flags, service
 deployment, and release builds, follow the
 [deployment guide](specifications/deployment_guide.md).
 
@@ -179,7 +183,9 @@ protocol mechanisms and trust boundaries.
 | Different LANs    | Existing routed discovery or an opt-in post-office bridge | Mesh-Talk does not create a VPN or join IP subnets.              |
 | Recipient offline | A post office stores encrypted events for later delivery  | Mailboxes are capacity-limited and expire after at most 30 days. |
 
-The post office cannot read message content, but it can observe routing metadata. It is
+A post office cannot read DM content by relaying it. It sees the IP address and authenticated
+identity of each directly connected device. Uploads and retrievals for the same mailbox can
+help it infer which devices communicate. It is
 an optional delivery path; equal trusted relays can exchange signed presence and encrypted
 mailboxes over reachable paths. The
 [network topology guide](docs/network-topologies.md) explains which paths support
@@ -205,6 +211,7 @@ clients do not enforce the expiry frame. For the exact limits, see the
 
 | Directory                        | What lives there                                                                    |
 | -------------------------------- | ----------------------------------------------------------------------------------- |
+| `crates/mesh-talk-protocol/`     | Application-owned identity, discovery, event and mailbox compatibility formats.     |
 | `crates/mesh-talk-core/`         | Identity, transport, discovery, event sync, messaging, files, post office, and CLI. |
 | `crates/mesh-talk-integrations/` | Scoped local messaging service and dedicated bot/admin CLI.                         |
 | `crates/mesh-talk-mcp/`          | Local MCP adapter for agent messaging tools.                                        |

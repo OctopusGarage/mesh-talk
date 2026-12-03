@@ -579,6 +579,10 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         let other_recipient = DeviceIdentity::generate();
         let other_mailbox =
             RelayMailbox::federated(&other_sender, &other_recipient.public()).unwrap();
+        let other_before = office
+            .mailbox_delta_page(&other_mailbox.id(), None, 64)
+            .unwrap()
+            .cursor;
         assert_ne!(other_mailbox.id(), mailbox.id());
         let inner = Event::new(
             &other_sender,
@@ -608,9 +612,17 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         assert_eq!(after.epoch, before.epoch);
         assert_eq!(after.first_seen, before.first_seen);
         assert_eq!(after.revision, before.revision);
+        assert_eq!(
+            after.after, before.after,
+            "unrelated mailbox writes cannot advance this mailbox's checkpoint"
+        );
+        let other_after = office
+            .mailbox_delta_page(&other_mailbox.id(), None, 64)
+            .unwrap()
+            .cursor;
         assert!(
-            after.after > before.after,
-            "only the relay's global upper must advance"
+            other_after.after > other_before.after,
+            "the mailbox that received the real wrapper must advance"
         );
         super::super::file_consent::offered_observations::reset();
         let writes = node.storage.database().successful_write_commits();
@@ -854,6 +866,93 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
 }
 
 #[tokio::test]
+async fn file_dispatch_sends_only_the_requested_manifest_identity() {
+    let directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let account = Account::generate();
+    let proof = crate::discovery::Announce::new_with_account(&remote, &account, "Remote", 47475);
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    node.cached_peer_snapshot_async().await.unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let relay = DeviceIdentity::generate();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
+    let mut files = Vec::new();
+    for name in ["current", "other"] {
+        let path = directory.path().join(name);
+        std::fs::write(&path, name).unwrap();
+        let (card, file) = node
+            .enqueue_file_to_account(&account.account_id(), &path, crate::file::FileKind::File)
+            .await
+            .unwrap();
+        let manifest = node
+            .delivery
+            .lock()
+            .unwrap()
+            .file_card(card)
+            .unwrap()
+            .destinations[0]
+            .binding
+            .event_id;
+        let bundle = node
+            .file_message_identity_bundle(manifest)
+            .unwrap()
+            .unwrap();
+        files.push((file, manifest, mailbox.wrap(&bundle).unwrap().id));
+    }
+    let (file, manifest, identity) = files[0];
+    let mut progress = OpaqueMailboxProgress::new_file_dispatch(
+        &relay.public(),
+        &remote.public(),
+        file,
+        mailbox,
+        Some((file, manifest)),
+    );
+    let (mut channel, server) = connect_recording_relay(&node, office.clone(), &relay).await;
+    let lookups = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    *node.account_client_test_hook.lock().unwrap() = Some(std::sync::Arc::new({
+        let lookups = lookups.clone();
+        move |_, phase| {
+            if phase == "guarded_file_identity_lookup" {
+                lookups.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }));
+    while !node
+        .advance_opaque_mailbox(&mut channel, &mut progress)
+        .await
+        .unwrap()
+    {}
+    *node.account_client_test_hook.lock().unwrap() = None;
+    assert_eq!(lookups.load(std::sync::atomic::Ordering::Relaxed), 1);
+    let ids = office
+        .mailbox_delta_page(&progress.mailbox.id(), None, 64)
+        .unwrap()
+        .ids;
+    assert!(
+        ids.contains(&identity),
+        "receiver needs the selected file identity"
+    );
+    assert!(
+        !ids.contains(&files[1].2),
+        "dispatch selected an unrelated file identity"
+    );
+    drop(channel);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn incremental_selected_identity_control_rechecks_current_binding() {
     let directory = tempfile::tempdir().unwrap();
     let remote = DeviceIdentity::generate();
@@ -890,6 +989,12 @@ async fn incremental_selected_identity_control_rechecks_current_binding() {
         &remote.public(),
         Some(bundle.conversation_id),
         mailbox,
+    );
+    // The first lookup may have minted the sender's bundle. Read its
+    // persisted bytes once before measuring a repeated relay selection.
+    assert_eq!(
+        node.file_message_identity_bundle(card).unwrap(),
+        Some(bundle.clone())
     );
     let before = super::super::file_message_identity::verification_count();
     let current = node
@@ -1018,8 +1123,8 @@ async fn incremental_selected_identity_control_rechecks_current_binding() {
             .is_err()
     );
     assert_eq!(
-        verifications, 1,
-        "one current identity decision must verify its immutable proof once"
+        verifications, 0,
+        "an already verified, byte-identical bundle needs no second signature check"
     );
 }
 
@@ -1332,6 +1437,28 @@ async fn counted_scope_exchange_with_intent(
     confirm: Option<EventId>,
     intent: MailboxIntent,
 ) -> (usize, usize, Vec<(EventId, EventId)>) {
+    let (frames, probes, uploaded) = recorded_scope_exchange(
+        node,
+        office,
+        relay,
+        peer,
+        conversation,
+        federated,
+        confirm,
+        intent,
+    )
+    .await;
+    (frames, probes.len(), uploaded)
+}
+
+async fn connect_recording_relay(
+    node: &Node,
+    office: IndexedPostOffice,
+    relay: &DeviceIdentity,
+) -> (
+    crate::transport::SecureChannel<tokio::io::DuplexStream>,
+    tokio::task::JoinHandle<(usize, Vec<(ConversationId, EventId, bool)>)>,
+) {
     let keys = relay.secret_bytes();
     let (client, server) = tokio::io::duplex(256 * 1024);
     let task = tokio::spawn(async move {
@@ -1343,11 +1470,20 @@ async fn counted_scope_exchange_with_intent(
         let budget = crate::node::session::RemoteHaveBudget::default();
         let mut authorized = None;
         let mut frames = 0;
-        let mut custody = 0;
+        let mut custody = Vec::new();
         while let Ok(bytes) = channel.recv().await {
             frames += 1;
-            custody +=
-                usize::from(crate::node::session::durable_have_query_for_test(&bytes).is_some());
+            if let Some((mailbox, outer)) =
+                crate::node::session::durable_have_query_for_test(&bytes)
+            {
+                let held = crate::eventlog::sync::network::NetworkSyncStore::durable_have(
+                    &*store.lock().unwrap(),
+                    &mailbox,
+                    &outer,
+                )
+                .unwrap();
+                custody.push((mailbox, outer, held));
+            }
             crate::node::session::mailbox::serve(
                 &mut channel,
                 &store,
@@ -1360,10 +1496,29 @@ async fn counted_scope_exchange_with_intent(
         }
         (frames, custody)
     });
-    let mut channel =
+    let channel =
         crate::transport::SecureChannel::connect(client, &node.identity, Some(&relay.public()))
             .await
             .unwrap();
+    (channel, task)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn recorded_scope_exchange(
+    node: &Node,
+    office: IndexedPostOffice,
+    relay: &DeviceIdentity,
+    peer: &PublicIdentity,
+    conversation: ConversationId,
+    federated: bool,
+    confirm: Option<EventId>,
+    intent: MailboxIntent,
+) -> (
+    usize,
+    Vec<(ConversationId, EventId, bool)>,
+    Vec<(EventId, EventId)>,
+) {
+    let (mut channel, task) = connect_recording_relay(node, office, relay).await;
     let mailbox = if federated {
         RelayMailbox::federated(&node.identity, peer).unwrap()
     } else {
@@ -2785,6 +2940,7 @@ async fn history_publication_relay_eviction_reuses_the_exact_ready_selection() {
         })
         .collect();
     let mut before_eviction = Vec::new();
+    let mut prior_wrappers = Vec::new();
     for (index, (relay, office)) in relays.iter().enumerate() {
         if index == 4 {
             before_eviction = selection_ids();
@@ -2804,7 +2960,8 @@ async fn history_publication_relay_eviction_reuses_the_exact_ready_selection() {
         );
         // Each relay is new and has no completed upload proof. The fifth actual
         // admission must retire an old UploadEntry outside its cache guard.
-        let (_, _, uploaded) = counted_scope_exchange_with_intent(
+        incremental::HISTORY_HINT_BATCHES.with(|batches| batches.set(0));
+        let (_, custody_probes, uploaded) = recorded_scope_exchange(
             &node,
             office.clone(),
             relay,
@@ -2815,8 +2972,26 @@ async fn history_publication_relay_eviction_reuses_the_exact_ready_selection() {
             MailboxIntent::HistoryPublication,
         )
         .await;
+        incremental::HISTORY_HINT_BATCHES.with(|batches| {
+            assert!(
+                (1..=3).contains(&batches.get()),
+                "32 messages plus channel metadata should use at most three retained-hint batches"
+            );
+        });
+        for outer in &prior_wrappers {
+            assert_eq!(
+                custody_probes
+                    .iter()
+                    .filter(|probe| **probe == (mailbox.id(), *outer, false))
+                    .count(),
+                1,
+                "each previously cached message needs exactly one probe before repair",
+            );
+        }
+        prior_wrappers.clear();
         for id in &messages {
             let outer = uploaded.iter().find(|(inner, _)| inner == id).unwrap().1;
+            prior_wrappers.push(outer);
             assert!(NetworkSyncStore::durable_have(office, &mailbox.id(), &outer).unwrap());
         }
     }
@@ -2895,4 +3070,264 @@ async fn history_publication_legacy_round_never_qualifies_quiet() {
         );
         assert!(proofs.is_empty());
     }
+}
+
+#[tokio::test]
+async fn confirmed_target_asks_each_unchanged_mailbox_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    node.set_bridge_discovery_enabled(true);
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &remote.public());
+
+    let relay = DeviceIdentity::generate();
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let event = Event::new(
+        &node.identity,
+        conversation,
+        1,
+        Vec::new(),
+        1,
+        0,
+        EventKind::Message,
+        vec![9],
+    );
+    let target = event.id;
+    node.log.lock().unwrap().append_durable(event).unwrap();
+    while !node
+        .log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .prepare_kind_metadata_step(crate::eventlog::sync::network::PreparationBudget::default())
+        .unwrap()
+        .ready
+    {}
+    let mut scopes = Vec::new();
+    for federated in [false, true] {
+        let (_, _, selected) = recorded_scope_exchange(
+            &node,
+            office.clone(),
+            &relay,
+            &remote.public(),
+            conversation,
+            federated,
+            None,
+            MailboxIntent::HistoryPublication,
+        )
+        .await;
+        let outer = selected
+            .iter()
+            .find(|(inner, _)| *inner == target)
+            .unwrap()
+            .1;
+        let mailbox = if federated {
+            RelayMailbox::federated(&node.identity, &remote.public()).unwrap()
+        } else {
+            RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap()
+        };
+        scopes.push((mailbox.id(), outer, true));
+    }
+    let (mut channel, task) = connect_recording_relay(&node, office, &relay).await;
+    assert!(
+        node.confirm_history_relay_custody(&mut channel, &remote.public(), conversation, target)
+            .await
+            .unwrap()
+    );
+    drop(channel);
+    let (_, probes) = task.await.unwrap();
+    assert_eq!(
+        probes, scopes,
+        "one fresh positive answer per mailbox must suffice for the exact caller"
+    );
+}
+
+#[tokio::test]
+async fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {
+    let count = 72;
+    let directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    node.set_bridge_discovery_enabled(true);
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &remote.public());
+    let mut previous = None;
+    for seq in 1..=count {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            seq,
+            previous.into_iter().collect(),
+            seq,
+            0,
+            EventKind::Message,
+            vec![7; 8192],
+        );
+        previous = Some(event.id);
+        node.log.lock().unwrap().append_durable(event).unwrap();
+    }
+    while !node
+        .log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .prepare_kind_metadata_step(crate::eventlog::sync::network::PreparationBudget::default())
+        .unwrap()
+        .ready
+    {}
+    let relay_directories: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let relays: Vec<_> = relay_directories
+        .iter()
+        .map(|root| {
+            let identity = DeviceIdentity::generate();
+            let office = IndexedPostOffice::open_with_lease(
+                ProfileStorageLease::acquire(root.path()).unwrap(),
+                &root.path().join("relay.log"),
+                "pw",
+                DeviceIdentity::generate(),
+            )
+            .unwrap();
+            (identity, office)
+        })
+        .collect();
+
+    let mut accepted = Vec::new();
+    for (relay, office) in &relays {
+        for federated in [false, true] {
+            recorded_scope_exchange(
+                &node,
+                office.clone(),
+                relay,
+                &remote.public(),
+                conversation,
+                federated,
+                None,
+                MailboxIntent::HistoryPublication,
+            )
+            .await;
+            let mailbox = if federated {
+                RelayMailbox::federated(&node.identity, &remote.public()).unwrap()
+            } else {
+                RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap()
+            };
+            let mut cursor = None;
+            let mut ids = std::collections::HashSet::new();
+            loop {
+                let page = office
+                    .mailbox_delta_page(&mailbox.id(), cursor.as_ref(), 64)
+                    .unwrap();
+                ids.extend(page.ids);
+                if page.complete {
+                    break;
+                }
+                cursor = Some(page.cursor);
+            }
+            assert_eq!(ids.len(), count as usize);
+            accepted.push(ids);
+        }
+    }
+    let event = Event::new(
+        &node.identity,
+        conversation,
+        count + 1,
+        previous.into_iter().collect(),
+        count + 1,
+        0,
+        EventKind::Message,
+        vec![8; 8192],
+    );
+    let new_id = event.id;
+    node.log.lock().unwrap().append_durable(event).unwrap();
+    let mut repeat = Vec::new();
+    for (index, (relay, office)) in relays.iter().enumerate() {
+        for federated in [false, true] {
+            let (frames, probes, selected) = recorded_scope_exchange(
+                &node,
+                office.clone(),
+                relay,
+                &remote.public(),
+                conversation,
+                federated,
+                None,
+                MailboxIntent::HistoryPublication,
+            )
+            .await;
+            assert!(selected.iter().any(|(inner, _)| *inner == new_id));
+            let old = &accepted[2 * index + usize::from(federated)];
+            let repeated = probes
+                .iter()
+                .filter(|(_, outer, held)| *held && old.contains(outer))
+                .count();
+            assert!(frames < 10, "adding one message used {frames} frames");
+            repeat.push(repeated);
+        }
+    }
+    assert_eq!(
+        repeat,
+        vec![0; 6],
+        "adding a single message should not recheck confirmed old wrappers on any of the six unchanged mailboxes"
+    );
+
+    // An independent event with an earlier priority replaces canonical ranks.
+    // The old watermark must not skip this newly inserted historical row.
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    let reordered = Event::new(
+        &node.identity,
+        conversation,
+        count + 2,
+        vec![],
+        0,
+        0,
+        EventKind::Message,
+        vec![3],
+    );
+    let (relay, office) = &relays[0];
+    let mailbox = RelayMailbox::new(&node.identity, &remote.public(), &relay.public()).unwrap();
+    let outer = mailbox.wrap(&reordered).unwrap().id;
+    node.log.lock().unwrap().append_durable(reordered).unwrap();
+    assert!(!office.durable_have(&mailbox.id(), &outer).unwrap());
+    recorded_scope_exchange(
+        &node,
+        office.clone(),
+        relay,
+        &remote.public(),
+        conversation,
+        false,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert!(office.durable_have(&mailbox.id(), &outer).unwrap());
 }

@@ -124,7 +124,7 @@ A sticker library:
 
 A sticker pack has 1–100 stickers. Each sticker ID is unique within its pack, uses lowercase letters, digits, underscores, or hyphens, and is at most 40 characters. `fallback` is required, at most eight Unicode code points, and appears when a recipient has not installed the same pack. New sends snapshot the selected sticker image and a short semantic label, then deliver them as encrypted media with a pack/sticker identity and fallback. Choose a concise label that describes the emotion or situation, such as `Wave` or `静下心`; it is used in conversation previews and quoted replies, not the source filename. Recipients do not need to install the pack to view the image. Older ID-only messages still depend on an installed matching pack. Google Noto is a removable 40-sticker pack available from the marketplace. Older unprefixed Noto messages retain emoji fallbacks when the pack is removed. Noto Favorites has been retired from the active catalog; existing installations and messages remain usable.
 
-Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
+Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
 
 ### Build and check your ZIP
 
@@ -329,3 +329,82 @@ Mesh Talk keeps a snapshot of the 15 ZIPs in `site/market/packs/` for offline te
 ## Share a pack
 
 To share privately, send your ZIP to another Mesh-Talk user; they can install it locally. For public discovery, open the [Share a customization pack issue form](https://github.com/OctopusGarage/marketplace/issues/new?template=pack_submission.yml) with a preview, a link to your source repository, the ZIP's ID/version and validation output, and image rights/attribution. Issues are for proposals and review; opening one does not publish a pack to the marketplace. For a curated listing, submit a pull request to the marketplace repository with source artwork and a generated catalog entry. Maintainers review technical safety, licensing, attribution, and content before merging; Pages publishes it only after a merge to `main`. The marketplace issue form is the supported public proposal path.
+
+### Subscribe to additional marketplaces
+
+In a theme, avatar or sticker pack manager, choose **Manage marketplaces**.
+Paste the public HTTPS URL of a `catalog.json`, preview it, then confirm.
+The official source is built in. Up to eight additional sources are saved for
+each local app user on this device. The source filter applies to the current
+pack browser. Each source refreshes independently, and an unavailable source
+can show its last valid catalog. Removing a source leaves installed packs
+available. Changing a source link preserves the subscription but requires
+confirmation before a pack from the new URL can replace a prior installation.
+
+Third-party publishers can use the same schema-version-1 catalog and immutable
+`packs/<id>/<version>/<sha256>.zip` paths as the official marketplace. Host the
+catalog and archives on the same public HTTPS domain with direct links and
+standard TLS. The desktop downloader rejects redirects, private addresses,
+nonstandard ports and credential-bearing links. A catalog is limited to
+128 KiB and 500 entries. Archives retain the existing 12 MiB limit. Catalog
+refresh loads metadata on demand and never installs or updates packs.
+
+Pack IDs are unique within a catalog. Different sources can list the same
+ID, and the app shows each listing separately. The installed library retains
+one pack per ID. The download must match the listing's size, SHA-256 and
+manifest. An installed pack keeps its source URL and archive SHA-256 locally.
+Replacing a pack from another or unknown source needs explicit confirmation
+against the current installed state. These hashes validate downloaded content
+against its listing. Choose third-party publishers you trust. Catalogs and
+source metadata are device-local, and linked-device sync keeps its existing
+pack format.
+
+## App icon
+
+In **Settings → Appearance & language → App icon**, import a PNG up to 4 MiB and
+2048 × 2048 pixels, or restore the default. Mesh Talk stores a copy on the
+current computer so the original file can be moved. The icon preference is
+local to the installation.
+
+On macOS the choice applies to the Dock and is restored on launch. On Windows,
+choose **Apply to desktop shortcut** to create or update the Mesh Talk custom
+shortcut, including after restoring the default. Open that shortcut to launch
+Mesh Talk. Application bundles and the system tray keep their bundled icons.
+
+## Desktop app icon libraries
+
+Open **Settings → Appearance & language → App icon → Browse icon packs**. Choose a design
+to apply all artwork supplied by that design. macOS supports the Dock and menu
+bar status icon. Windows supports the Mesh Talk desktop shortcut, system tray,
+and live window icon, including the running taskbar button. Linux supports the
+tray and live window where the desktop environment displays them. The application logo in the sidebar, sign-in screen
+and About dialog can change on all three platforms.
+
+Each design may also specify optional `brandText` for the sidebar heading.
+It accepts up to 32 Unicode code points on one line. A missing or blank value
+uses the default Mesh-Talk heading.
+
+Each new theme can independently supply desktop, tray, brand and window
+artwork. A missing field restores that surface to its default. When tray
+customization is enabled, Windows scales down the window, desktop or brand
+artwork in that order, falling back to the supplied tray image. macOS and Linux
+use the tray image directly. Legacy packs
+continue to supply their primary image for the Dock or Windows shortcut.
+**Restore default** clears the active theme and refreshes an existing Mesh
+Talk shortcut to the default. Windows reports a partial application if it
+cannot create or refresh the shortcut. The button to apply the shortcut
+remains available for retry and for an imported PNG.
+
+The official schema-1 catalog puts theme packs in the optional
+`appIconThemePacks` array. Older clients still read the existing `packs`
+and `appIconPacks` arrays. Browsing and downloading are on demand and preview
+payloads are released when the gallery closes. Only the selected theme is
+stored on the device. Startup uses that local record and never downloads the
+library or modifies a Windows shortcut. Notifications, installed executables
+and signed application bundles keep their packaged identity and artwork.
+Windows taskbar pinning and shell presentation remain under system control.
+
+The client checks exact archive size, hash and manifest identity before
+previewing up to 24 designs. All referenced images are 512 × 512 PNGs up
+to 512 KiB each and remain subject to the existing ZIP limits. An invalid
+pack leaves the previously saved theme intact.

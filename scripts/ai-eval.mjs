@@ -40,7 +40,7 @@ Runs the real AI eval suite. Configure a model provider with:
   AI_EVAL_COMMAND='claude -p --output-format text --permission-mode dontAsk'
 
 The command receives the full eval prompt on stdin and must print a JSON object:
-  {"case_id":"MT-AI-001","pass":true,"score":0.9,"findings":[],"evidence":[],"required_improvements":[]}
+  {"case_id":"MT-AI-001","pass":true,"score":0.9,"findings":[],"evidence":["specific observation from the supplied source"],"required_improvements":[]}
 `);
 }
 
@@ -52,11 +52,24 @@ function readText(path) {
   return readFileSync(resolve(ROOT, path), "utf8");
 }
 
+function supportingSource(testCase, file) {
+  const sections = testCase.context_json_sections?.[file];
+  if (!sections) return readText(file);
+  const source = readJson(file);
+  const entries = sections.map((section) => {
+    if (!Object.hasOwn(source, section)) {
+      throw new Error(`Missing context section ${section} in ${file}`);
+    }
+    return [section, source[section]];
+  });
+  return JSON.stringify(Object.fromEntries(entries), null, 2);
+}
+
 function buildPrompt(suite, testCase) {
   const evaluatorPrompt = readText(suite.evaluator_prompt);
   const subject = readText(testCase.subject_file);
   const context = (testCase.context_files ?? []).map((file) =>
-    `Supporting production file: ${file}\n\n--- SUPPORTING SOURCE START ---\n${readText(file)}\n--- SUPPORTING SOURCE END ---`,
+    `Supporting production file: ${file}\n\n--- SUPPORTING SOURCE START ---\n${supportingSource(testCase, file)}\n--- SUPPORTING SOURCE END ---`,
   ).join("\n\n");
 
   return `${evaluatorPrompt}
@@ -82,7 +95,7 @@ ${context}
 Return only the JSON object for this case.`;
 }
 
-function commandProvider(prompt) {
+function configuredProvider() {
   const command = process.env.AI_EVAL_COMMAND?.trim();
   if (!command) {
     throw new Error(
@@ -90,6 +103,10 @@ function commandProvider(prompt) {
     );
   }
 
+  return command;
+}
+
+function commandProvider(command, prompt) {
   const result = spawnSync(command, {
     cwd: ROOT,
     input: prompt,
@@ -101,21 +118,26 @@ function commandProvider(prompt) {
 
   if (result.error) throw result.error;
   if (result.status !== 0) {
-    throw new Error(
-      `AI_EVAL_COMMAND exited ${result.status}.\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`,
-    );
+    throw new Error(`AI_EVAL_COMMAND exited with ${result.signal ?? result.status}`);
   }
 
   return result.stdout.trim();
 }
 
 function parseModelJson(output) {
+  const candidate = output.trim();
   try {
-    return JSON.parse(output);
-  } catch (_error) {
-    const match = output.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error(`model output did not contain JSON:\n${output}`);
-    return JSON.parse(match[0]);
+    return JSON.parse(candidate);
+  } catch {
+    return parseWrappedModelJson(candidate);
+  }
+}
+
+function parseWrappedModelJson(output) {
+  try {
+    return JSON.parse(output.match(/\{[\s\S]*\}/)?.[0] ?? "");
+  } catch {
+    throw new Error("model output did not contain valid JSON");
   }
 }
 
@@ -125,9 +147,15 @@ function validateResult(testCase, result) {
     errors.push(`case_id mismatch: expected ${testCase.id}, got ${result.case_id}`);
   }
   if (typeof result.pass !== "boolean") errors.push("pass must be boolean");
-  if (typeof result.score !== "number") errors.push("score must be number");
+  if (!Number.isFinite(result.score) || result.score < 0 || result.score > 1) {
+    errors.push("score must be a number between 0 and 1");
+  }
   if (!Array.isArray(result.findings)) errors.push("findings must be an array");
-  if (!Array.isArray(result.evidence)) errors.push("evidence must be an array");
+  if (!Array.isArray(result.evidence)) {
+    errors.push("evidence must be an array");
+  } else if (result.pass === true && !result.evidence.some((item) => typeof item === "string" && item.trim())) {
+    errors.push("a passing verdict requires written evidence");
+  }
   if (!Array.isArray(result.required_improvements)) {
     errors.push("required_improvements must be an array");
   }
@@ -157,18 +185,28 @@ function main() {
   }
 
   const startedAt = new Date().toISOString();
+  const provider = configuredProvider();
   const results = [];
 
   for (const testCase of selectedCases) {
-    const output = commandProvider(buildPrompt(suite, testCase));
-    const modelResult = parseModelJson(output);
-    const errors = validateResult(testCase, modelResult);
+    let modelResult;
+    let errors;
+    try {
+      modelResult = parseModelJson(commandProvider(provider, buildPrompt(suite, testCase)));
+      errors = validateResult(testCase, modelResult);
+    } catch (error) {
+      modelResult = { pass: false, score: null };
+      errors = [error.message];
+    }
     results.push({
       ...modelResult,
       id: testCase.id,
       name: testCase.name,
       subject_file: testCase.subject_file,
       context_files: testCase.context_files ?? [],
+      ...(testCase.context_json_sections && {
+        context_json_sections: testCase.context_json_sections,
+      }),
       errors,
     });
   }

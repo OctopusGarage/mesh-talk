@@ -1,0 +1,357 @@
+# Project decisions
+
+Use this log to recover conclusions from discussions, implementation and
+verification when they affect future work.
+
+## Find or record a decision
+
+- Before reopening a question, scan the topic headings or search this file for
+  the feature or domain term. Follow links for current behavior and
+  supporting evidence.
+- Record a decision when it resolves a recurring question or changes what a
+  later contributor should do. Use a descriptive heading and a short paragraph
+  covering the decision and why it was made. Add a status when implementation
+  or verification is pending. Include alternatives, evidence links and revisit
+  conditions when they help the next reader make a decision.
+- Update the existing entry when the conclusion or its status changes. If the
+  old rationale still explains earlier work, mark it superseded and link to the
+  current decision. Keep feature contracts and operating instructions in their
+  owning guides.
+
+## One shared decision log
+
+Use this file as the shared location for concise decisions from discussions,
+implementation and verification. Link it from the agent instructions and
+[documentation hub](README.md) so a later session can find it from either entry
+point. A shared file keeps lookup and updates simple when the reader has little
+prior context. Revisit the organization if topic headings and search no longer
+make relevant decisions easy to find.
+
+## Route SDK and relay diagnostics at the host boundary
+
+Libraries publish diagnostic records through the process logger. Each executable
+owns filtering, formatting and retention. Managed relays admit fixed operational
+targets so routine failures can be diagnosed without collecting raw dependency
+messages or network addresses. See the [logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+and [SDK integration example](sdk-business-boundary.md#receiving-sdk-diagnostics).
+
+## Choose communication APIs by audience and completion evidence
+
+Account, group and certified sibling scopes determine who can participate.
+Durable messages, synchronized state, verified files and live sessions have
+different admission, recovery and completion evidence within those scopes.
+Extend the matching operation before introducing a transport dependency in a
+feature. The [communication channel guide](communication-channels.md) maps
+caller intent to the current production entry points.
+
+## Retry unconfirmed outgoing messages when the recipient comes online
+
+After the initial send, an online transition on a verified device of the recipient
+account admits unconfirmed account DMs up to ten days old. A newly discovered
+device receives a separately encrypted copy with the original logical ID and
+send time. A device-addressed SDK send stays bound to its original device. Opening the
+local window, periodic maintenance and repeated heartbeats do not admit a retry.
+A transient local scan failure retains the same device and cursor for a delayed retry.
+A full destination list skips that single message and advances the scan without
+changing its original devices or receipt evidence.
+Keep delivery evidence available for late authenticated receipts at any age.
+See the [delivery scheduling contract](scheduled-work.md).
+
+## Keep SQLCipher for local participant and post-office storage
+
+Choose the same embedded engine for a new implementation of the current feature
+set. Offline nodes need durable local transactions, indexed history and encrypted
+metadata. An append log plus a key-value store would make each domain responsible
+for maintaining secondary indexes across crashes. Field encryption over ordinary
+SQLite would require separate protection for searchable metadata. A database
+service adds deployment and recovery work to every installation. Legacy import
+exists to preserve earlier profiles and is independent of the engine choice.
+Revisit connection sharing if foreground work queues behind sync, and assess a
+dedicated post-office backend if sustained custody traffic exhausts one writer
+after transaction and checkpoint costs have been measured. See the
+[storage design](ARCHITECTURE.md#local-storage-design).
+
+## Show online contacts first in the sidebar
+
+Within ordinary sidebar contacts, show accounts with the same online presence
+used by the row indicator before offline or unknown accounts. Preserve source
+order within each group, the pinned section, and the position of Message
+Yourself. Reorder from the existing presence store without new lookups or timers.
+
+## Scope the first collaborative whiteboard to a direct call
+
+Two people can sketch while talking and explicitly send a PNG to their direct
+conversation. Live drawing belongs to the connected peer session. Long-lived
+editable documents and group membership changes would require separate
+ownership and recovery rules. See [call whiteboards](help/topics/calls.md#sketch-together-on-a-whiteboard).
+
+## Allow a desktop-local discovery port override
+
+Keep UDP 47474 as the desktop default. Save overrides per installation and bind
+them at the next runtime startup. Keep the desktop control locked until the user
+chooses to edit it, and require fresh identity verification before saving a
+changed port. If binding fails, use the default and report
+the actual port in diagnostics. This supports shared LAN configuration without
+changing TCP selection or the managed post-office ports. See
+[managed discovery ports](network-design-reference.md#managed-discovery-ports).
+
+## Share the Mesh Foundation libraries through pinned dependencies
+
+Keep the reusable Rust libraries together in Mesh Foundation. Pin the
+coordinated release so builds resolve reproducible dependencies. Keep Mesh
+Talk's product authorization and lifecycle in its adapters. Replication
+defines its own transport interface so consumers can compose it with Mesh
+Connect or another suitable channel. See [SDK ownership](sdk-business-boundary.md)
+for the current dependency and update procedure.
+
+Use the [SDK ownership decision](sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms)
+when a consumer needs to customize or reproduce a shared mechanism. Revisit local
+candidates when another consumer or a released SDK capability supplies new evidence.
+
+Cross-repository acceptance uses committed consumer and Foundation revisions with
+verified temporary Cargo patches. The release gate uses coordinated registry pins.
+See [consumer acceptance](sdk-business-boundary.md#cross-repository-consumer-acceptance).
+
+Use the SDK range summary wire codec for every application range index. Keep
+authorization, prepared-view lifetime, and durable admission with the
+application repository; a canonical summary does not establish custody.
+
+## Use introduction distance as a relay ranking hint
+
+A targeted exchange uses the known correspondent's fresh directory distance
+alongside authenticated timing and retry state. A first timeout supplies routing
+evidence even before a successful sample. Origin distance estimates forwarding
+work, while timing observes the local leg and control exchange. Retain the
+configured healthy preference and rotate fallback relays because either direction
+can have durable copies on other paths. See the [relay ordering contract](network-design-reference.md#c-relay-preference-failover-and-partitions).
+
+### Bound production group recovery turns
+
+Production callers use `request_sync_turn_paged`, which negotiates indexed turns
+and reports explicit completion, continuation or policy limits. The original
+`request_round_paged` remains an explicit legacy drain API for compatibility.
+Its production fallback, `request_legacy_turn_paged`, caps transfers at 200 events,
+1 MiB encoded bodies and eight protocol steps. It bounds preparation and inventory
+admission; oversized old-peer responses are rejected before apply. Interrupted
+legacy exchanges retire their channel and do not establish convergence. No
+seven-day retention or control/key-event filter is introduced.
+
+### Negotiate indexed group turns instead of truncating Have
+
+New group peers negotiate a domain-separated fingerprint capability probe before
+using dedicated range-summary/body frames. An old peer's ordinary unmatched
+response opts out. Range limits, invalid snapshots or allocation pressure never
+silently downgrade to a full Have exchange. The existing compatibility requester
+can compare a qualified cached fingerprint, but mismatched inventory admission is
+limited to 2,000 IDs and eight frames; large unsupported peers remain explicitly
+limited rather than appearing converged.
+
+The production source index contains only qualified outgoing SQL selection IDs,
+not raw repository rows or pending-only Have contributors. Exact body requests
+use the same selected outgoing rows, existing bounded dependency preparation,
+current access checks and bounded body loader. Each connection pins a source view;
+new probes requalify pooled snapshots and qualified ordinary appends extend the
+prepared prefix. Cold derived preparation, receiver indexes and checkpoints are
+retained under the existing peer/scope-qualified owner across bounded turns.
+
+Range turns support both directions through explicit role reversal. Each direction
+reserves at most two summary RPCs plus its open/body exchange, 100 events and
+512 KiB encoded event bodies. The entire reconciliation turn is bounded by 200
+events, 1 MiB and eight RPCs; explicit custody/receipt confirmation remains its
+separate existing bounded lane. Individual replies also respect the transport
+frame ceiling. Up to 32 canonical leaf IDs amortize summary round trips.
+
+`More` carries the actual local commit report, recycles a balanced session and
+requeues group work fairly without transport-failure backoff. `Limited` remains
+incomplete, parks for source/policy changes or sparse repair and grants neither
+quiet/equality evidence nor custody. Unavailable IDs are deferred behind other
+frontier work; a completed ID response is validated as an exact unique set before
+commit. Local applied counts never include reverse-direction remote commits.
+
+The existing frontend history projection already defaults to 200 records in
+`frontend/src/store/conversationHistory.ts`. No seven-day retention filter or
+cryptographic/control-event truncation is introduced.
+
+For legacy exchange failures and range-turn continuation, see the
+[indexed range budget](performance-requirements.md#indexed-range-preparation-and-continuation).
+
+### Separate recent navigation from causal completeness
+
+Remote recent/older pages use a distinct negotiated profile and the already
+qualified outgoing Message selection. Default 200 records are capped further by
+body bytes; membership, keys and dependency repair keep their existing lanes.
+A recent page never establishes whole-group equality or custody. Missing external
+parents keep canonical DAG admission strict: Blocked can expose older navigation
+across a reported gap, without acknowledging rejected records as durably present.
+The UI preserves the gap until an explicit fresh recent retry succeeds.
+
+Disk-spilling encrypted SQL range summaries remove the full-history RAM index
+barrier. They remain derived scoped data under selection lifetime, not cached
+permission authority across restart. All local reads succeed before a checkpoint
+frontier is advanced; storage errors are neither empty sets nor equality.
+
+Group range repair negotiates a v2 ordered dependency lane. Random ID discovery
+can encounter children before parents; ascending qualified source ranks repair
+those gaps without weakening DAG admission. Bounded parent anchors seek near
+the missing dependency, while an acknowledged page cursor preserves progress.
+Finishing that lane restarts Merkle comparison rather than asserting equality.
+The encrypted derived index uses a soft SQL quota separately from the hard RAM
+quota, so a large authorized group is not permanently excluded by idle caching.
+
+While an ordered forward repair is active, defer reverse preparation for that
+turn. This preserves its captured dependency prefix and avoids reconstructing an
+unfinished reverse plan against a newer logical generation. Resume the reverse
+lane after repair; neither deferral nor an exhausted repair page proves equality.
+
+## Reclaim never-chatted contacts only after an offline grace period
+
+Retain online contacts. Each observed transition to offline starts a new local
+24-hour grace period, which reconnect cancels. Expiry deletes the unused contact's
+pending record rather than preserving a permanent filter/tombstone; stale offline
+routes cannot recreate it. Ever-chatted accounts remain protected after history
+clear. Explicit hide/delete controls keep precedence. The
+[contact policy](privacy-controls.md#discovered-contacts-without-chat-history)
+owns the storage migration, bounds and recovery contract. Reuse existing roster
+observations and contact-deadline scheduling; no separate cleanup worker or exact
+timing guarantee is needed. Regressions cover lifecycle transitions, actual
+metadata reclamation, history protection and unchanged-input no-write behavior.
+
+## Native notification presentation
+
+Prepare contact/group names and typed message summaries on the existing bounded
+reception worker, before main-thread presentation. Reuse local favorites, signed
+account profiles and retained verified routing identities; never expose a raw
+fingerprint as a display-name fallback. Keep transport payload identifiers intact.
+This replaces separate text/file title conventions without adding a renderer or
+network dependency. See [notification previews](settings.md#native-notification-previews)
+for privacy, language, resource and verification boundaries.
+
+## Image text extraction uses system Vision
+
+Ordinary macOS image previews use explicit on-demand Vision OCR and a selectable
+text panel, without an external OCR engine or model. WebKit image selection is an
+opportunistic convenience, not the extraction contract. VisionKit interactive
+overlays remain deferred until their asynchronous native path has real completion
+and selection evidence. Bounds and lifecycle belong to
+[inline media presentation](module-boundaries.md#inline-media-presentation).
+
+## Group notification muting preserves unread history
+
+Group muting is an account-local device preference, separate from message reception
+and read state. Ordinary muted messages retain recoverable unread history while
+row and application badges project only attention-worthy messages. Existing
+name-based mentions retain their notification exception; whole-message code
+blocks do not contain actionable mentions. Native presentation applies current
+settings under the existing session authority, preserving localized notification
+previews. See [notification help](help/topics/notifications.md#mute-a-group) and
+[module ownership](module-boundaries.md#group-notification-attention). Focused
+policy and persistence regressions cover the contract; physical macOS/Windows
+notification and resource acceptance remain pending.
+
+## Optional account authentication policy uses private account access
+
+TOTP is account-scoped and disabled by default. Its versioned policy travels in
+private account login records; local replay and throttle state never travels.
+Authenticated installation uses generation CAS and rejects equal-generation
+policy conflicts. Legacy records without security policy remain compatible;
+explicit unknown formats fail closed. Setup requires fresh native identity
+verification, one session/lock-bound pending enrollment, and confirmation before
+durable activation. Native mutation results expose pending publication separately
+from local acceptance. This does not provide independent protection against
+password-plus-file compromise or distributed replay/rollback protection.
+
+A completed linked-account restart requires the requested runtime installation,
+including for older pairing flows without an adoption record. See the
+[linked-account scheduling contract](scheduled-work.md#choose-an-existing-owner).
+
+### Local TOTP recovery consumption
+
+Recovery verifiers remain immutable policy configuration. Consumption is bounded encrypted local history scoped to the enrollment seed; same-seed imports preserve it, while a new seed resets it. Local proof attempts and consumption do not advance shared policy generations. Offline devices cannot guarantee globally single-use recovery codes.
+
+Native acceptance selectors in src-tauri/validation.json exercise stalled begin, confirm and disable preparation through the command mutation path, plus signed loopback pairing and desktop policy installation. Preparation must permit session invalidation before release; stale operations must return errors without publishing seeds, policy or recovery consumption. Loopback evidence does not establish physical-machine interoperability, native authenticator behavior, or measured startup/idle resource budgets.
+
+## Keep app icon libraries compatible with existing Marketplace clients
+
+The schema-1 catalog exposes app icon libraries through optional
+`appIconPacks` entries. Existing clients validate all entries in `packs` before
+filtering by app, so that array retains its existing pack kinds. The desktop
+loads icon libraries on demand and saves the selected image through the
+device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+
+## Apply desktop icon themes as one device-scoped selection
+
+Extended designs set optional desktop, tray, window and app-logo artwork in
+a single saved selection. Missing artwork restores the corresponding default.
+Windows uses the selection’s color artwork for a customized tray when available.
+The live Windows window selection sets both small and large window icons.
+Optional sidebar brand text follows the same selection and fallback. It applies
+only to the in-app sidebar heading.
+Advertise extended archives through `appIconThemePacks` because older icon-pack
+readers reject images they cannot find in the legacy manifest. Keep signed
+bundle resources and OS-managed app identity outside the runtime selection.
+See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+
+## Share renderer refresh scheduling within each WebView
+
+Register snapshot recovery through the existing refresh owners. Serial reads and
+activation-based reconciliation share the nearest deadline and lifecycle listeners.
+Read watchdogs, chat and contact expiry, and trailing contact refresh also use
+the shared timer. Each business owner retains its clock, visibility, retry, and
+stale-result policy. View-owned list reads apply the same visibility rule to
+scoped events, paged continuations and recovery wakes. A local favorites
+mutation owns its list refresh and identifies its notification to other readers.
+See [scheduled work and recovery](scheduled-work.md).
+
+## Drive and Bridge work wake from their lifecycle owners
+
+Drive uses connection-scoped progress hints and native authorization changes for
+active transfers. Snapshots keep their existing restart ownership through
+retirement. Bridge directory renewals run only while registration is allowed.
+See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).
+
+## Scope federation comparison to proven mailbox changes
+
+After two post offices confirm equal inventories, consecutive committed appends
+can identify the complete set of affected federated mailboxes. Keep this proof
+in the endpoint lifetime and fall back to a full comparison on uncertain history
+or visibility. A local-only arrival can then avoid durable inventory staging.
+See [federation refreshes](post-office-federation.md#unchanged-federation-refreshes).
+
+## Measure post-office idle storage over a full hour
+
+Use separate process disk read and write budgets for a populated, converged
+post office. Keep the tighter controlled CPU target and use the field CPU
+threshold to trigger investigation. Record the effective workload alongside
+the OS counters. Keep repeated custody probes on the shared relay pager, with
+a demand-grown 16 MiB cache target inside the headless memory budget.
+See [headless post-office nodes](performance-requirements.md#headless-post-office-nodes).
+
+## Reuse confirmed mailbox dispatch across ordinary appends
+
+Record the last contiguous dispatched rank under the repository's ordered
+generation and the authenticated mailbox checkpoint. Explicit custody requests
+still obtain a current answer. The calling layer can use the answer established
+in that exchange. Indexed private-file dispatch uses its known manifest to select
+the recipient's identity supplement. Peer-wide discovery stays with the shared
+reconciliation owner. See [incremental mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+A retained, authenticated receipt waiting for its original keeps a bounded hint
+in the profile delivery owner. When either delivery key appears, authenticate
+again before committing its outcome. See [desktop resource limits](performance-requirements.md).
+
+## Reuse authenticated relay connections across completed control exchanges
+
+Negotiate sequential reuse separately for directory queries and federation.
+Keep the authenticated identity, endpoint and policy bound to each retained
+connection. Preserve independent round deadlines and the original presence lease.
+A participant reconciliation drains a pairwise relay mailbox once and updates
+both message and receipt projections from that exchange. See the
+[relay session contract](post-office-federation.md).
+
+## Bounded local diagnostics
+
+Desktop diagnostics use two fixed archive positions to preserve write order, retain only a drop count after failed writes, and read a bounded tail on demand.
+Support summaries contain fixed fields and counts. The raw local preview remains
+available for deeper investigation. Managed macOS relay output rotates in the
+node that owns the file descriptor. Both paths reclaim space on writes without
+an idle maintenance timer. See [operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).

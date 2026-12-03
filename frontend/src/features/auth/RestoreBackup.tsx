@@ -290,7 +290,10 @@ export function RestoreBackup({
                   )}
                   {transfer && (
                     <>
-                      <GoogleDriveProgress connectionId={connectionId} />
+                      <GoogleDriveProgress
+                        operation="restore"
+                        connectionId={connectionId}
+                      />
                       <Button
                         variant="outline"
                         onClick={() => {

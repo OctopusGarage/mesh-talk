@@ -804,51 +804,20 @@ impl Node {
         request: Option<super::delivery_store::RequestRecord>,
     ) -> Result<crate::eventlog::EventId, NodeError> {
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
-        use super::delivery_store::{DeliveryDestination, OutgoingDelivery};
+        use super::delivery_store::OutgoingDelivery;
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
-        let own = self.identity.public();
-        let author = Author::from_ed25519(own.ed25519_pub);
         let clock = super::node::now_millis();
         let plaintext = crate::expiry::wrap(
             &protected_manifest_bytes(manifest, protection),
             expires_at_ms,
         );
-        let mut destinations = Vec::with_capacity(peers.len());
-        {
-            let log = self.log.lock().expect("log lock not poisoned");
-            for peer in peers {
-                let conv = dm_conversation_id(&own, &peer.public);
-                let (parents, lamport) = log.prepare(&conv).map_err(NodeError::Log)?;
-                let seq = log.next_sequence(&conv, &author).map_err(NodeError::Log)?;
-                let wire = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &plaintext)
-                    .map_err(NodeError::Seal)?;
-                let event = crate::eventlog::Event::new(
-                    &self.identity,
-                    conv,
-                    seq,
-                    parents,
-                    lamport,
-                    clock,
-                    EventKind::FileManifest,
-                    wire,
-                );
-                if !super::session::event_fits_frame(&event) {
-                    return Err(NodeError::InvalidInput(
-                        "file manifest exceeds transport frame".into(),
-                    ));
-                }
-                destinations.push(DeliveryDestination {
-                    device: peer.public.clone(),
-                    account: peer.account_id.clone(),
-                    event,
-                    receipt_eligible: peer.account_id.is_some()
-                        && peer.account_id == target_account
-                        && peer.account_id.as_deref() != Some(self.account_id().as_str()),
-                });
-            }
-            log.sync().map_err(NodeError::Log)?;
-        }
+        let destinations = self.prepare_dm_manifest_destinations(
+            peers,
+            target_account.as_deref(),
+            clock,
+            &plaintext,
+        )?;
         let personal = target_account.as_deref() == Some(self.account_id().as_str())
             && host
                 == super::conversation::account_conversation_id(
@@ -1886,8 +1855,9 @@ impl Node {
         // guard is disarmed only once the file is committed into place.
         let part = part_path(dest);
         let mut part_guard = PartFileGuard::new(part.clone());
-        let mut whole = Sha256::new();
-        let mut size = 0_u64;
+        let mut verifier =
+            mesh_blob::BlobVerifier::new(total, manifest.size(), manifest.checksum())
+                .map_err(|error| NodeError::File(error.to_string()))?;
         {
             let f = std::fs::File::create(&part)
                 .map_err(|e| NodeError::File(format!("create part: {e}")))?;
@@ -1896,11 +1866,9 @@ impl Node {
                 let ct = self.chunk_ciphertext(id?)?;
                 let plain = open_chunk_for(&manifest, i as u32, &ct)
                     .map_err(|e| NodeError::File(format!("open chunk {i}: {e}")))?;
-                size = size.saturating_add(plain.len() as u64);
-                if size > manifest.size() {
-                    return Err(NodeError::File("file size mismatch".into()));
-                }
-                whole.update(&plain);
+                verifier
+                    .push(i as u32, &plain)
+                    .map_err(|error| NodeError::File(error.to_string()))?;
                 writer
                     .write_all(&plain)
                     .map_err(|e| NodeError::File(format!("write chunk {i}: {e}")))?;
@@ -1909,9 +1877,9 @@ impl Node {
                     total,
                 });
             }
-            if size != manifest.size() {
-                return Err(NodeError::File("file size mismatch".into()));
-            }
+            verifier
+                .finish()
+                .map_err(|error| NodeError::File(error.to_string()))?;
             writer
                 .flush()
                 .map_err(|e| NodeError::File(format!("flush: {e}")))?;
@@ -1919,11 +1887,6 @@ impl Node {
                 .get_ref()
                 .sync_all()
                 .map_err(|e| NodeError::File(format!("sync file: {e}")))?;
-        }
-        let expected = manifest.checksum();
-        let actual: [u8; 32] = whole.finalize().into();
-        if actual != expected {
-            return Err(NodeError::File("whole-file checksum mismatch".into()));
         }
         std::fs::rename(&part, dest)
             .map_err(|e| NodeError::File(format!("finalize rename: {e}")))?;

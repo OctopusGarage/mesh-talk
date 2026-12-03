@@ -221,32 +221,31 @@ impl Node {
             return Ok(None);
         }
         let log = self.log.lock().expect("log lock");
-        let chunks = log.events(&file)?;
-        if chunks.len() != manifest.v2.chunk_count as usize {
+        let expected = manifest.v2.chunk_count as usize;
+        // Indexed body reads already verify canonical encoding, content hash and
+        // signature. Reject a partial or oversized chain before opening any body.
+        let indexed = log.repository().ok();
+        if let Some(repository) = indexed
+            && repository.count(&file)? != u64::from(manifest.v2.chunk_count)
+        {
             return Ok(None);
         }
         let own = self.identity.public();
-        let mut headers = Vec::with_capacity(chunks.len());
-        for (index, chunk) in chunks.iter().enumerate() {
-            if chunk.author.ed25519_pub() != &own.ed25519_pub
-                || chunk.kind != EventKind::Message
-                || chunk.seq != index as u64 + 1
-                || !chunk.verify_integrity()
-                || !chunk.verify_signature()
-                || chunk.parents
-                    != if index == 0 {
-                        vec![]
-                    } else {
-                        vec![chunks[index - 1].id]
-                    }
-            {
-                return Ok(None);
-            }
-            let mut header = (*chunk).clone();
-            header.ciphertext.clear();
-            headers.push(header);
-        }
-        Ok(Some(headers))
+        let mut previous = None;
+        let mut valid = true;
+        let mut seq = 0;
+        let headers = log.project_events(&file, |mut chunk| {
+            seq += 1;
+            valid &= chunk.author.ed25519_pub() == &own.ed25519_pub
+                && chunk.kind == EventKind::Message
+                && chunk.seq == seq
+                && chunk.parents.as_slice() == previous.as_slice()
+                && (indexed.is_some() || (chunk.verify_integrity() && chunk.verify_signature()));
+            previous = Some(chunk.id);
+            chunk.ciphertext = Vec::new();
+            chunk
+        })?;
+        Ok((valid && headers.len() == expected).then_some(headers))
     }
 
     pub(super) fn sticker_recovery_offer(

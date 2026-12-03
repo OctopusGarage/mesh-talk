@@ -7,7 +7,7 @@ pub(super) struct Pending {
     pub next: Cursor,
     pub generation: u64,
     pub profiles: ProfilePosition,
-    pub domains: [u64; 6],
+    pub domains: [u64; 7],
 }
 /// Current values are paged again after renderer replacement or a revision
 /// change. Advancing this cursor requires the same renderer ACK as the page.
@@ -33,9 +33,9 @@ pub(super) struct Gate {
     pub pending: Option<Pending>,
     pub last_ack: Option<Pending>,
     pub profiles: ProfilePosition,
-    // Fixed slots: state, roster, delivery, files, documents, sync status. Versions stay
+    // Fixed slots: state, roster, delivery, files, documents, sync status, read receipts. Versions stay
     // dirty until an ACK observes that exact version, including while a page waits.
-    pub domains: [u64; 6],
+    pub domains: [u64; 7],
     wake_outstanding: bool,
 }
 impl Gate {
@@ -46,7 +46,7 @@ impl Gate {
             pending: None,
             last_ack: None,
             profiles: ProfilePosition::default(),
-            domains: [1, 0, 0, 0, 0, 0],
+            domains: [1, 0, 0, 0, 0, 0, 0],
             wake_outstanding: false,
         }
     }
@@ -62,6 +62,7 @@ impl Gate {
                 "files" => 3,
                 "documents" => 4,
                 "sync_status" => 5,
+                "read_receipts" => 6,
                 _ => 0,
             };
             self.domains[index] = self.generation.wrapping_add(1);
@@ -130,7 +131,7 @@ mod tests {
                 sequence: "1".into(),
             },
             generation,
-            domains: [0; 6],
+            domains: [0; 7],
             profiles: ProfilePosition {
                 complete: true,
                 ..Default::default()
@@ -152,7 +153,7 @@ mod tests {
         let mut first = pending(gate.generation);
         first.domains = gate.domains;
         gate.acknowledge(first, false);
-        assert_eq!(gate.domains, [0; 6]);
+        assert_eq!(gate.domains, [0; 7]);
         for _ in 0..10_000 {
             gate.invalidate_kind(Some("roster"));
         }
@@ -168,9 +169,9 @@ mod tests {
         let mut page = pending(gate.generation);
         page.domains = gate.domains;
         assert!(!gate.acknowledge(page, false));
-        assert_eq!(gate.domains, [0; 6]);
+        assert_eq!(gate.domains, [0; 7]);
         gate.invalidate();
-        assert_eq!(gate.domains, [0; 6]);
+        assert_eq!(gate.domains, [0; 7]);
         gate.begin(true).unwrap();
         assert_ne!(gate.domains[0], 0);
     }
@@ -186,12 +187,14 @@ mod tests {
         let mut first = pending(gate.generation);
         first.domains = gate.domains;
         gate.invalidate_kind(Some("sync_status"));
+        gate.invalidate_kind(Some("read_receipts"));
         gate.invalidate_kind(Some("state"));
         gate.invalidate_kind(Some("documents"));
         assert!(gate.acknowledge(first, false));
         assert_ne!(gate.domains[0], 0);
         assert!(gate.domains.get(4).is_some_and(|revision| *revision != 0));
         assert!(gate.domains.get(5).is_some_and(|revision| *revision != 0));
+        assert!(gate.domains.get(6).is_some_and(|revision| *revision != 0));
         let mut second = pending(gate.generation);
         second.domains = gate.domains;
         assert!(!gate.acknowledge(second, false));
@@ -231,6 +234,81 @@ mod tests {
         assert!(gate.pending.is_none());
         assert_eq!(gate.scope.runtime_id, "ticket");
     }
+
+    #[test]
+    fn bounded_sequences_only_acknowledge_observed_domain_changes() {
+        let domains = [
+            "state",
+            "roster",
+            "delivery",
+            "files",
+            "documents",
+            "sync_status",
+            "read_receipts",
+        ];
+        const ACTIONS: usize = 10;
+        const STEPS: u32 = 5;
+        for sequence in 0..ACTIONS.pow(STEPS) {
+            let mut gate = Gate::new(scope());
+            let mut dirty = 1_u8;
+            let mut reservation = None;
+            let mut actions = sequence;
+            for step in 0..STEPS {
+                let action = actions % ACTIONS;
+                actions /= ACTIONS;
+                match action {
+                    0..=6 => {
+                        gate.invalidate_kind(Some(domains[action]));
+                        let bit = 1 << action;
+                        dirty |= bit;
+                        if let Some(observed) = &mut reservation {
+                            *observed &= !bit;
+                        }
+                    }
+                    7 => {
+                        let result = gate.begin(false);
+                        assert_eq!(result.is_ok(), reservation.is_none(), "{sequence}:{step}");
+                        if result.is_ok() {
+                            let mut snapshot = pending(gate.generation);
+                            snapshot.domains = gate.domains;
+                            gate.pending = Some(snapshot);
+                            reservation = Some(dirty);
+                        }
+                    }
+                    8 => {
+                        if let Some(snapshot) = gate.pending.clone() {
+                            dirty &= !reservation.take().unwrap();
+                            assert_eq!(
+                                gate.acknowledge(snapshot, false),
+                                dirty != 0,
+                                "{sequence}:{step}"
+                            );
+                        }
+                    }
+                    9 => {
+                        gate.begin(true).unwrap();
+                        dirty |= 1;
+                        reservation = None;
+                    }
+                    _ => unreachable!(),
+                }
+                let actual = gate
+                    .domains
+                    .iter()
+                    .enumerate()
+                    .fold(0, |mask, (index, revision)| {
+                        mask | (u8::from(*revision != 0) << index)
+                    });
+                assert_eq!(actual, dirty, "{sequence}:{step}");
+                assert_eq!(
+                    gate.pending.is_some(),
+                    reservation.is_some(),
+                    "{sequence}:{step}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn profile_pages_advance_only_after_ack_and_restart_on_revision_or_renderer_change() {
         let mut gate = Gate::new(scope());

@@ -100,6 +100,18 @@ it("does not reveal a delayed log path after the dialog closes", async () => {
   await act(async () => path.resolve("/tmp/log"));
   expect(native.reveal).not.toHaveBeenCalled();
 });
+it("saves the support summary without requesting raw log text", async () => {
+  native.save.mockResolvedValue("/tmp/support.txt");
+  await render(true);
+  await act(async () => {
+    await controller.saveLogTail();
+  });
+  expect(native.invoke).toHaveBeenCalledWith("save_log_tail", {
+    dest: "/tmp/support.txt",
+    summary: true,
+  });
+  expect(native.invoke).not.toHaveBeenCalledWith("read_log_tail");
+});
 it("does not save a delayed destination after unmount", async () => {
   const path = deferred<string>();
   native.save.mockReturnValue(path.promise);

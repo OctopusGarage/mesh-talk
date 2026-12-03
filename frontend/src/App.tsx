@@ -1,3 +1,5 @@
+import { initializeAppBrand } from "@/lib/appIconTheme";
+import { startNativeWindowVisibility } from "@/lib/nativeWindowVisibility";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Loader2, LockKeyhole } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -26,6 +28,7 @@ const ChatApp = lazy(() =>
 );
 
 export default function App() {
+  useEffect(initializeAppBrand, []);
   const { t } = useTranslation();
   const user = useAuth((s) => s.user);
   const owner = user?.id ?? null;
@@ -64,6 +67,8 @@ export default function App() {
     packScope.account === accountId &&
     packScope.session === `${generation}:${runtimeRun}`,
   );
+
+  useEffect(startNativeWindowVisibility, []);
 
   useEffect(() => {
     if (presentationAcknowledged.current || booting || loggingOut) return;

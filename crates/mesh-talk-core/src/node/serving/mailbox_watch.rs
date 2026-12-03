@@ -6,6 +6,7 @@ use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 
 type Watch = (SecureChannel<TcpStream>, Vec<MailboxWatchToken>);
 const WATCH_REPAIR: Duration = Duration::from_secs(300);
+const LOCAL_REPAIR_COALESCE: Duration = Duration::from_secs(1);
 
 enum Completion {
     Drain {
@@ -59,17 +60,10 @@ impl Node {
         }
         let mut scopes = Vec::new();
         for peer in peers {
-            scopes.push(
-                RelayMailbox::new(&self.identity, &peer.public(), &po.public)
-                    .ok()?
-                    .id(),
-            );
+            let other = peer.public();
+            scopes.push(RelayMailbox::derive_id(&self.identity, &other, Some(&po.public)).ok()?);
             if federated {
-                scopes.push(
-                    RelayMailbox::federated(&self.identity, &peer.public())
-                        .ok()?
-                        .id(),
-                );
+                scopes.push(RelayMailbox::derive_id(&self.identity, &other, None).ok()?);
             }
         }
         scopes.sort_unstable_by_key(|conversation| *conversation.as_bytes());
@@ -216,6 +210,7 @@ impl Node {
             let mut retry_watch: Vec<(DrainKey, tokio::time::Instant)> = Vec::new();
             let mut cancellations = Vec::new();
             let mut attempts = FuturesUnordered::new();
+            let mut local_repair_at = None;
             loop {
                 let eligible = candidates
                     .iter()
@@ -281,8 +276,7 @@ impl Node {
                                         self.observe_mailbox_work(work::RECEIVE_DRAIN_DIRTY, None);
                                         watch = None;
                                     }
-                                    schedule.completed(key.clone(), result, tokio::time::Instant::now());
-                                    if follow_up { schedule.due.retain(|(k,_)| k != &key); }
+                                    schedule.completed(key.clone(), result, follow_up, tokio::time::Instant::now());
                                     if let Some(delay) = delay {
                                         retry_watch.retain(|(k,_)| k != &key);
                                         retry_watch.push((key.clone(), tokio::time::Instant::now()+delay));
@@ -316,7 +310,7 @@ impl Node {
                                     else {
                                         retry_watch.retain(|(k,_)| k != &key);
                                         retry_watch.push((key.clone(), tokio::time::Instant::now()+Duration::from_secs(30)));
-                                        schedule.completed(key, Some(false), tokio::time::Instant::now());
+                                        schedule.completed(key, Some(false), false, tokio::time::Instant::now());
                                     }
                                 }
                                 Err(_) => {
@@ -334,8 +328,20 @@ impl Node {
                         self.observe_mailbox_work(work::RECEIVE_EXPLICIT_RESTART, None);
                         break;
                     },
-                    _ = source.changed() => {
+                    changed = source.changed() => {
+                        if changed.is_err() { return; }
                         self.observe_mailbox_work(work::RECEIVE_SOURCE_WAKE, None);
+                        // A broad commit can unblock a pending parent, but a burst
+                        // shares a fixed deadline and never renews it.
+                        if !watching.is_empty() || !active.is_empty() || !ready.is_empty() {
+                            local_repair_at.get_or_insert_with(|| tokio::time::Instant::now() + LOCAL_REPAIR_COALESCE);
+                        }
+                        if generation == self.privacy.generation.load(std::sync::atomic::Ordering::SeqCst) {
+                            continue;
+                        }
+                    },
+                    _ = tokio::time::sleep_until(local_repair_at.unwrap_or_else(tokio::time::Instant::now)), if local_repair_at.is_some() => {
+                        local_repair_at = None;
                         // A source update invalidates quietness, not valid work.
                         // Keep actual drains alive and coalesce one follow-up.
                         for key in active.iter().chain(watching.iter()) {
@@ -344,8 +350,10 @@ impl Node {
                         for (key, abort) in &cancellations {
                             if watching.contains(key) { abort.abort(); }
                         }
+                        // Preserve the ordinary cadence for parked relays. A
+                        // broad storage hint can arrive during an empty drain,
+                        // even though it added no attributable mailbox scope.
                         ready.clear();
-                        schedule.due.clear();
                     },
                     _ = network.changed() => {
                         self.observe_mailbox_work(work::RECEIVE_NETWORK_RESTART, None);

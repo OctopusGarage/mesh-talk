@@ -165,3 +165,108 @@ it("does not enable protected file actions when the authoritative read fails", a
     ),
   ).toBe(true);
 });
+
+it("shares a pending retained-file query between visible copies", async () => {
+  const held = deferred<boolean>();
+  bridge.invoke.mockReturnValue(held.promise);
+  await act(async () =>
+    root.render(
+      createElement(
+        "div",
+        null,
+        createElement(FavoriteAttachment, { file }),
+        createElement(FavoriteAttachment, { file }),
+      ),
+    ),
+  );
+  expect(reads()).toBe(1);
+  await act(async () => held.resolve(true));
+  expect(saveButton().disabled).toBe(false);
+});
+
+it("holds a timed-out native read across invalidations and clears its error on recovery", async () => {
+  const held = deferred<boolean>();
+  bridge.invoke.mockReturnValueOnce(held.promise).mockResolvedValue(true);
+  await mount();
+  await act(async () => {
+    notifySyncInvalidation({ owner: "alice", kind: "files" });
+    await vi.advanceTimersByTimeAsync(10_001);
+    notifySyncInvalidation({ owner: "alice", kind: "files" });
+  });
+  expect(host.textContent).toContain("Native read timed out");
+  expect(reads()).toBe(1);
+  await act(async () => held.resolve(false));
+  expect(reads()).toBe(2);
+  expect(saveButton().disabled).toBe(false);
+  expect(host.textContent).not.toContain("Native read timed out");
+});
+
+it("keeps preview errors visible after a successful availability refresh", async () => {
+  bridge.invoke.mockImplementation(async (command) => {
+    if (command === "owner_favorite_file_available") return true;
+    throw new Error("Preview read failed");
+  });
+  await mount();
+  const preview = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent?.trim() === "Preview",
+  );
+  expect(preview).toBeDefined();
+  await act(async () => preview!.click());
+  await act(async () =>
+    notifySyncInvalidation({ owner: "alice", kind: "files" }),
+  );
+  expect(reads()).toBe(2);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Preview read failed",
+  );
+});
+
+async function copies(keys: string[], distinct = false) {
+  await act(async () =>
+    root.render(
+      createElement(
+        "div",
+        null,
+        ...keys.map((key) =>
+          createElement(FavoriteAttachment, {
+            key,
+            file: distinct ? { ...file, file_conv: key } : file,
+          }),
+        ),
+      ),
+    ),
+  );
+}
+it("refreshes all live copies once when new views join a timed-out read", async () => {
+  const held = deferred<boolean>();
+  bridge.invoke.mockReturnValueOnce(held.promise).mockResolvedValue(true);
+  await copies(["a"]);
+  await act(async () => vi.advanceTimersByTimeAsync(10_001));
+  await copies(["a", "b", "c"]);
+  expect(reads()).toBe(1);
+  await act(async () => held.resolve(false));
+  expect(reads()).toBe(2);
+  expect([...host.querySelectorAll("button")].every((b) => !b.disabled)).toBe(
+    true,
+  );
+});
+it("parks hidden file invalidations across distinct attachments until restoration", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  try {
+    await copies(["a", "b", "c"], true);
+    visibility.mockReturnValue("hidden");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      notifySyncInvalidation({ owner: "alice", kind: "files" });
+      notifySyncInvalidation({ owner: "alice", kind: "state" });
+    });
+    expect(reads()).toBe(3);
+    visibility.mockReturnValue("visible");
+    await act(async () =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    expect(reads()).toBe(6);
+  } finally {
+    visibility.mockRestore();
+  }
+});

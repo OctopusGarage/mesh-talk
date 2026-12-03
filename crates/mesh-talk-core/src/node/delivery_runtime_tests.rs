@@ -9,6 +9,82 @@ use std::{
 };
 use tokio::{net::TcpListener, sync::mpsc};
 
+#[tokio::test]
+async fn empty_delivery_worker_parks_until_new_durable_demand() {
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (dm, _) = mpsc::unbounded_channel();
+    let (channel, _) = mpsc::unbounded_channel();
+    let (file, _) = mpsc::unbounded_channel();
+    let sender = Node::open_with_account(
+        DeviceIdentity::generate(),
+        Account::generate(),
+        Arc::new(Mutex::new(crate::discovery::Roster::default())),
+        dm,
+        channel,
+        file,
+        &directory.path().join("messages.log"),
+        &directory.path().join("sent.log"),
+        "pw",
+    )
+    .unwrap();
+
+    fn observe_snapshot(node: &Node) -> tokio::sync::oneshot::Receiver<()> {
+        let (observed, snapshot) = tokio::sync::oneshot::channel();
+        *node.delivery_snapshot_hook.lock().unwrap() = Some(Box::new(move || {
+            let _ = observed.send(());
+        }));
+        snapshot
+    }
+
+    let initial = observe_snapshot(&sender);
+    let worker = tokio::spawn(sender.clone().run_delivery_loop());
+    tokio::time::timeout(Duration::from_secs(2), initial)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut next = observe_snapshot(&sender);
+    let parked = tokio::time::timeout(Duration::from_millis(750), &mut next).await;
+
+    let unrelated = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&unrelated, &Account::generate(), "Nearby", 9);
+    sender.roster.lock().unwrap().update(
+        &proof,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        &sender.user_id(),
+    );
+    let roster_woke = if parked.is_err() {
+        tokio::time::timeout(Duration::from_millis(250), &mut next)
+            .await
+            .is_ok()
+    } else {
+        true
+    };
+
+    // Publish through the exact edge used by new durable delivery intents.
+    let woke = if !roster_woke {
+        sender.note_delivery_demand();
+        Some(tokio::time::timeout(Duration::from_secs(2), next).await)
+    } else {
+        None
+    };
+    worker.abort();
+    let _ = worker.await;
+    sender.runtime_work.close();
+    sender.runtime_work.drain().await;
+    sender.close_profile().unwrap();
+
+    assert!(parked.is_err(), "empty worker must not run the 500ms scan");
+    assert!(
+        !roster_woke,
+        "unrelated discovery must not reread the empty delivery queue"
+    );
+    woke.unwrap()
+        .expect("new work wakes delivery without waiting for idle repair")
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn file_manifest_requester_dispatches_the_remote_dm_and_queues_its_receipt() {
     file_manifest_requester_reception(false).await;
@@ -206,16 +282,19 @@ async fn clean_delivery_reconciliation_is_quiet_and_later_remote_data_advances()
         }
     });
     let result = tokio::time::timeout(std::time::Duration::from_secs(15), async {
-        let empty = receiver.reconcile_delivery_peer(&source_proof).await;
+        let empty = settle_delivery_pull_fixture(&receiver, &source_proof).await;
         let target = receiver.account_id();
         let id = source
             .enqueue_to_account(&target, b"new data after a quiet pull", None)
             .await
             .unwrap();
         assert!(received.try_recv().is_err());
-        let advanced = receiver.reconcile_delivery_peer(&source_proof).await;
-        let message = received.try_recv().unwrap();
-        let quiet = receiver.reconcile_delivery_peer(&source_proof).await;
+        let advanced = settle_delivery_pull_fixture(&receiver, &source_proof).await;
+        let message = received
+            .recv()
+            .await
+            .expect("the admitted raw message must finish its real reception owner");
+        let quiet = settle_delivery_pull_fixture(&receiver, &source_proof).await;
         let relay = DeviceIdentity::generate();
         let relay_proof = Announce::new_post_office_with_account(
             &relay,
@@ -233,7 +312,7 @@ async fn clean_delivery_reconciliation_is_quiet_and_later_remote_data_advances()
         // A clean direct replay cannot relabel that skipped relay as quiet.
         receiver.record_relay_attempt(&relay_proof.public(), false);
         assert!(!receiver.relay_retry_due(&relay_proof.public()));
-        let cooling = receiver.reconcile_delivery_peer(&source_proof).await;
+        let cooling = settle_delivery_pull_fixture(&receiver, &source_proof).await;
         (empty, advanced, quiet, cooling, id, message.message_id)
     })
     .await;
@@ -501,6 +580,16 @@ async fn durable_account_dm_recovers_after_a_fresh_handshake_failure() {
         for peer in &mut peers {
             peer.launch();
         }
+        sender
+            .roster
+            .lock()
+            .unwrap()
+            .forget(&recipient.identity.public());
+        sender.roster.lock().unwrap().update(
+            &recipient_proof,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &sender.user_id(),
+        );
         // No resend or manual flush: the application owns durable recovery.
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
@@ -542,6 +631,90 @@ async fn durable_account_dm_recovers_after_a_fresh_handshake_failure() {
     if let Some(error) = cleanup_failure {
         std::panic::resume_unwind(error);
     }
+}
+
+#[tokio::test]
+async fn foreground_profile_flush_isolates_slow_device_and_bounds_total_wait() {
+    use std::time::Duration;
+    let source = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let slow = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fast = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stalled = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "Slow",
+        slow.local_addr().unwrap().port(),
+    );
+    let bob = DeviceIdentity::generate();
+    let bob_account = Account::generate();
+    let healthy = Announce::new_with_account(
+        &bob,
+        &bob_account,
+        "Healthy",
+        fast.local_addr().unwrap().port(),
+    );
+    let (sender, _) = node(
+        source.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &stalled,
+    );
+    let alice = Announce::new_with_account(&sender.identity, &sender.account, "Alice", 9);
+    let (receiver, _) = node(dest.path(), bob, bob_account, &alice);
+    sender.roster.lock().unwrap().update(
+        &healthy,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        &sender.user_id(),
+    );
+    sender.set_profile_display_name("Published").unwrap();
+    let targets = [&stalled, &healthy].map(|proof| {
+        let peer = sender
+            .roster
+            .lock()
+            .unwrap()
+            .get(&proof.user_id)
+            .unwrap()
+            .clone();
+        let conv = sender
+            .prepare_current_profile_delivery(&peer)
+            .unwrap()
+            .unwrap();
+        (peer, conv)
+    });
+    let observer = receiver.clone();
+    let serve = tokio::spawn(receiver.run_accept_loop(fast));
+    let mut flush = tokio::spawn({
+        let sender = sender.clone();
+        async move { sender.flush_published_profile(targets.into()).await }
+    });
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(3), slow.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    // Wait for actual receiver persistence while the first handshake is still held.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !observer
+            .account_profile(&sender.account_id())
+            .unwrap()
+            .is_some_and(|p| p.display_name == "Published")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("healthy device must receive the revision behind a held peer");
+    assert!(!flush.is_finished());
+    tokio::time::pause();
+    tokio::time::advance(super::route_timing::MAX_CONTROL_DEADLINE + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(2), &mut flush)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(socket);
+    serve.abort();
+    let _ = serve.await;
 }
 
 #[tokio::test]
@@ -1549,8 +1722,8 @@ async fn confirmed_relay_custody_does_not_park_another_prequeued_destination() {
                 .privacy_dial(relay_address, &relay_public)
                 .await
                 .unwrap();
-            let published = sender
-                .opaque_history_publication_round_for(&mut channel, &peer, conversation, None)
+            let (published, _) = sender
+                .publish_history_with_custody(&mut channel, &peer, conversation, None)
                 .await
                 .unwrap();
             drop(channel);
@@ -1730,6 +1903,16 @@ async fn late_exact_receipt_releases_peer_lane_before_a_stalled_relay_finishes()
         IpAddr::V4(Ipv4Addr::LOCALHOST),
         &sender.user_id(),
     );
+    // This fixture measures receipt-driven retirement on an already known
+    // relay route. Establish its authenticated provenance before admission so
+    // the real handshake does not create a new scheduling input mid-attempt.
+    sender
+        .remember_peer(
+            &relay_proof.public(),
+            Some(&relay_proof),
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+        )
+        .unwrap();
     let control = super::delivery_receipt::delivery_conversation_id(
         &sender.identity.public(),
         &recipient.identity.public(),
@@ -1830,6 +2013,13 @@ async fn late_exact_receipt_releases_peer_lane_before_a_stalled_relay_finishes()
             .unwrap()
             .retry_receipts(1)
             .is_empty()
+    );
+    assert!(
+        matches!(
+            relay_closed_rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ),
+        "the original stalled relay socket must still be open before the unrelated wake"
     );
     sender.delivery_status_notify.notify_waiters();
     assert!(
@@ -2267,7 +2457,11 @@ async fn certified_account_rekey_bounds_unadvertised_receipt_sync_without_claimi
         .event
         .clone();
     let control = receipt.conversation_id;
-    a.process_delivery_control(&receipt, &bp, &mut a.delivery.lock().unwrap());
+    a.process_delivery_control(
+        super::delivery_receipt::ReceiptSource::Incoming(&receipt),
+        &bp,
+        &mut a.delivery.lock().unwrap(),
+    );
     assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Delivered));
     let pending = a
         .enqueue_to_account(&b.account_id(), b"still awaiting at rekey", None)
@@ -5804,11 +5998,11 @@ async fn sync_delivery_test_stage(
         source.emit_new_messages(conversation);
         timing.finish();
     };
-    tokio::join!(accept, send);
+    tokio::join!(Box::pin(accept), Box::pin(send));
     timing.finish();
 }
 
-async fn observe_durable_delivery(node: &Node, id: EventId) {
+pub(super) async fn observe_durable_delivery(node: &Node, id: EventId) {
     loop {
         let notified = node.delivery_status_notify.notified();
         tokio::pin!(notified);
@@ -6445,7 +6639,15 @@ async fn automatic_offline_roundtrip(
         super::delivery_receipt::delivery_conversation_id(&b.identity.public(), &ap.public());
     let ack = b.log.lock().unwrap().events(&control).unwrap()[0].clone();
     if evict {
+        let receipt_mailbox =
+            crate::postoffice::opaque::RelayMailbox::new(&b.identity, &ap.public(), &pp.public())
+                .unwrap();
+        let receipt_outer_id = receipt_mailbox.wrap(&ack).unwrap().id;
         let mut po = relay.lock().unwrap();
+        assert!(
+            po.has(&receipt_outer_id),
+            "the relay must hold the exact opaque receipt before eviction"
+        );
         po.set_retention_cap(0, 0);
         po.accept(crate::eventlog::Event::new(
             &b.identity,
@@ -6458,7 +6660,9 @@ async fn automatic_offline_roundtrip(
             vec![1],
         ))
         .unwrap();
-        assert!(!po.has(&ack.id));
+        assert!(!po.has(&receipt_outer_id));
+        assert!(!po.has(&outer_id));
+        assert!(!po.has(&federated_outer_id));
         po.set_retention_cap(100_000, 100);
     }
     if evict {
@@ -6591,6 +6795,50 @@ async fn real_post_office_acceptance_keeps_certified_account_delivery_awaiting()
     );
     assert!(!relay.lock().unwrap().has(&original.id));
     assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Awaiting));
+    let account = bob_account.account_id();
+    assert_eq!(
+        a.account_delivery_custody(&account, &[id]).get(&id),
+        Some(&super::DeliveryCustody::PostOffice)
+    );
+    assert!(
+        a.account_delivery_custody(&"11".repeat(16), &[id])
+            .is_empty()
+    );
+    let office = DeviceIdentity::from_secret_bytes(po_secret.0, po_secret.1);
+    let origin = super::RegistrationOrigin::new(
+        &office,
+        "Relay",
+        super::OriginConsent::new(
+            &bob,
+            &office.public(),
+            super::discovery_origin::unix_now() + 10,
+        ),
+    )
+    .unwrap();
+    let endpoint = (Ipv4Addr::LOCALHOST, proof.tcp_port).into();
+    {
+        let mut roster = a.roster.lock().unwrap();
+        roster.update_relayed(&bp, endpoint, &a.user_id());
+        roster.set_directory_expiry(
+            &bp.user_id,
+            endpoint,
+            std::time::Instant::now() + std::time::Duration::from_secs(10),
+            origin.expires_at_secs(),
+        );
+        roster.set_registration_origin(&bp.user_id, endpoint, Some(origin));
+    }
+    assert_eq!(
+        a.account_delivery_custody(&account, &[id]).get(&id),
+        Some(&super::DeliveryCustody::RecipientRegisteredOffice)
+    );
+    a.roster
+        .lock()
+        .unwrap()
+        .set_registration_origin(&bp.user_id, endpoint, None);
+    assert_eq!(
+        a.account_delivery_custody(&account, &[id]).get(&id),
+        Some(&super::DeliveryCustody::PostOffice)
+    );
     task.abort();
     let _ = task.await;
 }
@@ -6717,6 +6965,15 @@ async fn file_post_office_waits_for_recipient_consent_after_early_card_ack() {
 
 #[tokio::test]
 async fn consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnects() {
+    assert_relay_file_fallback(false).await;
+}
+
+#[tokio::test]
+async fn relay_completes_attachment_after_direct_prefix() {
+    assert_relay_file_fallback(true).await;
+}
+
+async fn assert_relay_file_fallback(with_direct_prefix: bool) {
     let mut timing = super::delivery_runtime::TestTiming::new("relay-file-fixture-setup");
     let ad = tempfile::tempdir().unwrap();
     let bd = tempfile::tempdir().unwrap();
@@ -6726,7 +6983,15 @@ async fn consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnec
     let bob = DeviceIdentity::generate();
     let bob_account = Account::generate();
     let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let ap = Announce::new_with_account(&alice, &aa, "Alice", 1);
+    let direct_listener = if with_direct_prefix {
+        Some(TcpListener::bind("127.0.0.1:0").await.unwrap())
+    } else {
+        None
+    };
+    let direct_port = direct_listener
+        .as_ref()
+        .map_or(1, |listener| listener.local_addr().unwrap().port());
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", direct_port);
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
     let (a, _) = node(ad.path(), alice, aa, &bp);
     let (b, _, mut offers) = node_with_files(bd.path(), bob, bob_account, &ap);
@@ -6834,6 +7099,40 @@ async fn consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnec
     recipient_task.abort();
     let _ = recipient_task.await;
 
+    if let Some(listener) = direct_listener {
+        let address = listener.local_addr().unwrap();
+        let source = Arc::clone(&a);
+        let server = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                let source = Arc::clone(&source);
+                connections.spawn(async move {
+                    if let Ok(channel) = source.privacy_accept(stream).await {
+                        source.serve_connection(channel).await;
+                    }
+                });
+                while connections.try_join_next().is_some() {}
+            }
+        });
+        let author = crate::eventlog::Author::from_ed25519(ap.public().ed25519_pub);
+        let mut channel = b.privacy_sync_dial(address, &ap.public()).await.unwrap();
+        let first = super::session::request_signed_chunk(&mut channel, file, author, 0)
+            .await
+            .unwrap()
+            .expect("source serves the signed prefix over direct TCP");
+        let store = b.sync_store(channel.peer_identity());
+        crate::eventlog::sync::network::NetworkSyncStore::ingest(
+            &mut *store.lock().unwrap(),
+            first,
+        )
+        .unwrap();
+        drop(channel);
+        server.abort();
+        assert!(server.await.unwrap_err().is_cancelled());
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+    }
+
     // A stale preferred relay must not strand consented chunks while another
     // authenticated relay on this LAN is accepting mailbox rounds.
     let offline_relay = DeviceIdentity::generate();
@@ -6930,10 +7229,12 @@ async fn consented_file_chunks_fall_back_to_live_relay_before_recipient_reconnec
 #[ignore = "requires installed mac2015 post office on the same LAN"]
 async fn mac2015_post_office_delivers_file_bytes_after_both_peers_go_offline() {
     let service = std::env::var("MESH_TALK_E2E_MAC2015_SERVICE").ok();
-    installed_post_office_delivers_file_bytes_after_both_peers_go_offline(
-        "MESH_TALK_E2E_MAC2015_RELAY_ID",
-        "mac2015",
-        MacRelayService::parse(service.as_deref()).restart_command(),
+    Box::pin(
+        installed_post_office_delivers_file_bytes_after_both_peers_go_offline(
+            "MESH_TALK_E2E_MAC2015_RELAY_ID",
+            "mac2015",
+            MacRelayService::parse(service.as_deref()).restart_command(),
+        ),
     )
     .await;
 }
@@ -6989,11 +7290,11 @@ fn mac_relay_service_selector_preserves_legacy_and_requires_explicit_system() {
 #[tokio::test]
 #[ignore = "requires installed windows10 post office on the same LAN"]
 async fn windows10_post_office_delivers_file_bytes_after_both_peers_go_offline() {
-    installed_post_office_delivers_file_bytes_after_both_peers_go_offline(
+    Box::pin(installed_post_office_delivers_file_bytes_after_both_peers_go_offline(
         "MESH_TALK_E2E_WINDOWS10_RELAY_ID",
         "windows10",
         "powershell -NoProfile -Command \"Stop-ScheduledTask -TaskName MeshTalk-PostOffice; Start-Sleep -Seconds 2; Start-ScheduledTask -TaskName MeshTalk-PostOffice\"",
-    )
+    ))
     .await;
 }
 
@@ -8010,6 +8311,15 @@ async fn actual_durable_receive_sends_control_receipt_without_chat_callback() {
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
     let (a, mut arx) = node(ad.path(), alice, aa, &bp);
     let (b, mut brx) = node(bd.path(), bob, bob_account, &ap);
+    let ranges = Arc::new(Mutex::new((0usize, 0usize)));
+    let observed = ranges.clone();
+    *b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if phase.starts_with("delivery_range_have message=true held=true") {
+            observed.lock().unwrap().0 += 1;
+        } else if phase.starts_with("delivery_receipt_followup ") {
+            observed.lock().unwrap().1 += 1;
+        }
+    }));
     let at = tokio::spawn(a.clone().run_accept_loop(al));
     let bt = tokio::spawn(b.clone().run_accept_loop(bl));
     let id = a
@@ -8038,6 +8348,15 @@ async fn actual_durable_receive_sends_control_receipt_without_chat_callback() {
     assert!(
         b.delivery.lock().unwrap().retry_receipts(1).is_empty(),
         "qualified durable custody retires receipt work"
+    );
+    let (exact_holds, followups) = *ranges.lock().unwrap();
+    assert!(
+        exact_holds > 0,
+        "the receiver observed exact direct custody"
+    );
+    assert_eq!(
+        followups, 0,
+        "a receipt must not request its own control scope again"
     );
     assert!(arx.try_recv().is_err());
     at.abort();
@@ -8518,16 +8837,31 @@ async fn early_recipient_receipt_preserves_offline_own_fanout_across_sender_rest
         .lock()
         .unwrap()
         .update(&cp, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
-    let ct = tokio::spawn(c.clone().run_accept_loop(cl));
-    a.flush_delivery(id).await;
-    let received = tokio::time::timeout(std::time::Duration::from_secs(1), crx.recv()).await;
+    assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Delivered));
     assert!(
-        received.is_ok(),
-        "Delivered must retain unfinished own-device copy after restart"
+        a.delivery
+            .lock()
+            .unwrap()
+            .completed_work(id)
+            .unwrap()
+            .remaining
+            .iter()
+            .any(|copy| copy.device == c.identity.public()),
+        "the reopened outbox retains the unfinished own-device copy"
     );
+    let ct = tokio::spawn(c.clone().run_accept_loop(cl));
+    // The sibling's presence drives retained work after a restart.
+    let worker = tokio::spawn(a.clone().run_delivery_loop());
+    let received = tokio::time::timeout(std::time::Duration::from_secs(10), crx.recv())
+        .await
+        .expect("online sibling receives its retained copy")
+        .unwrap();
+    assert_eq!(received.text, b"fanout remains");
     assert!(c.delivery.lock().unwrap().retry_receipts(8).is_empty());
     a.runtime_work.close();
     c.runtime_work.close();
+    worker.abort();
+    let _ = worker.await;
     ct.abort();
     let _ = ct.await;
     a.sessions.clear();
@@ -10061,6 +10395,158 @@ fn expired_received_attachment_loses_readiness_after_cleanup() {
 }
 
 #[tokio::test]
+async fn online_retry_delivers_parked_dm_on_recipient_return() {
+    online_retry_fixture(false).await;
+}
+
+#[tokio::test]
+async fn online_retry_delivers_to_previously_unknown_device_of_recipient_account() {
+    online_retry_fixture(true).await;
+}
+
+async fn online_retry_fixture(new_device: bool) {
+    use std::time::Duration;
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let aa = Account::generate();
+    let bob_account = Account::generate();
+    let al = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", al.local_addr().unwrap().port());
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
+    let initial = if new_device {
+        Announce::new_with_account(&DeviceIdentity::generate(), &bob_account, "Desktop", 9)
+    } else {
+        bp.clone()
+    };
+    let alice_keys = alice.secret_bytes();
+    let account_key = aa.secret_bytes();
+    let (a, _) = node(ad.path(), alice, aa, &initial);
+    let (b, mut received) = node(bd.path(), bob, bob_account, &ap);
+    let id = a
+        .enqueue_to_account(&b.account_id(), b"on return", None)
+        .await
+        .unwrap();
+    // Exercise the ordinary first flush with neither a recipient nor a relay route.
+    a.roster.lock().unwrap().forget(&initial.public());
+    a.flush_delivery(id).await;
+    if new_device {
+        let outsider = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Other",
+            9,
+        );
+        a.roster
+            .lock()
+            .unwrap()
+            .update(&outsider, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
+        assert!(
+            a.prepare_online_account_copy(
+                &outsider.public(),
+                &b.account_id(),
+                super::node::now_millis(),
+                None
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(
+            a.delivery
+                .lock()
+                .unwrap()
+                .message(id)
+                .unwrap()
+                .destinations
+                .len(),
+            1
+        );
+    }
+    let second = if new_device {
+        // Restore only the original route to admit another parked message.
+        a.roster
+            .lock()
+            .unwrap()
+            .update(&initial, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
+        let second = a
+            .enqueue_to_account(&b.account_id(), b"another", None)
+            .await
+            .unwrap();
+        a.roster.lock().unwrap().forget(&initial.public());
+        Some(second)
+    } else {
+        None
+    };
+    let (fault_tx, mut faults) = mpsc::unbounded_channel();
+    if new_device {
+        *a.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+            if phase == "account_copy_deferred" {
+                let _ = fault_tx.send(());
+            }
+        }));
+    }
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(a.clone().run_accept_loop(al));
+    workers.spawn(b.clone().run_accept_loop(bl));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(650), received.recv())
+            .await
+            .is_err()
+    );
+    if new_device {
+        a.log.lock().unwrap().fail_reads(true);
+    }
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&bp, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
+    if new_device {
+        tokio::time::timeout(Duration::from_secs(5), faults.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        a.log.lock().unwrap().fail_reads(false);
+    }
+    let result = tokio::time::timeout(Duration::from_secs(12), async {
+        let mut expected = std::collections::HashMap::from([(id, b"on return".as_slice())]);
+        if let Some(second) = second {
+            expected.insert(second, b"another");
+        }
+        while !expected.is_empty() {
+            let dm = received.recv().await.unwrap();
+            assert_eq!(dm.text, expected.remove(&dm.message_id.unwrap()).unwrap());
+        }
+        while [Some(id), second]
+            .into_iter()
+            .flatten()
+            .any(|logical| a.delivery_status(logical) != Some(DeliveryStatus::Delivered))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    workers.shutdown().await;
+    if new_device {
+        a.runtime_work.close();
+        a.runtime_work.drain().await;
+        a.close_profile().unwrap();
+        let (reopened, _) = node(
+            ad.path(),
+            DeviceIdentity::from_secret_bytes(alice_keys.0, alice_keys.1),
+            Account::from_secret_bytes(account_key),
+            &bp,
+        );
+        assert_eq!(
+            reopened.delivery_status(id),
+            Some(DeliveryStatus::Delivered)
+        );
+    }
+    result.expect("recipient return delivers the parked envelope and its authenticated receipt");
+}
+
+#[tokio::test]
 async fn delayed_routed_dm_retries_reach_recipient_and_confirm_without_manual_flush() {
     use std::time::Duration;
     let ad = tempfile::tempdir().unwrap();
@@ -10206,7 +10692,7 @@ async fn busy_delivery_slots_preserve_the_next_queued_destination_turn() {
         .delivery
         .lock()
         .unwrap()
-        .next_destination(None)
+        .next_ready_destination(None, super::node::now_millis())
         .unwrap()
         .1
         .event_id;
@@ -10324,27 +10810,60 @@ async fn automatic_text_and_sticker_delivery_survives_established_recipient_cold
     recipient_runtime.as_mut().unwrap().launch();
     let outcome = std::panic::AssertUnwindSafe(async {
         // Establish both ratchet directions before closing the real receiver.
-        tokio::time::timeout(Duration::from_secs(8), async {
+        // Fixed labels locate a failed exchange without exposing message IDs
+        // or payloads. All five exchanges retain their original shared budget.
+        let mut establishment_index = 0;
+        let mut establishment_phase = "enqueue";
+        let mut establishment_id = None;
+        let established = tokio::time::timeout(Duration::from_secs(8), async {
             let first = sender.enqueue_to_account(&recipient_account_id, b"before restart", None).await.unwrap();
+            establishment_id = Some(first);
+            establishment_phase = "receive";
             let received = recipient_received.recv().await.unwrap();
             assert_eq!(received.message_id, Some(first));
             assert_eq!(received.text, b"before restart");
+            establishment_phase = "receipt";
             wait_for_durable_delivery(&sender, first).await;
+            establishment_index = 1;
+            establishment_phase = "enqueue";
+            establishment_id = None;
             let reply = recipient_node.as_ref().unwrap().enqueue_to_account(&sender.account_id(), b"established reply", None).await.unwrap();
+            establishment_id = Some(reply);
+            establishment_phase = "receive";
             let received = sender_received.recv().await.unwrap();
             assert_eq!(received.message_id, Some(reply));
             assert_eq!(received.text, b"established reply");
+            establishment_phase = "receipt";
             wait_for_durable_delivery(recipient_node.as_ref().unwrap(), reply).await;
             // Native CI confirms three more sender messages after the reply:
             // persist the new receiving chain before the receiver goes cold.
-            for body in ["你好 🌍 café".as_bytes().to_vec(), b"first\nsecond\nthird".to_vec(), "mesh消息🙂 ".repeat(300).into_bytes()] {
+            for (index, body) in ["你好 🌍 café".as_bytes().to_vec(), b"first\nsecond\nthird".to_vec(), "mesh消息🙂 ".repeat(300).into_bytes()].into_iter().enumerate() {
+                establishment_index = index + 2;
+                establishment_phase = "enqueue";
+                establishment_id = None;
                 let id = sender.enqueue_to_account(&recipient_account_id, &body, None).await.unwrap();
+                establishment_id = Some(id);
+                establishment_phase = "receive";
                 let received = recipient_received.recv().await.unwrap();
                 assert_eq!(received.message_id, Some(id));
                 assert_eq!(received.text, body);
+                establishment_phase = "receipt";
                 wait_for_durable_delivery(&sender, id).await;
             }
-        }).await.expect("automatic bidirectional delivery must establish the persisted session");
+        }).await;
+        let establishment_status = if established.is_err() {
+            establishment_id.and_then(|id| {
+                let source = if establishment_index == 1 {
+                    recipient_node.as_ref().unwrap()
+                } else {
+                    &sender
+                };
+                source.delivery_status(id)
+            })
+        } else {
+            None
+        };
+        assert!(established.is_ok(), "automatic bidirectional delivery must establish the persisted session: exchange={establishment_index}, phase={establishment_phase}, enqueued={}, delivery={establishment_status:?}", establishment_id.is_some());
 
         recipient_runtime.take().unwrap().stop().await;
         drop(recipient_node.take());
@@ -11580,6 +12099,10 @@ async fn delayed_route_delivery_with_budget(
         Announce::new_with_account(&bob, &bob_account, "Bob", old.local_addr().unwrap().port());
     let (a, _) = node(ad.path(), alice, aa, &bp);
     let (b, mut incoming) = node(bd.path(), bob, bob_account, &ap);
+    if recipient_inbound_only {
+        super::test_support::trace_sync_failures(&a, "slow sender");
+        super::test_support::trace_sync_failures(&b, "slow recipient");
+    }
     a.configure_privacy(
         ad.path(),
         "pw",
@@ -11929,12 +12452,18 @@ async fn automatic_first_send_rechecks_receipts_after_early_empty_control_round(
     receipt_scope_progress_fixture(ReceiptScopeCase::EmptyReceiptsFirst).await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn automatic_first_send_collects_receipt_while_early_receipt_probe_is_held() {
+    receipt_scope_progress_fixture(ReceiptScopeCase::HeldEarlyReceipts).await;
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReceiptScopeCase {
     HeldMessages,
     HeldManifest,
     HeldReceipts,
     EmptyReceiptsFirst,
+    HeldEarlyReceipts,
 }
 
 async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
@@ -11994,6 +12523,7 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
     let held_requests = Arc::new(AtomicUsize::new(0));
     let control_requests = Arc::new(AtomicUsize::new(0));
     let empty_controls = Arc::new(AtomicUsize::new(0));
+    let same_stream_followup = Arc::new(AtomicBool::new(false));
     let exact_have = Arc::new(AtomicUsize::new(0));
     let empty_ready = Arc::new(tokio::sync::Notify::new());
     let release = Arc::new(tokio::sync::Notify::new());
@@ -12002,6 +12532,7 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
     // never runs a delivery producer or makes a reverse connection.
     let mut recipient_host = IndependentPeerRuntime::start_multithreaded_with(
         recipient.clone(), recipient_listener, {
+            let same_stream_followup = same_stream_followup.clone();
             let armed = armed.clone(); let held_requests = held_requests.clone();
             let control_requests = control_requests.clone(); let release = release.clone(); let entered = entered.clone();
             let empty_controls = empty_controls.clone(); let exact_have = exact_have.clone(); let empty_ready = empty_ready.clone();
@@ -12012,6 +12543,7 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
                         accepted = listener.accept() => {
                             let (stream, _) = accepted.unwrap();
                             let node = node.clone(); let armed = armed.clone();
+                            let same_stream_followup = same_stream_followup.clone();
                             let held_requests = held_requests.clone(); let control_requests = control_requests.clone();
                             let release = release.clone(); let entered = entered.clone();
                             let empty_controls = empty_controls.clone(); let exact_have = exact_have.clone(); let empty_ready = empty_ready.clone();
@@ -12020,6 +12552,7 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
                                 let Ok(mut channel) = node.privacy_accept(stream).await else { return; };
                                 let store = node.sync_store(channel.peer_identity());
                                 let Some(_reception) = node.request_reception_scope(&store, &channel) else { return; };
+                                let mut confirmed_original = false;
                                 while let Ok(bytes) = channel.recv().await {
                                     let scope = super::session::fingerprint_request_conversation(&bytes)
                                         .or_else(|| super::session::round_request_conversation(&bytes));
@@ -12033,9 +12566,24 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
                                             ready.await;
                                         }
                                     }
-                                    if scope == Some(control) { control_requests.fetch_add(1, Ordering::SeqCst); }
+                                    if scope == Some(control) {
+                                        control_requests.fetch_add(1, Ordering::SeqCst);
+                                        if active && confirmed_original {
+                                            same_stream_followup.store(true, Ordering::SeqCst);
+                                        }
+                                    }
+                                    if active && scope == Some(dm) && case == ReceiptScopeCase::HeldEarlyReceipts {
+                                        // Establish the independent early probe's real
+                                        // TCP hold before serving the original payload.
+                                        loop {
+                                            let ready = entered.notified(); tokio::pin!(ready); ready.as_mut().enable();
+                                            if held_requests.load(Ordering::SeqCst) > 0 { break; }
+                                            ready.await;
+                                        }
+                                    }
                                     if active && ((scope == Some(dm) && holds_messages)
-                                        || (scope == Some(control) && case == ReceiptScopeCase::HeldReceipts)) {
+                                        || (scope == Some(control) && (case == ReceiptScopeCase::HeldReceipts
+                                            || (case == ReceiptScopeCase::HeldEarlyReceipts && !confirmed_original)))) {
                                         held_requests.fetch_add(1, Ordering::SeqCst);
                                         entered.notify_waiters();
                                         // No store guard spans the injected wait.
@@ -12061,6 +12609,7 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
                                                 empty_ready.notify_waiters();
                                             }
                                             if have.is_some_and(|(scope, event)| scope == dm && node.log.lock().unwrap().get(&event).unwrap().is_some()) {
+                                                confirmed_original = true;
                                                 exact_have.fetch_add(1, Ordering::SeqCst);
                                             }
                                         }
@@ -12103,7 +12652,7 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
         let mut destination = message.destinations[0].clone();
         assert_eq!(destination.event.conversation_id, dm);
         let peer = sender.routing_peer(&recipient.user_id()).unwrap();
-        if case != ReceiptScopeCase::EmptyReceiptsFirst {
+        if !matches!(case, ReceiptScopeCase::EmptyReceiptsFirst | ReceiptScopeCase::HeldEarlyReceipts) {
             // Retain the original through real transport before holding any
             // history. Never fabricate or manually install its receipt.
             assert!(tokio::time::timeout(Duration::from_secs(30), sender.transfer_delivery_destination(
@@ -12181,14 +12730,24 @@ async fn receipt_scope_progress_fixture(case: ReceiptScopeCase) {
             assert!(sender.log.lock().unwrap().get(&receipt.destination.event.id).unwrap().is_none());
         } else {
             let recovered = tokio::time::timeout(Duration::from_secs(3), async {
-                while sender.delivery_status(id) != Some(DeliveryStatus::Delivered) {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+                loop {
+                    let changed = sender.delivery_status_notify.notified(); tokio::pin!(changed); changed.as_mut().enable();
+                    if sender.delivery_status(id) == Some(DeliveryStatus::Delivered) { break; }
+                    changed.await;
                 }
             }).await;
             assert!(recovered.is_ok(), "a genuine queued recipient receipt must recover independently; control_requests={}", control_requests.load(Ordering::SeqCst));
             assert_eq!(sender.log.lock().unwrap().get(&receipt.destination.event.id).unwrap().unwrap(), receipt.destination.event);
+            if case == ReceiptScopeCase::HeldEarlyReceipts {
+                assert!(held_requests.load(Ordering::SeqCst) > 0);
+                assert!(exact_have.load(Ordering::SeqCst) > have_before);
+                assert!(same_stream_followup.load(Ordering::SeqCst),
+                    "the original's authenticated stream must collect its receipt before the early probe is released");
+            }
             if case == ReceiptScopeCase::EmptyReceiptsFirst {
                 assert_eq!(empty_controls.load(Ordering::SeqCst), 1);
+                assert!(same_stream_followup.load(Ordering::SeqCst),
+                    "the post-original receipt query must reuse the connection that proved Have");
                 assert!(control_requests.load(Ordering::SeqCst) >= controls_before + 2,
                     "a first empty control result must be followed by a bounded post-original receipt round");
             }
@@ -12529,7 +13088,11 @@ async fn delivery_observation_authenticated_receipt_removes_pending_hint() {
         .destination
         .event
         .clone();
-    sender.process_delivery_control(&receipt, &bp, &mut sender.delivery.lock().unwrap());
+    sender.process_delivery_control(
+        super::delivery_receipt::ReceiptSource::Incoming(&receipt),
+        &bp,
+        &mut sender.delivery.lock().unwrap(),
+    );
     sender.finish_delivery_observation(token);
     let snapshot = sender.account_delivery_observations(&account, &[id]);
     assert_eq!(snapshot[0].1, DeliveryStatus::Delivered);
@@ -12595,16 +13158,21 @@ async fn delivery_observation_worker_reports_local_route_policy_and_clears_stale
         Account::generate(),
         &proof,
     );
-    let id = sender
-        .enqueue_to_account(&account.account_id(), b"recover locally", None)
-        .await
-        .unwrap();
-    sender.roster.lock().unwrap().forget(&remote.public());
     for (enabled, send, expected) in [
         (true, true, DeliveryRecoveryReason::NoKnownRoute),
         (false, true, DeliveryRecoveryReason::PostOfficeDisabled),
         (true, false, DeliveryRecoveryReason::PostOfficeDisabled),
     ] {
+        sender.roster.lock().unwrap().update(
+            &proof,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &sender.user_id(),
+        );
+        let id = sender
+            .enqueue_to_account(&account.account_id(), b"recover locally", None)
+            .await
+            .unwrap();
+        sender.roster.lock().unwrap().forget(&remote.public());
         sender.set_post_office_enabled(enabled);
         sender.set_post_office_permissions(send, true);
         let worker = tokio::spawn(sender.clone().run_delivery_loop());
@@ -12636,8 +13204,8 @@ async fn delivery_observation_worker_reports_local_route_policy_and_clears_stale
                 .2
                 .is_none()
         );
+        assert_eq!(sender.delivery_status(id), Some(DeliveryStatus::Awaiting));
     }
-    assert_eq!(sender.delivery_status(id), Some(DeliveryStatus::Awaiting));
 }
 
 #[tokio::test]
@@ -12840,8 +13408,13 @@ async fn external_recipient_delivery_after_sibling_archive(cached_prior_binding:
         b.accept_account_binding_change_guarded(&change, |commit| commit())
             .await
             .unwrap();
-        a.flush_delivery(id).await;
     }
+    // A restored TCP listener alone does not announce a recipient online.
+    a.roster.lock().unwrap().forget(&bp.public());
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&bp, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
     let delivered = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         recipient_messages.recv(),
@@ -13523,6 +14096,13 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     for index in 0..12 {
         b.set_attachment_global_auto(index % 2 == 0).unwrap();
         tokio::time::sleep(Duration::from_millis(250)).await;
+        if index == 1 {
+            assert_eq!(
+                prepared.load(Ordering::SeqCst),
+                quiet,
+                "the first burst must leave the parked watch intact until the shared deadline",
+            );
+        }
     }
     tokio::time::sleep(Duration::from_secs(1)).await;
     let after_churn = prepared.load(Ordering::SeqCst);
@@ -13579,12 +14159,12 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
 
 #[tokio::test]
 async fn authenticated_receipt_retirement_after_discovery_prevents_quiet_reopen() {
-    authenticated_receipt_retirement(false).await;
+    Box::pin(authenticated_receipt_retirement(false)).await;
 }
 
 #[tokio::test]
 async fn authenticated_receipt_retirement_before_discovery_prevents_quiet_reopen() {
-    authenticated_receipt_retirement(true).await;
+    Box::pin(authenticated_receipt_retirement(true)).await;
 }
 
 async fn authenticated_receipt_retirement(before_discovery: bool) {
@@ -13650,7 +14230,11 @@ async fn authenticated_receipt_retirement(before_discovery: bool) {
         }
     }));
     if before_discovery {
-        a.process_delivery_control(&receipt, &bp, &mut a.delivery.lock().unwrap());
+        a.process_delivery_control(
+            super::delivery_receipt::ReceiptSource::Incoming(&receipt),
+            &bp,
+            &mut a.delivery.lock().unwrap(),
+        );
     } else {
         a.emit_new_messages(control);
     }
@@ -13690,8 +14274,8 @@ async fn authenticated_receipt_retirement(before_discovery: bool) {
     };
     let reconciling = async {
         let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            let first = a.reconcile_delivery_peer(&bp).await;
-            let second = a.reconcile_delivery_peer(&bp).await;
+            let first = settle_delivery_pull_fixture(&a, &bp).await;
+            let second = settle_delivery_pull_fixture(&a, &bp).await;
             (first, second, pending().len(), opens.load(Ordering::SeqCst))
         })
         .await;
@@ -13784,7 +14368,7 @@ impl ReceiptRetirementFixture {
     }
     pub(super) fn process(&self, event: &crate::eventlog::Event) {
         self.sender.process_delivery_control(
-            event,
+            super::delivery_receipt::ReceiptSource::Incoming(event),
             &self.recipient_proof,
             &mut self.sender.delivery.lock().unwrap(),
         );
@@ -13905,4 +14489,101 @@ async fn authenticated_receipt_retirement_cancelled_delivery_does_not_qualify() 
         None,
         "receipt processing must not resurrect an erased/cancelled delivery"
     );
+}
+
+// Explicit pull fixtures own each bounded continuation themselves. Real runtime
+// acceptance tests retain their actual scheduling owners instead of using this.
+async fn settle_delivery_pull_fixture(
+    node: &Arc<Node>,
+    proof: &Announce,
+) -> super::delivery_runtime::Reconciliation {
+    loop {
+        let result = node.reconcile_delivery_peer(proof).await;
+        if result != super::delivery_runtime::Reconciliation::More {
+            return result;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
+#[tokio::test]
+async fn online_retry_skips_full_message_and_confirms_next_on_same_device_edge() {
+    use super::delivery_store::{DeliveryLimits, DeliveryStore};
+    use std::time::Duration;
+
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let aa = Account::generate();
+    let bob_account = Account::generate();
+    let al = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", al.local_addr().unwrap().port());
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
+    let old = Announce::new_with_account(&DeviceIdentity::generate(), &bob_account, "Old", 9);
+    let extra = Announce::new_with_account(&DeviceIdentity::generate(), &bob_account, "Desktop", 9);
+    let (a, _) = node(ad.path(), alice, aa, &old);
+    let (b, mut inbox) = node(bd.path(), bob, bob_account, &ap);
+    let mut store = DeliveryStore::open_with_limits(
+        &ad.path().join("tight"),
+        "pw",
+        DeliveryLimits {
+            destinations: 2,
+            ..DeliveryLimits::default()
+        },
+    )
+    .unwrap();
+    store
+        .bind_profile(
+            &ad.path().join("events.log"),
+            "pw",
+            &a.identity.public(),
+            &a.account_id(),
+        )
+        .unwrap();
+    *a.delivery.lock().unwrap() = store;
+    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    a.roster.lock().unwrap().update(&extra, ip, &a.user_id());
+    let full = a
+        .enqueue_to_account(&b.account_id(), b"full", None)
+        .await
+        .unwrap();
+    let original = a.delivery.lock().unwrap().message(full).unwrap().clone();
+    assert_eq!(original.destinations.len(), 2);
+    a.roster.lock().unwrap().forget(&extra.public());
+    // Establish strict ordering in the (wall clock, event ID) scan index.
+    while super::node::now_millis() <= original.wall_clock {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let next = a
+        .enqueue_to_account(&b.account_id(), b"next", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        a.delivery
+            .lock()
+            .unwrap()
+            .message(next)
+            .unwrap()
+            .destinations
+            .len(),
+        1
+    );
+    a.roster.lock().unwrap().forget(&old.public());
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(a.clone().run_accept_loop(al));
+    workers.spawn(b.clone().run_accept_loop(bl));
+    a.roster.lock().unwrap().update(&bp, ip, &a.user_id());
+    tokio::time::timeout(Duration::from_secs(12), async {
+        assert_eq!(inbox.recv().await.unwrap().message_id, Some(next));
+        while a.delivery_status(next) != Some(DeliveryStatus::Delivered) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("one online edge must advance beyond a full message");
+    assert!(a.delivery.lock().unwrap().message(full).unwrap() == &original);
+    assert_ne!(a.delivery_status(full), Some(DeliveryStatus::Delivered));
+    workers.shutdown().await;
 }

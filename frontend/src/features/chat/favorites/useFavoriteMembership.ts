@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
-import { readWithDeadline } from "@/lib/readDeadline";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  isRefreshVisible,
+  scheduleRefreshDeadline,
+  startRecoveryRefresh,
+} from "@/lib/recoveryRefresh";
+import { startTrackedRead } from "@/lib/readDeadline";
 import { messageFavorites } from "@/lib/api/messageFavorites";
 import {
   isDocumentInvalidation,
@@ -22,14 +26,19 @@ export function useFavoriteMembership(
   const published = useRef(state);
   const kind = conversation?.kind,
     target = conversation?.id;
-  const requested = messages
-    .flatMap((message) => (message.id ? [message.id] : []))
-    .sort()
-    .join(",");
-  const expiries = messages
-    .flatMap((message) => (message.expiresAtMs ? [message.expiresAtMs] : []))
-    .sort((a, b) => a - b)
-    .join(",");
+  const { requested, expiries } = useMemo(() => {
+    const ids: string[] = [];
+    const deadlines: number[] = [];
+    for (const message of messages) {
+      if (message.announcement) continue;
+      if (message.id) ids.push(message.id);
+      if (message.expiresAtMs) deadlines.push(message.expiresAtMs);
+    }
+    return {
+      requested: ids.sort().join(","),
+      expiries: deadlines.sort((a, b) => a - b).join(","),
+    };
+  }, [messages]);
   useEffect(() => {
     const lease = captureRuntimeOwner();
     if (!kind || !target || !lease.owner || !lease.current()) return;
@@ -38,7 +47,7 @@ export function useFavoriteMembership(
       dirty = false;
     const ids = requested ? requested.split(",") : [];
     const load = async () => {
-      if (!active || !lease.current()) return;
+      if (!active || !lease.current() || !isRefreshVisible()) return;
       if (busy) {
         dirty = true;
         return;
@@ -47,15 +56,21 @@ export function useFavoriteMembership(
       try {
         const saved = new Set<string>();
         for (let offset = 0; offset < ids.length; offset += 500) {
-          const result = await readWithDeadline(() =>
+          const read = startTrackedRead(() =>
             messageFavorites.inspect(lease.owner!, {
               kind,
               target,
               message_ids: ids.slice(offset, offset + 500),
             }),
           );
-          if (!active || !lease.current()) return;
-          result.saved_message_ids.forEach((id) => saved.add(id));
+          try {
+            const result = await read.result;
+            if (!active || !lease.current() || !isRefreshVisible()) return;
+            result.saved_message_ids.forEach((id) => saved.add(id));
+          } catch (error) {
+            await read.settled;
+            throw error;
+          }
         }
         if (active && lease.current()) {
           const previous = published.current;
@@ -80,25 +95,30 @@ export function useFavoriteMembership(
       }
     };
     void load();
-    const stopRecovery = startRecoveryRefresh(() => void load(), {
-      background: false,
-    });
-    let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+    let cancelExpiry: (() => void) | undefined;
+    const deadlines = expiries.split(",").map(Number);
     const scheduleExpiry = () => {
-      const next = expiries
-        .split(",")
-        .map(Number)
-        .find((end) => end > Date.now());
+      cancelExpiry?.();
+      if (!isRefreshVisible()) return;
+      const now = Date.now();
+      const next = deadlines.find((end) => end > now);
       if (next === undefined) return;
-      expiryTimer = setTimeout(
+      cancelExpiry = scheduleRefreshDeadline(
+        Math.min(2_147_483_647, next - now),
         () => {
-          void load();
+          if (Date.now() >= next) void load();
           scheduleExpiry();
         },
-        Math.min(2_147_483_647, Math.max(1, next - Date.now())),
       );
     };
     scheduleExpiry();
+    const stopRecovery = startRecoveryRefresh(
+      () => {
+        scheduleExpiry();
+        void load();
+      },
+      { background: false },
+    );
     const stop = subscribeSyncInvalidation((change) => {
       if (change.owner === lease.owner && isDocumentInvalidation(change))
         void load();
@@ -106,7 +126,7 @@ export function useFavoriteMembership(
     return () => {
       active = false;
       stopRecovery();
-      clearTimeout(expiryTimer);
+      cancelExpiry?.();
       stop();
     };
   }, [kind, target, requested, scope, expiries]);

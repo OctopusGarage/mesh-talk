@@ -1,47 +1,17 @@
 # Repository Guidelines
 
-## Roadmap and task execution
+## Project decisions
 
-- Read the [development roadmap](docs/development-roadmap.md) before selecting
-  planned work. It owns the thirty-source consolidation, foundation scope,
-  priorities, task dependencies, phase acceptance, current claims and deferred
-  features; this file owns the execution rules. Existing guides retain authority
-  over product/security/resource contracts.
-- The planning change must merge through the existing PR/review/current-head
-  checks before product execution. Start the execution cycle from that accepted
-  `main` revision, beginning with F01, then select tasks with accepted relevant
-  inputs. A planning merge or an existing test file is not implementation or
-  acceptance evidence. Do not bypass gates or resume an unmerged planning
-  snapshot as though it were the accepted baseline.
-- Deliver the finite current-IM foundations and their integrated acceptance
-  before post-foundation features. Forum, PWA, marketplace, external SDK and other
-  roadmap-only directions require a recorded activation decision; do not build
-  their speculative infrastructure during foundation work. Verified urgent
-  security, data-loss or hard-freeze findings override ordinary order.
-- Before a claim, recheck the live tracker, existing branches/PRs and ownership.
-  Register one task owner, source/parent SHA, outcome, exact owned paths, accepted
-  inputs, shared-interface/integration owner, evidence and next action. Reuse
-  existing work without silently reassigning it. Keep one authoritative live
-  claim record and update state/evidence before releasing the claim.
-- Admit parallel mutations only with stable accepted inputs/interfaces,
-  independent path and policy ownership, a clear integration order and available
-  review/validation capacity. Do not start work expected to need reimplementation
-  when an upstream change merges. Separate files do not prove independence;
-  serialize uncertain shared contracts or limit preparation to read-only work.
-  Stop and reassess dependents when their accepted interface changes.
-- For coordinated parallel tasks, declare an integration branch, create children
-  from its accepted tip/parent, and merge reviewed, validated compatible results
-  back in dependency order before integrated acceptance and the main PR gates.
-  Preserve the [worktree lifecycle](#worktree-lifecycle); never sweep unrelated
-  changes or bypass preservation/cleanup rules.
-- Treat module extraction as a bounded change with a real existing consumer,
-  explicit policy/lifecycle/errors and recovery evidence. Measure selected
-  performance paths before and after; deliver regression protection and maintained
-  decisions with each slice. Retain working boundaries when no justified change
-  is needed. Unknown facts become bounded investigations, not assumed defects,
-  numerical targets, migrations or commitments to future features.
+Consult the [decision log](docs/decisions.md) when a task touches a prior design
+choice or revisits a recurring question. Add or update a concise entry when
+discussion, implementation or verification settles something that will affect
+future work.
 
 ## Reliability before implementation
+
+- For new events, subscriptions, timers and polling changes, consult the
+  [event-driven design guide](docs/event-driven-design.md) and
+  [scheduled work guide](docs/scheduled-work.md) before editing.
 
 - For background work, synchronization, storage, caching or UI-state changes, read
   [performance requirements](docs/performance-requirements.md). Identify the work
@@ -50,6 +20,9 @@
   gaps. Apply its [startup, idle and active-business checklist](docs/performance-requirements.md#apply-to-every-feature)
   to every affected phase, including return to idle after use. Extend its general
   rules when a confirmed defect reveals a new pattern.
+  Apply the [headless post-office checklist](docs/performance-requirements.md#headless-post-office-nodes)
+  to relay changes and register background work with the
+  [existing event or scheduling owner](docs/event-driven-design.md#register-relay-work-with-its-owner).
 
 - Before implementing, refactoring, fixing or reviewing code, read the
   [AI coding reliability guide](docs/ai-coding-reliability.md), select the rules
@@ -63,9 +36,14 @@
   existing rule or add a distinct rule with its owner and regression evidence.
   Maintain the owning contract and test selectors; keep incident logs out of the guide.
 
+- Before adding or changing a log statement, diagnostic event or support export,
+  consult the [operational logging contract](docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+  Check which host receives the record and which fields it may retain or export.
+  For SDK instrumentation, also consult [Receiving SDK diagnostics](docs/sdk-business-boundary.md#receiving-sdk-diagnostics).
+
 ## Project Structure & Module Organization
 
-- Four-crate Rust workspace. `crates/mesh-talk-core/` is the UI-free protocol core (lib
+- Rust workspace. `crates/mesh-talk-protocol/` owns the application-specific compatibility formats. `crates/mesh-talk-core/` is the UI-free protocol core (lib
   `mesh_talk_core` + the `mesh-talk-node` CLI bin in `src/bin/`): feature modules `node/`,
   `identity/`, `transport/`, `discovery/`, `eventlog/`, `ratchet/`, `channel/`, `dm.rs`,
   `file/`, `postoffice/`, `storage/`. `src-tauri/` is the Tauri desktop app: entry
@@ -103,7 +81,9 @@
   for completed work, remaining evidence and additive semantic selections.
 - During feature development, run affected tests only: `make test-focused
 TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
-  tests; add `TEST_TARGET=bridge_cross_lan` to select one integration target.
+  tests. To run an integration target, use
+  `make test-focused TEST_PACKAGE=mesh-talk-core TEST_TARGET=decoder_smoke`.
+  An optional `TEST_FILTER` then selects matching tests within that target.
   `cd frontend && npm test -- src/features/chat/settingsDialogSession.test.ts`
   selects a frontend unit file. `make test` runs the full workspace suite
   (`cargo test --workspace`) for pre-PR and CI gates;
@@ -111,15 +91,14 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   runs the Playwright UI suite. Test builds use cheap KDF params (the `fast-test-kdf`
   feature), and `.cargo/config.toml` caps test/compile parallelism.
 - UI / node spot checks: `make tauri-dev`, `make frontend-dev`,
-  `cargo run -p mesh-talk-core --bin mesh-talk-node -- --keystore /tmp/a.keystore
+  `cargo run -p mesh-talk-core --bin mesh-talk-node -- --keystore /tmp/mesh-talk-alice/device.keystore
 --password pw --name alice` (add `--post-office` for relay mode).
 
 ## Coding Style & Naming Conventions
 
 - Rust: `cargo fmt` (4-space, `snake_case` modules, `UpperCamelCase` types) +
-  **`cargo clippy --all-targets -- -D warnings`** (must match CI — `--all-targets` covers
-  tests/benches).
-- Frontend: `npm run format` (Prettier) + `npm run lint` (ESLint flat config).
+  **`make lint`** (`cargo clippy --workspace --all-targets -- -D warnings`).
+- From `frontend/`: `npm run format` (Prettier) + `npm run lint` (ESLint flat config).
 - Write documentation and reusable prompts in English unless a specific exception is needed.
 - Reference `specifications/development_conventions.md` for naming nuances.
 
@@ -136,6 +115,10 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Architecture & Components
 
+- Before adding a send, sync or retrieval path, select its audience, entry point and
+  completion evidence in the [communication channel guide](docs/communication-channels.md).
+- For changes to shared communication, crypto, replication or storage mechanisms, apply the
+  [SDK ownership decision](docs/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
 - Before adding business logic, consult [module ownership and reuse](docs/module-boundaries.md),
   inspect the owning module and its callers, and extend its existing implementation.
   Parallel tasks should name their owned paths and shared-interface dependencies;
@@ -144,7 +127,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   are the same. The guide owns the detailed assignment and handoff contract.
 - Stack: Rust 2024 on Tokio; Tauri 2 + React shell. No vendor-operated server.
 - The `Node` (`node/node.rs`) wires identity + signed UDP **multicast** discovery
-  (group `224.0.0.167`, port 47474) + Noise-encrypted TCP transport (`transport/`,
+  (group `224.0.0.167`, desktop port 47474, post-office discovery port 47478) + Noise-encrypted TCP transport (`transport/`,
   low-level socket in `transport/net.rs`) + the content-addressed event log + DM/channel/
   file crypto. Messages are events synced as a bounded append-only log, account-addressed
   across a user's devices; optional offline custody via equal eligible post offices.
@@ -155,6 +138,13 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   module contracts, resource budgets and topology acceptance boundaries.
 
 ## Maintaining standards as requirements change
+
+- When changing production dependencies, bundled assets, compiler profiles or
+  installer settings, check [package size budgets](docs/updates.md#manual-package-size-budgets).
+  Compare download bytes against a baseline for the same platform, architecture
+  and installer format. Record installed footprint separately and explain each
+  meaningful increase. If a production package was unavailable, record that
+  evidence gap. Preserve native install, update and signature verification.
 
 - Before changing tests, fixtures, dependencies or workflows in ways that affect
   CI cost or reliability, read [CI maintenance](docs/ci-maintenance.md). Reuse
@@ -185,6 +175,8 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   comprehensive health gate on explicit request, for optional full local preparation,
   or in CI.
 - See `docs/testing-feedback-loop.md` for selection examples and escalation triggers.
+- Follow the [verification evidence rules](docs/testing-feedback-loop.md#reuse-verification-evidence)
+  when extending tests or recording what a run verified.
 - Document executed validation commands in every PR; ensure `make test` passes
   locally or through its matching CI workspace suite before merge.
 
@@ -228,7 +220,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   This invokes `prepare-pr.sh` (platform preflight plus full health). For an existing
   PR, `./scripts/prepare-pr.sh <selectors/specs>` provides the same optional local gate.
   Use Playwright specs relevant to changed frontend behavior and repeated
-  `--core-filter` / `--host-filter` / `--integration-filter` / `--mcp-filter` selectors
+  `--protocol-filter` / `--core-filter` / `--host-filter` / `--integration-filter` / `--mcp-filter` selectors
   for changed Rust crates. Preflight runs selected tests in Linux Docker and through
   SSH to `windows10`; Windows workspaces, caches and temporary data stay on drive D.
   Owning scenario rules add visual specs and require real native evidence for

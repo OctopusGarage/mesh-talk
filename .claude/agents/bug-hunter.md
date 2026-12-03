@@ -45,7 +45,7 @@ report style, naming, or "could be cleaner" — only correctness, security, and 
 1. Pick the assigned module(s) (or sweep the highest-risk above). Read them fully.
 2. For each suspicious path, construct the concrete trigger (the exact bytes / event sequence /
    call order) and verify it reaches the bug. Run existing tests to confirm current behaviour.
-3. Always prefix cargo with `nice -n 10` and throttle (`-- --test-threads=2`); the CPU guard enforces it.
+3. Prefix direct heavy Cargo commands with `nice -n 10`. The workspace config caps compiler jobs and test threads.
 
 ## Report
 

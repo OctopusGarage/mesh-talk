@@ -1,10 +1,11 @@
+import { useAppBrand } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { canManageChannel } from "./channelPermissions";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import { useEffect, useMemo, useState } from "react";
-import { Loader2, Network, Wifi, WifiOff, X } from "lucide-react";
+import { Network, Radar, Wifi, WifiOff, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,6 +33,7 @@ import { usePrivacy } from "@/store/privacy";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
   conversationList,
+  onlineContactsFirst,
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
 import { ConversationSection } from "./sidebar/ConversationSection";
@@ -146,20 +148,23 @@ export function Sidebar() {
     onlinePeople,
     reconnecting,
   });
-  // Share the same non-overlapping polling lifecycle as other live views.
+  // Optional diagnostics start after the runtime is ready, so OS inventory
+  // and SSID subprocesses do not compete with opening the profile.
   useSerialPoll(
-    true,
+    ready,
     60_000,
     () => chat.networkName(),
     setSsid,
     () => {},
+    "connectivity",
   );
   useSerialPoll(
-    true,
+    ready,
     60_000,
     () => diag.networkInfo(),
     (info) => setNoNetwork(info.interfaces.length === 0),
     () => {},
+    "connectivity",
   );
 
   // "Offline direct connect" prompt — surfaces only when stranded: the node is up but, after a
@@ -217,7 +222,7 @@ export function Sidebar() {
 
   const {
     pinnedRows,
-    accountRows,
+    accountRows: sourceAccountRows,
     channelRows,
     hiddenChannels,
     previousAccountRows,
@@ -226,6 +231,10 @@ export function Sidebar() {
     () =>
       conversationList(accounts, channels, favorites, t, myAccountId, ready),
     [accounts, channels, favorites, t, ready, myAccountId],
+  );
+  const accountRows = useMemo(
+    () => onlineContactsFirst(sourceAccountRows, presenceMap),
+    [sourceAccountRows, presenceMap],
   );
   const pinnedCount = pinnedRows.length;
   const {
@@ -264,7 +273,7 @@ export function Sidebar() {
       >
         <div className="mb-3 flex items-center gap-2.5 font-display text-[16px] font-semibold tracking-tight">
           <Logo size={27} />
-          <span>Mesh-Talk</span>
+          <SidebarBrandText />
         </div>
         <SearchDialog />
         <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
@@ -486,9 +495,9 @@ export function Sidebar() {
         </button>
         <div className="flex items-center gap-2 font-medium text-foreground">
           {connection === "starting" || connection === "searching" ? (
-            <Loader2
+            <Radar
               aria-hidden="true"
-              className="h-3.5 w-3.5 shrink-0 animate-spin text-signal motion-reduce:animate-none"
+              className="h-3.5 w-3.5 shrink-0 text-signal"
             />
           ) : (
             <PresenceDot
@@ -631,5 +640,14 @@ export function Sidebar() {
         />
       )}
     </aside>
+  );
+}
+
+function SidebarBrandText() {
+  const text = useAppBrand((state) => state.text) ?? "Mesh-Talk";
+  return (
+    <span className="min-w-0 truncate" title={text} dir="auto">
+      {text}
+    </span>
   );
 }

@@ -9,19 +9,10 @@ and bio. Update Mesh-Talk on both computers before linking.
 Choose which account to keep before entering a code. The device displaying the
 code keeps its account. The device entering that code switches to that account.
 
-1. On the computer whose account you want to keep, open **More → Link a device →
-   Keep this device’s account**, then choose **Show code for the other device**.
-   Keep this dialog open.
-2. On a new computer, choose **Link an existing account** from the sign-in
-   screen. You do not need to create a temporary account. If already signed in,
-   open **More → Link a device → Switch this device to another account**.
-3. Select the computer showing the code. Review the source device and the
-   current-to-target account IDs, then enter its code within two minutes.
-4. Confirm that **this joining device** will switch to the selected device’s
-   account, then choose **Use …’s account on this device**. The source computer
-   keeps its account, login name and password. The joining computer now uses that
-   same login name and password; its previous login no longer works. The kept
-   computer shows its login name and nickname separately before issuing its code.
+1. On the computer whose account you want to keep, open **More → Link a device → Keep this device’s account**, then choose **Show code for the other device**. Keep this dialog open.
+2. On a new computer, choose **Link an existing account** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Switch this device to another account**.
+3. Select the computer showing the code. Review the source device and the current-to-target account IDs, then enter its code within two minutes.
+4. Confirm that **this joining device** will switch to the selected device’s account, then choose **Use …’s account on this device**. The source computer keeps its account, login name and password. The joining computer now uses that same login name and password; its previous login no longer works. The kept computer shows its login name and nickname separately before issuing its code.
 
 If the source login name already belongs to another local user on the joining
 computer, linking fails without replacing that user. Resolve the name conflict
@@ -46,23 +37,11 @@ Linking needs a direct connection between the devices. This can use a shared LAN
 or a reachable VPN/routed network; the devices do not have to use the same Wi-Fi.
 Messages may work through a post office even when device linking cannot.
 
-- Keep both devices awake and running Mesh-Talk, with the source signed in. Leave the current
-  code displayed on the original device. A code expires after two minutes and
-  can be used once; spaces in a copied code are accepted by the device dialog.
-- The device picker excludes devices visible only through a post office.
-  Connect both devices over a shared LAN or reachable VPN, then choose
-  **Refresh devices**. A device becomes selectable when a direct route is
-  discovered; linking still checks that the route works. If that route disappears,
-  the device is removed from the picker and **Link** is disabled.
-- Allow Mesh-Talk through the firewall. Guest Wi-Fi or client isolation can
-  prevent device-to-device connections even on the same Wi-Fi network.
-- If linking asks for an upgrade, update Mesh-Talk on both computers, then
-  generate a fresh code. Sharing the same login name and password requires the
-  current desktop linking protocol; changing history choices cannot bypass it.
-- If linking times out, check the connection, then generate a fresh code.
-  The failure appears beside **Link** with an optional **Technical details**
-  disclosure. Keep your history choice; a network failure does not require
-  enabling history synchronization.
+- Keep both devices awake and running Mesh-Talk, with the source signed in. Leave the current code displayed on the original device. A code expires after two minutes and can be used once; spaces in a copied code are accepted by the device dialog.
+- The device picker excludes devices visible only through a post office. Connect both devices over a shared LAN or reachable VPN, then choose **Refresh devices**. A device becomes selectable when a direct route is discovered; linking still checks that the route works. If that route disappears, the device is removed from the picker and **Link** is disabled.
+- Allow Mesh-Talk through the firewall. Guest Wi-Fi or client isolation can prevent device-to-device connections even on the same Wi-Fi network.
+- If linking asks for an upgrade, update Mesh-Talk on both computers, then generate a fresh code. Sharing the same login name and password requires the current desktop linking protocol; changing history choices cannot bypass it.
+- If linking times out, check the connection, then generate a fresh code. The failure appears beside **Link** with an optional **Technical details** disclosure. Keep your history choice; a network failure does not require enabling history synchronization.
 
 ## Choose what synchronizes
 
@@ -90,18 +69,16 @@ Explicit file-availability status requires current clients on both devices.
 
 Supported account data follows these boundaries:
 
-| Data | Linked-device behavior |
-| --- | --- |
-| Login name and password | One canonical account login; private credential application is independent of message-history progress |
-| Nickname, avatar and bio | One signed account profile, subject to profile synchronization selection |
-| Contact remarks and portable contact choices | Private account preferences; remarks never replace the contact's public nickname |
-| Saved Messages and other conversations | Available retained events, subject to history selection and current conversation authority |
-| Private DM reactions and recalls | Verified account controls under history selection; removed reactions and recalled messages retain their control records |
-| Message Favorites | The account's bounded Favorites collection, including removal records; file availability is checked separately |
-| Group membership and roles | Accepted account grants inherit to certified devices; legacy device-only groups require compatible migration |
-| Draft text and protection choices, exact-message read state | Private versioned account documents under history selection; draft deletions retain tombstones |
-| Portable settings and interface language | Per-key private preferences under appearance selection; incoming changes preserve unrelated local settings |
-| Custom contact/group photos and installed customization libraries | Validated private account assets under appearance selection; deleting an asset retains its deletion record |
+- **Login name and password** — One canonical account login; private credential application is independent of message-history progress.
+- **Nickname, avatar and bio** — One signed account profile, subject to profile synchronization selection.
+- **Contact remarks and portable contact choices** — Private account preferences; remarks never replace the contact's public nickname.
+- **Saved Messages and other conversations** — Available retained events, subject to history selection and current conversation authority.
+- **Private DM reactions and recalls** — Verified account controls under history selection; removed reactions and recalled messages retain their control records.
+- **Message Favorites** — The account's bounded Favorites collection, including removal records; file availability is checked separately.
+- **Group membership and roles** — Accepted account grants inherit to certified devices; legacy device-only groups require compatible migration.
+- **Draft text and protection choices, exact-message read state** — Private versioned account documents under history selection; draft deletions retain tombstones.
+- **Portable settings and interface language** — Per-key private preferences under appearance selection; incoming changes preserve unrelated local settings.
+- **Custom contact/group photos and installed customization libraries** — Validated private account assets under appearance selection; deleting an asset retains its deletion record.
 
 OS permissions, device identities, local encrypted-storage secrets and manual
 verification records stay on their devices. The existing local user and its
@@ -121,10 +98,10 @@ Open **Message Yourself → Devices** to see this device and the other devices l
 
 Use **Message Yourself** for notes and files addressed to your own account. You can save them before linking another device. Linked devices synchronize eligible retained content according to your selections when a trusted source is reachable.
 
-Channel member lists show each account once, with its linked devices in the device
-details. Device-bound ownership and invitation acceptance are unchanged. Removing
-a person removes that account's certified channel devices together; transferring
-ownership still selects a specific accepted device.
+In account-authorized groups, each member appears once. A certified linked
+device can accept an invitation addressed to its account. Removing a member
+or transferring ownership targets the member's account. See [Channels](channels.md#review-membership)
+for access from another device and the upgrade path for older groups.
 
 Saved Messages is an account conversation shared by linked devices. Its history
 must be refreshed even when the current account is absent from the ordinary
@@ -140,7 +117,7 @@ your member profile or verification dialog and review the old/new account IDs
 and device fingerprint. After confirming the change with you, they can choose
 **Accept this account change**. This is a recipient-side identity decision;
 opening your profile or seeing a synchronized sent copy does not accept it.
-See [peer identity and trust](../../peer-trust.md#recover-a-device-that-changed-accounts).
+See [peer identity and trust](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/peer-trust.md#recover-a-device-that-changed-accounts).
 
 See [Backup and restore](backup.md) before replacing or losing access to a device.
 

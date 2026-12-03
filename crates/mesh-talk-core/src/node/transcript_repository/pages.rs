@@ -149,7 +149,7 @@ impl TranscriptRepository {
             next,
         })
     }
-    pub(super) fn select_scan_on(
+    pub(in crate::node) fn select_scan_on(
         &self,
         c: &Connection,
         conversation: Option<&ConversationId>,
@@ -233,6 +233,62 @@ impl TranscriptRepository {
             Ok(TranscriptScanPage{rows,next})
         })
     }
+    /// Scan bounded metadata, including skipped ordinals in the continuation.
+    /// The recipient admission owner authenticates the selected offer before queuing work.
+    pub(in crate::node) fn authored_manifest_page(
+        &self,
+        sender: &str,
+        after: Option<i64>,
+        limit: TranscriptPageLimit,
+    ) -> Result<TranscriptScanPage<(i64, EventId, ConversationId)>, LogError> {
+        if self.kind != FILES {
+            return Err(invalid("manifest scan requires file transcript owner"));
+        }
+        let budget = limit.rows.min(limit.bytes / 256);
+        if budget == 0 {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let sql_limit = TranscriptPageLimit::new(budget, limit.bytes)?.sql_limit()?;
+        self.profile.database().read(|c| {
+            let mut query = c.prepare_cached(
+                "SELECT ordinal, row_key, sequence, CASE WHEN sender=?4 THEN file_conversation END
+                 FROM transcript_rows WHERE kind=?1 AND ordinal>?2 ORDER BY ordinal LIMIT ?3",
+            )?;
+            let mut rows =
+                query.query(params![self.kind, after.unwrap_or(0), sql_limit, sender])?;
+            let mut selected = Vec::new();
+            let mut last = None;
+            let mut examined = 0;
+            while let Some(row) = rows.next()? {
+                #[cfg(test)]
+                HEADER_READS.with(|reads| reads.set(reads.get() + 1));
+                if examined == budget {
+                    return Ok(TranscriptScanPage {
+                        rows: selected,
+                        next: last,
+                    });
+                }
+                let ordinal = row.get(0)?;
+                last = Some(ordinal);
+                examined += 1;
+                if let Some(file) = optional_blob::<32>(row, 3)? {
+                    if u64::from_be_bytes(blob(row, 2)?) != 0 {
+                        return Err(invalid("invalid received sequence"));
+                    }
+                    selected.push((
+                        ordinal,
+                        EventId::new(blob(row, 1)?),
+                        ConversationId::new(file),
+                    ));
+                }
+            }
+            Ok(TranscriptScanPage {
+                rows: selected,
+                next: None,
+            })
+        })
+    }
+
     pub(in crate::node) fn scan_page(
         &self,
         conversation: Option<&ConversationId>,

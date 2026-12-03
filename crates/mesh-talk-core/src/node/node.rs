@@ -37,23 +37,41 @@ use tokio::sync::mpsc;
 /// ~9 GB; we cap at a conservative 4 GiB and reject only absurd sizes up front.
 pub(in crate::node) const MAX_FILE_SIZE: u64 = 4 * 1024 * 1024 * 1024;
 
-/// A count-only maintenance lease. No mutex or database guard spans network I/O.
+#[derive(Default)]
+pub(in crate::node) struct ProfileCompactionLeases {
+    pub(in crate::node) active: usize,
+    waiting: bool,
+}
+
+impl ProfileCompactionLeases {
+    /// Inspect the count and arm its final release under the same lock.
+    pub(in crate::node) fn defer_if_active(&mut self) -> bool {
+        if self.active == 0 {
+            return false;
+        }
+        self.waiting = true;
+        true
+    }
+}
+
+/// A maintenance lease. No mutex or database guard spans network I/O.
 pub(in crate::node) struct ProfileCompactionLease {
-    active: Arc<Mutex<usize>>,
+    leases: Arc<Mutex<ProfileCompactionLeases>>,
     wake: crate::storage::database::MaintenanceWake,
 }
 
 impl Drop for ProfileCompactionLease {
     fn drop(&mut self) {
-        let mut active = self
-            .active
+        let mut leases = self
+            .leases
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        *active = active
+        leases.active = leases
+            .active
             .checked_sub(1)
             .expect("profile compaction lease count");
-        let released = *active == 0;
-        drop(active);
+        let released = leases.active == 0 && std::mem::take(&mut leases.waiting);
+        drop(leases);
         if released {
             self.wake.notify();
         }
@@ -337,9 +355,12 @@ pub struct Node {
     pub(in crate::node) opaque_upload_cache: Mutex<super::opaque_relay::incremental::UploadCache>,
     pub(in crate::node) opaque_receive_cache:
         Mutex<super::opaque_receive_cache::OpaqueReceiveCache>,
+    pub(in crate::node) opaque_body_requests: super::opaque_relay::incremental::BodyRequests,
     // Fields are `pub(in crate::node)` so the per-domain `impl Node` blocks in sibling
     // files (dm/channels/files/queries/linking/serving) can reach them; they stay
     // private to the `node` module (no wider exposure).
+    own_device_id: UserId,
+    own_account_id: String,
     pub(in crate::node) identity: DeviceIdentity,
     /// This node's cryptographic account (cross-device handle). A per-device account
     /// derived from the device key when opened via [`Node::open`]; the real shared
@@ -435,6 +456,7 @@ pub struct Node {
     pub(in crate::node) channel_senders: Mutex<ChannelSenderStore>,
     pub(in crate::node) channel_checkpoints: super::channel::checkpoint::ChannelCheckpointStore,
     /// Last confirmed durable holders of our own channel events.
+    pub(in crate::node) channel_custody_document_revision: std::sync::atomic::AtomicU64,
     pub(in crate::node) channel_custody: Mutex<ChannelCustodyStore>,
     #[cfg(test)]
     pub(in crate::node) channel_last_send: Mutex<Option<(usize, u64)>>,
@@ -453,6 +475,7 @@ pub struct Node {
     pub(in crate::node) relay_drain_cursor: Mutex<HashMap<String, usize>>,
     pub(in crate::node) ui_changes: super::ui_state::UiChanges,
     pub(in crate::node) file_changes: tokio::sync::watch::Sender<u64>,
+    pub(in crate::node) group_file_changes: tokio::sync::watch::Sender<u64>,
     /// Encrypted, account-local attachment receive preferences and exact offer decisions.
     pub(in crate::node) attachment_consent:
         Mutex<super::attachment_consent::IndexedAttachmentConsent>,
@@ -536,7 +559,7 @@ pub struct Node {
     /// Exact profile receive facts and bounded metadata discovery/retry.
     pub(in crate::node) profile_receive_work:
         Mutex<super::profile_receive_work::ProfileReceiveWork>,
-    pub(in crate::node) profile_compaction_leases: Arc<Mutex<usize>>,
+    pub(in crate::node) profile_compaction_leases: Arc<Mutex<ProfileCompactionLeases>>,
     pub(in crate::node) order_work_observation:
         Option<Mutex<super::work_observation::OrderWorkObserver>>,
     /// Durable latest local actions; outbound sealed reactions cannot be reopened by us.
@@ -582,16 +605,17 @@ impl Node {
     pub(in crate::node) fn acquire_profile_compaction_lease(
         &self,
     ) -> Result<ProfileCompactionLease, LogError> {
-        let active = Arc::clone(&self.profile_compaction_leases);
-        let mut count = active
+        let mut leases = self
+            .profile_compaction_leases
             .lock()
             .map_err(|_| LogError::CorruptFile("profile compaction lease owner poisoned".into()))?;
-        *count = count
+        leases.active = leases
+            .active
             .checked_add(1)
             .ok_or(LogError::RepositoryCounterExhausted)?;
-        drop(count);
+        drop(leases);
         Ok(ProfileCompactionLease {
-            active,
+            leases: Arc::clone(&self.profile_compaction_leases),
             wake: self.storage.database().maintenance_waker(),
         })
     }
@@ -760,6 +784,7 @@ impl Node {
             sent_path,
             password,
         } = request;
+        let observe_phase = super::work_observation::startup_phase_clock("business_node");
         let legacy_delivery = targets.is_some();
         let ui_changes = super::ui_state::UiChanges::default();
         let (incoming, channel_incoming, file_incoming) = match targets {
@@ -888,6 +913,7 @@ impl Node {
                 h_recovered_ids.join(),
             )
         });
+        observe_phase("parallel_legacy_opened");
         // A join() error means the opening thread panicked; re-raise the panic so it
         // is not silently swallowed. A normal open failure surfaces as the inner Err.
         sent_res.unwrap_or_else(|e| std::panic::resume_unwind(e))?;
@@ -917,15 +943,26 @@ impl Node {
             .collect();
         let recovery_contacts = contacts_res.unwrap_or_else(|e| std::panic::resume_unwind(e))?;
         recovered_ids_res.unwrap_or_else(|e| std::panic::resume_unwind(e))?;
+        observe_phase("legacy_owner_records_authenticated");
         let mut dm_ratchet = DmRatchet::new(sessions);
+        // The group operation journal and delivery pair own distinct files.
+        // Join local recovery before using either result to bind the profile.
+        let (group_operations, delivery) = std::thread::scope(|scope| {
+            let operations = scope.spawn(|| {
+                super::account_group::operations::journal::OperationJournal::open(
+                    dir,
+                    password,
+                    account.public().ed25519_pub,
+                    identity.public(),
+                )
+            });
+            let delivery = super::delivery_store::DeliveryStore::open_for_log(log_path, password);
+            (operations.join(), delivery)
+        });
         let mut group_operations =
-            super::account_group::operations::journal::OperationJournal::open(
-                dir,
-                password,
-                account.public().ed25519_pub,
-                identity.public(),
-            )?;
-        let mut delivery = super::delivery_store::DeliveryStore::open_for_log(log_path, password)?;
+            group_operations.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let mut delivery = delivery?;
+        observe_phase("group_operations_and_delivery_journals_opened");
         let previous_account = storage
             .participant_database()
             .map(|database| {
@@ -945,15 +982,39 @@ impl Node {
         storage.validate_legacy_events(password)?;
         // Authenticate every remaining legacy owner before first SQL source
         // publication. Keep these handles for recovery instead of opening twice.
-        let mut account_devices = super::account_devices::AccountDevices::open(
-            &super::account_devices::file_path(dir, &account.account_id()),
-            password,
-            &account.account_id(),
-        )?;
-        account_devices.insert(super::account_devices::AccountDevice {
-            public: identity.public(),
-            certificate: account.certify(&identity.public().ed25519_pub),
-        })?;
+        observe_phase("delivery_and_legacy_source_authority_validated");
+        let account_id = account.account_id();
+        let forwarding_path = dir.join(format!("forwarding-{account_id}.log"));
+        let open_membership = || {
+            let mut devices = super::account_devices::AccountDevices::open(
+                &super::account_devices::file_path(dir, &account_id),
+                password,
+                &account_id,
+            )?;
+            devices.insert(super::account_devices::AccountDevice {
+                public: identity.public(),
+                certificate: account.certify(&identity.public().ed25519_pub),
+            })?;
+            Ok::<_, LogError>(devices)
+        };
+        let open_forwarding = || super::forwarding::ForwardStore::open(&forwarding_path, password);
+        // Existing forwarding state belongs to a separate journal. Join both
+        // owners before accepting their results. First creation still waits for
+        // the legacy-source validation barrier below.
+        let (account_devices, prior_forwarding) = if storage.participant_database().is_some()
+            && forwarding_path.is_file()
+        {
+            let (devices, forwarding) = std::thread::scope(|scope| {
+                let forwarding = scope.spawn(open_forwarding);
+                let devices = open_membership();
+                (devices, forwarding.join())
+            });
+            let forwarding = forwarding.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            (devices?, Some(forwarding))
+        } else {
+            (open_membership()?, None)
+        };
+        observe_phase("account_device_membership_opened");
         super::account_suppression::IndexedAccountSuppression::authenticate_legacy(
             &storage,
             &dir.join("account-suppression.log"),
@@ -974,29 +1035,45 @@ impl Node {
             &dir.join("sent-manifest-scopes.log"),
             password,
         )?;
-        let forwarding = super::forwarding::ForwardStore::open(
-            &dir.join(format!("forwarding-{}.log", account.account_id())),
-            password,
-        )?;
-        let favorites = super::favorites::FavoriteStore::open(
-            &dir.join(format!("favorites-{}.log", account.account_id())),
-            password,
-        )?;
-        let account_sync_policy = super::account_sync_policy::DeviceSyncPolicyStore::open(
-            &dir.join(format!("account-sync-policy-{}.log", account.account_id())),
-            password,
-        )?;
-        let account_preferences = super::account_preferences::AccountPreferences::open_for_account(
-            dir,
-            password,
-            &account.account_id(),
-        )?;
-        let account_access = super::account_access::AccountAccessStore::open(
-            &dir.join("account-access.log"),
-            password,
-        )?;
+        let forwarding = match prior_forwarding {
+            Some(result) => result?,
+            None => open_forwarding()?,
+        };
+        observe_phase("account_proofs_and_forwarding_opened");
+        // These are separate participant-owned journals. Their own torn-tail
+        // repair may run during open, but no account state is published until
+        // all of the scoped openers finish and their results are accepted.
+        let (favorites, sync_policy, preferences, access) = std::thread::scope(|scope| {
+            let favorites = scope.spawn(|| {
+                super::favorites::FavoriteStore::open(
+                    &dir.join(format!("favorites-{account_id}.log")),
+                    password,
+                )
+            });
+            let access = scope.spawn(|| {
+                super::account_access::AccountAccessStore::open(
+                    &dir.join("account-access.log"),
+                    password,
+                )
+            });
+            let sync_policy = super::account_sync_policy::DeviceSyncPolicyStore::open(
+                &dir.join(format!("account-sync-policy-{account_id}.log")),
+                password,
+            );
+            let preferences = super::account_preferences::AccountPreferences::open_for_account(
+                dir,
+                password,
+                &account_id,
+            );
+            (favorites.join(), sync_policy, preferences, access.join())
+        });
+        let favorites = favorites.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let account_sync_policy = sync_policy?;
+        let account_preferences = preferences?;
+        let account_access = access.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         let account_access_updates =
             tokio::sync::watch::channel(account_access.current(&account.account_id())).0;
+        observe_phase("independent_account_journals_opened");
         let reaction_path =
             log_path.with_extension(format!("{}-reactions.log", account.account_id()));
         super::reaction_store::IndexedReactionStore::authenticate_legacy(
@@ -1032,30 +1109,52 @@ impl Node {
             password,
             &account.public().ed25519_pub,
         )?;
+        observe_phase("account_stores_opened");
+        let published_profile = storage.participant_database().is_some();
         storage.complete_participant(password, legacy_previous.as_deref())?;
-        let media = super::media_store::MediaStore::open_profile(
-            storage.clone(),
-            dir,
-            password,
-            &identity.user_id(),
-            None,
-        )
-        .map_err(LogError::Io)?;
-        let favorite_media = super::media_store::MediaStore::open_profile(
-            storage.clone(),
-            &dir.join(format!("favorites-{}", account.account_id())),
-            password,
-            &account.account_id(),
-            None,
-        )
-        .map_err(LogError::Io)?;
-        let account_documents =
+        let open_documents = || {
             super::account_documents::store::AccountDocumentStore::open_profile(
                 storage.clone(),
                 dir,
                 password,
                 &account.public().ed25519_pub,
-            )?;
+            )
+        };
+        // Media and documents have separate journals, directories and salts.
+        // A new publication keeps its original initialization order.
+        // Their shared database still serializes namespace transactions.
+        let (media, favorite_media, documents) = std::thread::scope(|scope| {
+            let documents = published_profile.then(|| scope.spawn(open_documents));
+            let favorite_media = scope.spawn(|| {
+                super::media_store::MediaStore::open_profile(
+                    storage.clone(),
+                    &dir.join(format!("favorites-{account_id}")),
+                    password,
+                    &account_id,
+                    None,
+                )
+            });
+            let media = super::media_store::MediaStore::open_profile(
+                storage.clone(),
+                dir,
+                password,
+                &identity.user_id(),
+                None,
+            );
+            (
+                media,
+                favorite_media.join(),
+                documents.map(|task| task.join()),
+            )
+        });
+        let media = media.map_err(LogError::Io)?;
+        let favorite_media = favorite_media
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            .map_err(LogError::Io)?;
+        let account_documents = match documents {
+            Some(result) => result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?,
+            None => open_documents()?,
+        };
 
         let channel_custody = ChannelCustodyStore::from_profile(
             storage.clone(),
@@ -1087,6 +1186,7 @@ impl Node {
             )?,
         );
 
+        observe_phase("transcript_owners_opened");
         let profile_receive_work =
             super::profile_receive_work::ProfileReceiveWork::open(storage.clone())?;
         let reception_effects = super::reception_effects::ReceptionEffects::open(storage.clone())?;
@@ -1161,28 +1261,11 @@ impl Node {
         // Restored historical channels are not added to this recovery allowance.
         let mut recovered_control_channels = std::collections::BTreeSet::new();
         loop {
-            if let Some(tx) = delivery.pending_transactions().first() {
-                delivery.validate_message_action_transaction(tx, &log, &identity)?;
-                use super::delivery_store::DeliveryTransaction;
-                if let DeliveryTransaction::ChannelControl { events }
-                | DeliveryTransaction::AccountSelfControl { events, .. }
-                | DeliveryTransaction::LegacyMemberLeave { events, .. }
-                | DeliveryTransaction::AccountOwnerControl { events, .. } = tx.body()
-                    && let Some(event) = events.first()
-                {
-                    recovered_control_channels.insert(*event.conversation_id.as_bytes());
-                }
+            let replay =
+                super::delivery_replay::PendingDeliveryReplay::prepare(&delivery, &log, &identity)?;
+            if let Some(channel) = replay.control_channel {
+                recovered_control_channels.insert(*channel.as_bytes());
             }
-            let recall = delivery
-                .pending_transactions()
-                .first()
-                .and_then(|tx| match tx.body() {
-                    super::delivery_store::DeliveryTransaction::ChannelMessageAction {
-                        recall,
-                        ..
-                    } => recall.clone(),
-                    _ => None,
-                });
             if delivery
                 .recover_next_with_group_operations(
                     &mut dm_ratchet,
@@ -1192,12 +1275,12 @@ impl Node {
                     Some(&mut received_files),
                     Some(&mut channel_senders),
                     Some(&mut |reference, events| {
-                        super::account_group::operations::persist_action_recall_completion(
+                        replay.complete_group_operation(
                             reference,
-                            recall.as_ref(),
+                            events,
                             &mut recalls,
-                        )?;
-                        group_operations.complete(reference, events)
+                            |reference, events| group_operations.complete(reference, events),
+                        )
                     }),
                 )?
                 .is_none()
@@ -1305,6 +1388,8 @@ impl Node {
             #[cfg(test)]
             account_channel_maintenance_test_hook: Mutex::new(None),
             privacy,
+            own_device_id: identity.user_id(),
+            own_account_id: account_id,
             identity,
             account,
             own_group_proof: std::sync::OnceLock::new(),
@@ -1348,7 +1433,7 @@ impl Node {
             call_signal_incoming: call_signal_tx,
             call_signal_rx: Mutex::new(call_signal_rx),
             profile_receive_work: Mutex::new(profile_receive_work),
-            profile_compaction_leases: Arc::new(Mutex::new(0)),
+            profile_compaction_leases: Default::default(),
             order_work_observation: super::work_observation::OrderWorkObserver::from_env(),
             pending_link: Mutex::new(None),
             log: Mutex::new(log),
@@ -1371,6 +1456,7 @@ impl Node {
             channel_migration: Mutex::new(channel_migration),
             channel_senders: Mutex::new(channel_senders),
             channel_checkpoints,
+            channel_custody_document_revision: Default::default(),
             channel_custody: Mutex::new(channel_custody),
             prepared_sync_views: Mutex::new(Default::default()),
             channel_projection_cache: Mutex::new(Default::default()),
@@ -1393,6 +1479,7 @@ impl Node {
             relay_drain_cursor: Mutex::new(HashMap::new()),
             ui_changes,
             file_changes: tokio::sync::watch::channel(0).0,
+            group_file_changes: tokio::sync::watch::channel(0).0,
             attachment_consent: Mutex::new(attachment_consent),
             file_consent: Mutex::new(file_consent),
             media,
@@ -1432,6 +1519,7 @@ impl Node {
             post_office_send_enabled: std::sync::atomic::AtomicBool::new(true),
             post_office_receive_enabled: std::sync::atomic::AtomicBool::new(true),
             opaque_receive_cache: Mutex::new(opaque_receive_cache),
+            opaque_body_requests: Default::default(),
             opaque_upload_cache: Mutex::new(Default::default()),
             preferred_routes: Mutex::new(super::route_timing::PreferredRoutes::default()),
             received: Mutex::new(received),
@@ -1532,24 +1620,26 @@ impl Node {
             .lock()
             .expect("log mutex")
             .repository()?
-            .initialize_receiving(
+            .initialize_scoped_receiving(
                 crate::eventlog::Author::from_ed25519(node.identity.public().ed25519_pub),
                 &node.account.public(),
+                super::conversation::receives_device_pair_event,
             )?;
         node.bootstrap_private_dm_controls().map_err(|error| {
             LogError::CorruptFile(format!("account control projection: {error}"))
         })?;
+        observe_phase("business_node_ready");
         Ok(Arc::new(node))
     }
 
     /// This node's own user-id fingerprint.
     pub fn user_id(&self) -> UserId {
-        self.identity.public().user_id()
+        self.own_device_id.clone()
     }
 
     /// This node's cryptographic account id (cross-device handle).
     pub fn account_id(&self) -> String {
-        self.account.account_id()
+        self.own_account_id.clone()
     }
 
     /// Certified devices known to share this account, including this device.

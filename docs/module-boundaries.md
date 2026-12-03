@@ -79,17 +79,17 @@ Paths below are relative to the repository root. `core/` abbreviates
 | Channels and authority                         | `core/node/channel.rs`, `channels.rs`, `channel_account_authority.rs`, `channel_account_bootstrap.rs`, `channel_account_maintenance.rs`, `channel_senders.rs`                     | Signed account grants and full device bindings are authoritative; account inheritance, legacy migration and bounded reconciliation stay in their core owners. Do not derive membership or permissions from a filtered contact list.                                                                 |
 | Mailbox receive cadence                        | `core/node/serving.rs`, `participant_runtime.rs`                                                                                                                                  | Reuse the participant-owned two-exchange receive worker, independent relay due times and the existing authorized one-office exchange. The primary slot and rotating alternative preserve healthy cadence and slow-source progress.                                                                  |
 | Group recovery/custody                         | `core/node/channel_custody.rs`, `channel_projection_cache.rs`, `session.rs`                                                                                                       | Reuse accepted membership and retained-event reconciliation; availability is not an unconditional delivery guarantee.                                                                                                                                                                               |
-| Durable outgoing delivery                      | `core/node/delivery_store.rs`, `delivery_runtime.rs`, `delivery_receipt.rs`, `delivery_observation.rs`                                                                            | Storage owns persisted transitions; runtime owns bounded direct/relay progress and scheduling; receipts own exact completion evidence. Runtime observations describe exact attempts under the [delivery observation contract](network-design-reference.md#runtime-delivery-observations).           |
+| Durable outgoing delivery                      | `core/node/delivery_store.rs`, `delivery_runtime.rs`, `delivery_receipt.rs`, `delivery_observation.rs`                                                                            | Storage owns persisted transitions. Startup and active runtime share journal-head preparation and recall completion in `delivery_replay.rs`. The runtime owns bounded direct/relay progress and scheduling. Receipts own exact completion evidence. Runtime observations describe exact attempts under the [delivery observation contract](network-design-reference.md#runtime-delivery-observations).           |
 | Post-office routing/federation                 | `core/postoffice/` (including signed network membership in `network.rs`), `core/node/postbox.rs`, `opaque_relay.rs`, `bridge_directory.rs`, `bridge_client.rs`, `relay_policy.rs` | Reuse relay eligibility, opaque projection and incremental mailbox admission; directory participation does not grant relay or conversation authority.                                                                                                                                               |
 | Transport/session reuse                        | `core/transport/`, `core/node/transport.rs`, `session_pool.rs`, `session.rs`, `account_session.rs`                                                                                | Reuse authenticated bounded sessions; `session_pool.rs` also owns exact-endpoint authentication admission before TCP permits. Feature modules do not open ad hoc sockets or create their own retry loops.                                                                                           |
 | Files/folders                                  | `core/file/`, `core/node/files.rs`, `sticker_media.rs`, `filebook.rs`, `file_consent.rs`, `file_completion.rs`, `file_message_identity.rs`, `group_file_delivery.rs`              | Consent, chunk integrity and recipient completion remain distinct transitions. Presentation intake belongs to `ui/features/chat/attachments/useAttachmentIntake.ts`; the store retains intent acceptance/retry.                                                                                     |
 | History/search/recall/reactions                | `core/node/queries.rs`, `search.rs`, `recall.rs`, `reactions.rs`                                                                                                                  | Query through core; [recent-search references](ARCHITECTURE.md#recent-search-references) reuse canonical history identity and coverage. Frontend uses verified account bindings and centralized contact visibility.                                                                                 |
 | Linking and sibling replay                     | `core/node/pairing.rs`, `linking.rs`, `enrollment.rs`, `account_sync*.rs`, `account_preferences.rs`, `account_access.rs`                                                          | Pairing authority and replay policy stay separate from the dialog. Host adoption belongs to `src-tauri/src/linked_account.rs`; signed-out enrollment belongs to `device_enrollment.rs` and reuses the recovery publication journal; private login application belongs to `shared_account_login.rs`. |
 | Calls                                          | `core/node/call.rs`, `ui/store/calls.ts`, `ui/lib/mediaDeviceCheck.ts`, `ui/features/chat/settings/MediaDeviceCheck.tsx`                                                          | Core owns authenticated signaling; the call store owns call lifecycle and WebRTC media; the settings device-check runner owns local media diagnostics. Do not reuse mailbox custody as live signaling.                                                                                              |
-| Auth/runtime ownership                         | `src-tauri/src/state.rs`, `chat_commands/state.rs`, `runtime_bootstrap.rs`, `runtime_admission.rs`, `linked_account.rs`, `owner_commands.rs`, `owner_commands/search.rs`          | Reuse session leases and runtime installation checks; commands adapt inputs and errors. Frontend work uses `ui/store/ownership.ts`.                                                                                                                                                                 |
+| Auth/runtime ownership                         | `src-tauri/src/state.rs`, `chat_commands/state.rs`, `runtime_bootstrap.rs`, `runtime_admission.rs`, `linked_account.rs`, `owner_commands.rs`, `owner_commands/search.rs`          | Reuse session leases and runtime installation checks. `runtime_bootstrap/publication.rs` owns producer registration before installation and releases producers after installation succeeds. Commands adapt inputs and errors. Frontend work uses `ui/store/ownership.ts`.                                                                                                                                                                 |
 | Message UI transitions                         | `ui/store/chat.ts`, `outgoingIntent.ts`, `conversationState.ts`, `chatRuntimeEffects.ts`                                                                                          | Intents own acceptance, conversation state owns cache transitions, effects bridge feature stores. Do not settle messages independently in components.                                                                                                                                               |
 | Settings/privacy                               | `src-tauri/src/settings.rs`, `privacy_commands.rs`, `ui/store/settings.ts`, `privacy.ts`                                                                                          | `ui/lib/privacySettings.ts` owns presentation defaults/projection; `settingsDialogSession.ts` owns load/save generations. Network admission remains in core.                                                                                                                                        |
-| Contact presentation                           | `src-tauri/src/contact_policy.rs`, `src-tauri/src/contact_policy/expiry.rs`, `ui/store/contactPolicy.ts`, `ui/store/rosterRefresh.ts`, `ui/lib/contactVisibility.ts`              | Hiding and [never-chatted expiry](privacy-controls.md#discovered-contacts-without-chat-history) filter presentation, not communication. Expiry uses persistent first observation and attributable sticky history; preserve routing, shared groups, delivery and explicit personal controls.         |
+| Contact presentation                           | `src-tauri/src/contact_policy.rs`, `src-tauri/src/contact_policy/expiry.rs`, `ui/store/contactPolicy.ts`, `ui/store/rosterRefresh.ts`, `ui/lib/contactVisibility.ts`              | Hiding and [never-chatted expiry](privacy-controls.md#discovered-contacts-without-chat-history) filter presentation, not communication. Each observed disconnect starts a persisted 24-hour grace period; Online cancels it. Expiry reclaims never-chatted contact metadata without tombstones, preserving attributable history, routing, shared groups, delivery and explicit personal controls. Reuse existing roster and deadline owners.         |
 | Personal conversation removal                  | `core/node/account_documents/personal.rs`, `core/node/lifecycle.rs`, `src-tauri/src/contact_policy/deletion.rs`, `owner_commands/group_operations.rs`                             | Core owns durable account-scoped intent, deletion floors and retryable local cleanup. Host adapts exact-runtime commands; UI offers history choices and clears projections only after actual cleanup. Personal removal never dissolves a group or recalls other accounts' copies.                   |
 | Backup/recovery                                | `core/recovery/`, `core/node/recovery.rs`, `src-tauri/src/recovery.rs`                                                                                                            | Core validates archive/snapshot; host owns staging/publication and runtime barriers; UI presents inspection and confirmation.                                                                                                                                                                       |
 | Appearance/avatars/packs                       | `ui/store/avatars.ts`, `packs.ts`, `ui/lib/theme.ts`, `pack.ts`, `ui/components/identity/`                                                                                        | Reuse identity rendering and pack validation. Do not create feature-specific avatar stores or variant parsers.                                                                                                                                                                                      |
@@ -104,6 +104,10 @@ their distinct authorization contracts.
 ### Inline media presentation
 
 `ui/features/chat/MediaPreview.tsx` owns ordinary inline image/video presentation.
+`useImageViewport.ts` owns the image lightbox's zoom, pan, backdrop gestures and
+active resize/wheel listeners. The view uses relative zoom and reset controls.
+`useMediaPreviewSource.ts` owns thumbnail and original read admission, explicit retry,
+and activation fallback. It reuses the object URL lease from `mediaFile.tsx`.
 Static PNG/JPEG inline views request ephemeral `read_media_preview` binary bytes;
 core derives a PNG within 768 pixels without upscaling and preserves orientation
 and alpha. Encoded input is at most 16 MiB, static dimensions at most 16,777,216
@@ -126,6 +130,12 @@ original reference; failed previews never eagerly fall back to original reads an
 can retry on readiness changes or foreground activation. Protected reveal remains
 separate. Derived images are not persisted as plaintext or substituted for saved
 originals.
+The full-size image preview can recognize one QR result on explicit request.
+It samples the admitted image at up to 1,536 pixels per edge, does recognition
+in a dedicated worker, and releases the worker on completion, timeout or exit.
+The preview shows the payload before offering an external HTTP(S) link or
+opening a known Mesh Talk account conversation. A scanned account ID cannot
+create a contact or grant access. Protected image reveals do not use this path.
 Receiving, loading and unsupported states use a responsive provisional frame
 (up to 320 pixels wide, 4:3 for images and 16:9 for video). Unknown outgoing
 photo geometry uses a compact 192px-wide frame with a static glyph and accessible
@@ -164,8 +174,19 @@ The ordinary-image lightbox owns pointer-anchored wheel zoom (1–8 times the
 window-fit size), double-click zoom, bounded pointer dragging, fit reset and
 keyboard zoom (+/−/0). Resize clamps the current position; reopening resets it.
 Controls remain outside the clipped image stage. Escape restores trigger focus.
-On macOS, unzoomed images retain native text selection; Option/Alt-drag bypasses
-panning when zoomed. Actual recognition and selection require WKWebView evidence.
+On macOS, **Extract text** invokes the system Vision recognizer on explicit demand
+and displays selectable text with a copy-all action. `ImageTextResult.tsx` owns the
+source-scoped result and retry state; `image_text.rs` owns native admission and OCR.
+Input is PNG bounded to 8 MiB and four million pixels; the renderer downsamples to
+at most 2560 pixels per edge. One actual blocking worker retains global capacity
+through completion, even after the 20-second observer deadline. No OCR work runs
+at startup or idle, and no result is persisted or cached across previews. Session
+and runtime authority are checked before admission and response; closed or replaced
+previews discard completions. Text copying uses the existing sensitive clipboard
+policy, including selected-text copy events. Native multilingual recognition has
+a manual fixture selector; browser mocks do not certify real WKWebView selection.
+The existing opportunistic WebKit selection remains available unzoomed, with
+Option/Alt bypassing panning when zoomed; it is not the extraction provider.
 Ordinary-image context actions use the shared accessible menu, suppress WebKit
 browser defaults and reuse the attachment save/reveal owners. `ui/lib/imageClipboard.ts`
 exports the entire decoded image as PNG, starts the write within user activation,
@@ -363,6 +384,9 @@ retirement closes admission, cancels queued owners and drains actual work.
 The desktop startup permit retains replacement serialization, and backup consumes
 the retired owner only after matching its host local-user label and physical
 profile root. Core does not derive desktop authority from account keys or paths.
+Desktop publication registers reception scope under that permit's successful
+installation check and emits the initial wake after releasing its guards.
+Graceful host producers can retire while still waiting for installation.
 
 `core/node/transcript_repository/` owns indexed transcript headers, bodies,
 metadata counters and independent source publication on the shared profile
@@ -645,8 +669,9 @@ The `account_profile_data/indexed.rs`, `profile_store/indexed.rs` and
 `trust_card/indexed.rs` owners keep their distinct current-value admission rules
 and store payloads on the shared encrypted participant connection. Each source
 uses the independent history publisher and legacy-writer barrier. Warm owner
-construction reads metadata only; current pages admit at most 16 keys and 1 MiB
-before loading bodies, and selected lookups propagate storage errors. Signed
+construction reads metadata only. The shared `current_profile_page.rs` selector
+admits at most 16 keys and 1 MiB before each owner hydrates selected bodies on the
+same connection. Selected lookups propagate storage errors. Signed
 account profiles preserve clear-avatar tie ordering and immutable creation dates;
 frozen trust cards keep the first accepted equal revision. Existing signed-owner
 account and wire-byte quotas remain unchanged. Node authenticates cold sources before publication and opens these indexes after
@@ -796,6 +821,13 @@ metadata. New consumers extend these owners rather than creating manual version 
 [updates and publication](updates.md) for invariants, triggers and native acceptance requirements.
 Channel choice does not change protocol, account/device identity, data location or package naming.
 
+### Communication operations
+
+Use the [communication channel guide](communication-channels.md) to match each
+feature to its audience, admission API and completion contract. The
+[network reference](network-design-reference.md) owns route and transport
+behavior. The [SDK boundary](sdk-business-boundary.md) owns extraction decisions.
+
 ## 3. Sidebar responsibilities
 
 `ui/features/chat/Sidebar.tsx` is the composition root: it selects application
@@ -831,6 +863,11 @@ Desktop presence IPC projects only office identity, name and remaining lifetime;
 the frontend ages this lifetime independently during failed refreshes. The existing
 account settings owner persists the default-off device choice. See
 [registration-origin disclosure](network-design-reference.md#optional-registration-origin-disclosure).
+
+Indexed federation owns outbound session admission and authenticated connection
+setup for both full and conditional exchange. The conditional exchange owns proof
+and deferral decisions. Both exchange roles use the same request-version rules
+for presence pages.
 
 ## 4. Parallel development contract
 
@@ -977,9 +1014,16 @@ call negotiation and termination. See [device checks](settings.md#microphone-and
   post-dialog owner/readiness checks and remembered paths for bubbles, previews,
   history, the files tray and store saves. Native writes already admitted may
   finish; stale continuations do not record paths into a replacement session.
+  These surfaces also resolve the active account's saved path when Reveal is
+  activated, and report native errors only while the initiating lease is current.
+  The files tray and history subscribe to the saved-path collection only while
+  open. Individual messages observe the path for their own attachment.
 - The call store owns local terminal signaling before resource disposal and an
   independent incoming-ring deadline. Disposing local media alone is not a
-  distributed call termination. The local WebRTC diagnostic separately owns a
+  distributed call termination. Window sharing belongs to the same live peer
+  connection and uses an already negotiated outgoing video transceiver. The
+  call owner stops capture and ignores late picker results after retirement.
+  The local WebRTC diagnostic separately owns a
   run generation; closing or unmounting disposes its peers, timers and tracks,
   stops late captures and settles its pending media waits.
 - Own DM/account reaction state uses an account-scoped encrypted projection with
@@ -1264,6 +1308,8 @@ synchronous commit. Its asynchronous caller releases authorization, privacy and
 membership guards before resuming bounded metadata preparation, then checks that
 exact event's admission before distribution or successful completion. A committed
 WAL effect does not imply that its derived current-authority view is ready.
+For invitation, removal and transfer, `ChannelControlPublication` carries the
+event receipt together with its recipients and owns the admission check.
 
 Each witness row binds its physical membership lifetime, acceptance state and
 corresponding certified identity together. A valid proof or accepted role from a
@@ -1545,6 +1591,11 @@ without adding a group transport or claiming recipient delivery. Channel authori
 determines eligible external member principals. The footer distinguishes missing
 status from a known zero count; its status coordinator clears stale projections
 only for the messages and runtime lifetime it requested.
+Native custody reads admit one bounded batch at a time and use participant-owned
+blocking work. The batch releases desktop session and runtime-slot guards during
+the query. Result publication rechecks the exact installed runtime, session and
+app-lock revision. Each row reads its signed record once and rechecks current
+custody and membership facts independently.
 The document store keeps a separate bounded custody-key quota and an owned-file
 scan budget consistent with legal document counts. `media_store.rs` prunes the
 enumerated unreferenced regular files in one pass, preserving live files and
@@ -1605,3 +1656,55 @@ country-flags browser scenario protect selection, local loading, ligature shapin
 and unchanged composer/message text. Real Windows 10 WebView2 acceptance must also
 check colors, selection/copy, deletion, reply/search/reaction surfaces and zoom;
 other-host Chromium and DOM assertions do not establish native visual acceptance.
+
+## Group notification attention
+
+`frontend/src/store/groupMute.ts` projects attention without changing reception or
+read receipts. Group-row and app/tray badges exclude muted ordinary unread; the
+unread review still lists raw unread for recovery. Local account settings own
+`muted_groups`; the portable allowlist excludes this device preference. Native
+presentation reads the current policy, including after queued work executes.
+Existing display-name mention matching supplies the exception, with its existing
+ambiguity; this feature adds no wire identity metadata or broadcast exception.
+Preference writes are serialized and generation checked. No polling or secondary
+message queue is introduced. Native macOS/Windows banners and resource behavior
+require platform acceptance beyond focused policy tests.
+
+## Code-block messages
+
+`frontend/src/lib/codeBlock.ts` owns whole-message fenced-code encoding and
+recognition. Code blocks use the existing encrypted text transport, stored text,
+draft and durable-admission owners; there is no new wire type or schema. The
+encoder chooses a backtick fence longer than any run in the body and adds exactly
+one delimiter newline on each side, preserving body whitespace, CRLF and embedded
+fences. Only complete, whole-message LF-delimited fences with a bounded language
+token become code cards. Mixed prose, malformed fences and unsupported fence
+syntax retain ordinary text presentation. Absent legacy text is non-code and
+must not throw during historical unread reconstruction. Older clients show the
+readable fence.
+
+`Composer.tsx` derives code mode from that same draft string, so conversation
+switches, re-edit and failed admissions retain code and language without another
+draft owner. The explicit code control converts the current draft in either
+direction. Enter inserts a newline in code mode; Send uses the existing admission
+and protection settings. Whitespace-only code cannot be sent. Language selection
+labels the snippet; it does not execute or load a compiler or syntax engine.
+
+`CodeBlockView.tsx` renders escaped literal text in a horizontally scrollable,
+height-bounded card. It never renders HTML, interprets mentions or opens URLs.
+The shared `mentionsName` excludes complete code blocks from channel mention
+classification in live and historical consumers. Normal bubble copy uses the
+existing sensitive clipboard policy and copies the body without fence metadata;
+clipboard failures use the bubble's existing error feedback. Protected messages
+retain their existing reveal lifetime and disable code-copy controls; no additional
+plaintext cache or lifetime is introduced. Forwarding, favorites, search and old
+clients retain the canonical fenced text; compact projections may show fences.
+
+Parsing occurs only for current drafts or rendered messages, and editor DOM exists
+only in the active composer. There are no startup tasks, polling, new dependencies
+or background syntax workers. Existing text admission/resource limits remain
+owned by the send path. Codec, literal-rendering, mention and admission regressions
+are selected in `frontend/validation.json`. Browser/native acceptance must check
+narrow layouts, light/dark contrast, keyboard focus, long-line scrolling, clipboard
+permissions and conversation restore; unit assertions do not establish visual or
+native clipboard acceptance.

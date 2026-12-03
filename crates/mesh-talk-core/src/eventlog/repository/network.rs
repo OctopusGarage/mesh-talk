@@ -9,7 +9,7 @@ use crate::eventlog::sync::network::{
 };
 use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Binding {
     store_uuid: [u8; 16],
     domain: EventDomainId,
@@ -22,7 +22,8 @@ pub(crate) struct NetworkView {
     pub(super) binding: Binding,
     pub(crate) history_binding: HistorySyncBinding,
     metadata: SyncMetadata,
-    _lease: RepositoryOwner,
+    validated_source: std::sync::Mutex<Option<CommittedSource>>,
+    lease: RepositoryOwner,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct HaveCursor {
@@ -35,6 +36,35 @@ pub(crate) struct ExportCursor {
     binding: Binding,
     after: i64,
     id: [u8; 32],
+}
+impl NetworkView {
+    /// Finite commit boundary only; this marker grants no authorization.
+    pub(crate) fn have_end_cursor(&self) -> HaveCursor {
+        HaveCursor {
+            binding: self.binding,
+            after: self.binding.cutoff - 1,
+            id: [255; 32],
+        }
+    }
+    /// Rebind only an append-only boundary in the same retained source. Runtime
+    /// callers additionally requalify their policy and causal-order prefix.
+    pub(crate) fn extend_have_cursor(&self, old: &HaveCursor) -> Result<HaveCursor, LogError> {
+        if old.binding.store_uuid != self.binding.store_uuid
+            || old.binding.domain != self.binding.domain
+            || old.binding.conversation != self.binding.conversation
+            || old.binding.epoch != self.binding.epoch
+            || old.binding.cutoff > self.binding.cutoff
+            || old.after != old.binding.cutoff - 1
+            || old.id != [255; 32]
+        {
+            return Err(LogError::StaleCursor);
+        }
+        Ok(HaveCursor {
+            binding: self.binding,
+            after: old.after,
+            id: old.id,
+        })
+    }
 }
 // Index shape is part of this owner: no ID-order postfilter, sorting or temp keyset.
 const SELECT_COMMIT_IDS: &str = "SELECT commit_ordinal,id FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2 AND commit_ordinal>=?3 AND commit_ordinal<?4 AND (commit_ordinal,id)>(?5,?6) ORDER BY commit_ordinal,id LIMIT ?7";
@@ -64,8 +94,26 @@ impl EventRepository {
         &self,
         conversation: &ConversationId,
     ) -> Result<HistorySyncBinding, LogError> {
-        self.database
-            .read(|c| self.history_sync_binding_on(c, conversation))
+        self.database.read(|c| {
+            // A history stamp observes this scope before and after the runtime
+            // policy. Keep only the last committed scalar binding in this owner.
+            let source = self.committed_source_on(c)?;
+            if let Some(source) = source
+                && let Ok(last) = self.history_binding.try_lock()
+                && let Some((recorded, binding)) = last.as_ref()
+                && *recorded == source
+                && binding.conversation == *conversation
+            {
+                return Ok(binding.clone());
+            }
+            let binding = self.history_sync_binding_on(c, conversation)?;
+            if let Some(source) = source
+                && let Ok(mut last) = self.history_binding.try_lock()
+            {
+                *last = Some((source, binding.clone()));
+            }
+            Ok(binding)
+        })
     }
 
     fn history_sync_binding_on(
@@ -75,10 +123,9 @@ impl EventRepository {
     ) -> Result<HistorySyncBinding, LogError> {
         // Validate retirement metadata through its owning contract before
         // exposing a binding. All reads share the same connection guard.
-        self.scope_on(c, conversation)?;
-        let scope: Option<(i64, i64, i64)> = c.prepare_cached(
-                "SELECT revision,destructive_epoch,lifecycle FROM event_conversations WHERE domain=?1 AND conversation=?2"
-            )?.query_row(params![self.domain.0.as_slice(),conversation.as_bytes().as_slice()], |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?))).optional()?;
+        let scope = self
+            .scope_on(c, conversation)?
+            .map(|scope| (scope.revision, scope.epoch, scope.lifecycle));
         Ok(HistorySyncBinding {
             store_uuid: self.store_uuid,
             domain: self.domain.0,
@@ -92,6 +139,9 @@ impl EventRepository {
         c: &Connection,
         conv: &ConversationId,
     ) -> Result<i64, LogError> {
+        #[cfg(test)]
+        self.scope_queries
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let epoch: Option<i64> = c.prepare_cached("SELECT destructive_epoch FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![self.domain.0.as_slice(),conv.as_bytes().as_slice()],|r|r.get(0)).optional()?;
         nonnegative(epoch.unwrap_or(0))
     }
@@ -100,14 +150,11 @@ impl EventRepository {
         c: &Connection,
         view: &NetworkView,
     ) -> Result<(), LogError> {
-        if view.binding.store_uuid != self.store_uuid
-            || view.binding.domain != self.domain
-            || self.network_epoch_on(c, &view.binding.conversation)? != view.binding.epoch
-        {
+        if view.binding.store_uuid != self.store_uuid || view.binding.domain != self.domain {
             return Err(LogError::StaleCursor);
         }
         if self
-            .scope_on(c, &view.binding.conversation)?
+            .scope_with_expected_epoch_on(c, &view.binding.conversation, Some(view.binding.epoch))?
             .is_some_and(|s| s.lifecycle == 1)
         {
             return Err(LogError::StaleCursor);
@@ -120,18 +167,9 @@ impl EventRepository {
         // Read metadata and the covering kind-index probe together without
         // re-entering helpers that each repeat the two scope queries. This
         // observation is local to this validation, never retained in the view.
-        let mut stmt = c.prepare_cached(&format!(
-            "SELECT {METADATA_COLUMNS},EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_kind_author WHERE domain=?1 AND conversation=?2 AND kind=?3) FROM event_conversations WHERE domain=?1 AND conversation=?2"
-        ))?;
-        let mut rows = stmt.query(params![
-            self.domain.0.as_slice(),
-            view.binding.conversation.as_bytes().as_slice(),
-            EventKind::ChannelMetadata as i64
-        ])?;
-        if let Some(row) = rows.next()? {
-            // Preserve metadata corruption checks before capability admission.
-            let current = read_metadata(row)?;
-            let channel_v5: bool = row.get(9)?;
+        if let Some((current, channel_v5)) =
+            self.network_capabilities_on(c, &view.binding.conversation)?
+        {
             let v5 = view.metadata.channel_v5;
             let v4 = v5 || view.metadata.channel_v4;
             let v3 = v4 || view.metadata.channel_v3;
@@ -145,6 +183,24 @@ impl EventRepository {
             }
         }
         Ok(())
+    }
+    // Called under the same connection guard as the validated scope.
+    fn network_capabilities_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+    ) -> Result<Option<(metadata::ConversationMetadata, bool)>, LogError> {
+        let mut stmt = c.prepare_cached(&format!(
+            "SELECT {METADATA_COLUMNS},EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_kind_author WHERE domain=?1 AND conversation=?2 AND kind=?3) FROM event_conversations WHERE domain=?1 AND conversation=?2"
+        ))?;
+        let mut rows = stmt.query(params![
+            self.domain.0.as_slice(),
+            conv.as_bytes().as_slice(),
+            EventKind::ChannelMetadata as i64
+        ])?;
+        rows.next()?
+            .map(|row| Ok((read_metadata(row)?, row.get(9)?)))
+            .transpose()
     }
     pub(super) fn network_header_on(
         &self,
@@ -201,29 +257,35 @@ impl EventRepository {
             c.prepare_cached("SELECT next_commit FROM event_domains WHERE domain=?1")?
                 .query_row([self.domain.0.as_slice()], |r| r.get(0))?,
         )?;
-        let metadata = self.metadata_on(c, conv)?;
+        let history_binding = self.history_sync_binding_on(c, conv)?;
+        let epoch = match history_binding.scope {
+            Some((_, _, 1)) => return Err(LogError::ConversationRetiring),
+            Some((_, epoch, _)) => epoch,
+            None => 0,
+        };
         let mut captured = SyncMetadata::default();
-        if let Some(m) = metadata {
+        if let Some((m, channel_v5)) = self.network_capabilities_on(c, conv)? {
             captured = SyncMetadata {
                 count: m.count,
                 channel_v2: m.channel_v2,
                 channel_v3: m.channel_v3,
                 channel_v4: m.channel_v4,
-                channel_v5: self.has_kind_on(c, conv, EventKind::ChannelMetadata)?,
+                channel_v5,
                 fingerprint: self.cached_fingerprint_on(c, conv, m.revision)?,
             };
         }
         Ok(NetworkView {
-            history_binding: self.history_sync_binding_on(c, conv)?,
+            history_binding,
             binding: Binding {
                 store_uuid: self.store_uuid,
                 domain: self.domain,
                 conversation: *conv,
                 cutoff,
-                epoch: self.network_epoch_on(c, conv)?,
+                epoch,
             },
             metadata: captured,
-            _lease: self.database.clone(),
+            validated_source: Default::default(),
+            lease: self.database.clone(),
         })
     }
     pub(crate) fn network_have_page_on(
@@ -403,7 +465,30 @@ impl NetworkSyncStore for EventRepository {
         self.database.read(|c| self.network_metadata_on(c, view))
     }
     fn validate_view(&self, view: &NetworkView) -> Result<(), LogError> {
-        self.database.read(|c| self.validate_network_on(c, view))
+        self.database.read(|c| {
+            // The view owns its original lease. A different connection cannot
+            // reuse its observation, even if it reopened the same store UUID.
+            if !std::ptr::eq(&*self.database, &*view.lease)
+                || self.domain != view.binding.domain
+                || self.store_uuid != view.binding.store_uuid
+            {
+                return self.validate_network_on(c, view);
+            }
+            let source = self.committed_source_on(c)?;
+            if source.is_some()
+                && view
+                    .validated_source
+                    .try_lock()
+                    .is_ok_and(|last| *last == source)
+            {
+                return Ok(());
+            }
+            self.validate_network_on(c, view)?;
+            if let Ok(mut last) = view.validated_source.try_lock() {
+                *last = source;
+            }
+            Ok(())
+        })
     }
     fn have_page(
         &self,

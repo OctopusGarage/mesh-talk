@@ -1,6 +1,7 @@
 //! Bounded SQL federation over the existing authenticated relay protocol.
 use super::*;
 mod conditional;
+mod reusable;
 use crate::{
     node::session::{
         RemoteHaveBudget, Served, request_round_budgeted, serve_one_budgeted,
@@ -16,6 +17,34 @@ use crate::{
     },
 };
 use conditional::{ConditionalState, ProofContext, REQUEST_V5};
+pub use reusable::FederationConnection;
+use reusable::{REQUEST_V6, ReuseState};
+
+const CAPABILITY_RETRY: Duration = Duration::from_secs(60);
+type PeerKey = ([u8; 32], [u8; 32]);
+
+async fn connect_outbound(
+    addr: SocketAddr,
+    identity: &DeviceIdentity,
+    expected: &PublicIdentity,
+    network: Option<&super::super::network::RelayNetwork>,
+) -> Result<SecureChannel<TcpStream>, IndexedRelayError> {
+    let stream = TcpStream::connect(addr).await?;
+    stream.set_nodelay(true)?;
+    let mut channel = SecureChannel::connect(stream, identity, Some(expected)).await?;
+    if let Some(network) = network {
+        network.connect(&mut channel).await?;
+    }
+    Ok(channel)
+}
+
+fn inventory_presence_profile(request: &[u8]) -> (usize, bool, bool) {
+    (
+        presence_limit(request),
+        request == REQUEST_V3 || request == REQUEST_V4,
+        request == REQUEST_V4,
+    )
+}
 
 /// Typed local failures survive negotiation and reach the runtime supervisor.
 #[derive(Debug)]
@@ -126,6 +155,7 @@ pub struct IndexedRelayEndpoint {
     budget: RemoteHaveBudget,
     watch_permits: Arc<tokio::sync::Semaphore>,
     conditional: Arc<ConditionalState>,
+    reuse: Arc<ReuseState>,
 }
 impl IndexedRelayEndpoint {
     pub fn new(
@@ -140,6 +170,7 @@ impl IndexedRelayEndpoint {
             budget: RemoteHaveBudget::default(),
             watch_permits: Arc::new(tokio::sync::Semaphore::new(64)),
             conditional: Arc::new(ConditionalState::default()),
+            reuse: Arc::new(ReuseState::default()),
         }
     }
     /// Compatibility edge for existing SDK callers. Runtime uses checked methods.
@@ -153,7 +184,7 @@ impl IndexedRelayEndpoint {
             .await
             .map_err(|e| e.to_string())
     }
-    pub async fn serve_connection<IO: AsyncRead + AsyncWrite + Unpin>(
+    pub async fn serve_connection<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: SecureChannel<IO>,
         origin_signer: Option<&DeviceIdentity>,
@@ -191,36 +222,51 @@ impl IndexedRelayEndpoint {
     ) -> Result<usize, IndexedRelayError> {
         self.prepared()?;
         let started = Instant::now();
-        let network = match &self.trust {
-            Some(IndexedRelayTrust::Network(network)) => Some(network),
-            _ => None,
-        };
-        tokio::time::timeout(ROUND_TIMEOUT, async {
-            let modern = self.conditional.probe_version(expected);
-            let versions: &[&[u8]] = match (network.is_some(), modern) {
-                (true, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2],
-                (true, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2],
-                (false, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
-                (false, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
-            };
-            for request in versions {
-                match self
-                    .sync_version(addr, identity, expected, request, network, started)
-                    .await
-                {
-                    Err(IndexedRelayError::UnsupportedVersion) => {
-                        if *request == REQUEST_V5 {
-                            self.conditional.unsupported(expected);
-                        }
-                        continue;
-                    }
-                    result => return result,
-                }
-            }
-            Err("unsupported federation version".into())
-        })
+        tokio::time::timeout(
+            ROUND_TIMEOUT,
+            self.sync_versions(addr, identity, expected, started),
+        )
         .await
         .map_err(|_| "federation exchange deadline exceeded".to_string())?
+    }
+
+    fn network(&self) -> Option<&super::super::network::RelayNetwork> {
+        match &self.trust {
+            Some(IndexedRelayTrust::Network(network)) => Some(network),
+            _ => None,
+        }
+    }
+
+    async fn sync_versions(
+        &self,
+        addr: SocketAddr,
+        identity: &DeviceIdentity,
+        expected: &PublicIdentity,
+        started: Instant,
+    ) -> Result<usize, IndexedRelayError> {
+        let network = self.network();
+        let modern = self.conditional.probe_version(expected);
+        let versions: &[&[u8]] = match (network.is_some(), modern) {
+            (true, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2],
+            (true, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2],
+            (false, true) => &[REQUEST_V5, REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
+            (false, false) => &[REQUEST_V4, REQUEST_V3, REQUEST_V2, REQUEST],
+        };
+        for request in versions {
+            match self
+                .sync_version(addr, identity, expected, request, network, started)
+                .await
+            {
+                Err(IndexedRelayError::UnsupportedVersion) => {
+                    if *request == REQUEST_V5 {
+                        self.conditional.unsupported(expected);
+                    }
+                    continue;
+                }
+                result => return result,
+            }
+        }
+        Err("unsupported federation version".into())
     }
     async fn sync_version(
         &self,
@@ -236,28 +282,23 @@ impl IndexedRelayEndpoint {
                 .sync_conditional(addr, identity, expected, network, started)
                 .await;
         }
-        let owner = SessionOwner::begin(
+        let owner = self.begin_outbound(started)?;
+        let mut channel = connect_outbound(addr, identity, expected, network).await?;
+        send_frame(&mut channel, request).await?;
+        self.sync_inventory_on(&mut channel, expected, request, owner, None)
+            .await
+    }
+    fn begin_outbound(&self, started: Instant) -> Result<SessionOwner, IndexedRelayError> {
+        SessionOwner::begin(
             self.office.state.profile().clone(),
             Direction::Outbound,
             unix_now(),
             started,
         )
-        .map_err(IndexedRelayError::from)?;
-        let stream = TcpStream::connect(addr)
-            .await
-            .map_err(IndexedRelayError::from)?;
-        stream.set_nodelay(true).map_err(IndexedRelayError::from)?;
-        let mut channel = SecureChannel::connect(stream, identity, Some(expected))
-            .await
-            .map_err(IndexedRelayError::from)?;
-        if let Some(network) = network {
-            network.connect(&mut channel).await?;
-        }
-        send_frame(&mut channel, request).await?;
-        self.sync_inventory_on(&mut channel, expected, request, owner, None)
-            .await
+        .map_err(IndexedRelayError::from)
     }
-    async fn sync_inventory_on<IO: AsyncRead + AsyncWrite + Unpin>(
+
+    async fn sync_inventory_on<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         expected: &PublicIdentity,
@@ -266,25 +307,26 @@ impl IndexedRelayEndpoint {
         conditional: Option<&ProofContext>,
     ) -> Result<usize, IndexedRelayError> {
         let lease = owner.lease();
-        let limit = presence_limit(request);
-        let routed = request == REQUEST_V3 || request == REQUEST_V4;
-        let origins = request == REQUEST_V4;
+        let (limit, routed, origins) = inventory_presence_profile(request);
         send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         let view = self
             .office
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_inventory(channel, &lease, &view).await?;
-        receive_inventory(channel, &lease).await.map_err(|error| {
-            if conditional.is_some() && matches!(error, IndexedRelayError::UnsupportedVersion) {
-                IndexedRelayError::Protocol(
-                    "conditional federation closed after negotiation".into(),
-                )
-            } else {
-                error
-            }
-        })?;
+        self.send_selected_inventory(channel, &lease, &view, conditional)
+            .await?;
+        receive_selected_inventory(channel, &lease, conditional)
+            .await
+            .map_err(|error| {
+                if conditional.is_some() && matches!(error, IndexedRelayError::UnsupportedVersion) {
+                    IndexedRelayError::Protocol(
+                        "conditional federation closed after negotiation".into(),
+                    )
+                } else {
+                    error
+                }
+            })?;
         self.correct_origins(&lease).await?;
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         self.office
@@ -349,10 +391,32 @@ impl IndexedRelayEndpoint {
             tokio::task::yield_now().await;
         }
     }
+    async fn send_selected_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        channel: &mut SecureChannel<IO>,
+        lease: &SessionLease,
+        view: &InventoryView,
+        proof: Option<&ProofContext>,
+    ) -> Result<(), IndexedRelayError> {
+        if let Some(proof) = proof
+            && let Some(ids) = &proof.subset
+        {
+            if !self.stamp_matches(proof.local)? {
+                return Err(LogError::StaleCursor.into());
+            }
+            let entries =
+                self.office
+                    .state
+                    .selected_inventory_subset_at(view, lease, ids, unix_now())?;
+            send_frame(channel, &encode_page(&entries, true)?).await?;
+            return Ok(());
+        }
+        self.send_inventory(channel, lease, view).await
+    }
     /// Two bounded emitted page buffers at most. Raw empty/nonfederated slices
     /// are coalesced before frame accounting. One bounded lookahead determines
     /// terminality even at the exact 256-frame ceiling.
-    async fn send_inventory<IO: AsyncRead + AsyncWrite + Unpin>(
+    async fn send_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         lease: &SessionLease,
@@ -413,7 +477,7 @@ impl IndexedRelayEndpoint {
     }
     /// Authenticated Noise is necessary but federation additionally requires
     /// configured pins or successful mutual membership before metadata access.
-    pub async fn serve_connection_checked<IO: AsyncRead + AsyncWrite + Unpin>(
+    pub async fn serve_connection_checked<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         mut channel: SecureChannel<IO>,
         origin_signer: Option<&DeviceIdentity>,
@@ -436,19 +500,22 @@ impl IndexedRelayEndpoint {
                 .await
                 .map_err(|_| "federation authorization deadline exceeded".to_string())?
                 .map_err(IndexedRelayError::from)?;
-            if !is_inventory_request(&first) && first != REQUEST_V5 {
+            if !is_inventory_request(&first) && first != REQUEST_V5 && first != REQUEST_V6 {
                 return Err("expected authorized federation inventory request".into());
             }
             network_authorized = true;
         }
-        if is_inventory_request(&first) || first == REQUEST_V5 {
+        if is_inventory_request(&first) || first == REQUEST_V5 || first == REQUEST_V6 {
             if !network_authorized
                 && !matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&channel.peer_identity().user_id()))
             {
-                if first == REQUEST_V5 {
+                if first == REQUEST_V5 || first == REQUEST_V6 {
                     send_frame(&mut channel, conditional::DENIED).await?;
                 }
                 return Err("federation peer is not authorized".into());
+            }
+            if first == REQUEST_V6 {
+                return self.serve_reusing(&mut channel, started).await;
             }
             return tokio::time::timeout_at(
                 deadline,
@@ -515,19 +582,20 @@ impl IndexedRelayEndpoint {
         }
         Ok(())
     }
-    async fn serve_federation<IO: AsyncRead + AsyncWrite + Unpin>(
+    async fn serve_federation<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         request: &[u8],
         started: Instant,
     ) -> Result<(), IndexedRelayError> {
         if request == REQUEST_V5 {
+            send_frame(channel, conditional::SUPPORTED).await?;
             return self.serve_conditional(channel, started).await;
         }
         self.serve_inventory_on(channel, request, started, None)
             .await
     }
-    async fn serve_inventory_on<IO: AsyncRead + AsyncWrite + Unpin>(
+    async fn serve_inventory_on<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         request: &[u8],
@@ -543,18 +611,17 @@ impl IndexedRelayEndpoint {
         )
         .map_err(IndexedRelayError::from)?;
         let lease = owner.lease();
-        let limit = presence_limit(request);
-        let routed = request == REQUEST_V3 || request == REQUEST_V4;
-        let origins = request == REQUEST_V4;
+        let (limit, routed, origins) = inventory_presence_profile(request);
         receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
-        receive_inventory(channel, &lease).await?;
+        receive_selected_inventory(channel, &lease, conditional).await?;
         self.correct_origins(&lease).await?;
         let view = self
             .office
             .state
             .inventory_view_at(unix_now())
             .map_err(IndexedRelayError::from)?;
-        self.send_inventory(channel, &lease, &view).await?;
+        self.send_selected_inventory(channel, &lease, &view, conditional)
+            .await?;
         send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
         for _ in 0..10_000 {
@@ -588,46 +655,38 @@ impl IndexedRelayEndpoint {
         }
         Ok(())
     }
-    async fn serve_directory<IO: AsyncRead + AsyncWrite + Unpin>(
+    async fn serve_directory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         request: &[u8],
         origin_signer: Option<&DeviceIdentity>,
     ) -> Result<(), IndexedRelayError> {
-        let Some(directory) = self.directory() else {
-            return Ok(());
-        };
-        let response = {
-            let mut directory = directory
-                .lock()
-                .map_err(|e| IndexedRelayError::Protocol(e.to_string()))?;
-            let peers = directory.register(
-                channel.peer_identity(),
-                channel.peer_announcement(),
-                channel.peer_publicly_visible(),
-                Instant::now(),
-            );
-            peers.and_then(|peers| {
-                if !directory.apply_origin_request(
-                    request,
-                    channel.peer_identity(),
-                    origin_signer,
-                    unix_now(),
-                ) {
-                    return None;
-                }
-                directory.encode_snapshot(request, &peers)
-            })
-        };
-        if let Some(pages) = response {
-            for page in pages {
-                send_frame(channel, &page).await?;
-            }
+        if let Some(directory) = self.directory() {
+            crate::node::bridge_directory::serve(channel, directory, request, origin_signer)
+                .await?;
         }
         Ok(())
     }
 }
-async fn receive_inventory<IO: AsyncRead + AsyncWrite + Unpin>(
+async fn receive_selected_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    channel: &mut SecureChannel<IO>,
+    lease: &SessionLease,
+    proof: Option<&ProofContext>,
+) -> Result<(), IndexedRelayError> {
+    if let Some(ids) = proof.and_then(|p| p.subset.as_deref()) {
+        let (entries, last) = decode_page(&channel.recv().await?)?;
+        if !last
+            || entries.len() > ids.len()
+            || entries.iter().any(|entry| !ids.contains(&entry.id))
+        {
+            return Err("inventory exceeded negotiated tail".into());
+        }
+        lease.receive_page(&entries, true, unix_now())?;
+        return Ok(());
+    }
+    receive_inventory(channel, lease).await
+}
+async fn receive_inventory<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     channel: &mut SecureChannel<IO>,
     lease: &SessionLease,
 ) -> Result<(), IndexedRelayError> {

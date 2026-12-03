@@ -39,7 +39,7 @@ backup or linking a device does not replace the original date.
 
 Expand **Account ID and QR code** to copy or share your account ID. The QR code
 identifies the account; it does not prove your real-world identity. See
-[profiles and verification](../../peer-trust.md) for evidence limits.
+[profiles and verification](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/peer-trust.md) for evidence limits.
 
 ## Further reference
 

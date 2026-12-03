@@ -1,7 +1,7 @@
 //! Channel authority reads exact signed evidence through one graph contract.
 //! The slice adapter remains for pure validation; the runtime uses indexed reads.
-pub(crate) const REQUIRE_SOURCE_PREFIX_SQL: &str = "SELECT EXISTS(SELECT 1 FROM event_order_current o JOIN event_conversations e ON e.domain=o.domain AND e.conversation=o.conversation WHERE o.domain=?1 AND o.conversation=?2 AND o.order_kind=0 AND o.job=?3 AND o.source_revision>=?4 AND e.revision=o.source_revision AND e.lifecycle=0)";
-pub(crate) const REQUIRE_SOURCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM event_order_current o JOIN event_conversations e ON e.domain=o.domain AND e.conversation=o.conversation WHERE o.domain=?1 AND o.conversation=?2 AND o.order_kind=0 AND o.job=?3 AND o.source_revision=?4 AND e.revision=?4 AND e.lifecycle=0)";
+pub(crate) const REQUIRE_SOURCE_PREFIX_SQL: &str = "SELECT EXISTS(SELECT 1 FROM event_order_current o JOIN event_conversations e ON e.domain=o.domain AND e.conversation=o.conversation WHERE o.domain=CAST(?1 AS BLOB) AND o.conversation=CAST(?2 AS BLOB) AND o.order_kind=0 AND o.job=CAST(?3 AS BLOB) AND o.source_revision>=CAST(?4 AS INTEGER) AND e.revision=o.source_revision AND e.lifecycle=0)";
+pub(crate) const REQUIRE_SOURCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM event_order_current o JOIN event_conversations e ON e.domain=o.domain AND e.conversation=o.conversation WHERE o.domain=CAST(?1 AS BLOB) AND o.conversation=CAST(?2 AS BLOB) AND o.order_kind=0 AND o.job=CAST(?3 AS BLOB) AND o.source_revision=CAST(?4 AS INTEGER) AND e.revision=CAST(?4 AS INTEGER) AND e.lifecycle=0)";
 use crate::eventlog::{Event, EventId, LogError};
 use std::{
     borrow::Cow,

@@ -73,7 +73,9 @@ Local send commits acquire host session authority before the delivery journal so
 concurrent card/legacy-avatar publication cannot reverse that lock order.
 
 Background fanout retains one scheduler and at most two actual in-flight
-publications. Profile/source, roster, network and policy observations trigger
+publications. Each turn selects recipients and post offices from one roster
+snapshot and checks current relay permission after releasing the roster lock.
+Profile/source, roster, network and policy observations trigger
 semantic comparison before storage reads; ordinary heartbeat or UI observations
 do not earn new retry credit. Pending failures retain their completion-based
 retry deadlines. A fixed five-minute repair covers missed legacy observations;

@@ -7,7 +7,7 @@ channel messages missing from its backup. See [backup and recovery](backup-recov
 
 ## Repeatable local gates
 
-Run `./scripts/channel-scale-rehearsal.sh` from any directory. It exercises
+From the checkout root, run `./scripts/channel-scale-rehearsal.sh`. It exercises
 complete Nodes over real loopback TCP and Noise at 5, 20, and 50 members. The
 sender exits after initial fanout; some members miss the send and later recover
 from peers. It reports initial TCP contacts, encrypted application-frame bytes
@@ -23,14 +23,6 @@ One macOS loopback run on 2026-10-14 produced:
 | 5 | 4 | 2,360 | 5 ms | 103 ms |
 | 20 | 2 | 2,184 | 3,130 ms | 103 ms |
 | 50 | 2 | 2,184 | 6,130 ms | 222 ms |
-
-The corresponding `./scripts/channel-scale-rehearsal.sh` output was:
-
-```text
-channel-tcp members=5 contacts=4 initial_holders=3 offline=1 sender_frame_bytes=2360 send_ms=34 online_converge_ms=5 offline_recovery_ms=103 total_ms=508
-channel-tcp members=20 contacts=2 initial_holders=2 offline=3 sender_frame_bytes=2184 send_ms=32 online_converge_ms=3130 offline_recovery_ms=103 total_ms=4668
-channel-tcp members=50 contacts=2 initial_holders=2 offline=10 sender_frame_bytes=2184 send_ms=51 online_converge_ms=6130 offline_recovery_ms=222 total_ms=10363
-```
 
 Times depend on the host and scheduling; compare repeated runs and keep the
 per-conversation `mesh_talk::sync` and `mesh_talk::channel` debug metrics. The
@@ -82,6 +74,6 @@ the intended LAN. Record sender upload and the `mesh_talk::sync` metrics,
 investigate the 20-member tail, and test loss of a seeded replica, a stale
 reachable replica, and completed files crossing the 64 MiB replica budget.
 Confirm retained files remain downloadable and evicted files report
-unavailability when no source remains. The current anti-entropy engine streams
-full event-id sets on a mismatch; use measured `have_kib`, diff, and round
-counts before adding range-based reconciliation or a gossip mesh.
+unavailability when no source remains. Record which synchronization profile the peers negotiated. Current peers use
+[bounded range reconciliation](bounded-sync.md). A peer without range support
+uses the legacy compatibility turn. Compare measurements within the same profile.

@@ -50,7 +50,7 @@ it("opens exact older context when the original is outside loaded history", asyn
   );
 });
 it.each([
-  { status: "unavailable", reference, messages: [] },
+  { status: "unavailable", reference, messages: [row] },
   {
     status: "found",
     reference: { ...reference, target: "carol" },
@@ -95,4 +95,57 @@ it.each(["owner", "conversation", "request"])(
 it("reports read failures as unavailable", async () => {
   state.context.mockRejectedValue(new Error("offline"));
   expect(await openReplySource("original", () => false)).toBe("unavailable");
+});
+
+it("treats a read error from a retired conversation as retired", async () => {
+  state.context.mockImplementation(async () => {
+    state.activeRequest++;
+    throw new Error("late failure");
+  });
+  expect(await openReplySource("original", () => false)).toBe("retired");
+  expect(state.open).not.toHaveBeenCalled();
+});
+
+it("rejects a source at its exact expiry deadline", async () => {
+  const deadline = 1000;
+  const now = vi.spyOn(Date, "now").mockReturnValue(deadline - 1);
+  state.context.mockResolvedValue({
+    status: "found",
+    reference,
+    messages: [{ ...row, expires_at_ms: deadline }],
+  });
+  try {
+    expect(await openReplySource("original", () => false)).toBe("found");
+    state.open.mockClear();
+    now.mockReturnValue(deadline);
+    expect(await openReplySource("original", () => false)).toBe("unavailable");
+    expect(state.open).not.toHaveBeenCalled();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it("requires every older-reply admission condition across combinations", async () => {
+  for (let mask = 0; mask < 64; mask++) {
+    const allows = (bit: number) => (mask & (1 << bit)) !== 0;
+    state.open.mockClear();
+    state.deleted = allows(5) ? {} : { "account:bob": ["original"] };
+    state.context.mockResolvedValue({
+      status: allows(0) ? "found" : "unavailable",
+      reference: allows(1) ? reference : { ...reference, target: "carol" },
+      messages: [
+        {
+          ...row,
+          id: allows(2) ? row.id : "other",
+          recalled: !allows(3),
+          expires_at_ms: allows(4) ? null : 1,
+        },
+      ],
+    });
+    const allowed = mask === 63;
+    expect(await openReplySource("original", () => false), `mask ${mask}`).toBe(
+      allowed ? "found" : "unavailable",
+    );
+    expect(state.open, `mask ${mask}`).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  }
 });

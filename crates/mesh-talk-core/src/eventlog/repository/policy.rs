@@ -19,9 +19,29 @@ impl EventRepository {
         id: &EventId,
     ) -> Result<Option<ConversationId>, LogError> {
         self.database.read(|c| {
-            self.require_visible_id_on(c, id)?;
-            self.event_conversation_on(c, id)
+            let conversation = self.event_conversation_on(c, id)?;
+            if let Some(conv) = conversation {
+                self.require_active_on(c, &conv)?;
+            }
+            Ok(conversation)
         })
+    }
+
+    /// Physical membership only. The caller checks current mailbox eligibility.
+    pub(crate) fn retained_in_scope_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        id: &EventId,
+    ) -> Result<bool, LogError> {
+        Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?.query_row(
+            params![
+                self.domain.0.as_slice(),
+                conv.as_bytes().as_slice(),
+                id.as_bytes().as_slice()
+            ],
+            |row| row.get(0),
+        )?)
     }
 
     pub(crate) fn event_conversation_on(
@@ -30,8 +50,8 @@ impl EventRepository {
         id: &EventId,
     ) -> Result<Option<ConversationId>, LogError> {
         let value: Option<Vec<u8>> = c
+            .prepare_cached("SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2")?
             .query_row(
-                "SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2",
                 params![self.domain.0.as_slice(), id.as_bytes().as_slice()],
                 |r| r.get(0),
             )

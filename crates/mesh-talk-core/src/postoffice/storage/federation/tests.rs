@@ -383,6 +383,8 @@ fn warmed_session_guards_observe_live_authority_mutations() {
                 .unwrap();
         let event = event(&identity, 1);
         role.record(&event, 100, None).unwrap();
+        let other = self::event(&identity, 2);
+        role.record(&other, 100, None).unwrap();
         let mut owner = Some(
             SessionOwner::begin(profile.clone(), Direction::Outbound, 100, Instant::now()).unwrap(),
         );
@@ -392,6 +394,20 @@ fn warmed_session_guards_observe_live_authority_mutations() {
             .network_view_with_session_at(&event.conversation_id, 100, Some(&lease))
             .unwrap();
         for _ in 0..2 {
+            assert!(
+                role.session_custody_at(&lease, &event.conversation_id, &event.id, 100)
+                    .unwrap()
+            );
+            assert!(
+                !role
+                    .session_custody_at(&lease, &other.conversation_id, &event.id, 100)
+                    .unwrap()
+            );
+            assert!(
+                !role
+                    .durable_have_at(&other.conversation_id, &event.id, 100)
+                    .unwrap()
+            );
             assert_eq!(role.network_metadata_at(&view, 100).unwrap().count, 1);
             role.network_validate_at(&view, 100).unwrap();
             assert_eq!(
@@ -423,6 +439,13 @@ fn warmed_session_guards_observe_live_authority_mutations() {
                 }
                 Ok(())
             }).unwrap();
+        }
+        if matches!(mutation, "readiness" | "cutoff" | "session" | "cancel") {
+            assert!(
+                role.session_custody_at(&lease, &event.conversation_id, &event.id, 100)
+                    .is_err(),
+                "{mutation}"
+            );
         }
         assert!(
             role.network_metadata_at(&view, 100).is_err(),

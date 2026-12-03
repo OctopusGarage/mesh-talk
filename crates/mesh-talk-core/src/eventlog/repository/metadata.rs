@@ -1,5 +1,5 @@
 use super::*;
-use sha2::{Digest, Sha256};
+use mesh_replication::InventoryDigest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConversationMetadata {
@@ -44,12 +44,22 @@ pub(crate) struct DomainChargeMetadata {
 const PROFILE_PUBLICATIONS: &str = "CREATE TABLE profile_publication_hints(sequence INTEGER PRIMARY KEY AUTOINCREMENT,domain BLOB NOT NULL CHECK(typeof(domain)='blob' AND length(domain)=16),publication BLOB NOT NULL CHECK(typeof(publication)='blob' AND length(publication)=32),event_id BLOB NOT NULL CHECK(typeof(event_id)='blob' AND length(event_id)=32),UNIQUE(domain,publication));";
 const MAX_PROFILE_PUBLICATIONS: i64 = 1024;
 fn publication_table_present(c: &Connection) -> Result<bool, LogError> {
-    c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='profile_publication_hints')",
-        [],
-        |r| r.get(0),
-    )
-    .map_err(Into::into)
+    // A trigger can share a table's name. Prefer the table, but reject a
+    // same-named object if the expected table itself is missing.
+    let mut statement = c.prepare_cached(
+        "SELECT type,sql FROM main.sqlite_master WHERE name='profile_publication_hints'
+         ORDER BY (type='table') DESC LIMIT 1",
+    )?;
+    let mut rows = statement.query([])?;
+    let Some(row) = rows.next()? else {
+        return Ok(false);
+    };
+    if row.get::<_, String>(0)? != "table"
+        || row.get::<_, String>(1)?.trim() != PROFILE_PUBLICATIONS.trim_end_matches(';')
+    {
+        return Err(corrupt("incompatible profile publication schema"));
+    }
+    Ok(true)
 }
 
 impl EventRepository {
@@ -123,6 +133,31 @@ impl EventRepository {
     pub(crate) fn count(&self, conv: &ConversationId) -> Result<u64, LogError> {
         Ok(self.metadata(conv)?.map_or(0, |m| m.count))
     }
+    /// Tail in the same (Lamport clock, event ID) order as events_page.
+    pub(crate) fn count_and_last_id(
+        &self,
+        conv: &ConversationId,
+    ) -> Result<(u64, Option<EventId>), LogError> {
+        self.database.read(|c| {
+            let count = self.metadata_on(c, conv)?.map_or(0, |meta| meta.count);
+            let mut stmt = c.prepare_cached(
+                "SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2
+                 ORDER BY lamport DESC,id DESC LIMIT 1",
+            )?;
+            let mut rows = stmt.query(params![
+                self.domain.0.as_slice(),
+                conv.as_bytes().as_slice()
+            ])?;
+            let last = rows
+                .next()?
+                .map(|row| blob(row, 0).map(EventId::new))
+                .transpose()?;
+            if (count == 0) != last.is_none() {
+                return Err(corrupt("event count disagrees with retained tail"));
+            }
+            Ok((count, last))
+        })
+    }
     /// Optional sender provenance only. Missing/retired originals never qualify.
     pub(crate) fn profile_publication_id(
         &self,
@@ -132,7 +167,6 @@ impl EventRepository {
             if !publication_table_present(c)? {
                 return Ok(None);
             }
-            crate::storage::profile::manifest::validate_ddl(c, PROFILE_PUBLICATIONS)?;
             let id: Option<Vec<u8>> = c.query_row(
                 "SELECT event_id FROM profile_publication_hints WHERE domain=?1 AND publication=?2",
                 params![self.domain.0.as_slice(), key.as_slice()], |r| r.get(0)).optional()?;
@@ -157,7 +191,6 @@ impl EventRepository {
         self.database.transaction(|c| {
             let outcome = self.append_on(c, event)?;
             if !publication_table_present(c)? { c.execute_batch(PROFILE_PUBLICATIONS)?; }
-            crate::storage::profile::manifest::validate_ddl(c, PROFILE_PUBLICATIONS)?;
             c.execute("INSERT INTO profile_publication_hints(domain,publication,event_id) VALUES(?1,?2,?3) ON CONFLICT(domain,publication) DO UPDATE SET event_id=excluded.event_id", params![self.domain.0.as_slice(), key.as_slice(), event.id.as_bytes().as_slice()])?;
             c.execute("DELETE FROM profile_publication_hints WHERE sequence IN (SELECT sequence FROM profile_publication_hints ORDER BY sequence DESC LIMIT -1 OFFSET ?1)", [MAX_PROFILE_PUBLICATIONS])?;
             Ok(outcome)
@@ -177,6 +210,33 @@ impl EventRepository {
             rows.next()?.map(read_header).transpose()
         })
     }
+    /// Look up one signed file chunk using the manifest's exact file scope and
+    /// author. This is a storage selection only; callers must qualify export
+    /// authority for the authenticated peer before serving it.
+    pub(crate) fn authored_file_chunk(
+        &self,
+        file: &ConversationId,
+        author: Author,
+        index: u32,
+        allocation_budget: usize,
+    ) -> Result<Option<Event>, LogError> {
+        let sequence = u64::from(index) + 1;
+        let Some(header) = self.authored_header(file, author, sequence)? else {
+            return Ok(None);
+        };
+        if header.kind != EventKind::Message {
+            return Ok(None);
+        }
+        Ok(self
+            .get_bounded(&header.id, allocation_budget)?
+            .filter(|event| {
+                event.conversation_id == *file
+                    && event.author == author
+                    && event.seq == sequence
+                    && event.kind == EventKind::Message
+            }))
+    }
+
     pub(crate) fn author_max(
         &self,
         conv: &ConversationId,
@@ -254,7 +314,7 @@ impl EventRepository {
     ) -> Result<([u8; 32], u64), LogError> {
         self.database.transaction(|tx| {
             let Some(metadata)=self.metadata_on(tx,conv)? else {
-                return Ok((Sha256::digest(0u64.to_le_bytes()).into(),0));
+                return Ok((InventoryDigest::new(0).finish(),0));
             };
             let (cached_revision,cached):(Option<i64>,Option<Vec<u8>>)=tx.query_row("SELECT fingerprint_revision,fingerprint FROM event_conversations WHERE domain=?1 AND conversation=?2",params![self.domain.0.as_slice(),conv.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
             match (cached_revision,cached) {
@@ -267,16 +327,16 @@ impl EventRepository {
                 (None,None)=>{},
                 _=>return Err(corrupt("incomplete persisted fingerprint")),
             }
-            let mut hasher=Sha256::new();hasher.update(metadata.count.to_le_bytes());
+            let mut hasher=InventoryDigest::new(metadata.count);
             let mut stmt=tx.prepare("SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2 ORDER BY id")?;
             let mut rows=stmt.query(params![self.domain.0.as_slice(),conv.as_bytes().as_slice()])?;
             let mut count=0u64;
             while let Some(row)=rows.next()? {
-                hasher.update(blob::<32>(row,0)?);count=count.checked_add(1).ok_or(LogError::RepositoryCounterExhausted)?;
+                hasher.update(&blob::<32>(row,0)?);count=count.checked_add(1).ok_or(LogError::RepositoryCounterExhausted)?;
                 #[cfg(test)] self.fingerprint_ids.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
             }
             if count!=metadata.count {return Err(corrupt("fingerprint event count disagrees"));}
-            let digest:[u8;32]=hasher.finalize().into();
+            let digest:[u8;32]=hasher.finish();
             tx.execute("UPDATE event_conversations SET fingerprint_revision=?3,fingerprint=?4 WHERE domain=?1 AND conversation=?2",params![self.domain.0.as_slice(),conv.as_bytes().as_slice(),metadata.revision,digest.as_slice()])?;
             Ok((digest,count))
         })

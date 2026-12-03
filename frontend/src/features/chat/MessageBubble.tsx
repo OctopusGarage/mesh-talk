@@ -1,3 +1,5 @@
+import { decodeCodeBlock } from "@/lib/codeBlock";
+import { CodeBlockView } from "./CodeBlockView";
 import { canForward } from "./forwarding/selection";
 import { ForwardedRecordPreview } from "./forwarding/ForwardedRecordPreview";
 import { isForwardedRecord } from "@/lib/forwardedRecord";
@@ -8,10 +10,10 @@ import {
   useAutomaticDownloads,
 } from "@/lib/automaticDownloads";
 import { createAttachmentDecision } from "./attachments/attachmentDecision";
-import { useLayoutEffect, useState } from "react";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { useLayoutEffect, useMemo, useState } from "react";
 import {
   Star,
+  Link2,
   ListChecks,
   Copy,
   CornerUpLeft,
@@ -39,12 +41,12 @@ import {
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { chat } from "@/lib/api";
-import { saveAttachment } from "@/lib/attachmentSave";
+import { revealSavedAttachment, saveAttachment } from "@/lib/attachmentSave";
 import {
   attachmentLabel,
   isDirectoryAttachment,
 } from "@/lib/directoryAttachment";
-import { useSavedDownloads } from "@/lib/savedDownloads";
+import { useSavedDownloadPath } from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { formatTime, humanSize, shortId } from "@/lib/format";
@@ -105,13 +107,15 @@ function FileBubble({
 }) {
   const { t } = useTranslation();
   const setError = useChat((s) => s.setError);
-  const savedPath = useSavedDownloads()[file.fileConv];
+  const savedPath = useSavedDownloadPath(file.fileConv);
   const status = useFileStatus(
     savedPath ? undefined : file.fileConv || undefined,
   );
   const available = !!savedPath || !!status?.ready;
   const [saving, setSaving] = useState(false);
-  const autoFailure = useAutomaticDownloads((s) => s.failures[file.fileConv]);
+  const autoFailure = useAutomaticDownloads((s) =>
+    savedPath ? undefined : s.failures[file.fileConv],
+  );
   const automatic = useChat(
     (s) =>
       !mine &&
@@ -149,16 +153,10 @@ function FileBubble({
     }
   };
 
-  const reveal = async () => {
-    if (!savedPath) return;
-    const lease = captureChatOwnership();
-    try {
-      await revealItemInDir(savedPath);
-    } catch (e) {
-      if (lease.current())
-        setError(t("files.couldntOpen", { error: errorMessage(e) }));
-    }
-  };
+  const reveal = () =>
+    revealSavedAttachment(file.fileConv, captureChatOwnership(), (error) =>
+      setError(t("files.couldntOpen", { error: errorMessage(error) })),
+    );
 
   const decideAttachment = createAttachmentDecision({
     captureOwnership: captureChatOwnership,
@@ -360,10 +358,12 @@ export function MessageBubble({
   onRecall,
   onReEdit,
   onCollect,
+  onLanReview,
   onForward,
   onSelectMessages,
   collected = false,
 }: {
+  onLanReview?: (m: ChatMessage) => void;
   onCollect?: (m: ChatMessage) => void;
   onForward?: (m: ChatMessage) => void;
   onSelectMessages?: (m: ChatMessage) => void;
@@ -421,6 +421,10 @@ export function MessageBubble({
   const setError = useChat((s) => s.setError);
   const installedPacks = usePacks((s) => s.packs);
   const displayedText = m.protection ? t("protectedMessage.label") : m.text;
+  const codeBlock = useMemo(
+    () => decodeCodeBlock(displayedText),
+    [displayedText],
+  );
   const mine = m.fromMe;
   const localPreview = useOutgoingMediaPreview(
     mine && !readOnly && !m.protection ? m.clientId : undefined,
@@ -443,7 +447,10 @@ export function MessageBubble({
     const lease = captureChatOwnership();
     if (!m.text || m.protection) return;
     try {
-      await copySensitiveText(displayedText, t("settings.confirmCopyPrompt"));
+      await copySensitiveText(
+        codeBlock?.code ?? displayedText,
+        t("settings.confirmCopyPrompt"),
+      );
     } catch (e) {
       if (lease.current()) setError(errorMessage(e));
     }
@@ -711,6 +718,11 @@ export function MessageBubble({
                     readOnly={readOnly}
                     localPreview={localPreview}
                   />
+                ) : codeBlock ? (
+                  <CodeBlockView
+                    block={codeBlock}
+                    onCopy={() => void copyText()}
+                  />
                 ) : (
                   <span className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
                     {renderWithMentions(displayedText, { ownBubble: mine })}
@@ -728,6 +740,19 @@ export function MessageBubble({
                   {t("messageForwarding.forward")}
                 </ContextMenuItem>
               )}
+              {onLanReview &&
+                canCollect(m) &&
+                !m.file &&
+                !m.sticker &&
+                !!m.text.trim() && (
+                  <ContextMenuItem
+                    data-testid="msg-lan-review"
+                    onSelect={() => onLanReview(m)}
+                  >
+                    <Link2 className="h-3.5 w-3.5 opacity-70" />
+                    {t("lanReview.title")}
+                  </ContextMenuItem>
+                )}
               {onCollect && canCollect(m) && (
                 <ContextMenuItem
                   data-testid="msg-collect"

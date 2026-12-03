@@ -2,7 +2,59 @@
 
 use super::*;
 
+fn current_profile_publication_scope(
+    node: &Node,
+    relays: &mut ProfileRelayObservation,
+    now: std::time::Instant,
+) -> ProfilePublicationScope {
+    let peers = node.roster.lock().unwrap().peers();
+    profile_publication_scope(node, &peers, relays, now)
+}
+
 struct FixedCandidates(std::net::SocketAddr);
+
+#[tokio::test]
+async fn keystore_startup_preserves_sources_on_failure_and_releases_profile_lease() {
+    use crate::identity::{account::Account, device::DeviceIdentity};
+
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("accounts/owner");
+    std::fs::create_dir_all(&directory).unwrap();
+    let identity_path = directory.join("identity.keystore");
+    let account_path = directory.join("account.keystore");
+    let start = |password| {
+        NodeRuntime::start(
+            root.path(),
+            "owner",
+            "Owner",
+            password,
+            0,
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+        )
+    };
+    std::fs::write(&identity_path, b"bad header").unwrap();
+    assert!(matches!(start("pw").await, Err(RuntimeError::Open(_))));
+    assert!(!account_path.exists());
+
+    let identity = DeviceIdentity::generate();
+    keystore::save(&identity_path, "pw", &identity).unwrap();
+    let account = Account::generate();
+    account_keystore::save(&account_path, "pw", &account).unwrap();
+    let original_identity = std::fs::read(&identity_path).unwrap();
+    let original_account = std::fs::read(&account_path).unwrap();
+    assert!(matches!(start("wrong").await, Err(RuntimeError::Open(_))));
+    assert_eq!(std::fs::read(&identity_path).unwrap(), original_identity);
+    assert_eq!(std::fs::read(&account_path).unwrap(), original_account);
+
+    let runtime = start("pw").await.unwrap();
+    assert_eq!(runtime.user_id(), identity.user_id());
+    assert_eq!(runtime.account_id(), account.account_id());
+    runtime.stop().await;
+}
 
 impl crate::discovery::candidates::CandidateSource for FixedCandidates {
     fn snapshot(&self) -> futures_util::future::BoxFuture<'_, Vec<std::net::SocketAddr>> {
@@ -13,22 +65,39 @@ impl crate::discovery::candidates::CandidateSource for FixedCandidates {
 #[tokio::test]
 async fn runtime_zero_discovery_port_owns_a_reachable_assigned_endpoint() {
     let root = tempfile::tempdir().unwrap();
-    let start = |name| {
-        NodeRuntime::start(
-            root.path(),
-            name,
-            name,
-            "pw",
-            0,
-            |_| {},
-            |_| {},
-            |_| {},
-            |_| {},
-            |_| {},
-        )
-    };
-    let source = start("assigned-source").await.unwrap();
-    let target = start("assigned-target").await.unwrap();
+    let discovery_socket = crate::transport::net::discovery_socket(0).unwrap();
+    let bound_port = discovery_socket.local_addr().unwrap().port();
+    let source = NodeRuntime::start_owned(
+        super::super::RuntimeStartup::bounded(RuntimeConfig {
+            base_dir: root.path(),
+            account_id: "assigned-source",
+            display_name: "Source",
+            password: "pw",
+            discovery_port: bound_port,
+            post_office_enabled: false,
+            candidate_source: None,
+        })
+        .with_discovery_socket(discovery_socket),
+        |_| Ok(()),
+        |launch| launch("Source"),
+    )
+    .await
+    .unwrap();
+    let target = NodeRuntime::start(
+        root.path(),
+        "assigned-target",
+        "Target",
+        "pw",
+        0,
+        |_| {},
+        |_| {},
+        |_| {},
+        |_| {},
+        |_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(source.discovery_port(), bound_port);
     let source_port = source.discovery_port();
     let target_port = target.discovery_port();
     let result = async {
@@ -440,7 +509,7 @@ async fn profile_relay_dependency_change(enable_existing: bool) {
     }
     let now = std::time::Instant::now();
     let mut relay_observation = ProfileRelayObservation::default();
-    let scope = profile_publication_scope(&node, &mut relay_observation, now);
+    let scope = current_profile_publication_scope(&node, &mut relay_observation, now);
     let mut published = std::collections::HashMap::new();
     assert_eq!(
         profile_republish_targets(
@@ -480,7 +549,7 @@ async fn profile_relay_dependency_change(enable_existing: bool) {
             &mut published,
             &[recipient_peer],
             1,
-            profile_publication_scope(&node, &mut relay_observation, now),
+            current_profile_publication_scope(&node, &mut relay_observation, now),
             now
         )
         .len(),
@@ -520,7 +589,7 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         .presence_deadline(now)
         .unwrap();
     let mut relays = ProfileRelayObservation::default();
-    let scope = profile_publication_scope(&node, &mut relays, now);
+    let scope = current_profile_publication_scope(&node, &mut relays, now);
     let peer = fake_peer(false);
     let uid = peer.public.user_id();
     let mut published = std::collections::HashMap::new();
@@ -537,13 +606,14 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         &node.user_id(),
         Duration::from_millis(200),
     );
-    let refreshed = profile_publication_scope(&node, &mut relays, now + Duration::from_secs(1));
+    let refreshed =
+        current_profile_publication_scope(&node, &mut relays, now + Duration::from_secs(1));
     assert!(
         scope == refreshed,
         "same signed relay heartbeat must not grant retry credit"
     );
     let crossed = original_deadline + Duration::from_secs(1);
-    let continuous = profile_publication_scope(&node, &mut relays, crossed);
+    let continuous = current_profile_publication_scope(&node, &mut relays, crossed);
     assert!(
         scope == continuous,
         "crossing the original lease must not invent relay revival"
@@ -575,7 +645,7 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         &node.user_id(),
         Duration::from_secs(1),
     );
-    let recovered = profile_publication_scope(&node, &mut relays, revived);
+    let recovered = current_profile_publication_scope(&node, &mut relays, revived);
     assert!(
         recovered != continuous,
         "actual relay revival must change admission input"
@@ -593,6 +663,7 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
     );
     let owner = published[&uid].owner.clone();
     finish_profile_publication(&mut published, &uid, &owner, false, revived);
+    let prior_peers = node.roster.lock().unwrap().peers();
     let moved = Announce::new_post_office_with_account(&relay, &account, "Relay", 21214);
     node.roster.lock().unwrap().update_routed_with_latency(
         &moved,
@@ -600,14 +671,18 @@ async fn profile_republish_actual_relay_scope_preserves_heartbeats_and_admits_re
         &node.user_id(),
         Duration::from_secs(1),
     );
-    let rerouted = profile_publication_scope(&node, &mut relays, revived);
+    assert!(
+        profile_publication_scope(&node, &prior_peers, &mut relays, revived) == recovered,
+        "a turn must use one route snapshot for both recipient and relay selection"
+    );
+    let rerouted = current_profile_publication_scope(&node, &mut relays, revived);
     assert_eq!(
         profile_republish_targets(&mut published, &[peer], 1, rerouted, revived).len(),
         1,
         "a new eligible relay endpoint must bypass the unchanged recipient cooldown"
     );
     node.roster.lock().unwrap().forget(&relay.public());
-    profile_publication_scope(&node, &mut relays, revived);
+    current_profile_publication_scope(&node, &mut relays, revived);
     assert!(
         relays.known.is_empty(),
         "removed relay observations cannot accumulate"
@@ -913,6 +988,7 @@ fn profile_republish_heartbeats_preserve_backoff_but_revival_is_prompt() {
         source: RouteSource::Lan,
         last_seen: now,
         last_authenticated: None,
+        routed_rtt: None,
         presence_expires_at: None,
         presence_origin_expires_at: None,
         origin_hops: None,
@@ -1949,7 +2025,8 @@ fn profile_publication_known_route_preference_renewals_preserve_owner_and_retry(
             assert_eq!(state.conversation, Some(conversation));
         }
         if let Some(due) = retry {
-            let targets = profile_republish_targets(&mut published, &roster.peers(), 1, scope, due);
+            let peers = roster.peers();
+            let targets = profile_republish_targets(&mut published, &peers, 1, scope, due);
             assert_eq!(targets.len(), 1);
             assert_eq!(
                 targets[0].addr,
@@ -2013,14 +2090,14 @@ async fn profile_relay_known_route_preference_renewals_preserve_scope() {
     }
     let now = std::time::Instant::now();
     let mut relays = ProfileRelayObservation::default();
-    let scope = profile_publication_scope(&node, &mut relays, now);
+    let scope = current_profile_publication_scope(&node, &mut relays, now);
     for ip in ["127.0.0.1", "127.0.0.2", "127.0.0.1", "127.0.0.2"] {
         node.roster
             .lock()
             .unwrap()
             .update_routed(&proof, ip.parse().unwrap(), &node.user_id());
         assert!(
-            profile_publication_scope(&node, &mut relays, now) == scope,
+            current_profile_publication_scope(&node, &mut relays, now) == scope,
             "known relay preference renewal must not invalidate every recipient publication"
         );
     }
@@ -2029,7 +2106,7 @@ async fn profile_relay_known_route_preference_renewals_preserve_scope() {
         "127.0.0.3".parse().unwrap(),
         &node.user_id(),
     );
-    assert!(profile_publication_scope(&node, &mut relays, now) != scope);
+    assert!(current_profile_publication_scope(&node, &mut relays, now) != scope);
 }
 
 fn profile_publisher_fixture(path: &Path) -> (Arc<Node>, Arc<Mutex<NameDirectory>>) {
@@ -2054,7 +2131,12 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
     let root = tempfile::tempdir().unwrap();
     let (node, names) = profile_publisher_fixture(root.path());
     let (sent, mut reads) = tokio::sync::mpsc::unbounded_channel();
+    let name_passes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_names = name_passes.clone();
     *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if phase == "profile_publisher_names" {
+            observed_names.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if phase == "profile_publisher_read" {
             let _ = sent.send(());
         }
@@ -2069,6 +2151,10 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
         .await
         .unwrap()
         .unwrap();
+    node.storage.database().transaction(|connection| {
+        connection.execute_batch("CREATE TABLE unrelated_profile_publisher_input (id INTEGER); INSERT INTO unrelated_profile_publisher_input VALUES (1)")?;
+        Ok(())
+    }).unwrap();
     // Isolated actual owner and real time: no incidental startup producers or paused-clock mismatch.
     let unexpected = tokio::time::timeout(Duration::from_secs(7), reads.recv())
         .await
@@ -2082,11 +2168,16 @@ async fn profile_publisher_idle_does_not_read_on_a_three_second_poll() {
     let _ = owner.await;
     assert!(
         !unexpected,
-        "unchanged idle publisher must not query profile storage"
+        "an unrelated committed database write must not query profile storage"
     );
     assert!(
         source_woke,
         "profile source change must wake publisher without a roster mutation"
+    );
+    assert_eq!(
+        name_passes.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "a profile-only wake must not replay peer names"
     );
 }
 
@@ -2175,6 +2266,7 @@ fn profile_publisher_semantic_input_retains_heartbeats_and_detects_actual_reviva
         source: RouteSource::RoutedQuery,
         last_seen: now,
         last_authenticated: None,
+        routed_rtt: None,
         presence_expires_at: Some(now + Duration::from_secs(10)),
         presence_origin_expires_at: None,
         origin_hops: None,
@@ -2528,6 +2620,15 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         .prepare_current_profile_delivery(&peer)
         .unwrap()
         .unwrap();
+    // A previously fast route now closes during authentication. Its head
+    // start must still fall back to the real indexed relay.
+    node.sessions
+        .control_succeeded(&peer.public, peer.addr, Duration::from_millis(25));
+    assert!(
+        node.sessions
+            .routing_cost(&peer.public, peer.addr)
+            .is_some_and(|cost| cost <= Duration::from_millis(100))
+    );
     assert_eq!(
         Box::pin(node.deliver_profile_observing(&peer, conversation)).await,
         super::super::profile_io::ProfilePublicationOutcome::Complete
@@ -2600,7 +2701,10 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         failed,
         super::super::opaque_relay::PublicationObservation::Deferred
     );
-    let observation = node.observe_profile_relay(conversation).await.unwrap();
+    let observation = node
+        .observe_profile_relay(&peer.public, conversation)
+        .await
+        .unwrap();
     assert_eq!(
         observation.0,
         super::super::opaque_relay::PublicationObservation::QualifiedUnchanged
@@ -2611,7 +2715,10 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
         "permission revoked after captured proof cannot qualify"
     );
     node.set_post_office_permissions(true, true);
-    let observation = node.observe_profile_relay(conversation).await.unwrap();
+    let observation = node
+        .observe_profile_relay(&peer.public, conversation)
+        .await
+        .unwrap();
     node.set_profile_display_name("New source").unwrap();
     node.prepare_current_profile_delivery(&peer)
         .unwrap()
@@ -2635,7 +2742,10 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
     );
     *node.roster.lock().unwrap() = Roster::default();
     assert_eq!(
-        node.observe_profile_relay(conversation).await.unwrap().0,
+        node.observe_profile_relay(&peer.public, conversation)
+            .await
+            .unwrap()
+            .0,
         super::super::opaque_relay::PublicationObservation::Deferred,
         "missing candidates never qualify"
     );
@@ -2692,4 +2802,100 @@ fn profile_publication_quiet_retains_recovery_and_rejects_stale_owner() {
         published[&uid].retry_at, None,
         "stale quiet cannot park the replacement"
     );
+}
+
+#[tokio::test]
+async fn profile_publisher_recovers_third_device_after_foreground_budget() {
+    use crate::discovery::Announce;
+    use crate::identity::{account::Account, device::DeviceIdentity};
+    use crate::node::test_support::node_with_files;
+    use tokio::net::TcpListener;
+
+    let src = tempfile::tempdir().unwrap();
+    let dst = tempfile::tempdir().unwrap();
+    let slow1 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fast = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proof = |listener: &TcpListener, device: &DeviceIdentity, account: &Account| {
+        Announce::new_with_account(
+            device,
+            account,
+            "Peer",
+            listener.local_addr().unwrap().port(),
+        )
+    };
+    let first = proof(&slow1, &DeviceIdentity::generate(), &Account::generate());
+    let second = proof(&slow2, &DeviceIdentity::generate(), &Account::generate());
+    let bob = DeviceIdentity::generate();
+    let bob_account = Account::generate();
+    let third = proof(&fast, &bob, &bob_account);
+    let (a, _, _) = node_with_files(
+        src.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &first,
+    );
+    let alice = Announce::new_with_account(&a.identity, &a.account, "Alice", 9);
+    let (b, _, _) = node_with_files(dst.path(), bob, bob_account, &alice);
+    for remote in [&second, &third] {
+        a.roster
+            .lock()
+            .unwrap()
+            .update(remote, fast.local_addr().unwrap().ip(), &a.user_id());
+    }
+    a.set_profile_display_name("Original").unwrap();
+    let expected = a.account_profile(&a.account_id()).unwrap().unwrap();
+    let targets = [&first, &second, &third].map(|remote| {
+        let peer = a
+            .roster
+            .lock()
+            .unwrap()
+            .get(&remote.user_id)
+            .unwrap()
+            .clone();
+        let conv = a.prepare_current_profile_delivery(&peer).unwrap().unwrap();
+        (peer, conv)
+    });
+    let flush = tokio::spawn({
+        let a = a.clone();
+        async move { a.flush_published_profile(targets.into()).await }
+    });
+    let held = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::try_join!(slow1.accept(), slow2.accept()).unwrap()
+    })
+    .await
+    .unwrap();
+    let server = tokio::spawn(b.clone().run_accept_loop(fast));
+    assert!(b.account_profile(&a.account_id()).unwrap().is_none());
+    tokio::time::pause();
+    tokio::time::advance(super::super::route_timing::MAX_CONTROL_DEADLINE + Duration::from_secs(1))
+        .await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(2), flush)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(b.account_profile(&a.account_id()).unwrap().is_none());
+    drop((held, slow1, slow2));
+    let names = Arc::new(Mutex::new(
+        NameDirectory::open(&src.path().join("names.log"), "pw").unwrap(),
+    ));
+    let owner = tokio::spawn(run_profile_publisher(
+        a.clone(),
+        a.roster.clone(),
+        names,
+        Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
+    ));
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while b.account_profile(&a.account_id()).unwrap().as_ref() != Some(&expected) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect(
+        "the publisher must deliver the original signed revision without an edit or rediscovery",
+    );
+    owner.abort();
+    server.abort();
+    let _ = tokio::join!(owner, server);
 }

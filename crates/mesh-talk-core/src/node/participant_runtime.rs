@@ -54,12 +54,14 @@ impl FilePullPeer {
 impl Node {
     pub(super) fn file_pull_peers(&self) -> Vec<FilePullPeer> {
         let now = std::time::Instant::now();
-        let peers = self.roster.lock().expect("roster lock").peers();
-        let mut snapshot: Vec<_> = peers
-            .into_iter()
-            .map(|peer| FilePullPeer::observe(&peer, now))
+        let mut snapshot: Vec<_> = self
+            .roster
+            .lock()
+            .expect("roster lock")
+            .peer_records()
+            .map(|peer| FilePullPeer::observe(peer, now))
             .collect();
-        snapshot.sort_unstable_by_key(|peer| peer.public.user_id());
+        snapshot.sort_unstable_by_key(|peer| (peer.public.ed25519_pub, peer.public.x25519_pub));
         snapshot
     }
 
@@ -125,6 +127,61 @@ impl Node {
             }
         }
     }
+    /// The ordinary participant owner for accepted attachment recovery and local media.
+    pub(super) async fn run_file_receive_recovery(self: Arc<Self>) {
+        let node = self;
+        let mut network = node.network_changes.subscribe();
+        let mut roster = node
+            .roster
+            .lock()
+            .expect("roster lock not poisoned")
+            .subscribe_changes();
+        let mut available = node.subscribe_sibling_availability();
+        let mut channels = node.subscribe_channel_changes();
+        let mut peers = node.file_pull_peers();
+        let mut delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
+        loop {
+            let Some(permit) = node.runtime_work.admit() else {
+                break;
+            };
+            let receiving = Arc::clone(&node);
+            // The blocking owner destroys captured Node references
+            // before releasing retirement admission, including when
+            // the awaiting producer is cancelled.
+            if let Err(error) = permit
+                .spawn_blocking(move || {
+                    receiving.retry_file_receives();
+                    if let Err(error) = receiving.maintain_media() {
+                        log::warn!("media maintenance deferred: {error}");
+                    }
+                })
+                .await
+            {
+                log::warn!("file receive worker failed: {error}");
+            }
+            tokio::select! {
+                _ = node.pull_pending_files_direct() => {},
+                _ = network.changed() => { delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
+            }
+            let (wait, _pending) = node.file_pull_schedule(delay);
+            let changed = node
+                .wait_for_file_pull(
+                    &mut network,
+                    &mut roster,
+                    &mut available,
+                    &mut channels,
+                    &mut peers,
+                    wait,
+                )
+                .await;
+            delay = if changed {
+                Duration::from_secs(FILE_PULL_INTERVAL_SECS)
+            } else {
+                (delay * 2).min(Duration::from_secs(FILE_REPAIR_INTERVAL_SECS))
+            };
+        }
+    }
+
     pub(super) fn group_file_schedule(&self) -> (Duration, bool) {
         let pending = self.group_file_work_pending();
         let wait = Duration::from_secs(if pending {
@@ -210,10 +267,23 @@ impl PreparedParticipant {
         node: Arc<Node>,
         listener: TcpListener,
         visibility: Arc<DiscoveryVisibility>,
+        config: ParticipantConfig,
+    ) -> std::io::Result<Self> {
+        Self::prepare_with_discovery_socket(node, listener, visibility, config, None)
+    }
+
+    pub(super) fn prepare_with_discovery_socket(
+        node: Arc<Node>,
+        listener: TcpListener,
+        visibility: Arc<DiscoveryVisibility>,
         mut config: ParticipantConfig,
+        socket: Option<UdpSocket>,
     ) -> std::io::Result<Self> {
         let tcp_port = listener.local_addr()?.port();
-        let socket = Arc::new(discovery_socket(config.discovery_port)?);
+        let socket = Arc::new(match socket {
+            Some(socket) => socket,
+            None => discovery_socket(config.discovery_port)?,
+        });
         // Retain the bound endpoint rather than the request (which may be zero).
         // Both address families and every producer must use this same owned port.
         config.discovery_port = socket.local_addr()?.port();
@@ -410,41 +480,7 @@ impl PreparedParticipant {
             let node = Arc::clone(&node);
             tasks.push(tokio::spawn(node.run_bridge_directory()));
         }
-        {
-            let node = Arc::clone(&node);
-            tasks.push(tokio::spawn(async move {
-                let mut network = node.network_changes.subscribe();
-                let mut roster = node.roster.lock().expect("roster lock not poisoned").subscribe_changes();
-                let mut available = node.subscribe_sibling_availability();
-                let mut channels = node.subscribe_channel_changes();
-                let mut peers = node.file_pull_peers();
-                let mut delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
-                loop {
-                    let Some(permit) = node.runtime_work.admit() else { break; };
-                    let receiving = Arc::clone(&node);
-                    // The blocking owner destroys captured Node references
-                    // before releasing retirement admission, including when
-                    // the awaiting producer is cancelled.
-                    if let Err(error) = permit.spawn_blocking(move || {
-                        receiving.retry_file_receives();
-                        if let Err(error)=receiving.maintain_media(){log::warn!("media maintenance deferred: {error}");}
-                    }).await {
-                        log::warn!("file receive worker failed: {error}");
-                    }
-                    tokio::select! {
-                        _ = node.pull_pending_files_direct() => {},
-                        _ = network.changed() => { delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
-                    }
-                    let (wait, _pending) = node.file_pull_schedule(delay);
-                    let changed = node.wait_for_file_pull(&mut network, &mut roster, &mut available, &mut channels, &mut peers, wait).await;
-                    delay = if changed {
-                        Duration::from_secs(FILE_PULL_INTERVAL_SECS)
-                    } else {
-                        (delay * 2).min(Duration::from_secs(FILE_REPAIR_INTERVAL_SECS))
-                    };
-                }
-            }));
-        }
+        tasks.push(tokio::spawn(Arc::clone(&node).run_file_receive_recovery()));
 
         {
             let node = Arc::clone(&node);
@@ -453,7 +489,7 @@ impl PreparedParticipant {
                 let mut roster = node.subscribe_roster_changes();
                 let mut available = node.subscribe_sibling_availability();
                 let mut channels = node.subscribe_channel_changes();
-                let mut files = node.subscribe_file_changes();
+                let mut files = node.group_file_changes.subscribe();
                 let mut peers = node.file_pull_peers();
                 loop {
                     if node.runtime_work.is_closed() {
@@ -776,6 +812,12 @@ impl ParticipantRuntime {
             let _ = retirement.await;
         }
         self.node.runtime_work.drain().await;
+        // Already-admitted producers may publish a prepared view after the
+        // initial cache take. Retire their final cut after every writer joins;
+        // Drop must not start fresh untracked storage cleanup after this barrier.
+        if let Some(retirement) = self.node.retire_prepared_sync_views() {
+            let _ = retirement.await;
+        }
     }
 }
 

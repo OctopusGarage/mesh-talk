@@ -1,8 +1,8 @@
 //! Two-process integration rig for the channel + file slices: two real
-//! `mesh-talk-node` processes discover each other over UDP broadcast on loopback,
+//! `mesh-talk-node` processes discover each other through local UDP discovery,
 //! then (1) one creates a channel with the other and sends a message the recipient
 //! prints, and (2) one sends a small file the recipient prints + writes to disk.
-//! `#[ignore]`d — spawns real processes and uses UDP broadcast, which can be
+//! `#[ignore]`d — spawns real processes and uses UDP discovery, which can be
 //! blocked/flaky in sandboxed CI. Run explicitly:
 //!   nice -n 10 cargo test -p mesh-talk-core --test channel_and_file_cli -- --ignored --test-threads=1
 //!
@@ -154,7 +154,7 @@ fn two_converged_nodes(
 }
 
 #[test]
-#[ignore = "spawns two real processes using UDP broadcast; run with --ignored"]
+#[ignore = "spawns two real processes using UDP discovery; run with --ignored"]
 fn two_cli_nodes_exchange_a_channel_message() {
     let dir = tempfile::tempdir().expect("tempdir");
     // Discovery port range disjoint from the other rigs so concurrent `--ignored`
@@ -197,7 +197,7 @@ fn two_cli_nodes_exchange_a_channel_message() {
 }
 
 #[test]
-#[ignore = "spawns two real processes using UDP broadcast; run with --ignored"]
+#[ignore = "spawns two real processes using UDP discovery; run with --ignored"]
 fn two_cli_nodes_transfer_a_file() {
     let dir = tempfile::tempdir().expect("tempdir");
     let discovery_port = 49000 + (std::process::id() % 100) as u16;

@@ -98,6 +98,7 @@ pub(crate) struct IndexedFileBook {
     pub(super) receive_owner: Option<ParticipantEventOwner>,
     // Bounded volatile retry order; clones share one scheduling owner.
     pub(super) receive_order: Arc<std::sync::Mutex<Vec<EventId>>>,
+    consent_offers: Arc<std::sync::Mutex<std::collections::VecDeque<AuthorOffers>>>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FileOffer {
@@ -106,6 +107,13 @@ pub(crate) struct FileOffer {
     pub file: ConversationId,
     pub parent: ConversationId,
     pub author: crate::eventlog::Author,
+}
+// A short first page proves the author's complete offer range for this source.
+struct AuthorOffers {
+    author: crate::eventlog::Author,
+    epoch: u64,
+    version: u32,
+    offers: Vec<FileOffer>,
 }
 impl IndexedFileBook {
     /// Metadata-only traversal. Each turn releases the profile connection before
@@ -242,11 +250,9 @@ impl IndexedFileBook {
     pub(crate) fn revision(&self) -> Result<u64, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            let revision: i64 = c.query_row(
-                "SELECT revision FROM file_book_owners WHERE account=?1",
-                [self.account.as_slice()],
-                |r| r.get(0),
-            )?;
+            let revision: i64 = c
+                .prepare_cached("SELECT revision FROM file_book_owners WHERE account=?1")?
+                .query_row([self.account.as_slice()], |r| r.get(0))?;
             u64::try_from(revision).map_err(|_| invalid("invalid file eligibility revision"))
         })
     }
@@ -299,6 +305,18 @@ impl IndexedFileBook {
         let limit = page_limit(rows, bytes, 144)?;
         self.profile.database().read(|c| {
             self.check(c)?;
+            let source = if file.is_none() && limit == 8 && c.is_autocommit() {
+                author.zip(crate::storage::database::EncryptedDatabase::main_data_version_on(c)?)
+                    .map(|(author, version)| (author, self.profile.database().source_epoch(), version))
+            } else {
+                None
+            };
+            if let Some((author, epoch, version)) = source
+                && let Some(page) = self.consent_offers.lock().expect("consent offer cache").iter()
+                    .find(|page| page.author == author && page.epoch == epoch && page.version == version)
+            {
+                return Ok(page.offers.iter().filter(|offer| offer.ordinal > after.unwrap_or(0)).copied().collect());
+            }
             #[cfg(test)]
             OFFER_PAGE_QUERIES.with(|count| count.set(count.get() + 1));
             // Distinct statements preserve key seeks on each compound index.
@@ -312,6 +330,14 @@ impl IndexedFileBook {
             let mut rows = statement.raw_query();
             let mut result = Vec::new();
             while let Some(row)=rows.next()? { result.push(FileOffer { ordinal:row.get(0)?,event:EventId::new(blob(row,1)?),file:ConversationId::new(blob(row,2)?),parent:ConversationId::new(blob(row,3)?),author:crate::eventlog::Author::from_ed25519(blob(row,4)?) }); }
+            if let Some((author, epoch, version)) = source
+                && after.unwrap_or(0) == 0 && result.len() < 8
+            {
+                let mut pages = self.consent_offers.lock().expect("consent offer cache");
+                pages.retain(|page| page.author != author && page.epoch == epoch && page.version == version);
+                if pages.len() == 16 { pages.pop_front(); }
+                pages.push_back(AuthorOffers { author, epoch, version, offers: result.clone() });
+            }
             Ok(result)
         })
     }
@@ -403,6 +429,7 @@ impl IndexedFileBook {
             account,
             receive_owner,
             receive_order: Arc::default(),
+            consent_offers: Arc::default(),
         })
     }
     pub(super) fn check(&self, c: &Connection) -> Result<(), LogError> {
@@ -1457,6 +1484,52 @@ mod tests {
     }
 
     #[test]
+    fn consent_offer_scan_reuses_small_author_window_and_observes_changes() {
+        let f = Fixture::new();
+        let author = crate::eventlog::Author::from_ed25519(f.device.public().ed25519_pub);
+        let page = |after| {
+            f.book
+                .offers_page(None, Some(author), after, 8, 8 * 144)
+                .unwrap()
+        };
+        let add = |n| {
+            let (entry, original, _) = f.fixture(n);
+            f.book
+                .profile
+                .database()
+                .transaction(|c| Fixture::install(c, &entry, &original))
+                .unwrap();
+        };
+        OFFER_PAGE_QUERIES.with(|count| count.set(0));
+        assert!(page(None).is_empty());
+        assert!(page(Some(0)).is_empty());
+        add(1);
+        let one = page(None);
+        assert_eq!(one.len(), 1);
+        assert!(page(Some(one[0].ordinal)).is_empty());
+        assert_eq!(page(None), one);
+        assert_eq!(
+            OFFER_PAGE_QUERIES.with(|count| count.get()),
+            2,
+            "repeated unchanged author offer scan"
+        );
+        for n in 2..=10 {
+            add(n);
+        }
+        let first = page(None);
+        assert_eq!(first.len(), 8);
+        assert_eq!(page(Some(first[7].ordinal)).len(), 2);
+        f.book
+            .profile
+            .database()
+            .transaction(|c| {
+                c.execute("DELETE FROM file_book_offers", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(page(None).is_empty());
+    }
+    #[test]
     fn file_metadata_pages_and_warm_open_never_fetch_unselected_manifest_bodies() {
         let f = Fixture::new();
         for n in 1..=140 {
@@ -2235,6 +2308,16 @@ mod tests {
             .committed_headers_page(None, 128)
             .unwrap();
         f.book.discover_receives(None, &rows, own).unwrap();
+        assert!(
+            f.book
+                .receive_candidates(other, 8, 4096)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            f.book.receive_order.lock().unwrap().is_empty(),
+            "an idle conversation must not load another conversation's pending offers"
+        );
         let expected: Vec<_> = rows.iter().map(|row| row.header.id).collect();
         let database = f.book.profile.database();
         let changes = database.read(|c| Ok(c.total_changes())).unwrap();

@@ -2,8 +2,8 @@
 
 A decentralized, end-to-end-encrypted messenger. **Tauri** desktop shell, **Rust**
 backend, **React + TypeScript** frontend. No vendor-operated server: LAN peers
-discover each other over signed UDP **multicast** (group `224.0.0.167`, port
-47474), connect directly over a Noise-encrypted TCP
+discover each other over signed UDP **multicast** (group `224.0.0.167`, desktop port
+47474, post-office discovery port 47478), connect directly over a Noise-encrypted TCP
 channel, and store messages as an append-only, hash-linked **event log** that syncs CRDT-style.
 When a peer is offline, a peer-operated **post office** node stores-and-forwards the (still-encrypted)
 events. Existing routed networks can supply optional peer discovery; opted-in
@@ -12,11 +12,6 @@ their IP subnets. See [routed discovery](routed-network-discovery.md) and
 [Network Topology and Communication Architecture](network-design-reference.md)
 for cross-module design contracts, illustrated scenarios and development guardrails;
 [network topologies](network-topologies.md) provides the compact overview.
-
-> The earlier RSA-contact / plaintext-UDP / TCP-relay _legacy_ stack has been retired;
-> this local-first stack is the entire product and lives at `/`. The only retained
-> piece outside the node is the auth/session layer (`services/auth_service.rs` + `state.rs`),
-> which `login` uses before starting the node.
 
 ---
 
@@ -61,6 +56,39 @@ The installed runtime slot uses shared operation leases and exclusive replacemen
 access. Network waits in one producer must not serialize identity, presence,
 history or unrelated sends. Retirement still waits for every admitted lease;
 session authorization continues to enclose synchronous commits.
+
+### Mesh Foundation libraries
+
+Mesh Talk composes selected mechanisms from the seven-crate [Mesh Foundation SDK](https://github.com/OctopusGarage/mesh-foundation). The application-owned `mesh-talk-protocol` retains historical identity, discovery and mailbox formats.
+
+| Library | Reusable implementation |
+| --- | --- |
+| `mesh-connect` | Noise sessions, bounded framing, sockets, signed discovery and candidate selection |
+| `mesh-replication` | Inventories and digests, bounded reconciliation, paged requester and responder |
+| `mesh-identity` | Device signing keys, account identities and device certificates |
+| `mesh-e2ee` | Ratchets, sender keys and encrypted-state checkpoints |
+| `mesh-storage` | Encrypted records, durable append and atomic rewrite |
+| `mesh-mailbox` | Opaque envelopes, bounded delta retrieval, capacity and durable spool |
+| `mesh-blob` | Chunk encryption, indexed nonces and integrity checks |
+
+Replication accepts session and authorized store adapters. Mesh Talk uses its
+existing authenticated protocol and indexed event repository to implement them.
+The node owns group membership, key distribution, and account trust. It also
+schedules discovery, reconnects, and relay maintenance. Its mailbox service
+uses the application-owned compatibility dispatcher and indexed custody store;
+generic capacity and finite-window paging mechanisms come from the SDK.
+Other hosts can use the library's bounded spool with their own admission and
+expiry scheduling. File transfers use the library's chunk primitives while
+Mesh Talk owns the manifest and transfer lifecycle.
+
+Group range exchange uses the SDK's canonical prefix, summary frame codec, and
+leaf proof validation. The SDK owns the canonical in-memory index and fallible `RangeRead` contract.
+The application owns SQL storage and authorization-bound snapshots, its
+causal-repair checkpoint, and the scheduling of unavailable records.
+The signed attachment lane applies each body through the event repository:
+source selection, per-attempt consent, authenticated author checks and durable
+event admission stay with the node. The generic blob downloader works with a
+chunk store and returns a verified object.
 
 ## 2. Crypto & identity (`identity/`, `transport/`, `ratchet/`, `dm/`, `channel/`)
 
@@ -128,10 +156,14 @@ returns the authenticated deadline for per-message countdowns. A single desktop
 session monotonic clock removes expired cached messages and outgoing intents and updates
 countdowns without per-message IPC. Focus and visibility changes recheck deadlines;
 the history dialog filters and clears its own expired rows.
-A one-second core maintenance task removes plaintext sidecars on both sides,
-cancels expired outgoing retry work, suppresses replay through account sync, and
-removes locally managed media. Queries enforce deadlines independently of cleanup;
-cleanup errors are logged and retried on the next maintenance pass. A monotonic
+Core expiry maintenance removes plaintext sidecars on both sides, cancels expired
+outgoing retry work, suppresses replay through account sync, and removes locally
+managed media. A successful pass with no tracked deadlines parks until an indexed
+profile commit, a separate expiring delivery or favorites journal commit, or
+sparse repair.
+Active deadlines and errors retain the one-second check so forward clock changes
+and failed erasure are serviced promptly. Queries enforce deadlines independently
+of cleanup. A monotonic
 observation timer also bounds the lifetime by the sender event's intended duration if the local
 wall clock was already wrong when the message arrived. On restart the prior monotonic
 clock anchor cannot be recovered; expiring recipient copies are erased early to
@@ -149,9 +181,10 @@ SHA-256("mesh-talk-id-v1" ‖ ed25519_pub)[:16]` (32 hex).
 - **Account** (multi-device) — cross-device Ed25519. `account_id =
 SHA-256("mesh-talk-account-v1" ‖ pub)[:16]`. A **DeviceCertificate** is the account
   key's signature over a device key (domain `mesh-talk-device-cert-v1`), binding device→account.
-- **At rest** (`storage/encryption.rs`) — `salt(16) ‖ nonce(12) ‖ AES-256-GCM(secret)`,
-  key via **PBKDF2-HMAC-SHA256, 600k rounds**. Used by every store (device/account
-  keystore, event log, sent/received logs, ratchet sessions, channel senders, post office).
+- **At rest** — device and account keystores use `storage/encryption.rs`:
+  a 16-byte salt, a 12-byte nonce and AES-256-GCM ciphertext. Production keys
+  use PBKDF2-HMAC-SHA256 with 600,000 rounds. SQLCipher owns encryption and
+  key derivation for the indexed profile database. See [local storage design](#local-storage-design).
 - **Transport** (`transport/`, snow) — **Noise_XX_25519_ChaChaPoly_BLAKE2s** with a
   post-handshake identity exchange: each side signs `"mesh-talk-transport-auth-v1" ‖
 handshake_hash` and verifies the advertised X25519 == the Noise-authenticated static key
@@ -161,7 +194,7 @@ handshake_hash` and verifies the advertised X25519 == the Noise-authenticated st
   authenticated identity is still checked afterward. `accept_with_admission`
   lets an SDK host reject a verified device before sending its own identity auth.
   Noise XX still reveals the responder's static key, so this is not anonymity.
-- **DM crypto** — **Double Ratchet** (`ratchet/state.rs` + `node/dm_ratchet.rs`):
+- **DM crypto** — **Double Ratchet** (`mesh-e2ee::ratchet` + `node/dm_ratchet.rs`):
   `shared_root = HKDF(DH(me,peer))`; init_alice/init_bob; DH ratchet on each inbound →
   fresh DH chains provide forward secrecy + post-compromise recovery, subject to
   the bootstrap limitation below; bounded out-of-order (1000/2000); lower
@@ -186,7 +219,7 @@ handshake_hash` and verifies the advertised X25519 == the Noise-authenticated st
   and durable clear tombstones preserve offline convergence without coupling
   updates to membership epochs or ordinary message retention. Private avatar
   overrides retain their account-document owner. See [group announcements](help/topics/channels.md#group-announcements).
-- **Channels** — per-sender **sender-key** group ratchet (`channel/sender_key.rs`):
+- **Channels** — per-sender **sender-key** group ratchet (`mesh-e2ee::sender_key`):
   single-use message keys; membership add/remove rotates the **epoch** and re-distributes
   sender-key distributions (sealed per member via the DM sealed-box). Sender chains are
   persisted so a restarted node can resume sending. The static-recipient sealed
@@ -1465,7 +1498,23 @@ The probe uses isolated app data and exits automatically. Also verify physical
 Dock and menu bar clicks in a packaged build; delegate dispatch does not certify
 those system input paths. Preserve locked-entry behavior and hidden autostart.
 
-### Recent search references
+### Local message search
+
+Global search uses a persistent history-order index to select up to 2,000
+recent entries per eligible local conversation. The index maps message IDs to
+positions in conversation history. To find a keyword, the core scans the
+selected text for a case-insensitive substring. Query cost grows with the
+number of conversations and the amount of text examined. Preparing a missing
+or stale index can also require reading older history. Inside a single
+conversation’s history dialog, the search box filters only the entries
+already loaded there.
+
+#### Recent search references
+
+The search dialog admits one native query at a time. While it runs, a
+new debounced query replaces the pending query. Closing the dialog or
+retiring its owner discards pending work. A completed query can publish
+results only while its exact input and owner remain current.
 
 The opt-in core `Node::search_recent` query returns `RecentSearchResults`: matches
 with a `SearchReference` and an explicit `per_conversation_limit` of 2,000.
@@ -1490,10 +1539,13 @@ case-insensitively. Accepted pending transactions and sibling-copy deduplication
 follow the owning history projection. Returned matches sort newest wall-clock
 first; ties within a conversation retain reverse canonical history order.
 Missing matches do not establish absence from all retained or remote history.
-Canonical history scans borrowed retained metadata and copies message content
-only for the selected window. Identity deduplication and channel causal ordering
-still require metadata proportional to retention; this is not a constant-cost,
-paged or complete retained-history search.
+Canonical history uses persistent ranks to select the recent window before
+loading transcript bodies. Point reads reuse the connection's prepared SQL
+for ordinal and body lookups. Each execution reads and validates the current
+row. Initial or invalidated rank preparation can still
+traverse broader history to establish identity deduplication and causal order.
+This is a recent-window search. Its cost depends on the number of eligible
+conversations, selected bodies and whether their ranks are ready.
 
 `Node::search_context` resolves an exact reference through the same conversation
 eligibility and canonical history owners. Missing, zero, expired or recalled
@@ -1501,8 +1553,8 @@ targets are unavailable. A found context contains the target and up to 25
 neighbors on each side in canonical order, plus the number of entries after the
 target. Recalled neighbors retain only their tombstone; their re-edit plaintext
 is omitted. Context reads do not change cache coverage, unread state or delivery.
-The output window contains at most 51 decoded history rows. Retained identity
-selection and ordering have the same metadata traversal cost as recent search.
+The output window contains at most 51 decoded history rows and uses the same
+canonical rank owner as recent search.
 
 Desktop `owner_search_recent` and `owner_search_context` capture explicit session
 ownership before queued work and recheck it before publication. References are
@@ -1512,12 +1564,13 @@ Queries accept at most 4,096 UTF-8 bytes. Search returns a newest-first prefix
 with at most 200 hits and 1 MiB of serialized output, setting `truncated` when
 either result budget omits matches. The desktop uses
 `Node::search_recent_limited` with a 201-hit budget so one extra match establishes
-truncation without accumulating every conversation's matching plaintext. The
-current conversation's 2,000-entry projection is processed separately; retained
-metadata scans still cover eligible conversations. Context returns at most 51 rows and 1 MiB;
-a response exceeding its byte budget becomes unavailable with no rows. Limits
-do not establish complete retained-history coverage. Keys, raw errors and
-message content do not enter diagnostics.
+truncation. The capped search retains at most 201 results during collection
+and skips text matching if a row cannot beat the current cutoff. Equal
+timestamps preserve conversation traversal and reverse canonical order.
+Each eligible conversation still resolves its own history window. Context
+returns at most 51 rows and 1 MiB. A response exceeding its byte budget becomes
+unavailable with no rows. Keys, raw errors and message content do not enter
+diagnostics.
 
 The desktop SearchDialog uses these owner-scoped commands through typed adapters.
 Each selected result retains its namespace and canonical message ID. Exact
@@ -1529,6 +1582,50 @@ reference needs an explicit account association before opening an account view;
 the raw device ID is never substituted for an account ID. Search results expose
 their recent-window coverage and truncation. Owner/runtime replacement and
 superseded requests invalidate pending results and context.
+
+#### Search implementation and review
+
+[SearchDialog](../frontend/src/features/chat/SearchDialog.tsx) calls
+[owner-scoped IPC](../src-tauri/src/owner_commands/search.rs), which dispatches
+blocking work through runtime admission to [core search](../crates/mesh-talk-core/src/node/search.rs).
+The [history dialog](../frontend/src/features/chat/ConversationHistoryDialog.tsx)
+has a separate per-conversation path. Its
+[explicit remote-history paging](help/topics/history.md#load-older-group-messages) does not expand
+the global search query's coverage by itself.
+
+Global search maintains no separate full-text index or keyword-index rebuild job. The host rejects an overlong query before scheduling and
+serializes a bounded newest-first result prefix. The UI discards an obsolete
+response, but that discard does not cancel a core scan already admitted.
+
+Keep canonical identities and visibility checks in the history owner. Before
+changing the implementation, measure metadata traversal, body reads and query
+latency with short and long retained histories and rapid query replacement.
+If metadata traversal dominates, first test bounded history selection with
+the same coverage and ordering. A separate full-text index would require
+evidence of user need and tests for protected content, recall, expiry,
+deletion, rebuild and write amplification.
+
+### Local storage design
+
+Participant and post-office profiles use embedded SQLCipher through Rust's
+`rusqlite`. Domain tables share a serialized profile connection. An event append
+can commit signed bytes, parent edges, author sequence and frontier together.
+History selectors fetch the bodies needed for the requested page. The main
+database uses WAL and FULL synchronous commits. Sync selection can spill
+recomputable results to an encrypted temporary database with cheaper commits.
+Managed media uses separately encrypted chunked files so large exports and
+writes can stream. Publishing a file and changing its SQL reference cross two
+durability boundaries and require recoverable cleanup. The standalone legacy
+event-log API retains its own compatibility contract.
+
+Two comparable clients illustrate the design space.
+[Signal Desktop](https://github.com/signalapp/Signal-Desktop/blob/main/package.json)
+ships SQLCipher. [Delta Chat's Rust core](https://github.com/deltachat/deltachat-core-rust/blob/main/src/sql.rs)
+allocates connections from a pool according to read or write intent. Sharing an
+engine leaves connection scheduling a local workload decision. SQLite WAL
+allows separate readers alongside one writer, while a long-lived reader can
+delay checkpoint completion. See [SQLite WAL concurrency](https://sqlite.org/wal.html#concurrency)
+and the [mixed-workload evaluation](performance-requirements.md#local-storage-under-mixed-load).
 
 ### Storage replay and query budgets
 
@@ -1591,6 +1688,12 @@ requested message or leave a synchronous query spinning without progress.
 Authoritative signed events and plaintext sidecars remain untouched by this
 derived-index failure boundary.
 
+Full history generation commits candidate metadata in the same bounded pages
+used for header discovery, up to 128 candidates per transaction. Each page
+preserves lifecycle checks and candidate precedence. Rank publication retains
+its existing readiness gate, so an interrupted construction can be rebuilt
+without exposing partial history. Reopening unchanged history reuses ready ranks.
+
 Event repository schema v2 admits the signed `ChannelMetadata` event added by
 channel protocol v5. The only v1 schema change relaxes the event-kind constraint
 from 18 to 19. Upgrade validates the exact owned v1 tables and indexes, then
@@ -1606,16 +1709,21 @@ then requires the same mode. Unsupported NONE/FULL modes fail without a full
 VACUUM, initialization over existing authority or an empty-store fallback.
 Authenticated legacy publication creates its new database with this policy.
 
-Connection policy disables mmap, keeps temporary data in memory, suggests a
-4 MiB page cache, and uses FULL synchronization with a 256-page automatic WAL
-checkpoint trigger and a 4 MiB retained-journal target. A connection also retains
+Connection policy disables mmap and uses FULL synchronization with a 256-page
+automatic WAL checkpoint trigger and a 4 MiB retained-journal target. The
+default MAIN pager budget is 4 MiB. Participant profiles request 12 MiB on
+their live connection so interleaved history, custody and consent lookups can
+share recently decrypted pages. The budget grows on demand. Both fresh and
+reopened profiles apply it. Relay-only and publication-staging connections
+keep the 4 MiB budget. General temporary data stays in memory. A connection also retains
 at most 64 prepared SQL statements. Relay inventory, session authority, maintenance,
 canonical source/owner guards, projection reads and network metadata selectors
 share this fixed cache; the former 16-entry bound
 recompiled warm queries as these paths displaced each other. Reused statements
 still execute every eligibility, readiness, expiry, revision, session and lifecycle
-check against the current transaction. Query results are
-not cached, and returned statements clear their bound values. These are connection budgets,
+check against the current transaction. Returned statements clear their bound
+values. Repository-level reuse of validated history observations follows the
+[network source contract](network-design-reference.md). These are connection budgets,
 not a global RAM or disk cap: query results, concurrent domain work, long readers
 and historical data require their own bounds. Failed commits, failed rollbacks
 and fatal storage errors invalidate the handle until reopening. Read failures
@@ -2025,8 +2133,10 @@ explicitly when full, and a too-small demand read leaves the first signal queued
 Call signaling remains best-effort and adds no wire acknowledgement or replay.
 Desktop startup, the node CLI and the dedicated integration host select this
 mode. The desktop publishes one scoped wake until its pending page is ACKed;
-state, channel, profile and file-progress invalidations share that gate. It
-retains only page cursor/token metadata and at most 64 current progress hints.
+state, channel, profile and file-progress invalidations share that gate. The
+gate retains only page cursor/token metadata and at most 64 current progress
+hints. Roster-only changes use a coalesced, installation-scoped observation
+event and do not reserve a durable reception page.
 Current profile values occupy at most 16 rows and 1 MiB raw per page; their walk
 restarts on a new revision or renderer replacement. Alongside receipt and call
 budgets, their conservative serialization charge remains below 64 MiB. Backend current-value payloads use the encrypted participant indexes; Node warm
@@ -2692,6 +2802,11 @@ open a page-replacing inspector; subsequent pages never append an unbounded list
 An empty inline slice can still have a remainder and must retain its inspector.
 Read-only views preserve authorized summary inspection and paging while disabling
 reaction mutations.
+Pagination reuses intrinsic announcement verification while the complete signed
+proof list is identical. Each snapshot still checks live policy, ambiguity,
+transitions and source revisions. After decoding the finite source, a physical
+target query can skip raw reduction when indexed lookups prove that none of its
+selected targets has a decoded row. Account aliases keep their separate lookup.
 Reaction projection does not delay the existing history or read-ledger commit.
 
 The standalone legacy SDK's profile maintenance preserves referenced ancestors
@@ -2816,6 +2931,76 @@ client grant does not remove the hosting member's decryption capability. Bot
 badges and authenticated delegated-send attribution are later wire extensions;
 existing participants see an ordinary signed account/device author.
 
+## Operational logging and diagnostic exports
+
+The [desktop logger](../src-tauri/src/logger/mod.rs) is installed during
+[Tauri setup](../src-tauri/src/lib.rs). Rust producers use the `log` facade.
+The desktop writes local-time records to `logs/mesh-talk.log` under its
+configured data root, normally `~/.mesh-talk`. Debug builds also write to
+stdout. Debug builds admit Debug and higher by default, release builds Warn
+and higher. Graphics, startup and selected core targets also admit Info.
+The log stream is process-wide and can contain earlier session context.
+
+A synchronous file sink formats up to 8 KiB per record and rotates at 40,000 bytes.
+Two fixed archive positions preserve write order across clock changes and bursts.
+Startup attempts to adopt recent dated archives from older builds. On migration
+failure the live logger still starts and emits a fixed warning. Failed writes retain a
+saturating drop counter. The next successful write reports the loss.
+At startup the logger attempts to remove its own volumes older than seven days.
+Failed file logger initialization emits a fixed stderr diagnostic. A renderer
+boundary failure and a synchronous sync-refresh listener exception each emit one
+fixed category per desktop process. Refresh exceptions carry no event payload,
+owner or stack. Other subscribers still receive the event.
+
+Diagnostics reads up to 64 KiB across the newest volumes on a blocking worker.
+Show and Copy expose raw process-wide text, potentially including earlier sessions.
+Save support summary exports only version, platform and sample coverage
+(input bytes, recognized records and unreadable archives skipped), warning/error
+counts, drops reported by complete recovery notices, and whether
+the sample contains a renderer or sync-listener failure marker. An unrecognized sample reports
+the observation as unknown. The counts describe retained records, and rotation can race a read.
+[Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating
+session and lock state before returning data or admitting a save.
+
+With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
+attempts by command name, with at most 256 names per window and a drop counter.
+Handled requests drive emission after a five-second window. The observer
+starts no periodic worker and records no arguments. The
+[headless CLI](../crates/mesh-talk-core/src/bin/mesh-talk-node.rs) installs a
+target filter for opt-in SQL writes and physical work records. It does not share the
+desktop file sink. Operational logs and these counters serve diagnostics.
+The [signed event log](#3-event-log--sync-eventlog) serves durable protocol
+reconciliation, and the history projection serves chat views.
+
+The Windows installer passes an ACL-restricted log directory to the managed node.
+The macOS post-office installer sets `MESH_TALK_SERVICE_LOG_DIR` for the
+managed node. Only the post-office role reads that setting. Participant output
+remains on stdout even if its environment inherits the directory. Managed readiness
+records a fixed listening state without the node identifier or endpoint. Service output goes to private `service.log` and
+`service.previous.log` files under the service state directory. Each volume
+holds up to 256 KiB and each record up to 4 KiB. Rotation happens on writes;
+idle logging schedules no work. Re-prepare and activate the job to adopt this
+policy. Earlier launchd stdout/stderr files remain available for manual review.
+At the first write failure a managed node attempts one fixed OS diagnostic
+(macOS system log or Windows Application event 101). A later successful write
+records the loss count. Interactive nodes retain their ordinary stdout interface.
+
+Managed nodes also admit the dedicated relay health target. Each transition
+carries Unix seconds, severity, a fixed operation and a coarse failure class. A failed ingest write,
+deferred archive or physical cleanup, or retryable maintenance slice starts a
+separate episode. An episode reports the first failure, the cumulative count
+on the next failure after a minute, and a recovery with total failures and
+monotonic elapsed milliseconds. Only a newly committed append establishes
+ingest recovery. A federation exchange tracks its episode per known peer across
+route aliases. A completed exchange with that peer establishes recovery;
+expected preparation waits leave the episode unchanged. Eviction discards an
+edge's in-memory episode. Episode numbers correlate records without a peer
+identifier. Process-local sequence numbers order health transitions even when
+concurrent writers publish in reverse order. Both reset at process restart.
+A terminal service error gets a sanitized exit category. SQL and physical
+progress targets remain opt-in. Raw dependency logs can carry addresses or
+paths and stay outside the service allowlist. See [SDK logging](sdk-business-boundary.md#receiving-sdk-diagnostics).
+
 ## 6. Binaries
 
 - `mesh-talk` (`main.rs` → `lib.rs::run_tauri`) — the desktop app.
@@ -2871,28 +3056,16 @@ existing participants see an ordinary signed account/device author.
 
 ## 8. Security posture (summary)
 
-Standard primitives + consistent domain separation; AEAD everywhere; PBKDF2-600k at rest;
-Noise XX with identity binding; Double-Ratchet + sender-key encryption with
-zeroize-on-drop; signed content-addressed log with fork detection; deterministic relay
-election; the sync `have` id-set is streamed in chunks so arbitrarily large conversations
-reconcile; the relay bounds its storage by event count and 512 MiB of ciphertext
-(LRU whole-conversation eviction) plus a 30-day maximum mailbox age, and its serve
-loop (round cap + idle timeout). Arrival metadata is committed only after event
-validation, before the event is persisted, so rejected uploads cannot grow the
-retention sidecar. The log validates once under exclusive access; duplicate
-events do not write arrival records. Forward secrecy remains limited by the
-initial DM bootstrap and static-recipient group key distribution described in
-section 2 and [the security policy](../SECURITY.md).
-Known limitations: device linking relies on
-the one-time pairing code (no separate SAS UX); backfill history travels as plaintext over
-the Noise channel. A new client's relay upload contains a pairwise opaque
-mailbox event: original authors, conversation IDs, kinds, timestamps, channel
-names, members, and file metadata are recipient-encrypted. The relay still
-sees authenticated connection identities, mailbox use, size buckets, and
-traffic timing. The mailbox wrapping has no forward secrecy against later
-device-key compromise. Previously stored V1 events remain readable until
-evicted. Details and operational limits are in
-[`post-office-metadata-privacy.md`](post-office-metadata-privacy.md).
+Noise authenticates peer devices. Signed events bind authors to content, and
+conversation encryption limits access to recipients. The [security policy](../SECURITY.md)
+describes the forward-secrecy limits of DM bootstrap and group key distribution,
+device-administrator access and software integrity.
+
+A post office can observe connection identities, mailbox use, size buckets and
+timing while it holds recipient-encrypted events. Mailbox wrapping provides no
+forward secrecy against later device-key compromise. See the
+[relay privacy guide](post-office-metadata-privacy.md) for visible metadata,
+legacy upload handling and retention.
 
 ## Retired profile and snapshot metadata
 

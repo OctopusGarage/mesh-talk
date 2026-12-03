@@ -17,7 +17,7 @@ pub(crate) mod legacy;
 
 enum Backend {
     Legacy(Box<legacy::LegacyEventLog>),
-    Indexed(EventRepository),
+    Indexed(Box<EventRepository>),
 }
 
 pub struct PersistentEventLog {
@@ -44,7 +44,7 @@ impl PersistentEventLog {
     ) -> Result<Self, LogError> {
         let repository = profile.participant_events(password)?;
         repository.initialize_selections()?;
-        Ok(Self::from_backend(Backend::Indexed(repository)))
+        Ok(Self::from_backend(Backend::Indexed(Box::new(repository))))
     }
     fn from_backend(backend: Backend) -> Self {
         Self {
@@ -193,6 +193,16 @@ impl PersistentEventLog {
             Backend::Indexed(repository) => repository.has(id),
         }
     }
+    pub(crate) fn retained_prefix_len(&self, ids: &[EventId]) -> Result<usize, LogError> {
+        for id in ids {
+            self.check_read(Some(id))?;
+        }
+        match &self.backend {
+            Backend::Legacy(log) => Ok(ids.iter().take_while(|id| log.has(id)).count()),
+            Backend::Indexed(repository) => repository.retained_prefix_len(ids),
+        }
+    }
+
     pub(crate) fn event_conversation(
         &self,
         id: &EventId,
@@ -210,6 +220,14 @@ impl PersistentEventLog {
             Backend::Indexed(repository) => repository.get(id),
         }
     }
+    pub(crate) fn get_verified_retained(
+        &self,
+        id: &EventId,
+    ) -> Result<Option<super::repository::VerifiedRetainedEvent>, LogError> {
+        self.check_read(Some(id))?;
+        self.repository()?.get_verified(id)
+    }
+
     pub(crate) fn get_bounded(
         &self,
         id: &EventId,
@@ -249,6 +267,19 @@ impl PersistentEventLog {
         }?;
         self.check_read(event.as_ref().map(|event| &event.id))?;
         Ok(event)
+    }
+    pub(crate) fn count_and_last_id(
+        &self,
+        conversation: &ConversationId,
+    ) -> Result<(u64, Option<EventId>), LogError> {
+        self.check_read(None)?;
+        match &self.backend {
+            Backend::Legacy(log) => {
+                let events = log.events(conversation);
+                Ok((events.len() as u64, events.last().map(|event| event.id)))
+            }
+            Backend::Indexed(repository) => repository.count_and_last_id(conversation),
+        }
     }
     /// Explicit collecting compatibility read. Channel replay still uses this
     /// temporary owned collection; ordinary exact reads and network export page.
@@ -578,7 +609,7 @@ mod tests {
                 })
                 .unwrap();
         }
-        let mut log = PersistentEventLog::from_backend(Backend::Indexed(repository));
+        let mut log = PersistentEventLog::from_backend(Backend::Indexed(Box::new(repository)));
         assert_eq!(
             log.compact_superseded_profiles(&conversations[0]).unwrap(),
             30

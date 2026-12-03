@@ -16,6 +16,7 @@ test.use({
 type Signal = { target: string; payload: string };
 declare global {
   interface Window {
+    __testWindowTrack?: MediaStreamTrack;
     __beforeCallAnswer: () => Promise<void>;
     __callIceGate: {
       ready: Promise<void>;
@@ -49,6 +50,13 @@ for (const scenario of [
     terminalBeforeConnected: true,
   },
   { name: "voice", video: false, cameras: [true, true], remoteVideo: [0, 0] },
+  {
+    name: "voice with a peer without whiteboard support",
+    video: false,
+    cameras: [true, true],
+    remoteVideo: [0, 0],
+    legacyCaller: true,
+  },
   {
     name: "video with audio-only fallback",
     video: true,
@@ -84,6 +92,19 @@ for (const scenario of [
     let answerDelay: ReturnType<typeof setTimeout> | undefined;
     try {
       const answers: Signal[] = [];
+      if ("legacyCaller" in scenario) {
+        // Old callers create a media-only SDP offer. Exercise the actual
+        // Chromium negotiation and playback with that optional API absent.
+        await a.addInitScript(() => {
+          Object.defineProperty(
+            RTCPeerConnection.prototype,
+            "createDataChannel",
+            {
+              value: undefined,
+            },
+          );
+        });
+      }
       if ("deferredIce" in scenario) {
         await b.clock.install();
         await b.addInitScript({
@@ -291,7 +312,134 @@ for (const scenario of [
             videoTracks: scenario.remoteVideo[index],
           });
       }
-      await a.getByTestId("call-hangup").click();
+      if ("legacyCaller" in scenario) {
+        for (const page of [a, b]) {
+          await expect(page.getByTestId("whiteboard-invite")).toHaveCount(0);
+        }
+      }
+      if (scenario.name === "voice") {
+        await a.getByTestId("whiteboard-invite").click();
+        await b.getByTestId("whiteboard-accept").click();
+        await Promise.all(
+          [a, b].map(async (page, index) => {
+            const canvas = page.getByTestId("whiteboard-canvas");
+            await expect(canvas).toBeVisible();
+            const bounds = await canvas.boundingBox();
+            if (!bounds) throw new Error("Missing whiteboard bounds");
+            const x = bounds.x + bounds.width * (index ? 0.65 : 0.25);
+            const y = bounds.y + bounds.height * 0.4;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + 30, y + 20, { steps: 4 });
+            await page.mouse.up();
+          }),
+        );
+        for (const page of [a, b]) {
+          await expect(page.getByTestId("whiteboard-object")).toHaveCount(2);
+        }
+        await a.getByRole("button", { name: "Preview PNG" }).click();
+        const preview = a.getByRole("img", { name: "Preview PNG" });
+        await expect(preview).toBeVisible();
+        // Decode the exported PNG, including actual ink on both halves.
+        expect(
+          await preview.evaluate(async (image: HTMLImageElement) => {
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = 320;
+            canvas.height = 180;
+            const ctx = canvas.getContext("2d")!;
+            ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const pixels = ctx.getImageData(
+              0,
+              0,
+              canvas.width,
+              canvas.height,
+            ).data;
+            const ink = [0, 0];
+            for (let i = 0; i < pixels.length; i += 4) {
+              if (
+                pixels[i + 3] === 255 &&
+                Math.min(...pixels.subarray(i, i + 3)) < 160
+              )
+                ink[(i / 4) % canvas.width < canvas.width / 2 ? 0 : 1]++;
+            }
+            return ink.every((count) => count > 0);
+          }),
+        ).toBe(true);
+        await a.getByRole("button", { name: "Back", exact: true }).click();
+        const retainedObject = b.getByTestId("whiteboard-object");
+        await a.getByTestId("whiteboard-undo").click();
+        await expect(retainedObject).toHaveCount(1);
+        await b.getByTestId("whiteboard-undo").click();
+        for (const page of [a, b]) {
+          await expect(page.getByTestId("whiteboard-object")).toHaveCount(0);
+          expect(
+            (await page.evaluate(() => window.__callMediaHarness.playback()))
+              .playing,
+          ).toBe(true);
+        }
+      }
+      if (scenario.name === "video") {
+        await a.evaluate(() => {
+          navigator.mediaDevices.getDisplayMedia = async () => {
+            const canvas = document.createElement("canvas");
+            canvas.width = 640;
+            canvas.height = 480;
+            const context = canvas.getContext("2d")!;
+            const stream = canvas.captureStream(10);
+            const track =
+              stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
+            track.getSettings = () => ({ displaySurface: "window" });
+            // Keep producing frames after replaceTrack attaches the sender.
+            // A single frame captured before attachment can be missed.
+            let alternate = false;
+            const draw = () => {
+              if (track.readyState === "ended") return;
+              context.fillStyle = alternate ? "#eb00eb" : "#ff00ff";
+              alternate = !alternate;
+              context.fillRect(0, 0, canvas.width, canvas.height);
+              track.requestFrame();
+              window.setTimeout(draw, 100);
+            };
+            draw();
+            window.__testWindowTrack = track;
+            return stream;
+          };
+        });
+        const share = a.getByTestId("call-window-share");
+        await share.click();
+        await expect(a.getByText("Sharing a window")).toBeVisible();
+        const receivesWindow = () =>
+          b
+            .locator("video")
+            .first()
+            .evaluate((video: HTMLVideoElement) => {
+              if (!video.videoWidth || video.readyState < 2) return null;
+              const canvas = document.createElement("canvas");
+              canvas.width = canvas.height = 1;
+              const context = canvas.getContext("2d")!;
+              context.drawImage(video, 0, 0, 1, 1);
+              const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+              return red > 200 && green < 60 && blue > 200;
+            });
+        await expect.poll(receivesWindow).toBe(true);
+        await share.click();
+        await expect(a.getByText("Sharing a window")).toHaveCount(0);
+        await expect
+          .poll(() => a.evaluate(() => window.__testWindowTrack?.readyState))
+          .toBe("ended");
+        await expect.poll(receivesWindow).toBe(false);
+        await share.click();
+        await expect(a.getByText("Sharing a window")).toBeVisible();
+      }
+      await (scenario.name === "video" ? b : a)
+        .getByTestId("call-hangup")
+        .click();
+      if (scenario.name === "video") {
+        await expect
+          .poll(() => a.evaluate(() => window.__testWindowTrack?.readyState))
+          .toBe("ended");
+      }
       for (const page of [a, b]) {
         await expect
           .poll(() => page.evaluate(() => window.__callMediaHarness.phase()))

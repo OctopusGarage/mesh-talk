@@ -1,17 +1,23 @@
 //! Bounded public fanout scheduling; durable work remains in the source journal.
-use crate::eventlog::ConversationId;
+use crate::{eventlog::ConversationId, node::channels::FanoutProgress};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 pub(super) const CAPACITY: usize = 128;
 pub(super) const WORKERS: usize = 2;
 
+#[derive(Default)]
+struct ActiveFanout {
+    refreshed: bool,
+    route_retry: Option<tokio::time::Instant>,
+}
 /// Only the source journal's bounded group index supplies observations. Remembered
 /// sequences therefore have at most its 100,000 distinct source groups. No event
 /// bodies, transmission confirmations or additional durable jobs live here.
 #[derive(Default)]
 pub(super) struct FanoutQueue {
     queued: VecDeque<ConversationId>,
-    active: HashMap<ConversationId, bool>,
+    active: HashMap<ConversationId, ActiveFanout>,
+    route_after: HashMap<ConversationId, tokio::time::Instant>,
     seen: HashMap<ConversationId, u64>,
     retry_at: HashMap<ConversationId, (tokio::time::Instant, u64)>,
 }
@@ -70,7 +76,7 @@ impl FanoutQueue {
             return true;
         }
         if let Some(refresh) = self.active.get_mut(&group) {
-            *refresh = true;
+            refresh.refreshed = true;
         } else if !self.queued.contains(&group) {
             if self.queued.len() >= CAPACITY {
                 return false;
@@ -78,6 +84,7 @@ impl FanoutQueue {
             self.queued.push_back(group);
         }
         self.retry_at.remove(&group);
+        self.route_after.remove(&group);
         self.seen.insert(group, sequence);
         true
     }
@@ -92,16 +99,26 @@ impl FanoutQueue {
             .iter()
             .position(|group| self.retry_at.get(group).is_none_or(|(at, _)| *at <= now))?;
         let group = self.queued.remove(index)?;
-        self.active.insert(group, false);
+        self.active.insert(group, ActiveFanout::default());
         Some(group)
     }
 
     /// Keep the observed revision pending after local admission backpressure.
     /// Overflow returns ownership to the existing durable journal cursor.
+    #[cfg(test)]
     pub(super) fn defer(&mut self, group: ConversationId) -> bool {
-        let refreshed = self.active.remove(&group) == Some(true);
+        self.defer_progress(group, FanoutProgress::Deferred)
+    }
+
+    pub(super) fn defer_progress(
+        &mut self,
+        group: ConversationId,
+        progress: FanoutProgress,
+    ) -> bool {
+        let active = self.active.remove(&group).unwrap_or_default();
         if self.queued.len() >= CAPACITY {
             self.seen.remove(&group);
+            self.route_after.remove(&group);
             self.retry_at.remove(&group);
             return false;
         }
@@ -109,18 +126,21 @@ impl FanoutQueue {
         // Keep failure history only while this exact revision is pending.
         // A newer revision or semantic route wake during the worker wins over
         // the old completion and must not inherit its cooldown.
-        if !refreshed {
-            let seconds = self
-                .retry_at
-                .get(&group)
-                .map_or(1, |(_, seconds)| (seconds * 2).min(300));
-            self.retry_at.insert(
-                group,
-                (
-                    tokio::time::Instant::now() + std::time::Duration::from_secs(seconds),
-                    seconds,
-                ),
-            );
+        if !active.refreshed {
+            let previous = self.retry_at.get(&group).map_or(0, |(_, seconds)| *seconds);
+            let (delay, seconds) = match progress {
+                FanoutProgress::More => (std::time::Duration::from_millis(500), previous),
+                FanoutProgress::Limited => (std::time::Duration::from_secs(300), previous),
+                _ => {
+                    let seconds = (previous * 2).clamp(1, 300);
+                    (std::time::Duration::from_secs(seconds), seconds)
+                }
+            };
+            let deadline = tokio::time::Instant::now() + delay;
+            let deadline = active
+                .route_retry
+                .map_or(deadline, |route| route.min(deadline));
+            self.retry_at.insert(group, (deadline, seconds));
         }
         true
     }
@@ -138,14 +158,37 @@ impl FanoutQueue {
     /// Coalesced semantic dependency changes release pending work, including
     /// one follow-up when a now-obsolete round is still owned by its worker.
     pub(super) fn wake_pending(&mut self) {
-        self.wake_pending_for(|_| true);
+        self.route_after.clear();
+        self.retry_at.clear();
+        for active in self.active.values_mut() {
+            active.refreshed = true;
+        }
     }
 
     pub(super) fn wake_pending_for(&mut self, mut affected: impl FnMut(ConversationId) -> bool) {
-        self.retry_at.retain(|group, _| !affected(*group));
-        for (group, refreshed) in &mut self.active {
-            if affected(*group) {
-                *refreshed = true;
+        let now = tokio::time::Instant::now();
+        // First contact is prompt. Route churn cannot erase learned failure
+        // delays. Further changes share one deadline per pending journal group.
+        let mut route_deadline = |group| {
+            let next = self.route_after.entry(group).or_insert(now);
+            if *next <= now {
+                *next = now + super::super::channels::CHANNEL_RECOVERY_MAX_INTERVAL;
+                now
+            } else {
+                *next
+            }
+        };
+        for group in &self.queued {
+            if let Some((at, _)) = self.retry_at.get_mut(group)
+                && affected(*group)
+            {
+                *at = (*at).min(route_deadline(*group));
+            }
+        }
+        for (group, active) in &mut self.active {
+            if !active.refreshed && affected(*group) {
+                let due = route_deadline(*group);
+                active.route_retry = Some(active.route_retry.map_or(due, |old| old.min(due)));
             }
         }
     }
@@ -154,7 +197,17 @@ impl FanoutQueue {
     /// Forget its observation so the caller can requeue the journal's latest row.
     pub(super) fn finished(&mut self, group: ConversationId) -> bool {
         self.retry_at.remove(&group);
-        if self.active.remove(&group) == Some(true) {
+        let active = self.active.remove(&group).unwrap_or_default();
+        if !active.refreshed
+            && let Some(due) = active.route_retry
+            && self.queued.len() < CAPACITY
+        {
+            self.queued.push_back(group);
+            self.retry_at.insert(group, (due, 0));
+            return false;
+        }
+        self.route_after.remove(&group);
+        if active.refreshed || active.route_retry.is_some() {
             self.seen.remove(&group);
             true
         } else {
@@ -195,6 +248,39 @@ mod tests {
         assert!(!queue.finished(first));
         assert!(queue.observe(first, 1));
         assert_eq!(queue.start_next(), None);
+        assert!(queue.next_retry().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn bounded_progress_keeps_its_owner_without_spending_failure_backoff() {
+        let mut queue = FanoutQueue::default();
+        let first = group(1);
+        queue.observe(first, 1);
+        for _ in 0..4 {
+            assert_eq!(queue.start_next(), Some(first));
+            assert!(queue.defer_progress(first, FanoutProgress::More));
+            assert_eq!(
+                queue.next_retry().unwrap() - tokio::time::Instant::now(),
+                std::time::Duration::from_millis(500)
+            );
+            tokio::time::advance(std::time::Duration::from_millis(500)).await;
+        }
+        assert_eq!(queue.start_next(), Some(first));
+        assert!(queue.defer(first));
+        assert_eq!(
+            queue.next_retry().unwrap() - tokio::time::Instant::now(),
+            std::time::Duration::from_secs(1)
+        );
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert_eq!(queue.start_next(), Some(first));
+        queue.defer_progress(first, FanoutProgress::Limited);
+        assert_eq!(
+            queue.next_retry().unwrap() - tokio::time::Instant::now(),
+            std::time::Duration::from_secs(300)
+        );
+        queue.wake_pending();
+        assert_eq!(queue.start_next(), Some(first));
+        assert!(!queue.finished(first));
         assert!(queue.next_retry().is_none());
     }
 
@@ -250,6 +336,30 @@ mod tests {
         queue.start_next();
         queue.finished(first);
         assert!(queue.retry_at.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn roster_churn_cannot_reset_failing_group_backoff_or_hide_new_work() {
+        let mut queue = FanoutQueue::default();
+        let g = group(1);
+        queue.observe(g, 1);
+        assert_eq!(queue.start_next(), Some(g));
+        queue.defer(g);
+        queue.wake_pending_for(|_| true);
+        assert_eq!(queue.start_next(), Some(g));
+        queue.wake_pending_for(|_| true);
+        queue.defer(g);
+        assert_eq!(queue.start_next(), None);
+        tokio::time::advance(std::time::Duration::from_secs(2)).await;
+        assert_eq!(queue.start_next(), Some(g));
+        queue.wake_pending_for(|_| true);
+        assert!(!queue.finished(g)); // newer route is retained behind its deadline
+        assert_eq!(queue.start_next(), None);
+        queue.observe(g, 2);
+        assert_eq!(queue.start_next(), Some(g));
+        assert!(!queue.finished(g));
+        assert!(queue.route_after.is_empty());
+        assert!(queue.next_retry().is_none());
     }
 
     #[test]
@@ -405,7 +515,9 @@ mod tests {
         assert_eq!(queue.queued.len(), 2);
         assert_eq!(queue.start_next(), Some(first));
         assert!(queue.observe(first, 3));
-        assert_eq!(queue.active.get(&first), Some(&false));
+        let active = &queue.active[&first];
+        assert!(!active.refreshed);
+        assert!(active.route_retry.is_none());
         assert!(queue.observe(first, 4));
         assert!(queue.observe(first, 5));
         assert_eq!(queue.queued.len(), 1);

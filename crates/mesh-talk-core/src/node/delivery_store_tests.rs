@@ -482,6 +482,80 @@ fn receipt_scope_cancellation_handles_queued_completed_raw_and_reused_logical_id
 }
 
 #[test]
+fn unchanged_outbox_owner_skips_rewalk_and_rechecks_foreign_rows_and_journal() {
+    let dir = tempfile::tempdir().unwrap();
+    let own = DeviceIdentity::from_secret_bytes([1; 32], [2; 32]).public();
+    let other = DeviceIdentity::from_secret_bytes([3; 32], [4; 32]).public();
+    let account = "a".repeat(32);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    for id in [7, 8, 9] {
+        store
+            .install_record(metadata_for(&outgoing(dir.path(), id)).unwrap())
+            .unwrap();
+        store.validate_owner(&own, &account).unwrap();
+    }
+    for _ in 0..8 {
+        store.validate_owner(&own, &account).unwrap();
+    }
+    assert_eq!(store.outbox_owner_scans, 1);
+    assert!(store.validate_owner(&other, &account).is_err());
+    assert!(store.validate_owner(&own, &"b".repeat(32)).is_err());
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.validate_owner(&own, &account).unwrap();
+    assert_eq!(store.outbox_owner_scans, 1);
+    let foreign = incoming(dir.path());
+    let DeliveryTransaction::Incoming {
+        receipt: Some(receipt),
+        ..
+    } = &foreign
+    else {
+        unreachable!()
+    };
+    store
+        .install_record(OutboxRecord::Receipt(receipt.clone()))
+        .unwrap();
+    assert!(store.validate_owner(&own, &account).is_err());
+    assert_eq!(store.outbox_owner_scans, 2);
+    store
+        .finish_receipt(receipt.conversation, receipt.original_event_id)
+        .unwrap();
+    store.validate_owner(&own, &account).unwrap();
+    store.begin(foreign).unwrap();
+    assert!(store.validate_owner(&own, &account).is_err());
+    assert_eq!(store.outbox_owner_scans, 3);
+}
+
+#[test]
+fn online_retry_requires_matching_edge_and_includes_exact_ten_day_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store
+        .install_record(metadata_for(&outgoing_with_own_fanout(dir.path(), 7)).unwrap())
+        .unwrap();
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let bob = DeviceIdentity::from_secret_bytes([3; 32], [4; 32]).public();
+    let now = 100 + RETRY_WINDOW_MS;
+    assert!(store.next_ready_destination(None, now).is_none());
+    store.queue_online_retries(&[(DeviceIdentity::generate().public(), now)], now);
+    assert!(store.next_ready_destination(None, now).is_none());
+    store.queue_online_retries(&[(bob.clone(), now)], now);
+    let (id, first, trigger) = store.next_ready_destination(None, now).unwrap();
+    assert_eq!(first.device, bob);
+    assert_eq!(trigger, SendTrigger::PeerOnline);
+    assert!(store.claim_destination(first.event_id, trigger));
+    assert!(store.next_ready_destination(None, now).is_none());
+    store.queue_online_retries(&[(bob.clone(), now)], now);
+    assert!(store.next_ready_destination(None, now + 1).is_none());
+    store.queue_online_retries(&[(bob, now + 1)], now + 1);
+    assert!(store.next_ready_destination(None, now + 1).is_none());
+    assert!(store.contains_destination(id, first.event_id));
+    store.mark_delivered_for(id, first.event_id).unwrap();
+    assert!(!store.contains_destination(id, first.event_id));
+}
+
+#[test]
 fn worker_rotates_messages_and_destinations_and_rebuilds_sparse_work_after_restart() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
@@ -827,6 +901,14 @@ fn account_conv() -> ConversationId {
 }
 
 fn outgoing(dir: &std::path::Path, n: u8) -> DeliveryTransaction {
+    outgoing_with_deadline(dir, n, None)
+}
+
+fn outgoing_with_deadline(
+    dir: &std::path::Path,
+    n: u8,
+    deadline: Option<u64>,
+) -> DeliveryTransaction {
     let alice = DeviceIdentity::from_secret_bytes([1; 32], [2; 32]);
     let bob = DeviceIdentity::from_secret_bytes([3; 32], [4; 32]);
     let ratchet = DmRatchet::new(RatchetSessions::open(&dir.join("sessions"), "pw").unwrap());
@@ -834,7 +916,7 @@ fn outgoing(dir: &std::path::Path, n: u8) -> DeliveryTransaction {
         "a".repeat(32),
         "b".repeat(32),
         [n; 32],
-        b"private body".to_vec(),
+        crate::expiry::wrap(b"private body", deadline),
     )
     .encode();
     let (wire, prepared) = ratchet
@@ -1234,8 +1316,7 @@ fn crash_after_metadata_before_secret_scrub_replays_without_duplicate_history() 
         DmRatchet::new(RatchetSessions::open(&dir.path().join("sessions"), "pw").unwrap());
     let mut sent = SentLog::open(&dir.path().join("sent"), "pw").unwrap();
     let mut received = ReceivedLog::open(&dir.path().join("received"), "pw").unwrap();
-    let blocker = dir.path().join("delivery-transactions.compact-tmp");
-    std::fs::create_dir(&blocker).unwrap();
+    store.journal.fail_replacements_for_test(true);
     assert!(
         store
             .recover_next(&mut ratchet, &mut log, &mut sent, &mut received)
@@ -1248,7 +1329,6 @@ fn crash_after_metadata_before_secret_scrub_replays_without_duplicate_history() 
         .len();
     drop(store);
     drop(ratchet);
-    std::fs::remove_dir(&blocker).unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
     let mut ratchet =
         DmRatchet::new(RatchetSessions::open(&dir.path().join("sessions"), "pw").unwrap());
@@ -1606,6 +1686,19 @@ fn legacy_device_transaction_preserves_optional_certified_account_binding() {
     }
 }
 
+#[test]
+fn expiry_watch_only_wakes_after_expiring_delivery_is_committed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let changes = store.subscribe_expiry_changes();
+    store.begin(outgoing(dir.path(), 5)).unwrap();
+    assert!(!changes.has_changed().unwrap());
+    store
+        .begin(outgoing_with_deadline(dir.path(), 7, Some(200)))
+        .unwrap();
+    assert!(changes.has_changed().unwrap());
+}
+
 #[cfg(unix)]
 #[test]
 fn failed_durable_intent_does_not_install_or_publish_status() {
@@ -1613,9 +1706,11 @@ fn failed_durable_intent_does_not_install_or_publish_status() {
     let parent = dir.path().join("profile");
     let moved = dir.path().join("moved");
     let mut store = DeliveryStore::open(&parent, "pw").unwrap();
-    let tx = outgoing(&parent, 7);
+    let changes = store.subscribe_expiry_changes();
+    let tx = outgoing_with_deadline(&parent, 7, Some(200));
     std::fs::rename(&parent, &moved).unwrap();
     assert!(store.begin(tx).is_err());
+    assert!(!changes.has_changed().unwrap());
     assert_eq!(store.status(EventId::new([7; 32])), None);
     std::fs::rename(&moved, &parent).unwrap();
     drop(store);
@@ -2635,4 +2730,52 @@ fn duplicate_group_file_reservation_does_not_resync_confirmed_outbox() {
     assert_eq!(store.file_cards().count(), 1);
     store.erase_file(card.conversation, card.id).unwrap();
     assert!(store.retain_incoming_group_file(card).is_err());
+}
+
+#[tokio::test]
+async fn retained_receipt_waits_for_original_then_authenticates_again() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let f = super::super::delivery_runtime_tests::ReceiptRetirementFixture::new(false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let message = {
+        let mut store = f.sender.delivery.lock().unwrap();
+        let message = store.message(f.logical).unwrap().clone();
+        *store = DeliveryStore::open(dir.path(), "pw").unwrap();
+        message
+    };
+    f.sender
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(f.receipt.clone())
+        .unwrap();
+    let opens = Arc::new(AtomicUsize::new(0));
+    let count = opens.clone();
+    *f.sender.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+        if phase == "delivery_receipt_open" {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    for _ in 0..4 {
+        f.sender.emit_new_messages(f.receipt.conversation_id);
+    }
+    assert_eq!(opens.load(Ordering::SeqCst), 1);
+    assert_eq!(f.pending(), vec![f.receipt.id]);
+    assert_eq!(f.sender.delivery_status(f.logical), None);
+    f.sender
+        .delivery
+        .lock()
+        .unwrap()
+        .install_record(OutboxRecord::Message(message))
+        .unwrap();
+    f.sender.emit_new_messages(f.receipt.conversation_id);
+    assert_eq!(opens.load(Ordering::SeqCst), 2);
+    assert!(f.pending().is_empty());
+    assert_eq!(
+        f.sender.delivery_status(f.logical),
+        Some(DeliveryStatus::Delivered)
+    );
 }

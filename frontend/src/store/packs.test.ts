@@ -470,6 +470,37 @@ it("waits for bundled preparation before declaring a selected public theme missi
   expect(use.getState().selectedTheme).toEqual(pack);
 });
 
+it("reuses unchanged catalog entries and publishes updated public versions", async () => {
+  const { parsePack } = await import("@/lib/pack");
+  const changed = parsePack(archive("public.changed", "Original"));
+  const stable = parsePack(archive("public.stable", "Stable"));
+  const { io } = memory();
+  io.publicCatalog = vi
+    .fn()
+    .mockResolvedValueOnce([changed, stable])
+    .mockResolvedValue([
+      { ...changed, version: "2.0.0", name: "Updated" },
+      { ...stable },
+    ]);
+  const use = createPacksStore(io);
+  use.getState().setScope("owner", "account");
+  await use.getState().load();
+  const initialStable = use
+    .getState()
+    .packs.find((pack) => pack.id === stable.id);
+
+  await use.getState().install(archive());
+  expect(
+    use.getState().packs.find((pack) => pack.id === changed.id),
+  ).toMatchObject({
+    version: "2.0.0",
+    name: "Updated",
+  });
+  expect(use.getState().packs.find((pack) => pack.id === stable.id)).toBe(
+    initialStable,
+  );
+});
+
 it("shares simultaneous reads and keeps the active theme on storage failure", async () => {
   const { parsePack } = await import("@/lib/pack");
   const pack = parsePack(archive());
@@ -806,4 +837,91 @@ it("retries a failed library metadata read without qualifying a write", async ()
     await store.applyLinked("test.library", null, version, () => true),
   ).toBe(true);
   expect(updates).toHaveBeenCalledTimes(1);
+});
+
+it("checks marketplace authorization in the write transaction and preserves the existing pack on failure", async () => {
+  const { io } = memory();
+  const store = createPacksStore(io).getState();
+  store.setScope("owner", "account");
+  const id = "test.library";
+  const first = {
+    url: "https://first.example/catalog.json",
+    sha256: "a".repeat(64),
+  };
+  const second = {
+    url: "https://second.example/catalog.json",
+    sha256: "b".repeat(64),
+  };
+  await store.install(archive(), undefined, {
+    expected: store.contentToken(id),
+    origin: first,
+    current: () => true,
+  });
+  const expected = store.contentToken(id);
+  expect(store.marketplaceOrigin(id)).toEqual(first);
+  await expect(
+    store.install(archive(), undefined, {
+      expected,
+      origin: second,
+      current: () => false,
+    }),
+  ).rejects.toThrow("Installed pack or marketplace changed");
+  expect(store.marketplaceOrigin(id)).toEqual(first);
+
+  await expect(
+    store.install(archive(), undefined, {
+      expected,
+      origin: second,
+      current: () => true,
+    }),
+  ).rejects.toThrow("Confirm replacement");
+  expect(store.marketplaceOrigin(id)).toEqual(first);
+
+  await store.install(archive(id, "Local replacement"));
+  await expect(
+    store.install(archive(), undefined, {
+      expected,
+      origin: second,
+      current: () => true,
+    }),
+  ).rejects.toThrow("Installed pack or marketplace changed");
+  expect((await store.readPack(id))?.name).toBe("Local replacement");
+  expect(store.marketplaceOrigin(id)).toBeUndefined();
+});
+
+it("preserves source metadata only when linked bytes match the installed marketplace archive", async () => {
+  const { io, libraries } = memory();
+  const store = createPacksStore({
+    ...io,
+    get: async (scope, id) =>
+      libraries.get(`${scope.owner}:${scope.account}`)?.get(id),
+  }).getState();
+  store.setScope("owner", "account");
+  const id = "test.library";
+  const bytes = archive();
+  const { digest } = await import("@/lib/marketplace");
+  const origin = {
+    url: "https://source.example/catalog.json",
+    sha256: await digest(bytes),
+  };
+  await store.install(bytes, undefined, {
+    expected: store.contentToken(id),
+    origin,
+    current: () => true,
+  });
+  const [pending] = await store.pendingChanges();
+  await store.acknowledge(id, pending.sequence, version);
+  await expect(
+    store.applyLinked(id, bytes, { ...version, revision: 2 }, () => true),
+  ).resolves.toBe(true);
+  expect(store.marketplaceOrigin(id)).toEqual(origin);
+  await expect(
+    store.applyLinked(
+      id,
+      archive(id, "Remote rewrite"),
+      { ...version, revision: 3 },
+      () => true,
+    ),
+  ).resolves.toBe(true);
+  expect(store.marketplaceOrigin(id)).toBeUndefined();
 });

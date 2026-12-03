@@ -21,6 +21,21 @@ fn emit_info(logger: &dyn log::Log, args: std::fmt::Arguments<'_>) {
     }
 }
 
+pub(super) fn startup_phase_clock(scope: &'static str) -> impl Fn(&'static str) + Copy {
+    let clock = (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
+        == Some(std::ffi::OsStr::new("1")))
+    .then(Instant::now);
+    move |phase| {
+        if let Some(clock) = clock {
+            log::info!(
+                target: "mesh_talk_core::runtime_startup",
+                "runtime_startup phase={phase} elapsed_ms={} scope={scope}",
+                clock.elapsed().as_millis()
+            );
+        }
+    }
+}
+
 const INTERVAL: Duration = Duration::from_secs(30);
 const ROWS: usize = 64;
 
@@ -29,10 +44,14 @@ const RECENT_IDS: usize = 4096;
 struct ChurnObservation {
     counts: [u64; 32],
     queries: [u64; 28],
-    receive: [u64; 34],
+    receive: [u64; 60],
     recent: HashSet<(ConversationId, EventId)>,
     fifo: VecDeque<(ConversationId, EventId)>,
     repeats: u64,
+    // Opt-in only. Slot collisions evict observations and can undercount repeats.
+    custody_slots: Vec<Option<([u8; 32], ConversationId, EventId)>>,
+    custody_repeats: u64,
+    file_custody_probes: u64,
 }
 
 impl Default for ChurnObservation {
@@ -40,10 +59,13 @@ impl Default for ChurnObservation {
         Self {
             counts: [0; 32],
             queries: [0; 28],
-            receive: [0; 34],
+            receive: [0; 60],
             recent: HashSet::new(),
             fifo: VecDeque::new(),
             repeats: 0,
+            custody_slots: Vec::new(),
+            custody_repeats: 0,
+            file_custody_probes: 0,
         }
     }
 }
@@ -121,6 +143,19 @@ pub(super) struct OrderWorkObserver {
 }
 
 impl OrderWorkObserver {
+    #[cfg(test)]
+    pub(super) fn range_query_counts(&self) -> [u64; 6] {
+        [
+            reason::QUERY_VIEW_NEW,
+            reason::QUERY_VIEW_ABSENT,
+            reason::QUERY_STAMP_MISS,
+            reason::QUERY_VIEW_INVALID,
+            reason::QUERY_VIEW_REUSED,
+            reason::QUERY_VIEW_RETAINED,
+        ]
+        .map(|class| self.churn.queries[class - 32])
+    }
+
     #[cfg(test)]
     pub(super) fn for_test() -> Mutex<Self> {
         Mutex::new(Self {
@@ -213,6 +248,26 @@ pub(in crate::node) mod reason {
     pub const CHANNEL_SYNC_TIMEOUT: usize = 91;
     pub const CHANNEL_SYNC_STORE_FAILED: usize = 92;
     pub const CHANNEL_SYNC_PROTOCOL_FAILED: usize = 93;
+    pub const HISTORY_AUTHORITY_CHECK: usize = 94;
+    pub const HISTORY_CUSTODY_PROBE: usize = 95;
+    pub const HISTORY_CUSTODY_MISS: usize = 96;
+    pub const RETAINED_PREFIX_BATCH: usize = 97;
+    pub const VIEW_REJECT_REPOSITORY: usize = 98;
+    pub const VIEW_REJECT_POLICY: usize = 99;
+    pub const VIEW_CHANGED_DESTRUCTIVE: usize = 100;
+    pub const VIEW_CHANGED_ROSTER: usize = 101;
+    pub const VIEW_CHANGED_PROOFS: usize = 102;
+    pub const VIEW_CHANGED_FILES: usize = 103;
+    pub const VIEW_CHANGED_CONTROLS: usize = 104;
+    pub const VIEW_CHANGED_RECEIPTS: usize = 105;
+    pub const VIEW_CHANGED_MEMBERS: usize = 106;
+    pub const FANOUT_ACCOUNT_COMPLETE: usize = 107;
+    pub const FANOUT_REPLAY_COMPLETE: usize = 111;
+    pub const REPLAY_METADATA_INPUT: usize = 115;
+    pub const REPLAY_NETWORK_INPUT: usize = 116;
+    pub const REPLAY_ROSTER_INPUT: usize = 117;
+    pub const REPLAY_AVAILABILITY_INPUT: usize = 118;
+    pub const REPLAY_MAINTENANCE_INPUT: usize = 119;
     pub const QUERY_STAMP_UNKNOWN: usize = 32;
     pub const QUERY_META_HIT: usize = 33;
     pub const QUERY_META_MISS: usize = 34;
@@ -289,6 +344,46 @@ impl Node {
         }
     }
 
+    pub(in crate::node) fn observe_history_custody_probe(
+        &self,
+        relay: [u8; 32],
+        mailbox: ConversationId,
+        outer: EventId,
+        file: bool,
+    ) {
+        let Some(slot) = &self.order_work_observation else {
+            return;
+        };
+        if let Ok(mut observer) = slot.try_lock() {
+            let churn = &mut observer.churn;
+            churn.record(reason::HISTORY_CUSTODY_PROBE, None);
+            if file {
+                churn.file_custody_probes = churn.file_custody_probes.saturating_add(1);
+            }
+            const SLOTS: usize = 1024;
+            if churn.custody_slots.is_empty() {
+                churn.custody_slots.resize(SLOTS, None);
+            }
+            let id = outer.as_bytes();
+            let index = usize::from(u16::from_be_bytes([id[0], id[1]])) % SLOTS;
+            let key = (relay, mailbox, outer);
+            if churn.custody_slots[index].replace(key) == Some(key) {
+                churn.custody_repeats = churn.custody_repeats.saturating_add(1);
+            }
+        }
+    }
+
+    pub(super) fn observe_mailbox_work_count(&self, class: usize, count: u64) {
+        let Some(slot) = &self.order_work_observation else {
+            return;
+        };
+        if let Ok(mut observer) = slot.try_lock()
+            && let Some(total) = observer.churn.counts.get_mut(class)
+        {
+            *total = total.saturating_add(count);
+        }
+    }
+
     pub(super) fn observe_distribution_origin(
         &self,
         origin: &'static std::panic::Location<'static>,
@@ -336,13 +431,15 @@ impl Node {
         let receive = observer.churn.receive;
         let repeats = observer.churn.repeats;
         let recent = observer.churn.recent.len();
+        let custody_repeats = observer.churn.custody_repeats;
+        let file_probes = observer.churn.file_custody_probes;
         let distribution_origins = observer.distribution_origins.clone();
         let distribution_origin_overflow = observer.distribution_origin_overflow;
         drop(observer);
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} distribution_origins={:?} distribution_origin_overflow={} age_ms={}",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={}",
                 receive,
                 counts,
                 queries,
@@ -697,7 +794,7 @@ mod tests {
         assert_eq!(
             node.distribute_channel_confirming(unknown, &[], None)
                 .now_or_never(),
-            Some(false)
+            Some(crate::node::channels::FanoutProgress::Deferred)
         );
         let sites = node
             .order_work_observation
@@ -737,13 +834,16 @@ mod tests {
                     && row.contains("work_observation.rs")),
             "static origins survive a busy supplemental repository"
         );
+        // Cancelling the first poll does not cancel its admitted blocking
+        // metadata turn. Its real owner must retire before exclusive mutation.
+        node.runtime_work.drain().await;
         std::sync::Arc::get_mut(&mut node)
             .unwrap()
             .order_work_observation = None;
         assert_eq!(
             node.distribute_channel_confirming(unknown, &[], None)
                 .now_or_never(),
-            Some(false)
+            Some(crate::node::channels::FanoutProgress::Deferred)
         );
         let capture = OwnerCapture(Mutex::new(Vec::new()));
         node.observe_order_work_with_logger(&capture);
@@ -821,14 +921,21 @@ mod tests {
         observation.record(reason::RECEIVE_DRAIN_START, None);
         observation.record(reason::RECEIVE_WATCH_ABORT, None);
         observation.record(reason::CHANNEL_SYNC_PROTOCOL_FAILED, None);
-        observation.record(100, None);
+        observation.record(reason::VIEW_CHANGED_MEMBERS, None);
+        observation.record(reason::REPLAY_MAINTENANCE_INPUT, None);
+        observation.record(reason::REPLAY_MAINTENANCE_INPUT + 1, None);
         observation.record(usize::MAX, None);
         assert_eq!(observation.counts[0], 1);
         assert_eq!(observation.queries[1], 1);
         assert_eq!(observation.receive[0], 1);
         assert_eq!(observation.receive[19], 1);
         assert_eq!(observation.receive[33], 1);
-        assert_eq!(observation.receive.iter().sum::<u64>(), 3);
+        assert_eq!(observation.receive[reason::VIEW_CHANGED_MEMBERS - 60], 1);
+        assert_eq!(
+            observation.receive[reason::REPLAY_MAINTENANCE_INPUT - 60],
+            1
+        );
+        assert_eq!(observation.receive.iter().sum::<u64>(), 5);
         observation.receive[0] = u64::MAX;
         observation.record(reason::RECEIVE_DRAIN_START, None);
         assert_eq!(observation.receive[0], u64::MAX);

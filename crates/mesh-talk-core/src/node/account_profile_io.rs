@@ -6,13 +6,45 @@ use crate::eventlog::LogError;
 use crate::node::profile::ProfilePayload;
 
 impl Node {
+    /// Presentation-only identity lookup, including retained verified routes.
+    /// Never use a display name as authentication or delivery authority.
+    pub fn peer_display_identity(&self, device: &str) -> (Option<String>, Option<String>) {
+        let peer = self.routing_peer(device);
+        let historical = if peer.is_none() {
+            self.historical_dm_peers()
+                .into_iter()
+                .find(|proof| proof.public().user_id() == device)
+        } else {
+            None
+        };
+        let account = peer
+            .as_ref()
+            .and_then(|peer| peer.account_id.clone())
+            .or_else(|| historical.as_ref().and_then(|proof| proof.account_id()));
+        let name = account
+            .as_deref()
+            .and_then(|account| self.account_display_name(account).ok().flatten())
+            .or_else(|| peer.map(|peer| peer.name))
+            .or_else(|| historical.map(|proof| proof.name));
+        (account, name)
+    }
+
+    /// Point lookup for host presentation; does not enumerate or replay groups.
+    pub fn channel_display_name(&self, channel: crate::eventlog::ConversationId) -> Option<String> {
+        self.channels
+            .lock()
+            .expect("channels mutex not poisoned")
+            .state(&channel)
+            .map(|state| state.name().to_owned())
+    }
+
     /// Best known presentation name for an account, including offline contacts.
     /// Names are descriptive and may be shared by different account identities.
     pub fn account_display_name(&self, account_id: &str) -> Result<Option<String>, LogError> {
-        if let Some(profile) = self.account_profile(account_id)?
-            && !profile.display_name.trim().is_empty()
+        if let Some(name) = self.profile_display_name(account_id)?
+            && !name.trim().is_empty()
         {
-            return Ok(Some(profile.display_name));
+            return Ok(Some(name));
         }
         let live = self
             .roster
@@ -42,11 +74,29 @@ impl Node {
             .min())
     }
 
-    pub fn account_profile(&self, account_id: &str) -> Result<Option<AccountProfile>, LogError> {
+    /// Observe committed changes to this account's current signed profile.
+    pub fn subscribe_own_account_profile_changes(&self) -> tokio::sync::watch::Receiver<()> {
+        self.profiles
+            .lock()
+            .expect("profiles mutex not poisoned")
+            .subscribe_own_changes(self.account_id())
+    }
+
+    pub(in crate::node) fn profile_display_name(
+        &self,
+        account_id: &str,
+    ) -> Result<Option<String>, LogError> {
         #[cfg(test)]
         if let Some(hook) = self.profile_read_hook.lock().unwrap().take() {
             hook();
         }
+        self.profiles
+            .lock()
+            .expect("profiles mutex not poisoned")
+            .display_name(account_id)
+    }
+
+    pub fn account_profile(&self, account_id: &str) -> Result<Option<AccountProfile>, LogError> {
         self.profiles
             .lock()
             .expect("profiles mutex not poisoned")
@@ -231,19 +281,18 @@ impl Node {
         + Send,
     ) -> Result<(), NodeError> {
         let mut deliveries = Vec::new();
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let mut store = self.profiles.lock().expect("profiles mutex not poisoned");
             let current_name = store
                 .get(&self.account_id())?
                 .map(|profile| profile.display_name);
             let name = display_name
-                .clone()
                 .or(current_name)
-                .or_else(|| initial_display_name.clone())
+                .or(initial_display_name)
                 .ok_or_else(|| {
                     NodeError::InvalidInput("account profile is not initialized".into())
                 })?;
-            let profile = self.save_profile_local(&mut store, name, bio.clone())?;
+            let profile = self.save_profile_local(&mut store, name, bio)?;
             drop(store);
             for peer in self.profile_fanout_targets() {
                 if let Some(conversation) = self.prepare_account_profile_delivery(&peer, &profile) {
@@ -252,10 +301,7 @@ impl Node {
             }
             Ok(())
         })?;
-        for (peer, conversation) in deliveries {
-            let _ = self.deliver_direct(&peer, conversation).await;
-            let _ = self.replicate_to_post_office(conversation).await;
-        }
+        self.flush_published_profile(deliveries).await;
         Ok(())
     }
 

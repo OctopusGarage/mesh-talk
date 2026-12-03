@@ -121,9 +121,9 @@ impl super::Node {
         if changed {
             self.clear_bridge_introductions();
             self.storage.database().maintenance_waker().notify();
+            self.bridge_notify.notify_one();
+            self.delivery_notify.notify_one();
         }
-        self.bridge_notify.notify_one();
-        self.delivery_notify.notify_one();
         Ok(())
     }
 
@@ -192,7 +192,7 @@ impl super::Node {
 #[cfg(test)]
 pub async fn serve_relay_connection<IO>(channel: SecureChannel<IO>, store: Arc<Mutex<PostOffice>>)
 where
-    IO: AsyncRead + AsyncWrite + Unpin,
+    IO: AsyncRead + AsyncWrite + Unpin + Send,
 {
     serve_relay_or_bridge_connection(channel, store, None).await;
 }
@@ -203,7 +203,7 @@ pub(super) async fn serve_relay_or_bridge_connection<IO>(
     store: Arc<Mutex<PostOffice>>,
     directory: Option<Arc<Mutex<BridgeDirectory>>>,
 ) where
-    IO: AsyncRead + AsyncWrite + Unpin,
+    IO: AsyncRead + AsyncWrite + Unpin + Send,
 {
     serve_relay_or_bridge_connection_with_trust(channel, store, directory, None, None).await;
 }
@@ -221,7 +221,7 @@ async fn serve_relay_or_bridge_connection_with_trust<IO>(
     federation_trust: Option<RelayTrust>,
     origin_signer: Option<&DeviceIdentity>,
 ) where
-    IO: AsyncRead + AsyncWrite + Unpin,
+    IO: AsyncRead + AsyncWrite + Unpin + Send,
 {
     let mut first = match tokio::time::timeout(RELAY_IDLE_TIMEOUT, channel.recv()).await {
         Ok(Ok(bytes)) => bytes,
@@ -243,38 +243,7 @@ async fn serve_relay_or_bridge_connection_with_trust<IO>(
     }
     if bridge_directory::is_request(&first) {
         if let Some(directory) = directory {
-            let response = {
-                let mut directory = directory
-                    .lock()
-                    .expect("bridge directory lock not poisoned");
-                let peers = directory.register(
-                    channel.peer_identity(),
-                    channel.peer_announcement(),
-                    channel.peer_publicly_visible(),
-                    std::time::Instant::now(),
-                );
-                peers.and_then(|peers| {
-                    if !directory.apply_origin_request(
-                        &first,
-                        channel.peer_identity(),
-                        origin_signer,
-                        crate::node::discovery_origin::unix_now(),
-                    ) {
-                        return None;
-                    }
-                    directory.encode_snapshot(&first, &peers)
-                })
-            };
-            if let Some(response) = response {
-                for page in response {
-                    if !matches!(
-                        tokio::time::timeout(RELAY_IDLE_TIMEOUT, channel.send(&page)).await,
-                        Ok(Ok(()))
-                    ) {
-                        break;
-                    }
-                }
-            }
+            let _ = bridge_directory::serve(&mut channel, &directory, &first, origin_signer).await;
         }
         return;
     }

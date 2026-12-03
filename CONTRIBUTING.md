@@ -30,8 +30,9 @@ Common loops:
 ```bash
 make tauri-dev      # run the desktop app (backend + frontend) with hot reload
 make frontend-dev   # frontend only (Vite dev server)
+# Give each CLI node its own directory for its identity, account and history.
 cargo run -p mesh-talk-core --bin mesh-talk-node -- \
-  --keystore /tmp/alice.keystore --password pw --name alice
+  --keystore /tmp/mesh-talk-alice/device.keystore --password pw --name alice
 ```
 
 ## Build, test, lint
@@ -41,7 +42,7 @@ cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 | `make build`                                                                   | `cargo build --release`                                             |
 | `make test-focused TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` | Affected Rust unit tests during development                         |
 | `cd frontend && npm test -- src/features/chat/settingsDialogSession.test.ts`   | Affected frontend unit test file                                    |
-| `make test`                                                                    | Full Rust workspace suite before PR submission or in CI             |
+| `make test`                                                                    | Full Rust workspace suite, run locally or in CI before merge             |
 | `make e2e`                                                                     | Multi-process backend E2E (real `mesh-talk-node` rigs over UDP/TCP) |
 | `make lint`                                                                    | `cargo clippy --workspace --all-targets -- -D warnings`             |
 | `make format`                                                                  | `cargo fmt` + `prettier` on the frontend                            |
@@ -49,31 +50,18 @@ cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 
 ### Test layers
 
-1. **Unit** — `cargo test -p mesh-talk-core --lib` (fast: test builds use cheap KDF
-   params via `cfg(test)` / the `fast-test-kdf` feature, so the security KDF is real in
-   release but instant in tests).
-2. **Backend E2E** — `make e2e`: the `#[ignore]`d multi-process rigs (two-node DM,
-   history-across-restart, post-office offline delivery). Run for explicit validation,
-   PR/release gates, or CI (`e2e-backend.yml`).
-3. **UI E2E** — `cd frontend && npm run e2e`: Playwright drives the real React app against
-   mocked Tauri IPC and walks the full business flow. It includes large-roster stress,
-   keyboard and touch checks, theme snapshots with explicit pack fixtures, and representative WCAG A/AA scans.
-   Add stable `data-testid` selectors for controls exercised by browser tests. CI runs
-   them in `e2e-ui.yml`.
-4. **Fuzz** — `cargo check --manifest-path fuzz/Cargo.toml --bins` compiles the decoder
-   targets on stable Rust. The weekly or manual Fuzz workflow runs them under nightly
-   libFuzzer; see [`fuzz/README.md`](fuzz/README.md).
+Use the [testing guidelines](specifications/testing_guidelines.md) for unit test placement
+and focused commands. Backend E2E exercises real node processes over UDP and TCP.
+Playwright drives React with mocked Tauri IPC. Use the [platform guide](docs/platform-validation.md)
+for native WebView checks and the [fuzz guide](fuzz/README.md) for decoder testing.
 
-> **CPU note.** `.cargo/config.toml` caps `jobs`/`RUST_TEST_THREADS` so a parallel build
-> doesn't saturate the machine; for ad-hoc runs prefer `cargo test -- --test-threads=2`.
-> Filter while iterating with the `make test-focused` selectors above.
-> See the [feedback loop](docs/testing-feedback-loop.md)
-> and [script index](scripts/README.md) for the gate triggers.
+The [testing feedback loop](docs/testing-feedback-loop.md) explains when to run
+each layer. The [script index](scripts/README.md) lists the entry points.
 
 ## Coding style
 
 - **Rust**: `cargo fmt` (4-space indent, `snake_case` modules, `UpperCamelCase`
-  types) and `cargo clippy --all-targets -- -D warnings`. Keep unit tests inline in a
+  types) and `make lint`. Keep unit tests inline in a
   `#[cfg(test)] mod tests`.
 - **Frontend**: `npx prettier --write src/` in `frontend/`.
 - Match the surrounding code; see `specifications/development_conventions.md`.
@@ -97,21 +85,22 @@ Quick local equivalents are wrapped in the **`/audit`** Claude command.
 Use the [canonical glossary](CONTEXT.md) and [DDD conventions](docs/domain-design.md)
 for domain terms, identity kinds and identifier translations. See
 [module ownership](docs/module-boundaries.md) for layering and
-[`AGENTS.md`](AGENTS.md) for repository conventions. The frontend talks
-to the backend only through Tauri `commands`; networking changes (`udp`, `tcp`,
-discovery, reconnection) should mirror the docs under `specifications/`.
+[`AGENTS.md`](AGENTS.md) for repository conventions. The frontend invokes Tauri
+commands and subscribes to host events. Follow the [event-driven design guide](docs/event-driven-design.md)
+when adding a listener and the [network design reference](docs/network-design-reference.md)
+when changing discovery or transport.
 
 ## Commit & pull request guidelines
 
-- **Sign commits with GPG** (`git commit -S`). `make dev` enables `commit.gpgsign`; the
-  `commit-msg` and `pre-push` hooks reject unsigned commits. No key yet?
-  `gpg --full-generate-key`, then `git config --global user.signingkey <KEY_ID>`.
+- Sign commits with GPG (`git commit -S`). See [signing and hooks](specifications/git_standards.md#signing--hooks) for key setup and enforcement.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) with scopes,
   e.g. `feat(network): …`, `fix(contacts): …`. See
   `specifications/git_standards.md`.
 - Squash WIP commits; link related issues.
-- Run `make check` before requesting review, and state the validation commands
-  you ran in the PR (minimum `make test`).
+- Run the affected checks and record the commands, results and remaining evidence in the PR.
+  Publish the committed candidate with `./scripts/create-pr.sh -- <gh pr create options>`.
+  See the [validation stages](docs/testing-feedback-loop.md#validation-stages-and-agent-responsibilities)
+  for optional full local preflight and required checks before merge.
 - Networking changes should ship an integration assertion proving discovery or
   relay behavior.
 
@@ -127,8 +116,8 @@ Managed builds and tests share a five-build archive limit and a 40 GiB compiler
 cache budget across registered checkouts/worktrees. Preview with
 `make clean-builds-dry-run`; apply with `make clean-builds`. The coordinated policy
 protects active builds and preserves binaries, bundles and application data.
-See [build retention](docs/build-retention.md) for configuration and the optional
-macOS schedule. `MT_TARGET_CLEAN=0` disables cleanup.
+See [build retention](docs/build-retention.md) for configuration and the macOS
+cleanup schedule installed by `make dev`. `MT_TARGET_CLEAN=0` disables cleanup.
 
 ## Sharing customization packs
 

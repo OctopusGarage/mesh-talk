@@ -485,16 +485,40 @@ impl Node {
                 status_changed = true;
             }
         }
+        // Both custody owners depend on membership and unknown documents.
+        // Only message custody consumes holder reports.
+        if !matches!(
+            domain,
+            Some(
+                AccountDocumentDomain::Draft
+                    | AccountDocumentDomain::ReadReceipt
+                    | AccountDocumentDomain::CustomizationPack
+                    | AccountDocumentDomain::AvatarOverride
+                    | AccountDocumentDomain::DeviceHostname
+            )
+        ) {
+            self.channel_custody_document_revision
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+            if domain != Some(AccountDocumentDomain::ChannelCustody) {
+                self.group_file_delivery
+                    .document_revision
+                    .fetch_add(1, std::sync::atomic::Ordering::Release);
+            }
+        }
         self.account_document_updates
             .send_modify(|r| *r = r.wrapping_add(1));
         self.account_sync_notify.notify_one();
-        let narrow = matches!(
-            domain,
-            Some(AccountDocumentDomain::Draft | AccountDocumentDomain::CustomizationPack)
-        );
+        use super::ui_state::DocumentUiScope;
+        let scope = match domain {
+            Some(AccountDocumentDomain::ReadReceipt) => DocumentUiScope::ReadReceipts,
+            Some(AccountDocumentDomain::Draft | AccountDocumentDomain::CustomizationPack) => {
+                DocumentUiScope::Documents
+            }
+            _ => DocumentUiScope::State,
+        };
         // One legacy wake and one cumulative desktop update; an actual phase
         // transition cannot be masked by the accompanying document invalidation.
-        self.ui_changes.documents(narrow, status_changed);
+        self.ui_changes.documents(scope, status_changed);
     }
     pub fn put_account_document_if(
         &self,
@@ -639,7 +663,7 @@ impl Node {
         })?;
         let result = result.ok_or_else(invalid)?;
         if changed {
-            self.documents_changed();
+            self.documents_changed_domain(Some(AccountDocumentDomain::ReadReceipt));
         }
         Ok(result)
     }

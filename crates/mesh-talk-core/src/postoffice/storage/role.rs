@@ -55,6 +55,7 @@ pub(crate) struct IndexedRelayState {
     work_changes: tokio::sync::watch::Sender<u64>,
     federation_cursors:
         std::sync::Mutex<std::collections::HashMap<FederationPeerKey, ConversationId>>,
+    ingest_health: std::sync::Mutex<super::super::diagnostics::FailureSeries>,
     ingest_observation: Option<[std::sync::atomic::AtomicU64; 5]>,
 }
 impl IndexedRelayState {
@@ -75,6 +76,7 @@ impl IndexedRelayState {
             limits: capacity::RelayLimits::default(),
             work_changes: tokio::sync::watch::channel(0).0,
             federation_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
+            ingest_health: Default::default(),
             ingest_observation: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
             .then(|| std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0))),
@@ -115,9 +117,6 @@ impl IndexedRelayState {
         })
     }
     fn observe_ingest(&self, result: &Result<AppendOutcome, LogError>) {
-        let Some(counts) = &self.ingest_observation else {
-            return;
-        };
         let index = match result {
             Ok(AppendOutcome::Appended) => 0,
             Ok(AppendOutcome::Duplicate) => 1,
@@ -130,6 +129,26 @@ impl IndexedRelayState {
                 | LogError::RelayEventTooLarge,
             ) => 3,
             Err(_) => 4,
+        };
+        if matches!(index, 0 | 4)
+            && log::log_enabled!(target: super::super::diagnostics::HEALTH_TARGET, log::Level::Warn)
+        {
+            let change = self.ingest_health.lock().ok().and_then(|mut health| {
+                if let Err(error) = result {
+                    health.failure_at(
+                        std::time::Instant::now(),
+                        super::super::diagnostics::failure_class(error),
+                    )
+                } else {
+                    health.recovery()
+                }
+            });
+            if let Some(change) = change {
+                change.emit("ingest_write");
+            }
+        }
+        let Some(counts) = &self.ingest_observation else {
+            return;
         };
         let mut current = counts[index].load(std::sync::atomic::Ordering::Relaxed);
         while let Err(observed) = counts[index].compare_exchange_weak(

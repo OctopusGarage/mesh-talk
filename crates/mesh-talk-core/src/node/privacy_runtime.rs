@@ -80,6 +80,7 @@ pub(in crate::node) struct PrivacyControl {
     pub generation: AtomicU64,
     pub projection_revision: AtomicU64,
     pub route_probe_cursor: AtomicU64,
+    pub route_probe_work: Arc<tokio::sync::Notify>,
     pub route_probe_retries: Mutex<super::privacy_routing::PrivateProbeRetries>,
     // Last: legacy privacy files and admission captures drop before storage.
     _storage: Option<Arc<crate::storage::profile::context::ProfileStorage>>,
@@ -92,6 +93,7 @@ impl Default for PrivacyControl {
             generation: AtomicU64::default(),
             projection_revision: AtomicU64::default(),
             route_probe_cursor: AtomicU64::default(),
+            route_probe_work: Arc::default(),
             route_probe_retries: Mutex::new(super::privacy_routing::private_probe_retries()),
             _storage: None,
         }
@@ -191,10 +193,39 @@ impl Node {
         {
             return Err(denied());
         }
-        let policy = PrivacyPolicy::open(&directory.join("privacy.policy"), password)?;
-        visibility.initialize_public(!policy.snapshot().invisible)?;
+        let policy_path = directory.join("privacy.policy");
+        let proof_path = directory.join("peer-proofs");
+        let route_path = directory.join("peer-routes");
+        let open_proofs = || PeerDirectory::open(&proof_path, password);
+        let open_routes = || super::privacy_routes::RouteCache::open(&route_path, password);
+        // Reopening existing files does independent, read-only work. Keep
+        // first-start creation and recovery of missing files ordered.
+        let (policy, proofs, routes) = if proof_path.is_file() && route_path.is_file() {
+            std::thread::scope(|scope| {
+                let proofs = scope.spawn(open_proofs);
+                let routes = scope.spawn(open_routes);
+                let policy = PrivacyPolicy::open(&policy_path, password);
+                (
+                    policy,
+                    Some(
+                        proofs
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                    ),
+                    Some(
+                        routes
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                    ),
+                )
+            })
+        } else {
+            (PrivacyPolicy::open(&policy_path, password), None, None)
+        };
+        let policy = policy?;
+        visibility.initialize_public(!policy.invisible())?;
         visibility.initialize_physical_lan_only(self.physical_lan_only())?;
-        let mut proofs = PeerDirectory::open(&directory.join("peer-proofs"), password)?;
+        let mut proofs = proofs.unwrap_or_else(open_proofs)?;
         proofs.record_own(own, &self.identity.public())?;
         for device in self.linked_devices() {
             proofs.authorize_linked_device(device.clone(), &self.account_id())?;
@@ -203,8 +234,9 @@ impl Node {
                 .expect("roster lock not poisoned")
                 .authorize_linked_account(&device.public, &device.certificate);
         }
-        let routes =
-            super::privacy_routes::RouteCache::open(&directory.join("peer-routes"), password)?;
+        let mut routes = routes.unwrap_or_else(open_routes)?;
+        let has_routes = !routes.is_empty();
+        routes.observe_first_route(self.privacy.route_probe_work.clone());
         let next = PrivacyState {
             policy,
             proofs,
@@ -218,6 +250,9 @@ impl Node {
         }
         *state = Some(next);
         drop(state);
+        if has_routes {
+            self.privacy.route_probe_work.notify_one();
+        }
         Ok(())
     }
     /// Return current local policy; unconfigured SDK nodes report the public default.
@@ -229,9 +264,11 @@ impl Node {
             .as_ref()
             .map(|s| s.policy.snapshot())
             .unwrap_or(PrivacySnapshot {
-                version: 1,
+                version: 2,
                 invisible: false,
                 allowed_accounts: Vec::new(),
+                contacts_only: false,
+                blocked_accounts: Vec::new(),
             })
     }
     /// Persist visibility and synchronize disclosure boundaries on a configured node.
@@ -268,7 +305,7 @@ impl Node {
         let (visibility, previous) = {
             let state = self.privacy.state.read().map_err(|_| denied())?;
             let state = state.as_ref().ok_or_else(denied)?;
-            (state.visibility.clone(), state.policy.snapshot().invisible)
+            (state.visibility.clone(), state.policy.invisible())
         };
         if previous == invisible {
             return authorize(&mut || Ok(()));
@@ -346,6 +383,70 @@ impl Node {
         }
         Ok(())
     }
+    /// Update personal admission under the same gate as receive operations.
+    pub async fn set_personal_privacy_guarded(
+        &self,
+        account: Option<&str>,
+        enabled: bool,
+        authorize: impl FnOnce(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()> + Send,
+    ) -> io::Result<()> {
+        let _wake = self.profile_policy_wake();
+        let _operation = self.privacy.gate.write().await;
+        authorize(&mut || {
+            if account == Some(self.account_id().as_str()) {
+                return Err(denied());
+            }
+            let mut guard = self
+                .privacy
+                .state
+                .write()
+                .expect("privacy lock not poisoned");
+            let state = guard.as_mut().ok_or_else(denied)?;
+            let changed = match account {
+                Some(account) => state.policy.set_blocked(account, enabled)?,
+                None => state.policy.set_contacts_only(enabled)?,
+            };
+            if changed {
+                self.privacy.generation.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn personal_contacts_only(&self) -> bool {
+        self.privacy
+            .state
+            .read()
+            .expect("privacy lock not poisoned")
+            .as_ref()
+            .is_some_and(|state| state.policy.contacts_only())
+    }
+
+    pub(super) fn personal_peer_allowed(
+        &self,
+        public: &PublicIdentity,
+        announcement: Option<&Announce>,
+    ) -> bool {
+        let guard = self
+            .privacy
+            .state
+            .read()
+            .expect("privacy lock not poisoned");
+        let Some(state) = guard
+            .as_ref()
+            .filter(|state| state.policy.has_personal_restrictions())
+        else {
+            return true;
+        };
+        let account = state.proofs.account_for(public).or_else(|| {
+            announcement
+                .filter(|proof| proof.public() == *public && proof.verify())
+                .and_then(Announce::account_id)
+        });
+        account.as_deref() == Some(self.account_id().as_str())
+            || state.policy.allows_personal(account.as_deref())
+    }
+
     /// Inspect current signed claims without persisting discovery or granting trust.
     pub fn account_binding_changes(&self, account: &str) -> Vec<AccountBindingChange> {
         let guard = self
@@ -748,7 +849,7 @@ impl Node {
         let Some(state) = state.as_ref() else {
             return true;
         };
-        if !state.policy.snapshot().invisible {
+        if !state.policy.invisible() {
             return true;
         }
         let account = state.proofs.account_for(public).or_else(|| {
@@ -759,6 +860,15 @@ impl Node {
         account.is_some_and(|a| a == self.account_id() || state.policy.allows(&a))
     }
     pub(in crate::node) fn group_member(&self, public: &PublicIdentity) -> Result<bool, LogError> {
+        self.visit_shared_group_members(|members| members.contains(public))
+    }
+
+    /// Visit each current local membership once, stopping when the caller has
+    /// resolved every requested peer. A partial scan cannot prove absence.
+    pub(in crate::node) fn visit_shared_group_members(
+        &self,
+        mut resolved: impl FnMut(&[PublicIdentity]) -> bool,
+    ) -> Result<bool, LogError> {
         let channel_ids = {
             let book = self.channels.lock().expect("channels lock not poisoned");
             book.channel_ids()
@@ -769,13 +879,13 @@ impl Node {
         let mut pending = false;
         let me = self.identity.public();
         for id in channel_ids {
-            let query = || -> Result<Option<bool>, LogError> {
+            let mut query = || -> Result<Option<bool>, LogError> {
                 // Retain the existing append/decision fence, but release it
                 // before preparation acquires its own channel/log guards.
                 let log = self.log.lock().expect("log lock not poisoned");
                 match self.channel_checkpoints.current_state(id)? {
                     Some(state) => Ok(Some(
-                        state.members().contains(public) && state.members().contains(&me),
+                        state.members().contains(&me) && resolved(state.members()),
                     )),
                     None => {
                         // A published non-local state cannot grant membership.
@@ -821,6 +931,16 @@ impl Node {
         book.departure_link(&self.user_id(), &public.user_id())
     }
     pub(in crate::node) fn known_account_allowed(&self, public: &PublicIdentity) -> bool {
+        if self
+            .privacy
+            .state
+            .read()
+            .expect("privacy lock not poisoned")
+            .as_ref()
+            .is_none_or(|state| !state.policy.invisible())
+        {
+            return true;
+        }
         let announce = self
             .roster
             .lock()
@@ -863,10 +983,8 @@ impl Node {
             .map(|scope| scope.is_some())
     }
     pub(in crate::node) fn file_scope_revision(&self) -> Result<(u64, u64), LogError> {
-        Ok((
-            self.files.lock().expect("files lock").revision()?,
-            self.manifest_scopes.revision()?,
-        ))
+        self.manifest_scopes
+            .revisions_with_offers(&self.files.lock().expect("files lock"))
     }
     // Incoming scopes are installed with their validated FILES row. This hint
     // invalidates existing network projections without retaining another copy.
@@ -908,10 +1026,16 @@ impl Node {
         {
             return Err(denied());
         }
-        let mut state = self.privacy.state.write().map_err(|_| denied())?;
-        if let Some(state) = state.as_mut() {
+        let mut guard = self.privacy.state.write().map_err(|_| denied())?;
+        if let Some(state) = guard.as_mut() {
             state.proofs.record_own(own, &self.identity.public())?;
-            state.own = own.clone();
+            if state.own != *own {
+                state.own = own.clone();
+                self.bridge_generation.fetch_add(1, Ordering::AcqRel);
+                drop(guard);
+                self.sessions.clear_directory();
+                self.bridge_notify.notify_one();
+            }
         }
         Ok(())
     }
@@ -922,35 +1046,34 @@ impl Node {
         {
             return false;
         }
+        let decide = |announce: Option<&Announce>| {
+            let privacy = self
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock not poisoned");
+            let Some(state) = privacy.as_ref().filter(|s| s.policy.invisible()) else {
+                return Some(true);
+            };
+            let account = state.proofs.account_for(public).or_else(|| {
+                announce
+                    .filter(|a| a.verify())
+                    .and_then(Announce::account_id)
+            })?;
+            Some(account == self.account_id() || state.policy.manually_allows(&account))
+        };
+        if let Some(allowed) = decide(None) {
+            return allowed;
+        }
+        // Only an unbound relay in invisible mode needs its signed announcement.
+        // Release the roster before checking the current policy and proofs again.
         let announce = self
             .roster
             .lock()
             .expect("roster lock not poisoned")
             .announcement(public)
             .cloned();
-        let state = self
-            .privacy
-            .state
-            .read()
-            .expect("privacy lock not poisoned");
-        let Some(state) = state.as_ref().filter(|s| s.policy.snapshot().invisible) else {
-            return true;
-        };
-        let account = state.proofs.account_for(public).or_else(|| {
-            announce
-                .as_ref()
-                .filter(|a| a.verify())
-                .and_then(Announce::account_id)
-        });
-        account.is_some_and(|id| {
-            id == self.account_id()
-                || state
-                    .policy
-                    .snapshot()
-                    .allowed_accounts
-                    .iter()
-                    .any(|a| a.id == id && a.source == PermissionSource::Manual)
-        })
+        decide(announce.as_ref()).unwrap_or(false)
     }
     fn admitted(&self, peer: &VerifiedPeer) -> Result<bool, LogError> {
         let binding_conflicts = {
@@ -1024,7 +1147,7 @@ impl Node {
             return Err(TransportError::IdentityMismatch);
         }
         let direct_route_allowed = |state: &PrivacyState| {
-            !state.policy.snapshot().invisible
+            !state.policy.invisible()
                 || announce.account_id().is_some_and(|account| {
                     account == self.account_id() || state.policy.allows(&account)
                 })
@@ -1130,12 +1253,22 @@ impl Node {
     pub async fn cached_peer_snapshot_async(
         &self,
     ) -> io::Result<Vec<crate::discovery::PeerRecord>> {
-        let snapshot = self.discovery_snapshot();
+        self.persist_captured_peers_async(self.discovery_snapshot())
+            .await
+    }
+
+    pub(in crate::node) async fn persist_captured_peers_async(
+        &self,
+        snapshot: (Vec<Announce>, Vec<crate::discovery::PeerRecord>),
+    ) -> io::Result<Vec<crate::discovery::PeerRecord>> {
         let privacy = self.privacy.clone();
         let work = self
             .runtime_work
             .admit()
             .ok_or_else(|| io::Error::other("node runtime retired"))?;
+        if snapshot.0.is_empty() && snapshot.1.is_empty() {
+            return Ok(Vec::new());
+        }
         #[cfg(test)]
         let hook = self.peer_snapshot_hook.lock().unwrap().take();
         work.spawn_blocking(move || {
@@ -1183,7 +1316,7 @@ impl Node {
         for proof in proofs {
             let key = (proof.ed25519_pub, proof.x25519_pub, proof.account_id());
             if proof.account_id().is_none() {
-                if !state.policy.snapshot().invisible
+                if !state.policy.invisible()
                     && proof.valid_presence()
                     && state.proofs.by_author(&proof.ed25519_pub).is_none()
                 {
@@ -1251,12 +1384,13 @@ impl Node {
         expected: &PublicIdentity,
         announce: Option<&crate::discovery::Announce>,
     ) -> Vec<std::net::SocketAddr> {
+        let peer_id = expected.user_id();
         let mut candidates = Vec::with_capacity(10);
         if let Some(preferred) = self
             .preferred_routes
             .lock()
             .expect("routes lock not poisoned")
-            .get(&expected.user_id())
+            .get(&peer_id)
             .copied()
         {
             candidates.push(preferred);
@@ -1267,7 +1401,7 @@ impl Node {
             .roster
             .lock()
             .expect("roster lock not poisoned")
-            .get(&expected.user_id())
+            .get(&peer_id)
             .filter(|peer| peer.public == *expected)
             .cloned()
         {
@@ -1296,8 +1430,7 @@ impl Node {
             candidates.extend(
                 state
                     .routes
-                    .routes()
-                    .into_iter()
+                    .routes_for(Some(&peer_id))
                     .filter(|(public, _)| public == expected)
                     .map(|(_, ip)| std::net::SocketAddr::new(ip, port)),
             );

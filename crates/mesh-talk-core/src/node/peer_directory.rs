@@ -588,23 +588,28 @@ impl PeerDirectory {
         Ok(())
     }
     pub(crate) fn account_for(&self, public: &PublicIdentity) -> Option<String> {
-        if let Some(linked) = self.linked_binding(&public.user_id()) {
+        let id = public.user_id();
+        if let Some(linked) = self.linked_binding(&id) {
             return (linked.public == *public).then(|| linked.certificate.account_id());
         }
-        let i = self
-            .records
-            .binary_search_by(|a| a.user_id.cmp(&public.user_id()))
-            .ok()?;
-        let record = &self.records[i];
+        let record = self.by_id(&id)?;
         (record.public() == *public)
             .then(|| record.account_id())
             .flatten()
     }
+
+    pub(crate) fn by_id(&self, id: &str) -> Option<&Announce> {
+        let index = self
+            .records
+            .binary_search_by(|proof| proof.user_id.as_str().cmp(id))
+            .ok()?;
+        Some(&self.records[index])
+    }
+
     pub(crate) fn by_author(&self, author: &[u8; 32]) -> Option<Announce> {
-        let id = PublicIdentity::user_id_from(author);
-        let i = self.records.binary_search_by(|a| a.user_id.cmp(&id)).ok()?;
-        let record = &self.records[i];
-        (record.ed25519_pub == *author).then(|| record.clone())
+        self.by_id(&PublicIdentity::user_id_from(author))
+            .filter(|proof| proof.ed25519_pub == *author)
+            .cloned()
     }
     pub(crate) fn announcements(&self) -> Vec<Announce> {
         self.records.clone()

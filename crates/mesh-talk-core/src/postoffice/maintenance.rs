@@ -1,5 +1,8 @@
 //! One owned bounded maintenance loop. No spawned blocking work can outlive it.
-use super::IndexedPostOffice;
+use super::{
+    IndexedPostOffice,
+    diagnostics::{FailureSeries, PHYSICAL_WORK_TARGET, failure_class},
+};
 use crate::{
     eventlog::LogError,
     postoffice::storage::{
@@ -69,6 +72,7 @@ fn physical_retry_pause(elapsed: Duration, failures: u32) -> Duration {
 }
 #[derive(Default)]
 struct PhysicalCleanup {
+    deferred: FailureSeries,
     active: bool,
     inspected_main: bool,
     checkpoint_pending: bool,
@@ -99,13 +103,14 @@ impl PhysicalCleanup {
                 stats.freelist_count,
             );
             if !self.active && !self.checkpoint_pending {
+                self.deferred.recovered("physical_cleanup");
                 self.failures = 0;
                 self.next_eligible = None;
                 return Ok(());
             }
             if self.active {
                 let progress = database.reclaim_pages(PhysicalReclaimBudget::default())?;
-                log::debug!(
+                log::debug!(target: PHYSICAL_WORK_TARGET,
                     "indexed relay physical cleanup: {} iterations, free pages {} -> {}, SQL pages {} -> {}",
                     progress.yielded_steps,
                     progress.before.freelist_count,
@@ -133,10 +138,13 @@ impl PhysicalCleanup {
                         tokio::time::Instant::now()
                             + physical_retry_pause(physical_started.elapsed(), self.failures),
                     );
-                    log::debug!("indexed relay physical checkpoint deferred: {progress:?}");
+                    self.deferred
+                        .failed("physical_cleanup", "checkpoint_pending");
+                    log::debug!(target: PHYSICAL_WORK_TARGET, "indexed relay physical checkpoint deferred: {progress:?}");
                     return Ok(());
                 }
             }
+            self.deferred.recovered("physical_cleanup");
             self.failures = 0;
             self.next_eligible = self.active.then(|| {
                 tokio::time::Instant::now() + physical_success_pause(physical_started.elapsed())
@@ -150,7 +158,7 @@ impl PhysicalCleanup {
                     tokio::time::Instant::now()
                         + physical_retry_pause(physical_started.elapsed(), self.failures),
                 );
-                log::warn!("indexed relay physical cleanup deferred: {error}");
+                self.deferred.failed("physical_cleanup", "database_busy");
                 Ok(())
             }
             result => result,
@@ -175,6 +183,8 @@ impl IndexedPostOffice {
         let mut hashes = DigestWorker::default();
         let mut failures = 0u32;
         let mut physical = PhysicalCleanup::default();
+        let mut archive_health = FailureSeries::default();
+        let mut maintenance_health = FailureSeries::default();
         let mut archive_failures = 0u32;
         let mut archive_retry_at: Option<tokio::time::Instant> = None;
         loop {
@@ -208,6 +218,7 @@ impl IndexedPostOffice {
                     staging_pending = progress.staging_pending;
                     match progress.archive {
                         ArchiveCleanupOutcome::Complete => {
+                            archive_health.recovered("archive_cleanup");
                             archive_failures = 0;
                             archive_retry_at = None;
                         }
@@ -218,10 +229,11 @@ impl IndexedPostOffice {
                                 tokio::time::Instant::now()
                                     + pause_for(Duration::ZERO, archive_failures),
                             );
-                            log::warn!("indexed relay archive cleanup deferred: {error}");
+                            archive_health.failed("archive_cleanup", failure_class(&error));
                         }
                     }
                 } else {
+                    archive_health.recovered("archive_cleanup");
                     archive_failures = 0;
                     archive_retry_at = None;
                 }
@@ -241,6 +253,7 @@ impl IndexedPostOffice {
             })();
             let (pending, deadline) = match slice {
                 Ok(result) => {
+                    maintenance_health.recovered("maintenance");
                     failures = 0;
                     result
                 }
@@ -261,7 +274,7 @@ impl IndexedPostOffice {
                         return Err(error);
                     }
                     failures = failures.saturating_add(1);
-                    log::warn!("indexed relay maintenance: {error}");
+                    maintenance_health.failed("maintenance", failure_class(&error));
                     (true, None)
                 }
             };

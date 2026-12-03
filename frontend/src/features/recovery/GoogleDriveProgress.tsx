@@ -1,38 +1,38 @@
-import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useSerialPoll } from "@/features/chat/useSerialPoll";
+import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { googleDrive, type DriveProgress } from "@/lib/api/googleDrive";
-export function GoogleDriveProgress({
-  connectionId,
-}: {
-  connectionId: string;
-}) {
+type Props = { connectionId: string; operation: "backup" | "restore" };
+export function GoogleDriveProgress(props: Props) {
+  return <ConnectionProgress key={props.connectionId} {...props} />;
+}
+function ConnectionProgress({ connectionId, operation }: Props) {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<DriveProgress | null>(null);
-  useEffect(() => {
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      try {
-        const next = await googleDrive.progress(connectionId);
-        if (active) setProgress(next);
-      } catch {
-        /* Parent operation reports the actionable failure. */
-      }
-      if (active) timer = setTimeout(() => void poll(), 500);
-    };
-    void poll();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [connectionId]);
+  const subscribe = useCallback(
+    (wake: () => void) =>
+      listen(`drive-progress-${connectionId}`, wake, { target: "main" }),
+    [connectionId],
+  );
+  useSerialPoll(
+    true,
+    500,
+    () => googleDrive.progress(connectionId),
+    setProgress,
+    () => {},
+    subscribe,
+  );
   const phase = progress?.phase;
+  if (phase === "downloaded" || phase === "complete") return null;
   const label =
-    phase === "uploading"
-      ? t("drive.uploading")
-      : phase === "downloading"
-        ? t("drive.downloading")
-        : t("drive.snapshot");
+    phase === "snapshot"
+      ? t("drive.snapshot")
+      : phase === "uploading"
+        ? t("drive.uploading")
+        : phase === "downloading" || operation === "restore"
+          ? t("drive.downloading")
+          : t("common.loading");
   return (
     <div role="status" className="space-y-2 text-xs text-muted-foreground">
       <p>{label}</p>

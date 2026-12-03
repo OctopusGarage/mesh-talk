@@ -69,8 +69,8 @@ merges a backup into an existing local profile.
 
 If an old device may be in someone else's hands, restoring the backup does **not**
 revoke it. Choose **Start with a new identity** instead and ask contacts to verify
-the new fingerprint. If both the backup and its key are lost, the encrypted history
-and previous identity cannot be recovered by a password reset.
+the new fingerprint. Restoring from an archive requires both the archive and its matching key.
+A password reset cannot supply either one.
 
 ## Snapshot compatibility
 
@@ -98,18 +98,24 @@ allow it to return. A backup created before a deletion cannot contain that later
 decision, and schemas 1–5 do not carry ordinary local deletion evidence.
 
 Favorites preserve removal tombstones and expiry restrictions. Only already
-retained, live referenced files are exported, with the existing 64 MiB per-file
-limit. Canonical-known protected Favorites are excluded as a single eligibility
+retained, live referenced files are exported. Canonical-known protected Favorites are excluded as a single eligibility
 projection for records, counts and attachments; ordinary Favorites remain portable
 after their original history is cleared. Explicit offline export prepares only
 the selected Favorite source channels through existing bounded canonical and
 recall turns, outside the Favorite journal lock. A source change or protection
 read/storage failure aborts the export instead of silently omitting a Favorite.
 This preparation belongs to the requested export, not application startup.
-Ordinary and Favorite media share the
-8 GiB aggregate media limit. Size, chunk order and SHA-256 are checked before
+The snapshot reader accepts up to 2 GiB per ordinary media file and 64 MiB per
+Favorite attachment. Both count toward the 8 GiB aggregate media limit. The
+outer archive also caps total plaintext at 8 GiB, including non-media records
+and snapshot framing. Size, chunk order and SHA-256 are checked before
 publication. Staged attachment files open only while writing or installing, so
 large collections do not require one handle per retained file.
+
+Restore stages consecutive sent messages in pages of up to 128 records and
+1 MiB of plaintext. Each page writes the message bodies and their original
+event identities in one transaction. A conflicting body or identity rolls
+back the page and fails the staged restore before profile publication.
 
 Schema 3 signed public trust cards and proofs remain compatible, but manually
 declared dates never become system-recorded creation metadata. Private relationship
@@ -120,6 +126,18 @@ New backups omit that metadata. Display-language preferences remain ordinary
 local device settings.
 
 ## Google Drive backup and restore
+
+The active transfer publishes a connection-scoped progress wake to the main
+window on phase changes and at most four times per second within a phase.
+A pending byte update receives one trailing wake if the transfer stalls. The
+transfer owns this deadline and releases it on completion or retirement.
+The visible progress view reads the authorized snapshot, reconciles after
+listener installation and on activation, and uses sparse repair. If event
+registration fails it retains its serial half-second fallback and retries the listener
+on foreground activation. Cancellation,
+desktop session replacement and app-lock revision changes wake pending transfers.
+An admitted snapshot drains its runtime restart before returning a retirement
+error.
 
 Google Drive is an optional destination for the same encrypted `.mtbackup` format.
 Backups run only when requested; there is no schedule or background cloud sync.

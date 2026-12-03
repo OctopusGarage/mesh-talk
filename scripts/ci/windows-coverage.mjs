@@ -469,6 +469,23 @@ export function validateProfilePath(profile, root, directory = path.join(root, "
   assert.ok(relative && !relative.startsWith("..") && !path.isAbsolute(relative), "LLVM_PROFILE_FILE must remain under workspace/target");
 }
 
+// Consumer reruns reuse the immutable artifact selected by the producer job.
+// Keep its attempt in archive identity while rejecting impossible future builds.
+export function windowsProducerAttempt(env) {
+  assert.match(
+    env.GITHUB_RUN_ATTEMPT ?? "",
+    /^[1-9]\d*$/u,
+    "Invalid consumer attempt",
+  );
+  const producer = env.MESH_WINDOWS_PRODUCER_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT;
+  assert.match(producer, /^[1-9]\d*$/u, "Invalid producer attempt");
+  assert.ok(
+    BigInt(producer) <= BigInt(env.GITHUB_RUN_ATTEMPT),
+    "Future producer attempt",
+  );
+  return producer;
+}
+
 async function identity(
   evidence = () => undefined,
   profile = archiveProfile(),
@@ -594,7 +611,9 @@ async function identity(
     nextestConfigSha256: await fileHash(".config/nextest.toml"),
     runnerSha256: await fileHash(fileURLToPath(import.meta.url)),
     runId: process.env.GITHUB_RUN_ID,
-    runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+    runAttempt: profile.name === "windows"
+      ? windowsProducerAttempt(process.env)
+      : process.env.GITHUB_RUN_ATTEMPT,
   };
 }
 async function list(args, options) {
@@ -733,6 +752,7 @@ export async function produce(
     archiveConfigArgs = [];
   const selectedBinaries = await list([
     ...profile.buildArgs,
+    ...(profile.name === "macos-remaining" ? ["--timings"] : []),
     "--list-type",
     "binaries-only",
   ]);
@@ -747,6 +767,7 @@ export async function produce(
     extras.push(...fingerprints);
   }
   if (!profile.instrumented) {
+    const symbolsStarted = performance.now();
     debugSymbols = [];
     for (const binary of macDebugSymbolPaths(selectedBinaries, process.cwd())) {
       const bundle = `${binary}.dSYM`;
@@ -767,6 +788,7 @@ export async function produce(
         ),
       });
     }
+    console.log(`Generated and hashed ${debugSymbols.length} dSYMs in ${Math.round(performance.now() - symbolsStarted)} ms.`);
     extras.push(...debugSymbols.map((row) => `${row.binary}.dSYM`));
   }
   if (extras.length) {

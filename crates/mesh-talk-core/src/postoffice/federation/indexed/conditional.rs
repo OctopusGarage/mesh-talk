@@ -1,5 +1,7 @@
 //! Constant-size, authenticated no-change proofs. Cache eviction only costs a full round.
 use super::*;
+use crate::postoffice::storage::role::inventory::view::InventoryCheckpoint;
+mod tail;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -12,12 +14,11 @@ pub(super) const END: &[u8] = b"MTFI5E";
 const ACK: &[u8] = b"MTFI5A";
 const FINISH: &[u8] = b"MTFI5F";
 const MAX_PEERS: usize = 256;
-const CAPABILITY_RETRY: Duration = Duration::from_secs(60);
 type Stamp = [u8; 32];
-type PeerKey = ([u8; 32], [u8; 32]);
 type Pair = (Stamp, Stamp);
 struct Entry {
     proof: Option<Pair>,
+    checkpoint: Option<InventoryCheckpoint>,
     unsupported_until: Option<Instant>,
     used: Instant,
 }
@@ -46,7 +47,13 @@ impl ConditionalState {
                 .is_none_or(|until| until <= Instant::now())
         })
     }
-    fn put(&self, peer: &PublicIdentity, proof: Option<Pair>, unsupported_until: Option<Instant>) {
+    fn put(
+        &self,
+        peer: &PublicIdentity,
+        proof: Option<Pair>,
+        checkpoint: Option<InventoryCheckpoint>,
+        unsupported_until: Option<Instant>,
+    ) {
         let mut peers = self.peers.lock().expect("conditional peer cache");
         if peers.len() >= MAX_PEERS
             && !peers.contains_key(&key(peer))
@@ -61,13 +68,14 @@ impl ConditionalState {
             key(peer),
             Entry {
                 proof,
+                checkpoint,
                 unsupported_until,
                 used: Instant::now(),
             },
         );
     }
     pub(super) fn unsupported(&self, peer: &PublicIdentity) {
-        self.put(peer, None, Some(Instant::now() + CAPABILITY_RETRY));
+        self.put(peer, None, None, Some(Instant::now() + CAPABILITY_RETRY));
     }
     fn may_skip(&self, peer: &PublicIdentity, local: Option<Stamp>) -> bool {
         let Some(local) = local else {
@@ -91,14 +99,16 @@ impl ConditionalState {
     }
     fn remember(&self, proof: &ProofContext) {
         if let (Some(local), Some(remote)) = (proof.local, proof.remote) {
-            self.put(&proof.peer, Some((local, remote)), None);
+            self.put(&proof.peer, Some((local, remote)), proof.checkpoint, None);
         }
     }
 }
 pub(super) struct ProofContext {
     peer: PublicIdentity,
-    local: Option<Stamp>,
+    pub(super) local: Option<Stamp>,
     remote: Option<Stamp>,
+    checkpoint: Option<InventoryCheckpoint>,
+    pub(super) subset: Option<Vec<ConversationId>>,
 }
 fn encode_offer(stamp: Option<Stamp>) -> Vec<u8> {
     let mut bytes = OFFER.to_vec();
@@ -135,9 +145,9 @@ pub(super) fn decode_flag(bytes: &[u8], prefix: &[u8]) -> Result<bool, IndexedRe
         _ => Err("invalid conditional completion frame".into()),
     }
 }
-async fn receive_supported<IO: AsyncRead + AsyncWrite + Unpin>(
+pub(super) async fn receive_acceptance<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     channel: &mut SecureChannel<IO>,
-) -> Result<(), IndexedRelayError> {
+) -> Result<Vec<u8>, IndexedRelayError> {
     let bytes = channel.recv().await.map_err(|error| {
         if matches!(&error, crate::transport::TransportError::Io(io)
             if matches!(io.kind(), std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset)) {
@@ -147,12 +157,9 @@ async fn receive_supported<IO: AsyncRead + AsyncWrite + Unpin>(
     if bytes == DENIED {
         return Err("federation peer is not authorized".into());
     }
-    if bytes != SUPPORTED {
-        return Err("invalid conditional version acceptance".into());
-    }
-    Ok(())
+    Ok(bytes)
 }
-async fn receive_offer<IO: AsyncRead + AsyncWrite + Unpin>(
+async fn receive_offer<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     channel: &mut SecureChannel<IO>,
 ) -> Result<Option<Stamp>, IndexedRelayError> {
     decode_offer(&channel.recv().await?)
@@ -169,20 +176,27 @@ fn decode_decision(bytes: &[u8]) -> Result<u8, IndexedRelayError> {
     }
 }
 impl IndexedRelayEndpoint {
-    fn conditional_stamp(&self) -> Result<Option<Stamp>, IndexedRelayError> {
+    fn conditional_snapshot(
+        &self,
+    ) -> Result<Option<(Stamp, InventoryCheckpoint)>, IndexedRelayError> {
         Ok(self
             .office
             .state
-            .conditional_inventory_stamp_at(unix_now())?
-            .map(|stamp| {
+            .conditional_inventory_snapshot_at(unix_now())?
+            .map(|(stamp, checkpoint)| {
                 let mut hash = Sha256::new();
-                hash.update(b"mesh-talk-federation-runtime-stamp-v1");
+                hash.update(b"mesh-talk-federation-runtime-stamp-v2");
                 hash.update(self.conditional.nonce);
                 hash.update(stamp);
-                hash.finalize().into()
+                let mut token: Stamp = hash.finalize().into();
+                token[..tail::CAPABILITY.len()].copy_from_slice(tail::CAPABILITY);
+                (token, checkpoint)
             }))
     }
-    fn stamp_matches(&self, stamp: Option<Stamp>) -> Result<bool, IndexedRelayError> {
+    fn conditional_stamp(&self) -> Result<Option<Stamp>, IndexedRelayError> {
+        Ok(self.conditional_snapshot()?.map(|(stamp, _)| stamp))
+    }
+    pub(super) fn stamp_matches(&self, stamp: Option<Stamp>) -> Result<bool, IndexedRelayError> {
         Ok(stamp.is_some() && self.conditional_stamp()? == stamp)
     }
     pub(super) async fn sync_conditional(
@@ -193,43 +207,78 @@ impl IndexedRelayEndpoint {
         network: Option<&super::super::super::network::RelayNetwork>,
         started: Instant,
     ) -> Result<usize, IndexedRelayError> {
-        // A known full exchange keeps the established fail-before-connect storage
-        // boundary. Only an already proven local token may defer this allocation.
-        let owner = if self
-            .conditional
-            .may_skip(expected, self.conditional_stamp()?)
-        {
-            None
-        } else {
-            Some(SessionOwner::begin(
-                self.office.state.profile().clone(),
-                Direction::Outbound,
-                unix_now(),
-                started,
-            )?)
-        };
-        let stream = TcpStream::connect(addr).await?;
-        stream.set_nodelay(true)?;
-        let mut channel = SecureChannel::connect(stream, identity, Some(expected)).await?;
-        if let Some(network) = network {
-            network.connect(&mut channel).await?;
-        }
+        let owner = self.conditional_owner(expected, started)?;
+        let mut channel = connect_outbound(addr, identity, expected, network).await?;
         send_frame(&mut channel, REQUEST_V5).await?;
-        receive_supported(&mut channel).await?;
-        let local = self.conditional_stamp()?;
-        send_frame(&mut channel, &encode_offer(local)).await?;
-        let remote = receive_offer(&mut channel).await?;
-        let proof = ProofContext {
+        if receive_acceptance(&mut channel).await? != SUPPORTED {
+            return Err("invalid conditional version acceptance".into());
+        }
+        self.sync_conditional_on(&mut channel, expected, started, owner)
+            .await
+    }
+    pub(super) fn conditional_owner(
+        &self,
+        expected: &PublicIdentity,
+        started: Instant,
+    ) -> Result<Option<SessionOwner>, IndexedRelayError> {
+        // A known full exchange keeps the established fail-before-connect storage
+        // boundary. A reusable proof or a complete bounded append tail can defer it.
+        let snapshot = self.conditional_snapshot()?;
+        if self.conditional.may_skip(expected, snapshot.map(|s| s.0))
+            || self
+                .append_offer(expected, snapshot.map(|s| s.1))?
+                .is_some()
+        {
+            Ok(None)
+        } else {
+            self.begin_outbound(started).map(Some)
+        }
+    }
+    pub(super) async fn sync_conditional_on<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        channel: &mut SecureChannel<IO>,
+        expected: &PublicIdentity,
+        started: Instant,
+        owner: Option<SessionOwner>,
+    ) -> Result<usize, IndexedRelayError> {
+        let snapshot = self.conditional_snapshot()?;
+        let local = snapshot.map(|s| s.0);
+        send_frame(channel, &encode_offer(local)).await?;
+        let remote = receive_offer(channel).await?;
+        let mut proof = ProofContext {
             peer: expected.clone(),
             local,
             remote,
+            checkpoint: snapshot.map(|s| s.1),
+            subset: None,
         };
         let candidate =
             owner.is_none() && self.conditional.matches(&proof) && self.stamp_matches(local)?;
-        send_frame(&mut channel, &decision(u8::from(candidate))).await?;
-        match decode_decision(&channel.recv().await?)? {
+        let offer = if !candidate && tail::capable(remote) {
+            self.append_offer(expected, proof.checkpoint)?
+        } else {
+            None
+        };
+        let request = offer
+            .as_ref()
+            .map_or_else(|| decision(u8::from(candidate)), tail::encode);
+        send_frame(channel, &request).await?;
+        let response = channel.recv().await?;
+        let mode = if let Some(answer) = tail::decode(&response)? {
+            let offered = offer.as_ref().ok_or("unrequested inventory tail")?;
+            proof.subset = Some(tail::agreed(offered, &answer)?);
+            if proof.subset.as_ref().is_some_and(Vec::is_empty) {
+                self.fast_presence(channel, &proof, true).await?;
+                self.conditional.remember(&proof);
+                return Ok(0);
+            }
+            0
+        } else {
+            decode_decision(&response)?
+        };
+        match mode {
             1 if candidate => {
-                self.fast_presence(&mut channel, &proof, true).await?;
+                self.fast_presence(channel, &proof, true).await?;
                 Ok(0)
             }
             1 => Err("unagreed conditional fast path".into()),
@@ -237,35 +286,39 @@ impl IndexedRelayEndpoint {
             _ => {
                 let owner = match owner {
                     Some(owner) => owner,
-                    None => SessionOwner::begin(
-                        self.office.state.profile().clone(),
-                        Direction::Outbound,
-                        unix_now(),
-                        started,
-                    )?,
+                    None => self.begin_outbound(started)?,
                 };
-                self.sync_inventory_on(&mut channel, expected, REQUEST_V4, owner, Some(&proof))
+                self.sync_inventory_on(channel, expected, REQUEST_V4, owner, Some(&proof))
                     .await
             }
         }
     }
-    pub(super) async fn serve_conditional<IO: AsyncRead + AsyncWrite + Unpin>(
+    pub(super) async fn serve_conditional<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         started: Instant,
     ) -> Result<(), IndexedRelayError> {
-        // Positive capability is independent of storage readiness and is sent
-        // only after the caller has passed existing federation authorization.
-        send_frame(channel, SUPPORTED).await?;
         let remote = receive_offer(channel).await?;
-        let local = self.conditional_stamp()?;
+        let snapshot = self.conditional_snapshot()?;
+        let local = snapshot.map(|s| s.0);
         send_frame(channel, &encode_offer(local)).await?;
-        let proof = ProofContext {
+        let mut proof = ProofContext {
             peer: channel.peer_identity().clone(),
             local,
             remote,
+            checkpoint: snapshot.map(|s| s.1),
+            subset: None,
         };
-        let candidate = decode_decision(&channel.recv().await?)?;
+        let request = channel.recv().await?;
+        let offered = tail::decode(&request)?;
+        if offered.is_some() && (!tail::capable(remote) || local.is_none()) {
+            return Err("inventory tail requires current capable offers".into());
+        }
+        let candidate = if offered.is_some() {
+            0
+        } else {
+            decode_decision(&request)?
+        };
         if candidate == 2 {
             return Err("invalid requester retry decision".into());
         }
@@ -277,7 +330,24 @@ impl IndexedRelayEndpoint {
             }
             return Err(error);
         }
-        send_frame(channel, &decision(u8::from(fast))).await?;
+        let answer = if let Some(offered) = offered {
+            self.append_offer(&proof.peer, proof.checkpoint)?
+                .filter(|answer| offered.base == (answer.base.1, answer.base.0))
+                .map(|answer| (offered, answer))
+        } else {
+            None
+        };
+        if let Some((offered, answer)) = answer {
+            proof.subset = Some(tail::agreed(&offered, &answer)?);
+            send_frame(channel, &tail::encode(&answer)).await?;
+            if proof.subset.as_ref().is_some_and(Vec::is_empty) {
+                self.fast_presence(channel, &proof, false).await?;
+                self.conditional.remember(&proof);
+                return Ok(());
+            }
+        } else {
+            send_frame(channel, &decision(u8::from(fast))).await?;
+        }
         if fast {
             self.fast_presence(channel, &proof, false).await
         } else {
@@ -285,16 +355,16 @@ impl IndexedRelayEndpoint {
                 .await
         }
     }
-    async fn fast_presence<IO: AsyncRead + AsyncWrite + Unpin>(
+    async fn fast_presence<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         proof: &ProofContext,
         requester: bool,
     ) -> Result<(), IndexedRelayError> {
-        let limit = presence_limit(REQUEST_V4);
+        let (limit, routed, origins) = inventory_presence_profile(REQUEST_V4);
         if requester {
-            send_presence_pages(channel, self.directory(), limit, true, true).await?;
-            receive_presence_pages(channel, self.directory(), limit, true, true).await?;
+            send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
+            receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
             let unchanged = self.stamp_matches(proof.local)?;
             send_frame(channel, &encode_flag(FINISH, unchanged)).await?;
             let agreed = decode_flag(&channel.recv().await?, ACK)?;
@@ -302,8 +372,8 @@ impl IndexedRelayEndpoint {
                 return Err(LogError::StaleCursor.into());
             }
         } else {
-            receive_presence_pages(channel, self.directory(), limit, true, true).await?;
-            send_presence_pages(channel, self.directory(), limit, true, true).await?;
+            receive_presence_pages(channel, self.directory(), limit, routed, origins).await?;
+            send_presence_pages(channel, self.directory(), limit, routed, origins).await?;
             let unchanged =
                 decode_flag(&channel.recv().await?, FINISH)? && self.stamp_matches(proof.local)?;
             send_frame(channel, &encode_flag(ACK, unchanged)).await?;
@@ -313,7 +383,7 @@ impl IndexedRelayEndpoint {
         }
         Ok(())
     }
-    pub(super) async fn finish_conditional_client<IO: AsyncRead + AsyncWrite + Unpin>(
+    pub(super) async fn finish_conditional_client<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         proof: &ProofContext,
@@ -327,7 +397,7 @@ impl IndexedRelayEndpoint {
         }
         Ok(())
     }
-    pub(super) async fn finish_conditional_server<IO: AsyncRead + AsyncWrite + Unpin>(
+    pub(super) async fn finish_conditional_server<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         proof: &ProofContext,
@@ -387,6 +457,8 @@ mod tests {
             },
             local: Some([3; 32]),
             remote: Some([4; 32]),
+            checkpoint: None,
+            subset: None,
         }
     }
     #[test]
@@ -451,6 +523,8 @@ mod tests {
                 peer: channel.peer_identity().clone(),
                 local: local_stamp,
                 remote: remote_stamp,
+                checkpoint: None,
+                subset: None,
             };
             assert!(remote.conditional.matches(&proof));
             send_frame(&mut channel, &encode_offer(local_stamp))

@@ -121,10 +121,17 @@ function snapshotPatch(
 
 const HISTORY_LIMIT = 200;
 
-function historyFor(c: Conversation, owner: string, limit = HISTORY_LIMIT) {
+const RECOVERY_HISTORY_AGE_MS = 10 * 24 * 60 * 60 * 1000;
+
+function historyFor(
+  c: Conversation,
+  owner: string,
+  limit = HISTORY_LIMIT,
+  sinceMs?: number,
+) {
   return c.kind === "account"
-    ? chat.ownerHistory(owner, c.id, limit)
-    : chat.channelHistory(c.id, limit);
+    ? chat.ownerHistory(owner, c.id, limit, sinceMs)
+    : chat.channelHistory(c.id, limit, sinceMs);
 }
 
 type AutomaticReloadRequest = {
@@ -441,14 +448,32 @@ export async function scanConversationHistory(
   conversations: Conversation[],
   revision: number,
   stillCurrent: () => boolean = () => true,
+  durableReception = false,
 ) {
   const lease = captureChatOwner(get);
-  const current = () => lease.current() && stillCurrent();
+  const current = () =>
+    lease.current() &&
+    stillCurrent() &&
+    (typeof document === "undefined" ||
+      (document.visibilityState !== "hidden" &&
+        (document.hasFocus?.() ?? true)));
   const set: Set = (partial) => {
     if (current()) rawSet(partial);
   };
   if (!current() || get().historyScanBusy) return;
   const changed = get().historyRevision !== revision;
+  const reconcileAtStartup =
+    durableReception && !changed && get().historyScanRevision === null;
+  // The durable cursor owns normal reception. A new account-history
+  // revision still requires reconciliation for imported history. At startup
+  // the current runtime revision cannot account for imports across a lock.
+  if (
+    durableReception &&
+    !changed &&
+    !reconcileAtStartup &&
+    !get().historyScanQueue.length
+  )
+    return;
   let loaded = true;
   // Keep a bounded rotating work queue: later conversations receive a turn,
   // and an individual failure cannot force earlier snapshots to repeat.
@@ -462,9 +487,11 @@ export async function scanConversationHistory(
             !get().historyScanQueue.some(
               (pending) => convKey(pending) === convKey(c),
             ) &&
-            (get().historyScanRevision === null ||
-              changed ||
-              !get().historyBaselines.includes(convKey(c))),
+            (reconcileAtStartup
+              ? get().historyBaselines.includes(convKey(c))
+              : get().historyScanRevision === null ||
+                changed ||
+                !get().historyBaselines.includes(convKey(c))),
         ),
       ].slice(0, 4096),
     });
@@ -479,6 +506,7 @@ export async function scanConversationHistory(
     set({ historyScanBusy: true });
     try {
       for (const conversation of round) {
+        if (!current()) return;
         const key = convKey(conversation);
         const initialized = Object.prototype.hasOwnProperty.call(
           get().ledger,
@@ -486,7 +514,12 @@ export async function scanConversationHistory(
         );
         try {
           const rows = await readWithDeadline(() =>
-            historyFor(conversation, lease.owner!, 500),
+            historyFor(
+              conversation,
+              lease.owner!,
+              500,
+              Math.max(0, Date.now() - RECOVERY_HISTORY_AGE_MS),
+            ),
           );
           if (!current()) return;
           set((state) => ({

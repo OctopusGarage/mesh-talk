@@ -25,7 +25,7 @@ struct LifecycleState {
 struct StartupObservation {
     lease: SessionLease,
     ticket: u64,
-    projection: StartupIdentity,
+    projection: tokio::sync::watch::Sender<StartupIdentity>,
 }
 
 /// IDs-only presentation observation; it never admits operations against a node.
@@ -47,6 +47,16 @@ enum StartupPhase {
     Identity,
     Ready,
     Failed,
+}
+
+impl StartupIdentity {
+    pub(crate) fn installation_result(&self) -> Option<bool> {
+        match self.phase {
+            StartupPhase::Ready => Some(true),
+            StartupPhase::Failed => Some(false),
+            _ => None,
+        }
+    }
 }
 
 impl NodeState {
@@ -100,7 +110,7 @@ impl NodeState {
         self.2.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1
     }
 
-    fn ticket_current(&self, ticket: u64) -> bool {
+    pub(crate) fn ticket_current(&self, ticket: u64) -> bool {
         self.2.load(std::sync::atomic::Ordering::Acquire) == ticket
     }
 
@@ -111,7 +121,9 @@ impl NodeState {
             && startup.lease == lease
             && startup.ticket == ticket
         {
-            startup.projection.phase = StartupPhase::Ready;
+            startup
+                .projection
+                .send_modify(|identity| identity.phase = StartupPhase::Ready);
         }
     }
 
@@ -150,7 +162,7 @@ impl NodeState {
             .startup
             .as_ref()
             .filter(|startup| startup.lease == *lease && self.ticket_current(startup.ticket))
-            .map(|startup| startup.projection.startup_id.clone()))
+            .map(|startup| startup.projection.borrow().startup_id.clone()))
     }
 
     pub fn empty() -> Self {
@@ -184,7 +196,7 @@ impl NodeState {
                         .filter(|startup| {
                             startup.lease == *lease && self.ticket_current(startup.ticket)
                         })
-                        .map(|startup| startup.projection.clone()))
+                        .map(|startup| startup.projection.borrow().clone()))
                 })
             })
             .map_err(CommandError::Authorization)?
@@ -269,7 +281,7 @@ impl RuntimeAuthority {
                     && startup.ticket == self.ticket
                     && self.node.ticket_current(self.ticket)
             })
-            .map(|startup| startup.projection.startup_id.clone())
+            .map(|startup| startup.projection.borrow().startup_id.clone())
             .ok_or_else(|| "startup superseded".into())
     }
 
@@ -284,7 +296,7 @@ impl RuntimeAuthority {
             node.3.lock().unwrap().startup = Some(StartupObservation {
                 lease: lease.clone(),
                 ticket,
-                projection: StartupIdentity {
+                projection: tokio::sync::watch::channel(StartupIdentity {
                     owner: lease.owner().to_owned(),
                     startup_id: Alphanumeric
                         .sample_iter(rand::rng())
@@ -294,7 +306,8 @@ impl RuntimeAuthority {
                     phase: StartupPhase::Pending,
                     account_id: None,
                     device_id: None,
-                },
+                })
+                .0,
             });
             ticket
         })?;
@@ -304,6 +317,18 @@ impl RuntimeAuthority {
             node,
             ticket,
         })
+    }
+
+    pub(crate) fn subscribe_installation(
+        &self,
+    ) -> Result<tokio::sync::watch::Receiver<StartupIdentity>, CommandError> {
+        let state = self.node.3.lock().unwrap();
+        state
+            .startup
+            .as_ref()
+            .filter(|startup| startup.ticket == self.ticket)
+            .map(|startup| startup.projection.subscribe())
+            .ok_or_else(|| CommandError::Authorization("startup superseded".into()))
     }
 
     pub(crate) fn observe_identity(
@@ -316,9 +341,11 @@ impl RuntimeAuthority {
             if startup.lease != self.lease || startup.ticket != self.ticket {
                 return Err("startup superseded");
             }
-            startup.projection.phase = StartupPhase::Identity;
-            startup.projection.account_id = Some(identity.account_id);
-            startup.projection.device_id = Some(identity.device_id);
+            startup.projection.send_modify(|projection| {
+                projection.phase = StartupPhase::Identity;
+                projection.account_id = Some(identity.account_id);
+                projection.device_id = Some(identity.device_id);
+            });
             Ok(())
         })?
         .map_err(str::to_owned)
@@ -360,6 +387,7 @@ impl RuntimeAuthority {
     /// Acquire authority only when the queued operation executes. Inbound events
     /// can query native windows, whose getters synchronously rendezvous with the
     /// main thread; holding the session while dispatching would invert that wait.
+    #[cfg(test)]
     pub(crate) fn queued_current<F: FnOnce() + Send + 'static>(
         &self,
         operation: F,
@@ -367,6 +395,19 @@ impl RuntimeAuthority {
         let authority = self.clone();
         move || {
             let _ = authority.current(|_| operation());
+        }
+    }
+    /// Reuse the held session authority without attempting to acquire its lock again.
+    pub(crate) fn queued_current_with_session<F>(
+        &self,
+        operation: F,
+    ) -> impl FnOnce() + Send + 'static + use<F>
+    where
+        F: FnOnce(&SessionInfo) + Send + 'static,
+    {
+        let authority = self.clone();
+        move || {
+            let _ = authority.current(|info| operation(info));
         }
     }
 }
@@ -382,11 +423,16 @@ impl Drop for StartupObservationLifetime {
             if let Some(startup) = state.startup.as_mut()
                 && startup.lease == self.0.lease
                 && startup.ticket == self.0.ticket
-                && startup.projection.phase != StartupPhase::Ready
             {
-                startup.projection.phase = StartupPhase::Failed;
-                startup.projection.account_id = None;
-                startup.projection.device_id = None;
+                startup.projection.send_if_modified(|projection| {
+                    if projection.phase == StartupPhase::Ready {
+                        return false;
+                    }
+                    projection.phase = StartupPhase::Failed;
+                    projection.account_id = None;
+                    projection.device_id = None;
+                    true
+                });
             }
         });
     }
@@ -412,7 +458,18 @@ impl StartupPermit {
             drop(serialization);
         });
     }
+    #[cfg(test)]
     pub(crate) async fn install(self, runtime: NodeRuntime) -> bool {
+        self.install_with(runtime, || {}).await
+    }
+
+    /// Publish synchronous host metadata under the same authority as runtime
+    /// installation. The callback must not emit events or re-enter admission.
+    pub(crate) async fn install_with(
+        self,
+        runtime: NodeRuntime,
+        publish_metadata: impl FnOnce(),
+    ) -> bool {
         let mut guard = self.authority.node.0.write().await;
         let mut runtime = Some(runtime);
         let installed = self
@@ -433,6 +490,7 @@ impl StartupPermit {
                     rt.set_display_name(&info.user.display_name);
                 }
                 *guard = runtime.take();
+                publish_metadata();
                 self.authority
                     .node
                     .record_installation(self.authority.lease.clone(), self.authority.ticket);

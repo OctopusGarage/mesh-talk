@@ -1,11 +1,22 @@
 //! Current metadata access never materializes historical applied/authorized IDs.
-pub(crate) const PUBLISHED_PROJECTION_SQL: &str = "SELECT source_job,source_revision,next_rank FROM channel_current WHERE channel=?1 AND owner_account=?2";
+pub(crate) const PUBLISHED_PROJECTION_SQL: &str = "SELECT source_job,source_revision,next_rank FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
 use super::*;
 #[cfg(test)]
 thread_local! {
     static STATE_HYDRATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static PROJECTION_HYDRATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+enum HistoryReadScope {
+    Unrestricted,
+    Blocked,
+    Current([u8; 16]),
+}
+
+struct ContentVisibility {
+    visible: bool,
+    local_state: Option<ChannelState>,
+}
+
 impl ChannelCheckpointStore {
     #[cfg(test)]
     pub(in crate::node) fn projection_hydrations(&self) -> usize {
@@ -236,19 +247,61 @@ impl ChannelCheckpointStore {
         channel: ConversationId,
         event: EventId,
     ) -> Result<bool, LogError> {
+        Ok(self.visible_content(channel, event)?.visible)
+    }
+
+    pub(in crate::node) fn visible_local_state(
+        &self,
+        channel: ConversationId,
+        event: EventId,
+    ) -> Result<Option<ChannelState>, LogError> {
+        Ok(self.visible_content(channel, event)?.local_state)
+    }
+
+    fn visible_content(
+        &self,
+        channel: ConversationId,
+        event: EventId,
+    ) -> Result<ContentVisibility, LogError> {
         self.profile.database().read(|c| {
-            self.check_account_on(c)?;
-            if !self.history_read_ready_on(c, channel)? {
-                return Err(LogError::StaleCursor);
-            }
-            let row:Option<(Vec<u8>,i64,Vec<u8>)>=c.query_row("SELECT source_job,source_revision,state FROM channel_current WHERE channel=?1 AND owner_account=?2",params![channel.as_bytes().as_slice(),self.account.as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-            let Some((job,revision,bytes))=row else {return Ok(true);};
-            let job:[u8;16]=job.try_into().map_err(|_|invalid("invalid channel source job"))?;
-            replay::require_source_on(c,channel,job,revision)?;
-            let state=ChannelState::decode_current(&bytes).map_err(|error|invalid(&error.to_string()))?;
-            if state.pending_invite() {return Ok(false);}
-            let Some(accept)=state.accepted_event_id() else {return Ok(true);};
-            c.query_row("SELECT EXISTS(SELECT 1 FROM channel_event_authority WHERE job=?1 AND channel=?2 AND event=?3 AND accept_root=?4 AND after_accept=1)",params![job.as_slice(),channel.as_bytes().as_slice(),event.as_bytes().as_slice(),accept.as_bytes().as_slice()],|r|r.get(0)).map_err(Into::into)
+            let job = match self.history_read_scope_on(c, channel)? {
+                HistoryReadScope::Unrestricted => return Ok(ContentVisibility {
+                    visible: true,
+                    local_state: None,
+                }),
+                HistoryReadScope::Blocked => return Err(LogError::StaleCursor),
+                HistoryReadScope::Current(job) => job,
+            };
+            let mut statement = c.prepare_cached(
+                "SELECT state,known_local FROM channel_current
+                 WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)",
+            )?;
+            let (bytes, known_local): (Vec<u8>, bool) = statement.query_row(
+                params![channel.as_bytes().as_slice(), self.account.as_slice()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            #[cfg(test)]
+            STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
+            let state = ChannelState::decode_current(&bytes)
+                .map_err(|error| invalid(&error.to_string()))?;
+            let visible = if state.pending_invite() {
+                false
+            } else if let Some(accept) = state.accepted_event_id() {
+                c.prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM channel_event_authority
+                     WHERE job=?1 AND channel=?2 AND event=?3 AND accept_root=?4 AND after_accept=1)",
+                )?.query_row(
+                    params![job.as_slice(), channel.as_bytes().as_slice(),
+                            event.as_bytes().as_slice(), accept.as_bytes().as_slice()],
+                    |row| row.get(0),
+                )?
+            } else {
+                true
+            };
+            Ok(ContentVisibility {
+                visible,
+                local_state: (visible && known_local).then_some(state),
+            })
         })
     }
 
@@ -259,44 +312,59 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<bool, LogError> {
-        self.profile
-            .database()
-            .read(|c| self.history_read_ready_on(c, channel))
+        self.profile.database().read(|c| {
+            Ok(!matches!(
+                self.history_read_scope_on(c, channel)?,
+                HistoryReadScope::Blocked
+            ))
+        })
     }
 
-    fn history_read_ready_on(
+    fn history_read_scope_on(
         &self,
         c: &Connection,
         channel: ConversationId,
-    ) -> Result<bool, LogError> {
+    ) -> Result<HistoryReadScope, LogError> {
         self.check_account_on(c)?;
-        let binding: Option<(Vec<u8>, i64)> = c.query_row(
-            "SELECT source_job,source_revision FROM channel_current WHERE channel=?1 AND owner_account=?2",
+        let binding: Option<(Vec<u8>, i64)> = c.prepare_cached(
+            "SELECT source_job,source_revision FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)"
+        )?.query_row(
             params![channel.as_bytes().as_slice(),self.account.as_slice()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         ).optional()?;
         let Some((job, revision)) = binding else {
             // Retained signed metadata identifies a channel even before its
             // first checkpoint. A presentation cache cannot classify it as DM.
-            return c.query_row(
+            let unrestricted: bool = c.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_kind_author WHERE domain=?1 AND conversation=?2 AND kind=?3)",
                 params![b"MeshPartEventsV1".as_slice(),channel.as_bytes().as_slice(),crate::eventlog::EventKind::MembershipChange as i64],
                 |row| row.get(0),
-            ).map_err(Into::into);
+            )?;
+            return Ok(if unrestricted {
+                HistoryReadScope::Unrestricted
+            } else {
+                HistoryReadScope::Blocked
+            });
         };
         let job = job
             .try_into()
             .map_err(|_| invalid("invalid channel source job"))?;
         match replay::require_source_on(c, channel, job, revision) {
             Ok(()) => {}
-            Err(LogError::StaleCursor) => return Ok(false),
+            Err(LogError::StaleCursor) => return Ok(HistoryReadScope::Blocked),
             Err(error) => return Err(error),
         }
-        c.query_row(
-            "SELECT NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new WHERE channel=?1 AND kind=?2 AND reason=0 AND admitted=1) AND NOT EXISTS(SELECT 1 FROM channel_recall_wakes WHERE channel=?1)",
+        let ready: bool = c.prepare_cached(
+            "SELECT NOT EXISTS(SELECT 1 FROM channel_pending INDEXED BY channel_pending_new WHERE channel=?1 AND kind=?2 AND reason=0 AND admitted=1) AND NOT EXISTS(SELECT 1 FROM channel_recall_wakes WHERE channel=?1)"
+        )?.query_row(
             params![channel.as_bytes().as_slice(),crate::eventlog::EventKind::Delete as i64],
             |row| row.get(0),
-        ).map_err(Into::into)
+        )?;
+        Ok(if ready {
+            HistoryReadScope::Current(job)
+        } else {
+            HistoryReadScope::Blocked
+        })
     }
 }
 

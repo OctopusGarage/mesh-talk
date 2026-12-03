@@ -236,8 +236,7 @@ job = {
     "RunAtLoad": True,
     "KeepAlive": True,
     "ThrottleInterval": 10,
-    "StandardOutPath": f"{home}/.local/state/mesh-talk-post-office/stdout.log",
-    "StandardErrorPath": f"{home}/.local/state/mesh-talk-post-office/stderr.log",
+    "EnvironmentVariables": {"MESH_TALK_SERVICE_LOG_DIR": f"{home}/.local/state/mesh-talk-post-office"},
 }
 with open(plist, "wb") as output:
     plistlib.dump(job, output)

@@ -57,6 +57,20 @@ post-office custody. A completed local peer check does not prove that every
 offline member has no additional history. See [Channels](channels.md) for sharing
 controls and recovery status, and [Files](send-files.md) for attachment availability.
 
+## Forward messages
+
+Open a message’s menu and choose **Forward…**. For several messages, choose
+**Select messages** and select up to 100 from the same conversation. Choose
+**Forward individually** for separate messages or **Merge as chat record** for
+one read-only attachment. Select up to five contacts or groups, review the
+destinations, then choose **Confirm and send**.
+
+Recipients see you as the sender. Forward expiring text individually to keep
+its original deadline. Protected messages and expiring attachments cannot be
+forwarded. If an item fails, review its error and use **Retry unfinished items**
+in the same operation. Accepted items are not sent again. **Waiting for a linked
+device** means the item is still pending.
+
 ## Expiring messages
 
 Choose an expiry duration in the composer before sending. The countdown starts when you send and appears beside each expiring message. Updated clients remove the message from both sender and recipient history when the deadline passes, even while the conversation stays open. Delayed arrivals have only the remaining time; messages arriving after their deadline are hidden. Reading does not restart the countdown.

@@ -39,12 +39,12 @@ impl PublicationInput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CustodyInput {
-    projection: PublicationInput,
+    projection: [u8; 32],
     journal: u64,
 }
 impl CustodyInput {
     fn capture(node: &Node) -> Result<Self, crate::eventlog::LogError> {
-        let projection = PublicationInput::capture(node)?;
+        let projection = node.channel_custody_projection_revision()?;
         let journal = node
             .channel_custody
             .lock()
@@ -761,6 +761,12 @@ mod tests {
             before > 0,
             "fixture must run real custody certificate publication"
         );
+        node.mark_account_message_seen_if(
+            crate::node::account_documents::DocumentConversation::Account("a".repeat(32)),
+            "b".repeat(64),
+            |commit| commit(),
+        )
+        .unwrap();
         for _ in 0..8 {
             state = state.run(node.clone(), 0, false).state;
         }

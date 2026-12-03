@@ -38,9 +38,17 @@ test("connection details distinguish load failure from an empty network", async 
   await expect(dialog.getByRole("alert")).toContainText(
     "Couldn’t load network details",
   );
+  await page.getByTestId("diagnostics-tab-help").click();
+  await expect(dialog.getByText(/netsh advfirewall/)).toHaveCount(0);
+  await expect(page.getByTestId("diagnostics-offline-connect")).toBeVisible();
+  await page.getByTestId("diagnostics-tab-overview").click();
   await dialog.getByRole("button", { name: "Retry" }).click();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByText("Discovery port")).toBeVisible();
+  await page.getByTestId("diagnostics-tab-help").click();
+  await expect(dialog.getByText(/netsh advfirewall/)).toContainText(
+    "protocol=TCP localport=47101",
+  );
 });
 
 test("a late network load cannot replace details after reopening", async ({
@@ -142,12 +150,32 @@ test("manual endpoint discovery retries after failure and submits a trimmed addr
   await expect(dialog.getByRole("status")).toContainText(
     "Discovery query sent",
   );
+  await address.fill("2001:db8::1");
+  await expect(dialog.getByRole("status")).toHaveCount(0);
+  await findDevice.click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Discovery query sent",
+  );
+
+  await address.fill("[2001:db8::2]:47500");
+  await findDevice.click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Discovery query sent",
+  );
+
   const probedEndpoints = await page.evaluate(
     () =>
-      (window as unknown as { __mockProbedEndpoints: string[] })
-        .__mockProbedEndpoints,
+      (
+        window as unknown as {
+          __mockProbedEndpoints: { host: string; port?: number }[];
+        }
+      ).__mockProbedEndpoints,
   );
-  expect(probedEndpoints).toEqual(["100.101.102.103:47474"]);
+  expect(probedEndpoints).toEqual([
+    { host: "100.101.102.103", port: 47474 },
+    { host: "2001:db8::1" },
+    { host: "2001:db8::2", port: 47500 },
+  ]);
 
   await address.fill("100.101.102.104");
   await expect(dialog.getByRole("status")).toHaveCount(0);

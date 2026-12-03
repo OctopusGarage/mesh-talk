@@ -120,6 +120,8 @@
         "failed",
         "receipt",
         "read receipt",
+        "forward messages",
+        "转发消息",
         "消息未送达",
         "发送失败",
         "已读",
@@ -336,6 +338,8 @@
         "保留时间",
         "unread",
         "mark read",
+        "Load older messages",
+        "Retry recent messages",
         "Earlier messages received",
         "New messages",
         "delayed messages",
@@ -419,7 +423,7 @@
     {
       "id": "updates",
       "title": "Check for and install updates",
-      "summary": "Check GitHub Releases on demand, then install the downloaded package yourself.",
+      "summary": "Check for updates on demand. Eligible installations can update and restart; a manual download is also available.",
       "category": "getting-started",
       "keywords": [
         "version",

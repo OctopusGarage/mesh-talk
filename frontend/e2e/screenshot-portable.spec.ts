@@ -49,6 +49,45 @@ test("Enter sends a staged screenshot after capture loses input focus", async ({
   }
 });
 
+test("two Enter events in one turn stage one attachment", async ({ page }) => {
+  await enterChat(page);
+  await openBobDm(page);
+  await openCapture(page, "screenshot-now");
+  await selectRegion(page);
+  await page.getByTestId("screenshot-send").click();
+  await expect(page.getByTestId("composer-pending-image")).toBeVisible();
+  await page.getByTestId("composer-input").evaluate((input) => input.blur());
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (command: string, ...args: unknown[]) => Promise<unknown>;
+      };
+      __stageCount: number;
+    };
+    host.__stageCount = 0;
+    const invoke = host.__TAURI_INTERNALS__.invoke;
+    host.__TAURI_INTERNALS__.invoke = (command, ...args) => {
+      if (command === "write_temp_file") host.__stageCount++;
+      return invoke(command, ...args);
+    };
+    for (let index = 0; index < 2; index++)
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+  });
+  await expect(page.getByTestId("composer-pending-image")).toHaveCount(0);
+  await expect(
+    page.getByRole("article", { name: /\[Photo\]/ }).last(),
+  ).toBeVisible();
+  expect(await page.evaluate(() => Reflect.get(window, "__stageCount"))).toBe(
+    1,
+  );
+});
+
 test("screenshot selection annotation and explicit send produce cropped PNG", async ({
   page,
 }, testInfo) => {
@@ -57,9 +96,7 @@ test("screenshot selection annotation and explicit send produce cropped PNG", as
   await openCapture(page, "screenshot-now");
   await expect(page.getByTestId("screenshot-canvas")).toBeVisible();
   await expect(page.getByTestId("screenshot-send")).toBeDisabled();
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Select a new area" }).click();
   await selectRegion(page);
   const canvas = page.getByTestId("screenshot-canvas");
@@ -78,9 +115,7 @@ test("screenshot selection annotation and explicit send produce cropped PNG", as
   await expect(page.getByTestId("composer-pending-files")).toContainText(
     /screenshot-\d+\.png/,
   );
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(0);
   // Chromium permits automated clipboard reads. WebKit still exercises the
   // real gesture-triggered write above, without automated read permission.
   let copiedBytes: number[] | undefined;
@@ -93,9 +128,7 @@ test("screenshot selection annotation and explicit send produce cropped PNG", as
   }
   await page.getByTestId("composer-send").click();
   await expect(page.getByTestId("screenshot-editor")).toHaveCount(0);
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toBeVisible();
   const saved = await page.evaluate(() => {
     const bytes = (window as unknown as { __lastWrittenFileBytes?: number[] })
       .__lastWrittenFileBytes;
@@ -153,9 +186,7 @@ test("hidden screenshot capture cancels without sending", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("screenshot-editor")).toHaveCount(0);
   await expect(page.getByTestId("composer-pending-files")).toHaveCount(0);
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(0);
 });
 
 test("sender previews a screenshot when media IPC returns fallback byte arrays", async ({
@@ -169,9 +200,7 @@ test("sender previews a screenshot when media IPC returns fallback byte arrays",
   await expect(page.getByTestId("composer-pending-files")).toContainText(
     /screenshot-\d+\.png/,
   );
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(0);
   await page.getByTestId("composer-send").click();
 
   const image = page.getByTestId("file-image");
@@ -211,13 +240,9 @@ test("rectangle arrow text and undo remain usable before send", async ({
   await expect(page.getByTestId("composer-pending-files")).toContainText(
     /screenshot-\d+\.png/,
   );
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(0);
   await page.getByTestId("composer-send").click();
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toBeVisible();
 });
 
 test("unavailable capture is disabled and failed send preserves staged screenshot", async ({
@@ -240,18 +265,14 @@ test("unavailable capture is disabled and failed send preserves staged screensho
   await expect(page.getByTestId("composer-pending-files")).toContainText(
     /screenshot-\d+\.png/,
   );
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(0);
   await page.getByTestId("composer-send").click();
   await expect(page.getByTestId("screenshot-editor")).toHaveCount(0);
   await expect(page.getByTestId("composer-pending-files")).toContainText(
     /screenshot-\d+\.png/,
   );
   await expect(page.getByTestId("composer").getByRole("alert")).toBeVisible();
-  await expect(
-    page.getByRole("article", { name: /\[Photo\]/ }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(0);
 });
 
 test("screenshot dismissal observes timely DOM commits and rejects missing or late transitions", async ({
@@ -409,9 +430,9 @@ for (const [width, height] of [
     await page.evaluate(waitForScreenshotEditorDismissal);
     await expect(page.getByTestId("screenshot-editor")).toHaveCount(0);
     await expect(page.getByTestId("composer-pending-image")).toBeVisible();
-    await expect(
-      page.getByRole("article", { name: /\[Photo\]/ }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(
+      0,
+    );
     await page.getByTestId("composer-send").click();
     // Sending reads the staged File asynchronously before writing it through IPC.
     await expect

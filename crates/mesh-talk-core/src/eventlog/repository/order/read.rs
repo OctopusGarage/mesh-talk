@@ -6,8 +6,30 @@ impl EventRepository {
         conv: &ConversationId,
         kind: CausalOrder,
     ) -> Result<Option<OrderGeneration>, LogError> {
-        self.database
-            .read(|c| self.order_generation_on(c, conv, kind))
+        self.database.read(|c| {
+            let source = self.committed_source_on(c)?;
+            if let Some(source) = source
+                && let Ok(last) = self.published_order.try_lock()
+                && let Some(last) = last.as_ref()
+                && last.source == source
+                && last.conversation == *conv
+                && last.order == kind
+            {
+                return Ok(Some(last.generation));
+            }
+            let generation = self.order_generation_on(c, conv, kind)?;
+            if let (Some(source), Some(generation)) = (source, generation)
+                && let Ok(mut last) = self.published_order.try_lock()
+            {
+                *last = Some(PublishedOrder {
+                    source,
+                    conversation: *conv,
+                    order: kind,
+                    generation,
+                });
+            }
+            Ok(generation)
+        })
     }
     fn order_generation_on(
         &self,
@@ -18,20 +40,32 @@ impl EventRepository {
         let Some(metadata) = self.metadata_on(c, conv)?.filter(|m| m.count > 0) else {
             return Ok(None);
         };
-        let current: Option<(Vec<u8>, i64)> = c.query_row(
-            "SELECT job,source_revision FROM event_order_current WHERE domain=?1 AND conversation=?2 AND order_kind=?3",
-            params![self.domain.0.as_slice(), conv.as_bytes().as_slice(), kind.code()],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        ).optional()?;
-        let Some((id, revision)) = current else {
+        let mut statement = c.prepare_cached(
+            "SELECT j.job,j.source_revision,j.target_count,j.base_count,j.cutoff,j.phase,
+                    j.seed_after,j.seeded,j.next_rank,j.pop,j.child_after,j.tail_after,
+                    published.job AS published_job,published.source_revision AS published_revision
+             FROM event_order_current AS published
+             LEFT JOIN event_order_jobs AS j USING (domain,conversation,order_kind)
+             WHERE published.domain=CAST(?1 AS BLOB) AND published.conversation=CAST(?2 AS BLOB)
+               AND published.order_kind=CAST(?3 AS INTEGER)",
+        )?;
+        let mut rows = statement.query(params![
+            self.domain.0.as_slice(),
+            conv.as_bytes().as_slice(),
+            kind.code(),
+        ])?;
+        let Some(row) = rows.next()? else {
             return Ok(None);
         };
-        let id: [u8; 16] = id
+        let id: [u8; 16] = row
+            .get::<_, Vec<u8>>("published_job")?
             .try_into()
             .map_err(|_| corrupt("invalid current order identity"))?;
-        let job = self
-            .order_job(c, conv, kind)?
-            .ok_or_else(|| corrupt("missing current order job"))?;
+        let revision: i64 = row.get("published_revision")?;
+        if matches!(row.get_ref(0)?, rusqlite::types::ValueRef::Null) {
+            return Err(corrupt("missing current order job"));
+        }
+        let job = Job::read(row)?;
         if job.id != id
             || job.phase != READY
             || job.revision != metadata.revision

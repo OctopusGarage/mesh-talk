@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { useTheme } from "@/lib/theme";
 import { ThemePicker } from "../ThemePicker";
+import { AppIconSettings } from "./AppIconSettings";
 import {
   LANGUAGE_LABELS,
   resolveLanguage,
@@ -62,6 +63,7 @@ export function AppearanceSettings() {
           />
         }
       />
+      <AppIconSettings />
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
         {t("settings.appearanceSyncHint")}
       </p>

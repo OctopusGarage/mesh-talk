@@ -7,6 +7,28 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 type DevicePublicKeys = ([u8; 32], [u8; 32]);
 type AccountIdsByDevice = BTreeMap<DevicePublicKeys, BTreeSet<[u8; 32]>>;
 
+/// Intrinsic signature checks only. Each snapshot still observes today's permission,
+/// ambiguity and account transition evidence. The directory and roster each admit
+/// at most 1024 historical announcements, and only the latest vector is retained.
+#[derive(Default)]
+pub(super) struct PresenceChecks {
+    checked: Option<([u8; 32], Vec<bool>)>,
+}
+impl PresenceChecks {
+    fn verify(&mut self, proofs: &[Announce]) -> Result<&[bool], NodeError> {
+        let mut hash = Sha256::new();
+        bincode::serialize_into(&mut hash, proofs)
+            .map_err(|error| LogError::Serialization(error.to_string()))?;
+        let digest: [u8; 32] = hash.finalize().into();
+        let (previous, valid) = self.checked.get_or_insert_with(|| (digest, Vec::new()));
+        if *previous != digest || valid.len() != proofs.len() {
+            *valid = proofs.iter().map(Announce::valid_presence).collect();
+            *previous = digest;
+        }
+        Ok(valid)
+    }
+}
+
 pub(super) struct Evidence {
     pub proofs: Vec<Announce>,
     accounts: AccountIdsByDevice,
@@ -14,12 +36,13 @@ pub(super) struct Evidence {
     pub stamp: [u8; 32],
 }
 impl Evidence {
-    pub fn capture(node: &Node) -> Result<Self, NodeError> {
+    pub fn capture(node: &Node, checks: &mut PresenceChecks) -> Result<Self, NodeError> {
         let mut proofs = node.historical_peer_proofs();
         proofs.sort_by_key(|p| (p.ed25519_pub, p.x25519_pub));
+        let validity = checks.verify(&proofs)?;
         let mut accounts: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
-        for proof in &proofs {
-            if proof.valid_presence()
+        for (proof, &valid) in proofs.iter().zip(validity) {
+            if valid
                 && !proof.post_office
                 && let Some(cert) = &proof.account_cert
             {
@@ -52,12 +75,12 @@ impl Evidence {
             .map(|p| (p.ed25519_pub, p.x25519_pub))
             .collect();
         let mut hash = Sha256::new();
-        for proof in &proofs {
+        for (proof, &valid) in proofs.iter().zip(validity) {
             hash.update(proof.ed25519_pub);
             hash.update(proof.x25519_pub);
             hash.update([
                 u8::from(proof.post_office),
-                u8::from(proof.valid_presence()),
+                u8::from(valid),
                 u8::from(node.known_account_allowed(&proof.public())),
             ]);
             hash.update(
@@ -218,5 +241,29 @@ impl Node {
             }
         }
         Ok(decoded)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::discovery::announce::verification_observations;
+    use crate::identity::{account::Account, device::DeviceIdentity};
+
+    #[test]
+    fn unchanged_pages_reuse_verification_but_changed_certificate_is_rechecked() {
+        let identity = DeviceIdentity::generate();
+        let mut proof = Announce::new_with_account(&identity, &Account::generate(), "Alice", 9000);
+        let mut checks = PresenceChecks::default();
+        assert_eq!(checks.verify(std::slice::from_ref(&proof)).unwrap(), [true]);
+        verification_observations::reset();
+        assert_eq!(checks.verify(std::slice::from_ref(&proof)).unwrap(), [true]);
+        assert_eq!(verification_observations::count(), 0);
+        proof.account_cert = None;
+        assert_eq!(
+            checks.verify(std::slice::from_ref(&proof)).unwrap(),
+            [false]
+        );
+        assert!(verification_observations::count() > 0);
     }
 }

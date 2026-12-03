@@ -51,6 +51,11 @@ test("edits an ordinary profile with one nickname and read-only creation metadat
 test("shows contact profile read-only while preserving private verification history", async ({
   page,
 }) => {
+  const duplicateKeys: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && message.text().includes("same key"))
+      duplicateKeys.push(message.text());
+  });
   await login(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
   await expect(page.getByTestId("conversation-bio")).toHaveText(
@@ -60,6 +65,7 @@ test("shows contact profile read-only while preserving private verification hist
   await expect(page.getByTestId("member-profile-dialog")).toContainText(
     "Hello from Bob",
   );
+  expect(duplicateKeys).toEqual([]);
   await page.keyboard.press("Escape");
   await page.getByTestId("verify-trigger").click();
   const dialog = page.getByTestId("verify-dialog");

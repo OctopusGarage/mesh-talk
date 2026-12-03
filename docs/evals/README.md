@@ -4,6 +4,8 @@ This directory contains maintained evaluation inputs, not generated reports or
 historical implementation reviews. Keep output under ignored `target/ai-eval/`
 or `tmp/`; put current guidance in its owning document.
 
+Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, or audit documentation accuracy and usability.
+
 The [public discovery review prompt](prompts/public-discovery-review.md) defines
 live GEO discovery, branded-search and direct-retrieval checks. It records actual
 citations and claim accuracy separately; source-review model scores do not prove
@@ -80,6 +82,12 @@ they do not establish delivery or visual correctness by themselves.
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/group-reception-ai-eval-suite.json --report target/ai-eval/group-reception-report.json
 ```
 
+The recovery-presentation case supplies the relevant top-level sections of
+each locale through `context_json_sections`. The report records these sections
+alongside the supporting file paths. The runner treats missing sections as case
+failures. Provider failures and invalid replies also fail their cases while
+allowing the remaining cases to run and write a report.
+
 ## Core Smoke Examples
 
 | Case         | Stable example                                                 | Expected guard                                                                                            |
@@ -125,9 +133,10 @@ AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --sui
 
 `make eval-smoke` checks deterministic repository contracts and required scenario
 wiring without calling a model. `make ai-eval` runs the source cases above using
-`AI_EVAL_COMMAND` or the configured HTTP provider. A missing provider is **not
-run**, not a model-backed pass. The runner records per-case results and binds the
-report to the supplied source context. Exit success alone does not establish
+the non-interactive command configured in `AI_EVAL_COMMAND`. To use an HTTP
+provider, configure that command to call it. The runner exits with an error
+when the command is missing. It requires a score in the range 0–1 and written
+evidence for a passing verdict, and records the supplied source paths per case. Exit success alone does not establish
 runtime messaging, native UI behavior or usability.
 
 Run focused checks while changing a feature. Before PR/review, use the required
@@ -230,3 +239,54 @@ AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --sui
 The score is a source review. Real signed application replacement, authorization
 cancellation, relaunch, persistent data/session restoration and verified hosted
 publication remain separate acceptance requirements in [the update guide](../updates.md).
+
+### Linux headless idle resource benchmark
+
+The Linux archive producer in [CI](../../.github/workflows/ci.yml) measures the
+already-built workspace node. The fixture creates a fresh temporary encrypted
+profile, uses a separate UDP discovery port, waits for the real listener, then
+allows five seconds to settle. Startup has a separate 90-second limit, and
+early exit and readiness timeout have distinct errors. Five samples span about 15 seconds with no test
+traffic. No extra Cargo build, native desktop session or external peer is needed.
+
+Run on Linux after building `mesh-talk-node`:
+
+```sh
+python3 -B -m unittest discover -s scripts/evals -p test_resource_benchmark.py
+python3 -B scripts/evals/resource_benchmark.py target/debug/mesh-talk-node /tmp/resource-benchmark.json
+```
+
+The report records single-core CPU percentage from cumulative process ticks,
+peak sampled private resident KiB from `smaps_rollup`, and kernel-attributed
+write bytes from `/proc/PID/io`. The initial diagnostic budgets are 2%, 64 MiB,
+and 128 KiB per measurement window. Compare reports from the same runner and
+build profile. CI emits a warning and retains a summary and JSON artifact for
+breaches or measurement errors. The diagnostic is non-blocking while hosted
+baselines accumulate.
+
+To verify the real Linux counter and alert path, opt in to the quiet and
+synthetic pressure controls:
+
+```sh
+MESH_RESOURCE_CONTROL=1 python3 -B -m unittest discover -s scripts/evals -p test_resource_benchmark.py
+```
+
+The control keeps the normal warmup and sample windows and adds about 40 seconds.
+It checks the process exit status, JSON report and CI summary using real kernel
+counters. The pressure process caps storage writes at 32 MiB and reuses one
+temporary file. Use this as calibration evidence alongside the real-node
+benchmark. See the [performance guide](../performance-requirements.md#evidence-and-maintenance)
+for the longer reference workload and desktop attribution method.
+
+## Event-driven scheduling
+
+The [scheduled work suite](scheduled-work-ai-eval-suite.json) evaluates native
+alert scheduling, scoped device-sync refresh, notification permission on
+foreground activation, and the AI registration and recovery guidance. It pairs
+source judgments with the desktop reception tests, frontend timing tests and
+notification permission and linked-device browser scenarios. Native OS wakeups,
+energy and CPU require separate packaged-app measurements.
+
+```bash
+AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/scheduled-work-ai-eval-suite.json --report target/ai-eval/scheduled-work-report.json
+```

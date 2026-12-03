@@ -9,6 +9,19 @@ import {
 } from "@/lib/syncInvalidation";
 import { readWithDeadline } from "@/lib/readDeadline";
 
+const native = vi.hoisted(() => ({
+  minimized: false,
+  observers: new Set<() => void>(),
+}));
+
+vi.mock("@/lib/nativeWindowVisibility", () => ({
+  isNativeWindowMinimized: () => native.minimized,
+  subscribeNativeWindowMinimized: (observer: () => void) => {
+    native.observers.add(observer);
+    return () => native.observers.delete(observer);
+  },
+}));
+
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.spyOn(document, "hidden", "get").mockReturnValue(false);
@@ -258,6 +271,115 @@ it("drains a post-timeout invalidation after its global admission slot is releas
     finish(1);
     releases.forEach((release) => release());
     await Promise.all(held);
+    await act(async () => root.unmount());
+  }
+});
+
+it("pauses optional reads on native minimize even if the document stays visible", async () => {
+  vi.useFakeTimers();
+  const request = vi.fn().mockResolvedValue(1);
+  const root = createRoot(document.createElement("div"));
+  function Probe() {
+    useSerialPoll(
+      true,
+      1000,
+      request,
+      () => {},
+      () => {},
+    );
+    return null;
+  }
+  const setMinimized = (value: boolean) => {
+    native.minimized = value;
+    for (const observer of native.observers) observer();
+  };
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    expect(request).toHaveBeenCalledTimes(1);
+    setMinimized(true);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(request).toHaveBeenCalledTimes(1);
+    setMinimized(false);
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    setMinimized(false);
+  }
+});
+
+it("reads network changes promptly and repairs silent interface changes", async () => {
+  vi.useFakeTimers();
+  const read = vi.fn().mockResolvedValue(null);
+  const root = createRoot(document.createElement("div"));
+  function Probe() {
+    useSerialPoll(
+      true,
+      60_000,
+      read,
+      () => {},
+      () => {},
+      "connectivity",
+    );
+    return null;
+  }
+  await act(async () => root.render(createElement(Probe)));
+  await act(async () => window.dispatchEvent(new Event("offline")));
+  expect(read).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(read).toHaveBeenCalledTimes(3);
+  await act(async () => root.unmount());
+  window.dispatchEvent(new Event("online"));
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it("combines visibility and focus while retaining a business invalidation during the read", async () => {
+  const read = vi.fn().mockResolvedValue(1);
+  const root = createRoot(document.createElement("div"));
+  function Probe() {
+    useSerialPoll(
+      true,
+      60_000,
+      read,
+      () => {},
+      () => {},
+      "state",
+    );
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    let finish!: (value: number) => void;
+    read.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = done;
+        }),
+    );
+    await act(async () =>
+      document.dispatchEvent(new Event("visibilitychange")),
+    );
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await act(async () => finish(1));
+    expect(read).toHaveBeenCalledTimes(3);
+    read.mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          finish = done;
+        }),
+    );
+    await act(async () => window.dispatchEvent(new Event("focus")));
+    await act(async () =>
+      notifySyncInvalidation({ owner: "alice", kind: "state" }),
+    );
+    await act(async () => finish(1));
+    expect(read).toHaveBeenCalledTimes(5);
+  } finally {
     await act(async () => root.unmount());
   }
 });

@@ -81,18 +81,18 @@ struct ProfileRelayObservation {
 }
 
 impl ProfileRelayObservation {
-    fn observe(&mut self, node: &Node, now: std::time::Instant) -> u64 {
-        let relays = node.roster.lock().expect("roster mutex").post_offices();
-        // relay_send_allowed reacquires the roster and privacy owners. The
-        // snapshot guard above must be released before checking permission.
-        let current: std::collections::HashMap<_, _> = relays
-            .into_iter()
+    fn observe(&mut self, node: &Node, peers: &[PeerRecord], now: std::time::Instant) -> u64 {
+        // Use the same roster snapshot as the publication targets. No roster guard
+        // is held while evaluating the current relay permission.
+        let current: std::collections::HashMap<_, _> = peers
+            .iter()
+            .filter(|peer| peer.post_office)
             .filter(|relay| node.relay_send_allowed(&relay.public))
             .map(|relay| {
                 (
                     relay.public.user_id(),
                     (
-                        ProfilePublicationTarget::observe(&relay),
+                        ProfilePublicationTarget::observe(relay),
                         relay.presence_deadline(now),
                     ),
                 )
@@ -127,6 +127,7 @@ struct ProfilePublicationScope {
 
 fn profile_publication_scope(
     node: &Node,
+    peers: &[PeerRecord],
     relays: &mut ProfileRelayObservation,
     now: std::time::Instant,
 ) -> ProfilePublicationScope {
@@ -146,7 +147,7 @@ fn profile_publication_scope(
         relay_send_enabled: node
             .post_office_send_enabled
             .load(std::sync::atomic::Ordering::Acquire),
-        relay_revision: relays.observe(node, now),
+        relay_revision: relays.observe(node, peers, now),
     }
 }
 
@@ -194,13 +195,13 @@ impl ProfilePublisherInput {
 
 /// Keep publication state only for currently present peers. Missing or
 /// changed inputs are prompt; unchanged failures wait from actual completion.
-fn profile_republish_targets(
+fn profile_republish_targets<'a>(
     published: &mut std::collections::HashMap<String, ProfilePublication>,
-    peers: &[PeerRecord],
+    peers: &'a [PeerRecord],
     revision: u64,
     scope: ProfilePublicationScope,
     now: std::time::Instant,
-) -> Vec<PeerRecord> {
+) -> Vec<&'a PeerRecord> {
     let mut present_now = std::collections::HashSet::new();
     let mut targets = Vec::new();
     for p in peers {
@@ -241,18 +242,14 @@ fn profile_republish_targets(
         if !publication.complete && publication.retry_at.is_none_or(|at| at <= now) {
             // Work equality ignores preference within the same route set. A
             // newly admitted attempt still carries the current physical route.
-            targets.push(p.clone());
+            targets.push((publication.last_attempt, p));
         }
         present_now.insert(uid);
     }
     published.retain(|uid, _| present_now.contains(uid));
     // Untouched peers precede retries, then the oldest attempt goes first.
-    targets.sort_by_key(|peer| {
-        published
-            .get(&peer.public.user_id())
-            .and_then(|publication| publication.last_attempt)
-    });
-    targets
+    targets.sort_by_key(|(attempt, _)| *attempt);
+    targets.into_iter().map(|(_, peer)| peer).collect()
 }
 
 fn finish_profile_publication(
@@ -341,7 +338,8 @@ async fn run_profile_publisher(
     let mut roster_changes = node.subscribe_roster_changes();
     let mut network = node.network_changes.subscribe();
     let mut ui = node.subscribe_ui_changes();
-    let mut source = node.storage.database().subscribe_source_changes();
+    let mut own_profile = node.subscribe_own_account_profile_changes();
+    let mut avatar = node.account_profiles.subscribe_changes();
     let mut maintenance = node.storage.database().subscribe_maintenance_changes();
     let mut input = ProfilePublisherInput::default();
     let mut revision = None;
@@ -352,6 +350,7 @@ async fn run_profile_publisher(
     let mut initial = true;
     loop {
         let mut reconcile = initial;
+        let mut refresh_names = initial;
         if !initial {
             let now = std::time::Instant::now();
             let mut deadline = repair;
@@ -378,11 +377,15 @@ async fn run_profile_publisher(
                     in_flight.remove(&uid);
                     finish_profile_publication(&mut published, &uid, &owner, complete, std::time::Instant::now());
                 }
-                changed = roster_changes.changed() => { if changed.is_err() { return; } }
+                changed = roster_changes.changed() => {
+                    if changed.is_err() { return; }
+                    refresh_names = true;
+                }
                 changed = network.changed() => { if changed.is_err() { return; } }
                 changed = ui.changed() => { if changed.is_err() { return; } }
                 changed = maintenance.changed() => { if changed.is_err() { return; } }
-                changed = source.changed() => { if changed.is_err() { return; } dirty = true; }
+                changed = own_profile.changed() => { if changed.is_err() { return; } dirty = true; }
+                changed = avatar.changed() => { if changed.is_err() { return; } dirty = true; }
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => { reconcile = true; }
             }
         }
@@ -390,16 +393,18 @@ async fn run_profile_publisher(
         let now = std::time::Instant::now();
         if now >= repair {
             dirty = true;
+            refresh_names = true;
             repair = now + repair_interval;
         }
         let mut peers: Vec<PeerRecord> = {
             let r = roster.lock().expect("roster mutex not poisoned");
             r.peers()
         };
-        // Remember names independently of slow network exchanges.
-        {
+        peers.sort_by_key(|peer| peer.last_seen);
+        // Roster observations own peer names; other wakes only reconcile
+        // publication. The existing repair deadline also retries failed writes.
+        if refresh_names {
             let mut dir = names.lock().expect("names mutex not poisoned");
-            peers.sort_by_key(|peer| peer.last_seen);
             for p in &peers {
                 let _ = dir.record_peer_name(
                     &p.public.user_id(),
@@ -411,8 +416,11 @@ async fn run_profile_publisher(
                     &p.name,
                 );
             }
+            drop(dir);
+            #[cfg(test)]
+            node.trace_account_client(&node.identity.public(), || "profile_publisher_names".into());
         }
-        let scope = profile_publication_scope(&node, &mut relay_observation, now);
+        let scope = profile_publication_scope(&node, &peers, &mut relay_observation, now);
         dirty |= input.observe(&peers, scope, now);
         // Refresh leases without granting new retries or replacing owners.
         for peer in &peers {
@@ -426,7 +434,8 @@ async fn run_profile_publisher(
             continue;
         }
         if dirty && read_retry.is_none_or(|at| at <= now) {
-            let _ = *source.borrow_and_update();
+            own_profile.borrow_and_update();
+            avatar.borrow_and_update();
             #[cfg(test)]
             node.trace_account_client(&node.identity.public(), || "profile_publisher_read".into());
             match node.public_profile_revision() {
@@ -474,7 +483,7 @@ async fn run_profile_publisher(
             let owner = publication.owner.clone();
             let prepared =
                 prepare_profile_publication(publication, std::time::Instant::now(), || {
-                    node.prepare_current_profile_delivery(&peer)
+                    node.prepare_current_profile_delivery(peer)
                 });
             let conversation = match prepared {
                 Ok(Some(conversation)) => conversation,
@@ -494,6 +503,7 @@ async fn run_profile_publisher(
             };
             in_flight.insert(uid.clone());
             let node = Arc::clone(&node);
+            let peer = peer.clone();
             attempts.push(Box::pin(async move {
                 let complete = Box::pin(node.deliver_profile_observing(&peer, conversation)).await;
                 (uid, owner, complete)
@@ -855,6 +865,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            discovery_socket,
             lease,
             work,
             root,
@@ -864,6 +875,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            discovery_socket,
             lease,
             work,
             observe_identity,
@@ -878,6 +890,7 @@ impl NodeRuntime {
         events: Option<RuntimeEvents>,
         network: RuntimeNetworkOptions,
         network_cost: super::NetworkCost,
+        discovery_socket: Option<tokio::net::UdpSocket>,
         supplied_lease: Option<crate::storage::profile::ProfileStorageLease>,
         startup_work: Arc<super::runtime_work::RuntimeWork>,
         observe_identity: impl FnOnce(RuntimeIdentity) -> Result<(), RuntimeError>,
@@ -894,13 +907,12 @@ impl NodeRuntime {
             post_office_enabled,
             candidate_source,
         } = config;
+        let observe_phase = super::work_observation::startup_phase_clock("profile_runtime");
         let host_owner = account_id.to_owned();
         let dir = base_dir.join("accounts").join(account_id);
         std::fs::create_dir_all(&dir)?;
 
-        // The two keystore unlocks run sequential 600k-PBKDF2/Argon2 KDFs (~seconds of CPU,
-        // the bulk of cold start). Offload them to the blocking pool so they don't monopolize
-        // a tokio worker; the result is identical (same files, same ordering).
+        // Keep keystore derivation off async workers and under the profile lease.
         let (identity, account, lease) = {
             let profile_dir = dir.clone();
             let permit = startup_work.admit().expect("startup root admitted");
@@ -925,16 +937,37 @@ impl NodeRuntime {
                         }
                     };
                     lease.validate_identity_sources(&identity_path)?;
-                    let identity = keystore::load_or_create(&identity_path, &password)
-                        .map_err(|e| RuntimeError::Open(e.into()))?;
-                    let account = account_keystore::load_or_create(&account_path, &password)
-                        .map_err(|e| RuntimeError::Open(e.into()))?;
+                    let (identity, account) = if identity_path.is_file() && account_path.is_file() {
+                        // Existing sources are read independently. Join both reads before
+                        // returning either error so the lease stays held until they finish.
+                        let (identity, account) = std::thread::scope(|scope| {
+                            let account =
+                                scope.spawn(|| account_keystore::load(&account_path, &password));
+                            let identity = keystore::load(&identity_path, &password);
+                            (identity, account.join())
+                        });
+                        let account =
+                            account.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                        (
+                            identity.map_err(|error| RuntimeError::Open(error.into()))?,
+                            account.map_err(|error| RuntimeError::Open(error.into()))?,
+                        )
+                    } else {
+                        // A first startup must validate the device identity before it
+                        // creates an account keystore.
+                        let identity = keystore::load_or_create(&identity_path, &password)
+                            .map_err(|error| RuntimeError::Open(error.into()))?;
+                        let account = account_keystore::load_or_create(&account_path, &password)
+                            .map_err(|error| RuntimeError::Open(error.into()))?;
+                        (identity, account)
+                    };
                     Ok::<_, RuntimeError>((identity, account, lease))
                 })
                 .await
                 .map_err(|e| RuntimeError::Io(std::io::Error::other(format!("join error: {e}"))))?
                 .into_inner()?
         };
+        observe_phase("keystores_unlocked");
         let self_uid = identity.public().user_id();
         let account_id = account.account_id();
         observe_identity(RuntimeIdentity {
@@ -945,6 +978,7 @@ impl NodeRuntime {
         // Dual-stack TCP listener (IPv6 + IPv4-mapped, falling back to IPv4) so the node is
         // reachable over IPv6/link-local too; OS-assigned port (0).
         let listener = super::privacy_routes::stable_listener(&dir).await?;
+        observe_phase("listener_bound");
         let tcp_port = listener.local_addr()?.port();
 
         let roster: Arc<Mutex<Roster>> = Arc::new(Mutex::new(Roster::default()));
@@ -988,6 +1022,7 @@ impl NodeRuntime {
                             &sent_log,
                             &password,
                         )?;
+                    observe_phase("encrypted_database_opened");
                     // Scoped children finish before this owner can return or unwind.
                     // Both results are joined before either failure is propagated.
                     let (node, names) = std::thread::scope(|scope| {
@@ -1018,6 +1053,7 @@ impl NodeRuntime {
                                 },
                                 targets,
                             )?;
+                            observe_phase("business_node_opened");
                             if node.account_profile(&node.account_id())?.is_none()
                                 && node.linked_devices().len() == 1
                             {
@@ -1038,6 +1074,7 @@ impl NodeRuntime {
                 .map_err(|e| RuntimeError::Io(std::io::Error::other(format!("join error: {e}"))))?
                 .into_inner()?
         };
+        observe_phase("profile_opened");
         node.set_post_office_permissions(
             network.post_office_send_enabled,
             network.post_office_receive_enabled,
@@ -1071,11 +1108,12 @@ impl NodeRuntime {
                 })?
                 .into_inner()?;
         }
+        observe_phase("privacy_configured");
         visibility
             .set_public(!node.privacy_snapshot().invisible)
             .await;
 
-        let prepared = PreparedParticipant::prepare(
+        let prepared = PreparedParticipant::prepare_with_discovery_socket(
             Arc::clone(&node),
             listener,
             visibility,
@@ -1083,6 +1121,7 @@ impl NodeRuntime {
                 discovery_port,
                 candidate_source,
             },
+            discovery_socket,
         )?;
 
         let mut launch = Some(move |current_name: &str| {

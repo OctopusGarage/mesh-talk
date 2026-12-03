@@ -218,7 +218,7 @@ interactive event processing remains a later feature stage.
 
 ## Desktop local agent access
 
-Open **Settings → Integrations → Local agent access**, select up to 16 existing
+Open **Settings → Agent access → Local agent access**, select up to 16 existing
 contacts or joined groups, then enable the switch. Access is off by default and
 belongs to the signed-in account on this computer. No separate bot, CLI install,
 MCP host or HTTP server process is required. Only the desktop Rust backend runs
@@ -323,7 +323,7 @@ for manually managed clients. Settings takes precedence after an explicit choice
 
 ## Revoke, inspect and stop
 
-Desktop General settings also shows recent activity for the **Local agent
+**Settings → Agent access** shows recent activity for the **Local agent
 interface**. It includes recent accepted and retried sends, with time and target
 conversation, without message bodies, credentials or raw retry keys. Acceptance
 does not prove recipient delivery. The view contains at most 20 sends from the existing seven-day audit window

@@ -25,17 +25,44 @@ std::thread_local! {
     static RECEIVE_SELECTION_WORK: std::cell::Cell<(i32, i32)> = const { std::cell::Cell::new((0, 0)) };
 }
 #[cfg(test)]
-pub(super) fn receive_selection_work() -> (i32, i32) {
-    RECEIVE_SELECTION_WORK.with(|work| work.get())
+pub(super) fn take_receive_selection_work() -> (i32, i32) {
+    RECEIVE_SELECTION_WORK.with(|work| work.take())
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReceivePageRequest {
+    conversation: ConversationId,
+    controls: bool,
+    limit: usize,
+    bytes: usize,
+}
+
+struct ReceiveRetryPage {
+    epoch: u64,
+    request: ReceivePageRequest,
+    ids: Vec<EventId>,
+}
+
+pub(super) struct ReceiveOwner {
+    retry_pages: std::sync::Mutex<std::collections::VecDeque<ReceiveRetryPage>>,
+    account: ParticipantEventOwner,
+    device: Author,
+    accepts: fn(Author, Author, ConversationId, bool) -> bool,
+}
+
+impl ReceiveOwner {
+    fn accepts(&self, author: Author, conversation: ConversationId, control: bool) -> bool {
+        (self.accepts)(self.device, author, conversation, control)
+    }
+}
+
 impl EventRepository {
     pub(crate) fn receiving_owner(&self) -> Result<ParticipantEventOwner, LogError> {
         self.database.read(|c| self.receive_owner_on(c).cloned())
     }
     fn receive_owner_on(&self, c: &Connection) -> Result<&ParticipantEventOwner, LogError> {
         let owner = self.receive_owner.get().ok_or(LogError::StaleCursor)?;
-        check_event_owner_on(c, owner)?;
-        Ok(owner)
+        check_event_owner_on(c, &owner.account)?;
+        Ok(&owner.account)
     }
     pub(crate) fn check_receive_event(&self, id: EventId) -> Result<(), LogError> {
         self.database.read(|c| self.check_receive_event_on(c, id))
@@ -54,17 +81,32 @@ impl EventRepository {
     }
     /// Only first adoption discovers existing retained metadata. Warm open checks
     /// fixed authority and leaves ordinary discovery to bounded receive passes.
+    #[cfg(test)]
     pub(crate) fn initialize_receiving(
         &self,
         owner: Author,
         account: &AccountPublic,
     ) -> Result<(), LogError> {
+        self.initialize_scoped_receiving(owner, account, |_, _, _, _| true)
+    }
+
+    pub(crate) fn initialize_scoped_receiving(
+        &self,
+        owner: Author,
+        account: &AccountPublic,
+        accepts: fn(Author, Author, ConversationId, bool) -> bool,
+    ) -> Result<(), LogError> {
         if self.domain.0 != *b"MeshPartEventsV1" {
             return Err(corrupt("receive work requires participant events"));
         }
         let captured = self.database.read(|c| capture_event_owner_on(c, account))?;
-        let bound = self.receive_owner.get_or_init(|| captured.clone());
-        if bound != &captured {
+        let bound = self.receive_owner.get_or_init(|| ReceiveOwner {
+            retry_pages: Default::default(),
+            account: captured.clone(),
+            device: owner,
+            accepts,
+        });
+        if bound.account != captured || bound.device != owner {
             return Err(LogError::StaleCursor);
         }
         let fresh = self.database.transaction(|c| {
@@ -144,6 +186,7 @@ impl EventRepository {
         })
     }
     pub(crate) fn discover_receives(&self) -> Result<bool, LogError> {
+        let receiver = self.receive_owner.get().ok_or(LogError::StaleCursor)?;
         self.database.transaction(|c| {
             self.receive_owner_on(c)?;
             let (owner,after,mut ticket):(Vec<u8>,i64,i64)=c.query_row("SELECT owner,after_commit,next_ticket FROM participant_receive_scan WHERE domain=?1",[self.domain.0.as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
@@ -157,6 +200,9 @@ impl EventRepository {
                 let kind:i64=row.get(3)?;
                 last=nonnegative(row.get(4)?)?;scanned+=1;
                 if ![0,2,3].contains(&kind) || author.as_slice()==owner.as_slice(){continue;}
+                let signing_author = Author::from_ed25519(author);
+                let scope = ConversationId::new(conversation);
+                if !receiver.accepts(signing_author, scope, kind != 0) { continue; }
                 let seen:bool=if kind==0 {c.query_row("SELECT EXISTS(SELECT 1 FROM transcript_received_evidence WHERE id=?1 UNION ALL SELECT 1 FROM participant_control_processed WHERE domain=?2 AND id=?1)",params![id.as_slice(),self.domain.0.as_slice()],|r|r.get(0))?}else{c.query_row("SELECT EXISTS(SELECT 1 FROM participant_control_processed WHERE domain=?1 AND id=?2)",params![self.domain.0.as_slice(),id.as_slice()],|r|r.get(0))?};
                 if !seen {
                     let namespace=participant_event_namespace_on(c,last)?;
@@ -210,15 +256,47 @@ impl EventRepository {
         if limit == 0 || limit > 128 || bytes == 0 || bytes > 8 * 1024 * 1024 {
             return Err(LogError::InvalidPageBudget);
         }
-        self.discover_receives()?;
-        let (ids, required) = self.database.transaction(|c| {
+        // Consult the current owner and both indexed queues in one read. A new
+        // commit after this snapshot belongs to the next wake, exactly as it
+        // would after the ordinary bounded selection transaction.
+        let receiver = self.receive_owner.get().ok_or(LogError::StaleCursor)?;
+        let request = ReceivePageRequest {
+            conversation,
+            controls,
+            limit,
+            bytes,
+        };
+        let epoch = self.database.source_epoch();
+        let ready = self.database.read(|c| {
+            let owner = self.receive_owner_on(c)?;
+            if let Ok(pages) = receiver.retry_pages.try_lock()
+                && let Some(page) = pages.iter().find(|p| p.request == request && p.epoch == self.database.source_epoch())
+            {
+                return Ok(Some(page.ids.clone()));
+            }
+            let mut statement = c.prepare_cached(
+                "SELECT NOT EXISTS(SELECT 1 FROM retained_events e WHERE e.domain=s.domain AND e.commit_ordinal>s.after_commit)
+                 AND NOT EXISTS(SELECT 1 FROM participant_receive_pending p WHERE p.domain=s.domain AND p.account=?2 AND p.conversation=?3 AND p.purpose=?4)
+                 FROM participant_receive_scan s WHERE s.domain=CAST(?1 AS BLOB)",
+            )?;
+            let quiet = statement.query_row(
+                params![self.domain.0.as_slice(), owner.namespace(), conversation.as_bytes().as_slice(), controls],
+                |row| row.get::<_, bool>(0),
+            )?;
+            Ok(quiet.then(Vec::new))
+        })?;
+        if let Some(ids) = ready {
+            return Ok(ids);
+        }
+        let discovery_pending = self.discover_receives()?;
+        let (ids, required, complete) = self.database.transaction(|c| {
             let owner=self.receive_owner_on(c)?;
             let mut ticket:i64=c.query_row("SELECT next_ticket FROM participant_receive_scan WHERE domain=?1",[self.domain.0.as_slice()],|r|r.get(0))?;
             let original_ticket = ticket;
             // Keep the queue index as the outer driver. Without fixed join
             // order, cold statistics can scan the entire retained domain and
             // sort its matches before LIMIT bounds the returned queue page.
-            let mut statement=c.prepare("SELECT p.id,e.stored_bytes,(s.lifecycle<>0 OR (e.kind=0 AND EXISTS(SELECT 1 FROM transcript_received_evidence d WHERE d.id=p.id)) OR EXISTS(SELECT 1 FROM participant_control_processed d WHERE d.domain=p.domain AND d.id=p.id)) FROM participant_receive_pending p INDEXED BY participant_receive_turn CROSS JOIN retained_events e ON e.domain=p.domain AND e.id=p.id CROSS JOIN event_conversations s ON s.domain=e.domain AND s.conversation=e.conversation WHERE p.domain=?1 AND p.account=?5 AND p.conversation=?2 AND p.purpose=?4 AND EXISTS(SELECT 1 FROM participant_event_ranges r WHERE r.account_id=?5 AND r.start_commit<=e.commit_ordinal AND (r.end_commit IS NULL OR e.commit_ordinal<r.end_commit)) ORDER BY p.ticket,p.id LIMIT ?3")?;
+            let mut statement=c.prepare("SELECT p.id,e.stored_bytes,(s.lifecycle<>0 OR (e.kind=0 AND EXISTS(SELECT 1 FROM transcript_received_evidence d WHERE d.id=p.id)) OR EXISTS(SELECT 1 FROM participant_control_processed d WHERE d.domain=p.domain AND d.id=p.id)),e.author,e.conversation FROM participant_receive_pending p INDEXED BY participant_receive_turn CROSS JOIN retained_events e ON e.domain=p.domain AND e.id=p.id CROSS JOIN event_conversations s ON s.domain=e.domain AND s.conversation=e.conversation WHERE p.domain=?1 AND p.account=?5 AND p.conversation=?2 AND p.purpose=?4 AND EXISTS(SELECT 1 FROM participant_event_ranges r WHERE r.account_id=?5 AND r.start_commit<=e.commit_ordinal AND (r.end_commit IS NULL OR e.commit_ordinal<r.end_commit)) ORDER BY p.ticket,p.id LIMIT ?3")?;
             let mut rows=statement.query(params![self.domain.0.as_slice(),conversation.as_bytes().as_slice(),integer(limit + 1)?,controls,owner.namespace()])?;
             // Keep only fixed keys before mutating the queue's ordering index.
             let mut selected=Vec::new();let mut charged=0usize;let mut required:Option<usize>=None;
@@ -229,7 +307,9 @@ impl EventRepository {
                     break;
                 }
                 let id=blob::<32>(row,0)?;
-                let done:bool=row.get(2)?;
+                // Older profiles may have queued group messages and file chunks here.
+                // Retire only this derived DM ticket, never the retained event.
+                let done = row.get::<_, bool>(2)? || !receiver.accepts(Author::from_ed25519(blob(row, 3)?), ConversationId::new(blob(row, 4)?), controls);
                 let cost=if done {0}else{usize::try_from(nonnegative(row.get(1)?)?).ok().and_then(|n|n.checked_mul(3)).and_then(|n|n.checked_add(std::mem::size_of::<Event>())).ok_or(LogError::RepositoryCounterExhausted)?};
                 let admitted=!done && charged.checked_add(cost).is_some_and(|total|total<=bytes);
                 if admitted {charged+=cost;} else if !done {required=Some(required.map_or(cost,|old|old.min(cost)));}
@@ -261,12 +341,31 @@ impl EventRepository {
             if ticket != original_ticket {
                 c.execute("UPDATE participant_receive_scan SET next_ticket=?2 WHERE domain=?1",params![self.domain.0.as_slice(),ticket])?;
             }
-            Ok((ids,required))
+            Ok((ids,required,complete))
         })?;
         if ids.is_empty()
             && let Some(required) = required
         {
             return Err(LogError::PageBudgetTooSmall { required });
+        }
+        // Replay only a fully examined, unchanged queue. The caller retries every
+        // returned event against current keys and policy. Partial pages rotate
+        // durably and undiscovered commits must reach the next selection.
+        if complete
+            && !discovery_pending
+            && !ids.is_empty()
+            && self.database.source_epoch() == epoch
+            && let Ok(mut pages) = receiver.retry_pages.try_lock()
+        {
+            pages.retain(|page| page.epoch == epoch && page.request != request);
+            if pages.len() == 8 {
+                pages.pop_front();
+            }
+            pages.push_back(ReceiveRetryPage {
+                epoch,
+                request,
+                ids: ids.clone(),
+            });
         }
         Ok(ids)
     }

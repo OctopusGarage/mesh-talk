@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
+import { startChatExpiry } from "./chatExpiry";
 import {
+  createContactExpiry,
   createRosterRefresh,
   createContactHistoryRefresh,
 } from "./rosterRefresh";
@@ -102,6 +104,70 @@ it("retires deferred sender work and a held old read across reset", async () => 
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
   } finally {
+    hints.reset();
+    vi.useRealTimers();
+  }
+});
+
+it("shares one wake across chat expiry, contact expiry and trailing sender repair", async () => {
+  vi.useFakeTimers();
+  const now = Date.now();
+  const refresh = vi.fn(async () => {});
+  const hints = createContactHistoryRefresh(refresh);
+  const recheck = vi.fn();
+  const contacts = createContactExpiry(recheck);
+  const messages = [
+    {
+      id: "msg",
+      fromMe: false,
+      who: "peer",
+      text: "temporary",
+      wallClock: now,
+      replyTo: null,
+      expiresAtMs: now + 100,
+    },
+  ];
+  const expire = vi.fn(() => {
+    messages.length = 0;
+  });
+  const chat = startChatExpiry({
+    get: () => ({
+      messages: { peer: messages },
+      intents: {},
+      ledger: {},
+      incomingFiles: [],
+      expiryNow: now,
+      searchTarget: null,
+    }),
+    current: () => true,
+    expire,
+  });
+  try {
+    contacts.observe([
+      {
+        account_id: "peer",
+        names: [],
+        device_count: 1,
+        contact_expires_at_ms: now + 200,
+      },
+    ]);
+    hints.observe("device", "peer");
+    await Promise.resolve();
+    hints.observe("device", "peer");
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(expire).toHaveBeenCalledExactlyOnceWith(now + 100);
+    expect(recheck).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(recheck).toHaveBeenCalledOnce();
+    expect(refresh).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1800);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    chat.stop();
+    contacts.stop();
     hints.reset();
     vi.useRealTimers();
   }

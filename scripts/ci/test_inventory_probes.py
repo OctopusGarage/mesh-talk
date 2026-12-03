@@ -39,6 +39,8 @@ with (root / "calls.jsonl").open("a") as output:
 if args == ["+nightly", "fuzz", "list"]:
     print(state["inventory"])
     sys.exit(state.get("list_status", 0))
+if args[:2] == ["+nightly", "metadata"]:
+    sys.exit(state.get("metadata_status", 0))
 if state.get("fail_target") == args[5]:
     sys.exit(77)
 ''', encoding="utf-8")
@@ -52,7 +54,8 @@ if state.get("fail_target") == args[5]:
         self.run_inventory("\n".join(reversed(self.expected)))
         calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
         self.assertEqual(calls[0], ["+nightly", "fuzz", "list"])
-        self.assertEqual(calls[1:], [["+nightly", "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", name, "--", "-max_total_time=120", "-rss_limit_mb=4096"] for name in self.expected])
+        self.assertEqual(calls[1], ["+nightly", "metadata", "--locked", "--format-version", "1", "--manifest-path", str(self.manifest), "--filter-platform", "x86_64-unknown-linux-gnu"])
+        self.assertEqual(calls[2:], [["+nightly", "fuzz", "run", "--target", "x86_64-unknown-linux-gnu", name, "--", "-max_total_time=120", "-rss_limit_mb=4096"] for name in self.expected])
 
     def test_failed_discovery_cannot_succeed_even_with_complete_stdout(self):
         with self.assertRaises(subprocess.CalledProcessError):
@@ -69,7 +72,15 @@ if state.get("fail_target") == args[5]:
         with self.assertRaises(subprocess.CalledProcessError) as caught:
             self.run_inventory("\n".join(self.expected), fail_target=self.expected[0])
         self.assertEqual(caught.exception.returncode, 77)
-        self.assertEqual(len(self.calls.read_text().splitlines()), 2)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 3)
+
+    def test_stale_lock_stops_before_fuzz_execution(self):
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            self.run_inventory("\n".join(self.expected), metadata_status=101)
+        self.assertEqual(caught.exception.returncode, 101)
+        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--locked", calls[1])
 
     def test_invalid_duration_is_rejected_before_cargo_runs(self):
         for value in ["0", "-1", "1; echo injected", "$(touch injected)", "1\n2", "1.5", ""]:

@@ -178,12 +178,18 @@ test("Rust inventory compiles only selected packages and rejects zero/ignored-on
 
 test("selected Rust execution uses Cargo so repository environment limits apply", async () => {
   const calls = [];
+  const messages = [];
+  const resultPrefix = path.join(tmpdir(), "affected-progress-test");
+  const logPath = `${resultPrefix}.rust-0.log`;
   await executePlan(plan, {
-    log: () => {},
-    run: async (program, args) => {
+    resultPrefix,
+    log: message => messages.push(message),
+    run: async (program, args, options) => {
       calls.push([program, args]);
       if (args.includes("--no-run")) return completed(artifact);
       if (args.includes("--list")) return completed(args.includes("--ignored") ? "" : "profile::actual: test\n");
+      assert.equal(options.logPath, logPath);
+      assert.ok(messages.includes(`Live test output: ${logPath}`));
       assert.equal(program, "cargo");
       assert.deepEqual(args, ["test", "--locked", "-p", "core", "--lib", "--", "profile::"]);
       return completed("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n");
@@ -412,6 +418,7 @@ function configureCLI(f, body) {
     "scripts/validation/validation.json",
     "frontend/validation.json",
     "crates/mesh-talk-core/validation.json",
+    "crates/mesh-talk-protocol/validation.json",
     "src-tauri/validation.json",
     "crates/mesh-talk-integrations/validation.json",
     "crates/mesh-talk-mcp/validation.json",

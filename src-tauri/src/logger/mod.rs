@@ -3,6 +3,9 @@
 //! This module provides unified logging functionality for both frontend and backend,
 //! with support for file rotation, console output, and retention management.
 
+mod history;
+mod volumes;
+
 use log::LevelFilter as LogLevelFilter;
 use std::fs;
 use std::path::Path;
@@ -13,6 +16,7 @@ use tauri_plugin_log::{Target, TargetKind, TimezoneStrategy};
 /// Maximum number of days to retain log files
 const MAX_LOG_RETENTION_DAYS: u64 = 7;
 pub(crate) const GRAPHICS_LOG_TARGET: &str = "mesh_talk::graphics_configuration";
+pub(crate) const STARTUP_LOG_TARGET: &str = "mesh_talk::desktop_startup";
 
 // Opt-in metadata only. No background task or timer is created by this observer.
 const IPC_WORK_TARGET: &str = "mesh_talk::ipc_work";
@@ -21,7 +25,7 @@ const IPC_WORK_WINDOW: Duration = Duration::from_secs(5);
 static IPC_WORK_ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 static IPC_WORK: std::sync::OnceLock<IpcWorkObserver> = std::sync::OnceLock::new();
 
-fn ipc_work_enabled() -> bool {
+pub(crate) fn work_trace_enabled() -> bool {
     *IPC_WORK_ENABLED.get_or_init(|| {
         std::env::var_os("MESH_TALK_TRACE_WORK").as_deref() == Some(std::ffi::OsStr::new("1"))
     })
@@ -39,7 +43,7 @@ fn ipc_command_name(enabled: bool, command: &str) -> Option<String> {
 
 /// Capture only a bounded name before Invoke is consumed. Disabled mode allocates nothing.
 pub(crate) fn capture_ipc_work_name(command: &str) -> Option<String> {
-    ipc_command_name(ipc_work_enabled(), command)
+    ipc_command_name(work_trace_enabled(), command)
 }
 
 struct IpcWorkState {
@@ -152,33 +156,51 @@ pub fn init_logging(app_handle: &tauri::AppHandle) -> Result<(), Box<dyn std::er
     // Clean up old log files
     cleanup_old_logs(&logs_dir, MAX_LOG_RETENTION_DAYS)?;
 
-    // Initialize tauri-plugin-log with file and console targets
-    let mut targets = vec![Target::new(TargetKind::Folder {
-        path: logs_dir.clone(),
-        file_name: Some("mesh-talk".into()),
-    })];
-    if cfg!(debug_assertions) {
+    let (builder, migration_failed) = prepare_logger(logs_dir, cfg!(debug_assertions));
+    app_handle.plugin(builder.build())?;
+    if migration_failed {
+        log::warn!("Legacy log archive migration incomplete");
+    }
+    Ok(())
+}
+
+// Retained archives are optional. A migration failure cannot veto the live writer.
+fn prepare_logger(logs_dir: PathBuf, debug_build: bool) -> (tauri_plugin_log::Builder, bool) {
+    let migration_failed = history::adopt_legacy_archives(&logs_dir).is_err();
+    (desktop_logger(logs_dir, debug_build), migration_failed)
+}
+
+fn desktop_logger(logs_dir: PathBuf, debug_build: bool) -> tauri_plugin_log::Builder {
+    let mut targets = vec![Target::new(TargetKind::Dispatch(volumes::dispatch(
+        logs_dir,
+    )))];
+    if debug_build {
         targets.push(Target::new(TargetKind::Stdout));
     }
-    let log_plugin = tauri_plugin_log::Builder::new()
+    tauri_plugin_log::Builder::new()
         .targets(targets)
-        .level(configured_log_level(cfg!(debug_assertions)))
+        .level(configured_log_level(debug_build))
+        .level_for(
+            mesh_talk_core::storage::SQL_WORK_TARGET,
+            LogLevelFilter::Info,
+        )
+        .level_for(
+            mesh_talk_core::postoffice::diagnostics::HEALTH_TARGET,
+            LogLevelFilter::Info,
+        )
         .level_for(GRAPHICS_LOG_TARGET, LogLevelFilter::Info)
+        .level_for(STARTUP_LOG_TARGET, LogLevelFilter::Info)
         .level_for(
             IPC_WORK_TARGET,
-            if ipc_work_enabled() {
+            if work_trace_enabled() {
                 LogLevelFilter::Info
             } else {
                 LogLevelFilter::Warn
             },
         )
         .level_for("mesh_talk_core::node::node", LogLevelFilter::Info)
+        .level_for("mesh_talk_core::runtime_startup", LogLevelFilter::Info)
         .timezone_strategy(TimezoneStrategy::UseLocal)
-        .build();
-
-    app_handle.plugin(log_plugin)?;
-
-    Ok(())
 }
 
 /// Clean up log files older than the specified number of days
@@ -191,7 +213,10 @@ fn cleanup_old_logs(logs_dir: &Path, max_days: u64) -> Result<(), std::io::Error
                 let path = entry.path();
 
                 // Only process files with .log extension
-                if path.extension().is_some_and(|ext| ext == "log")
+                if path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(history::owned)
                     && let Ok(metadata) = fs::metadata(&path)
                     && let Ok(modified) = metadata.modified()
                     && modified < cutoff_time
@@ -221,10 +246,6 @@ pub fn get_current_log_file(
     Ok(logs_dir.join("mesh-talk.log"))
 }
 
-/// How much of the current log we surface to the UI (the most recent bytes). Bounds the
-/// IPC payload so a long-running session's multi-MB log can't blow up the bug-report copy.
-const LOG_TAIL_BYTES: u64 = 64 * 1024;
-
 /// The logs directory, as a string (for the Diagnostics "Reveal logs folder" button).
 #[tauri::command]
 pub fn get_logs_dir(app_handle: tauri::AppHandle) -> Result<String, crate::commands::CommandError> {
@@ -239,55 +260,62 @@ pub fn get_log_file(app_handle: tauri::AppHandle) -> Result<String, crate::comma
     Ok(file.to_string_lossy().into_owned())
 }
 
-/// Read the tail of the current log (last [`LOG_TAIL_BYTES`]), for the Diagnostics
-/// "copy log tail / save for bug report" affordance. Returns an empty string if the log
-/// file doesn't exist yet. Seeks to the tail so a large file isn't read whole.
+/// Read up to 64 KiB across retained volumes for the local raw preview.
 #[tauri::command]
 pub async fn read_log_tail(
     app_handle: tauri::AppHandle,
+    app: tauri::State<'_, crate::state::AppState>,
 ) -> Result<String, crate::commands::CommandError> {
-    tokio::task::spawn_blocking(move || read_log_tail_blocking(&app_handle))
+    let authority = crate::diagnostics::DiagnosticsAuthority::capture(&app)?;
+    let tail = tokio::task::spawn_blocking(move || read_log_tail_blocking(&app_handle))
         .await
-        .map_err(|e| crate::commands::CommandError::Internal(format!("log worker failed: {e}")))?
+        .map_err(|e| {
+            crate::commands::CommandError::Internal(format!("log worker failed: {e}"))
+        })??;
+    authority.checked(|| Ok(tail.text))
 }
 
 fn read_log_tail_blocking(
     app_handle: &tauri::AppHandle,
-) -> Result<String, crate::commands::CommandError> {
-    use std::io::{Read, Seek, SeekFrom};
-    let path = get_current_log_file(app_handle).map_err(|e| e.to_string())?;
-    let mut file = match fs::File::open(&path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => return Err(e.to_string().into()),
-    };
-    let len = file.metadata().map_err(|e| e.to_string())?.len();
-    let start = len.saturating_sub(LOG_TAIL_BYTES);
-    file.seek(SeekFrom::Start(start))
-        .map_err(|e| e.to_string())?;
-    let mut buf = Vec::with_capacity((len - start) as usize);
-    file.take(LOG_TAIL_BYTES)
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
-    // The log is UTF-8; a tail-seek can land mid-codepoint, so decode lossily.
-    Ok(String::from_utf8_lossy(&buf).into_owned())
+) -> Result<history::Sample, crate::commands::CommandError> {
+    let dir = get_logs_directory(app_handle).map_err(|e| e.to_string())?;
+    history::tail(&dir).map_err(|e| e.to_string().into())
 }
 
-/// Write the current log tail to `dest` (a user-chosen path), for the Diagnostics
-/// "save for bug report" affordance. Keeps the write on the Rust side since the frontend
-/// has no fs plugin.
+/// Save the requested fixed-field summary or the legacy raw tail after authorization.
 #[tauri::command]
 pub async fn save_log_tail(
     app_handle: tauri::AppHandle,
     dest: String,
+    summary: Option<bool>,
+    app: tauri::State<'_, crate::state::AppState>,
 ) -> Result<(), crate::commands::CommandError> {
+    let authority = crate::diagnostics::DiagnosticsAuthority::capture(&app)?;
     tokio::task::spawn_blocking(move || {
         let tail = read_log_tail_blocking(&app_handle)?;
-        fs::write(&dest, tail).map_err(|e| e.to_string())?;
+        let output = if summary.unwrap_or(false) {
+            history::report(&tail)
+        } else {
+            tail.text
+        };
+        authority.checked(|| Ok(()))?;
+        fs::write(&dest, output).map_err(|e| e.to_string())?;
         Ok(())
     })
     .await
     .map_err(|e| crate::commands::CommandError::Internal(format!("log worker failed: {e}")))?
+}
+
+#[tauri::command]
+pub fn report_sync_listener_failure() {
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    REPORTED.call_once(|| log::warn!(target: "mesh_talk::ui", "sync_listener_failed"));
+}
+
+#[tauri::command]
+pub fn report_ui_render_failure() {
+    static REPORTED: std::sync::Once = std::sync::Once::new();
+    REPORTED.call_once(|| log::error!(target: "mesh_talk::ui", "render_failed"));
 }
 
 #[cfg(test)]
@@ -366,21 +394,166 @@ mod tests {
     }
 
     #[test]
+    fn migration_failure_still_installs_a_working_writer_and_exports_new_records() {
+        let root = TempDir::new().unwrap();
+        let dir = root.path().join("logs");
+        // Simulate a temporarily unavailable directory during the legacy scan.
+        let (builder, failed) = prepare_logger(dir.clone(), false);
+        assert!(failed);
+        fs::create_dir(&dir).unwrap();
+        fs::create_dir(dir.join(volumes::PREVIOUS)).unwrap();
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = builder.split(app.handle()).unwrap();
+        writer.log(
+            &log::Record::builder()
+                .level(log::Level::Error)
+                .target("test")
+                .args(format_args!("current-session-error"))
+                .build(),
+        );
+        let sample = history::tail(&dir).unwrap();
+        assert!(sample.text.contains("current-session-error"));
+        let report = history::report(&sample);
+        assert!(report.contains("Errors: 1"));
+        assert!(report.contains("Unreadable archives skipped: 1"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inaccessible_archive_slot_preserves_legacy_file_for_next_startup() {
+        let root = TempDir::new().unwrap();
+        let legacy = root.path().join("mesh-talk_2025-01-01_00-00-00.log");
+        let slot = root.path().join(volumes::PREVIOUS);
+        fs::write(&legacy, "old-session\n").unwrap();
+        std::os::unix::fs::symlink(volumes::PREVIOUS, &slot).unwrap();
+        let (builder, failed) = prepare_logger(root.path().into(), false);
+        assert!(failed);
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = builder.split(app.handle()).unwrap();
+        writer.log(
+            &log::Record::builder()
+                .level(log::Level::Warn)
+                .target("test")
+                .args(format_args!("new-session"))
+                .build(),
+        );
+        assert!(
+            history::tail(root.path())
+                .unwrap()
+                .text
+                .contains("new-session")
+        );
+        assert!(legacy.is_file());
+        fs::remove_file(&slot).unwrap();
+        assert!(!prepare_logger(root.path().into(), false).1);
+        assert_eq!(fs::read_to_string(slot).unwrap(), "old-session\n");
+    }
+
+    #[test]
+    fn sdk_warning_reaches_release_file_and_redacted_summary_once() {
+        let dir = TempDir::new().unwrap();
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = desktop_logger(dir.path().into(), false)
+            .split(app.handle())
+            .unwrap();
+        for (target, level, message) in [
+            (
+                "mesh_storage::record_log",
+                log::Level::Warn,
+                "private local context",
+            ),
+            ("mesh_connect::net", log::Level::Debug, "private address"),
+            ("mesh_talk::ui", log::Level::Warn, "sync_listener_failed"),
+        ] {
+            writer.log(
+                &log::Record::builder()
+                    .target(target)
+                    .level(level)
+                    .args(format_args!("{message}"))
+                    .build(),
+            );
+        }
+        let sample = history::tail(dir.path()).unwrap();
+        assert_eq!(sample.text.matches("private local context").count(), 1);
+        assert!(!sample.text.contains("private address"));
+        let report = history::report(&sample);
+        assert!(report.contains("Recognized records: 2\nWarnings: 2\nErrors: 0"));
+        assert!(report.contains("Sync listener failure observed: yes"));
+        assert!(!report.contains("private"));
+    }
+
+    #[test]
+    fn production_writer_retains_archives_and_exports_context_after_rollover() {
+        let directory = TempDir::new().unwrap();
+        let app = tauri::test::mock_app();
+        let (_, _, writer) = desktop_logger(directory.path().into(), false)
+            .split(app.handle())
+            .unwrap();
+        // Large records exercise the real plugin without changing the product threshold.
+        let padding = "a".repeat(7900);
+        for generation in ["A", "B", "C", "D", "E"] {
+            for _ in 0..5 {
+                writer.log(
+                    &log::Record::builder()
+                        .level(log::Level::Warn)
+                        .target("test")
+                        .args(format_args!("generation-{generation} {padding}"))
+                        .build(),
+                );
+            }
+        }
+        writer.log(
+            &log::Record::builder()
+                .level(log::Level::Error)
+                .target("mesh_talk::ui")
+                .args(format_args!("render_failed"))
+                .build(),
+        );
+        writer.flush();
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 3);
+        let tail = history::tail(directory.path()).unwrap();
+        for (file, marker) in [
+            ("mesh-talk.log", "E"),
+            (volumes::PREVIOUS, "D"),
+            (volumes::OLDER, "C"),
+        ] {
+            assert!(
+                fs::read_to_string(directory.path().join(file))
+                    .unwrap()
+                    .contains(&format!("generation-{marker}"))
+            );
+        }
+        assert!(tail.text.contains("generation-D"));
+        assert!(history::report(&tail).contains("UI render failure observed: yes"));
+    }
+
+    #[test]
     fn test_cleanup_old_logs() {
         let temp_dir = TempDir::new().unwrap();
         let logs_dir = temp_dir.path().join("logs");
         fs::create_dir_all(&logs_dir).unwrap();
 
         // Create a log file that should be kept (recent)
-        let new_file = logs_dir.join("new.log");
+        let new_file = logs_dir.join("mesh-talk.log");
         let mut file = File::create(&new_file).unwrap();
         writeln!(file, "new log content").unwrap();
+
+        let old_file = logs_dir.join("mesh-talk_2025-01-01_00-00-00.log");
+        let unrelated = logs_dir.join("user-export.log");
+        for path in [&old_file, &unrelated] {
+            File::create(path)
+                .unwrap()
+                .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(100))
+                .unwrap();
+        }
 
         // Run cleanup
         cleanup_old_logs(&logs_dir, 7).unwrap();
 
         // Check that the new file still exists
         assert!(new_file.exists());
+        assert!(!old_file.exists());
+        assert!(unrelated.exists());
     }
 
     #[test]

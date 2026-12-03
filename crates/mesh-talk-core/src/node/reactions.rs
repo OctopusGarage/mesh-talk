@@ -43,29 +43,16 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
         + Send,
     ) -> Result<(), NodeError> {
-        let peer = self
-            .roster
-            .lock()
-            .expect("roster mutex not poisoned")
-            .get(recipient)
-            .cloned()
-            .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
-        let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-        let payload = ReactionPayload {
-            target,
-            emoji: emoji.to_string(),
-            remove,
-        };
-        let sealed = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &payload.encode())
-            .map_err(NodeError::Seal)?;
-        authorize(&mut || {
-            self.append_event(conv, EventKind::React, sealed.clone())?;
-            self.record_my_reaction(conv, now_millis(), payload.clone())?;
-            Ok(())
-        })?;
-        self.deliver_direct(&peer, conv).await.ok();
-        self.replicate_to_post_office(conv).await.ok();
-        Ok(())
+        self.publish_device_reaction(
+            recipient,
+            ReactionPayload {
+                target,
+                emoji: emoji.to_string(),
+                remove,
+            },
+            authorize,
+        )
+        .await
     }
 
     /// React to an account message (toggle off with `remove = true`). `target` is the
@@ -93,41 +80,15 @@ impl Node {
         + Send,
     ) -> Result<(), NodeError> {
         let my_account = self.account.account_id();
-        let dests = self.account_fanout_targets(target_account_id);
-        let envelope = ReactionEnvelope::new(
+        let control = super::dm::AccountControl::Reaction(ReactionEnvelope::new(
             my_account.clone(),
             target_account_id.to_string(),
             *target.as_bytes(),
             emoji.to_string(),
             remove,
-        )
-        .encode();
-        // Account reactions retain best-effort device fanout. Reject failed
-        // local persistence, but do not stop other destinations on a send failure.
+        ));
         let acct_conv = account_conversation_id(&my_account, target_account_id);
-        let mut deliveries = Vec::new();
-        authorize(&mut || {
-            let mut failure = None;
-            for peer in &dests {
-                let sealed =
-                    match crate::dm::seal(&self.identity, &peer.public.x25519_pub, &envelope) {
-                        Ok(sealed) => sealed,
-                        Err(error) => {
-                            failure = Some(NodeError::Seal(error));
-                            continue;
-                        }
-                    };
-                let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-                match self.append_event(conv, EventKind::React, sealed) {
-                    Ok(_) => deliveries.push(peer.clone()),
-                    Err(error) => failure = Some(error),
-                }
-            }
-            if deliveries.is_empty()
-                && let Some(error) = failure
-            {
-                return Err(error);
-            }
+        self.publish_account_control(control, authorize, || {
             let wall = now_millis();
             let payload = ReactionPayload {
                 target,
@@ -136,13 +97,8 @@ impl Node {
             };
             self.record_my_reaction(acct_conv, wall, payload.clone())?;
             self.publish_own_account_reaction(target_account_id, wall, &payload)
-        })?;
-        for peer in &deliveries {
-            let conv = dm_conversation_id(&self.identity.public(), &peer.public);
-            self.deliver_direct(peer, conv).await.ok();
-            self.replicate_to_post_office(conv).await.ok();
-        }
-        Ok(())
+        })
+        .await
     }
 
     /// Aggregated reactions for the account conversation with `peer_account_id`. Scans
@@ -266,48 +222,13 @@ impl Node {
         // bounded metadata continuation before sealing; durable acceptance below
         // still rechecks the exact epoch and current membership.
         self.await_channel_metadata(channel).await?;
-        let payload = ReactionPayload {
+        let action = super::message_actions::ChannelControl::Reaction(ReactionPayload {
             target,
             emoji: emoji.to_string(),
             remove,
-        };
-        let (members, epoch) = {
-            let book = self.channels.lock().expect("channels mutex not poisoned");
-            let state = book
-                .state(&channel)
-                .ok_or_else(|| NodeError::Channel(format!("unknown channel {channel:?}")))?;
-            if !self.channel_identity_is_current(state)? {
-                return Err(NodeError::Channel("not a channel member".into()));
-            }
-            (state.recipient_members(), state.epoch())
-        };
-        // Reactions must be re-readable by every member for summary queries,
-        // so they are sealed per-member with the DM sealed box, not the
-        // single-use sender-key ratchet used for messages.
-        let sealed =
-            crate::node::channel::SealedPayload::seal(&self.identity, &members, &payload.encode())
-                .map_err(|e| NodeError::Channel(format!("reaction seal failed: {e}")))?;
-        authorize(&mut || {
-            let _membership = self
-                .channel_membership_commit
-                .lock()
-                .expect("channel membership commit lock");
-            {
-                let book = self.channels.lock().expect("channels lock");
-                let state = book
-                    .state(&channel)
-                    .ok_or_else(|| NodeError::Channel("unknown channel".into()))?;
-                if state.epoch() != epoch || !self.channel_identity_is_current(state)? {
-                    return Err(NodeError::Channel(
-                        "channel membership changed; retry the operation".into(),
-                    ));
-                }
-            }
-            self.append_event(channel, EventKind::React, sealed.encode())?;
-            Ok(())
-        })?;
-        self.distribute_channel(channel, &members).await;
-        Ok(())
+        });
+        self.publish_channel_control(channel, action, authorize)
+            .await
     }
 
     /// Aggregated reactions for a conversation (DM or channel). Opens each `React`
@@ -565,7 +486,7 @@ impl Node {
     /// Persist our own sealed-to-peer reaction for selected summary queries. SQL
     /// retains the latest action per `(conversation, target, emoji)`, with a remove
     /// winning an exact clock tie. Repeated toggles replace the same current row.
-    fn record_my_reaction(
+    pub(super) fn record_my_reaction(
         &self,
         conv: ConversationId,
         wall: u64,
@@ -727,6 +648,32 @@ mod acceptance_tests {
                 Err(NodeError::Log(crate::eventlog::LogError::ClockExhausted))
             ));
             assert_eq!(node.my_dm_reactions.lock().unwrap().len(), 0);
+
+            if account_level {
+                let targets = node.account_fanout_targets(&peer_account.account_id());
+                assert_eq!(targets.len(), 1);
+                let mut healthy = targets[0].clone();
+                healthy.public = DeviceIdentity::generate().public();
+                let expected = dm_conversation_id(&node.identity.public(), &healthy.public);
+                let mut accepted = Vec::new();
+                let error = node.append_account_controls(
+                    &[targets[0].clone(), healthy],
+                    &crate::node::dm::AccountControl::Reaction(ReactionEnvelope::new(
+                        node.account_id(),
+                        peer_account.account_id(),
+                        *target.as_bytes(),
+                        "👍".to_owned(),
+                        false,
+                    )),
+                    &mut accepted,
+                );
+                assert!(matches!(
+                    error,
+                    Some(NodeError::Log(crate::eventlog::LogError::ClockExhausted))
+                ));
+                assert_eq!(accepted.len(), 1);
+                assert_eq!(accepted[0].1, expected);
+            }
         }
     }
 }

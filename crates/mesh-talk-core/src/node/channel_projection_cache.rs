@@ -40,9 +40,20 @@ pub(super) struct PullComparisonScope {
     pub conversation: ConversationId,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct PagedProjectionScope {
+    pub principal: PullComparisonScope,
+    pub inbound: bool,
+    pub pull_only: bool,
+}
+
 enum Entry {
     Legacy(Box<ProjectionKey>, ProjectionMetadata),
-    Paged(HistorySyncStamp, SyncMetadata),
+    Paged(
+        Option<Box<PagedProjectionScope>>,
+        HistorySyncStamp,
+        SyncMetadata,
+    ),
     // This variant is exclusively ordinary outbound, non-denied pull-only work.
     PullQuiet(
         Box<PullComparisonScope>,
@@ -85,21 +96,32 @@ impl ChannelProjectionCache {
 
     pub fn get_paged(&self, stamp: &HistorySyncStamp) -> Option<SyncMetadata> {
         self.entries.iter().find_map(|entry| match entry {
-            Entry::Paged(stored, value) if stored == stamp => Some(*value),
+            Entry::Paged(_, stored, value) if stored == stamp => Some(*value),
             _ => None,
         })
     }
 
     /// Return whether admission evicted another bounded metadata entry.
-    pub fn insert_paged(&mut self, stamp: HistorySyncStamp, value: SyncMetadata) -> bool {
+    pub fn insert_paged(
+        &mut self,
+        scope: Option<PagedProjectionScope>,
+        stamp: HistorySyncStamp,
+        value: SyncMetadata,
+    ) -> bool {
         if value.fingerprint.is_none() || self.get_paged(&stamp).is_some() {
             return false;
+        }
+        if let Some(scope) = &scope {
+            self.entries.retain(
+                |entry| !matches!(entry, Entry::Paged(Some(old), ..) if old.as_ref() == scope),
+            );
         }
         let evicted = self.entries.len() == MAX_PROJECTIONS;
         if evicted {
             self.entries.pop_front();
         }
-        self.entries.push_back(Entry::Paged(stamp, value));
+        self.entries
+            .push_back(Entry::Paged(scope.map(Box::new), stamp, value));
         evicted
     }
 

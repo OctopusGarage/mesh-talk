@@ -586,14 +586,19 @@ export function presenceLabel(p: PresenceInfo, t: TFunction): string {
   if (presenceStatus(p) === "reconnecting") return t("presence.reconnecting");
   const s = p.last_seen_secs;
   if (s == null) return t("presence.offline");
+  const elapsedMinutes = Math.floor(s / 60);
+  const hours = Math.floor(elapsedMinutes / 60);
+  const minutes = elapsedMinutes % 60;
   const history =
     s < 5
       ? t("presence.lastSeenJustNow")
       : s < 60
         ? t("presence.lastSeenSecs", { count: s })
         : s < 3600
-          ? t("presence.lastSeenMins", { count: Math.floor(s / 60) })
-          : t("presence.lastSeenHours", { count: Math.floor(s / 3600) });
+          ? t("presence.lastSeenMins", { count: elapsedMinutes })
+          : minutes === 0
+            ? t("presence.lastSeenHours", { count: hours })
+            : t("presence.lastSeenHoursMins", { hours, minutes });
   return t("presence.offlineHistory", { history });
 }
 

@@ -78,6 +78,9 @@ pub struct AppSettings {
     pub post_office_receive_enabled: bool,
     #[serde(default)]
     pub physical_lan_only: bool,
+    /// Installation-local override, applied at the next runtime startup.
+    #[serde(default)]
+    pub discovery_port: Option<std::num::NonZeroU16>,
     /// Share public presence with an opted-in post-office bridge. Defaults off.
     #[serde(default)]
     pub bridge_discovery_enabled: bool,
@@ -95,6 +98,8 @@ pub struct AppSettings {
     pub privacy_level: PrivacyLevel,
     #[serde(default = "default_true")]
     pub notification_preview: bool,
+    #[serde(default)]
+    pub muted_groups: Vec<String>,
     #[serde(default)]
     pub auto_lock_seconds: u32,
     #[serde(default)]
@@ -133,12 +138,14 @@ impl Default for AppSettings {
             post_office_send_enabled: true,
             post_office_receive_enabled: true,
             physical_lan_only: false,
+            discovery_port: None,
             bridge_discovery_enabled: false,
             origin_sharing_enabled: false,
             bridge_hub_id: String::new(),
             ringtone: default_ringtone(),
             privacy_level: PrivacyLevel::Balanced,
             notification_preview: true,
+            muted_groups: Vec::new(),
             auto_lock_seconds: 0,
             lock_when_hidden: false,
             confirm_sensitive_copy: false,
@@ -152,6 +159,7 @@ impl Default for AppSettings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 struct GlobalSettings {
+    discovery_port: Option<std::num::NonZeroU16>,
     minimize_to_tray: bool,
     stay_signed_in: bool,
     startup_verification: bool,
@@ -161,6 +169,7 @@ struct GlobalSettings {
 impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
+            discovery_port: None,
             minimize_to_tray: true,
             stay_signed_in: true,
             startup_verification: true,
@@ -172,6 +181,7 @@ impl Default for GlobalSettings {
 impl From<&AppSettings> for GlobalSettings {
     fn from(value: &AppSettings) -> Self {
         Self {
+            discovery_port: value.discovery_port,
             minimize_to_tray: value.minimize_to_tray,
             stay_signed_in: value.stay_signed_in,
             startup_verification: value.startup_verification,
@@ -198,6 +208,8 @@ struct AccountSettings {
     ringtone: String,
     privacy_level: PrivacyLevel,
     notification_preview: bool,
+    #[serde(default)]
+    muted_groups: Vec<String>,
     auto_lock_seconds: u32,
     lock_when_hidden: bool,
     confirm_sensitive_copy: bool,
@@ -228,6 +240,7 @@ impl From<&AppSettings> for AccountSettings {
             ringtone: value.ringtone.clone(),
             privacy_level: value.privacy_level,
             notification_preview: value.notification_preview,
+            muted_groups: value.muted_groups.clone(),
             auto_lock_seconds: value.auto_lock_seconds,
             lock_when_hidden: value.lock_when_hidden,
             confirm_sensitive_copy: value.confirm_sensitive_copy,
@@ -252,12 +265,14 @@ impl AccountSettings {
             post_office_send_enabled: self.post_office_send_enabled,
             post_office_receive_enabled: self.post_office_receive_enabled,
             physical_lan_only: self.physical_lan_only,
+            discovery_port: global.discovery_port,
             bridge_discovery_enabled: self.bridge_discovery_enabled,
             origin_sharing_enabled: self.origin_sharing_enabled,
             bridge_hub_id: self.bridge_hub_id.clone(),
             ringtone: self.ringtone.clone(),
             privacy_level: self.privacy_level,
             notification_preview: self.notification_preview,
+            muted_groups: self.muted_groups.clone(),
             auto_lock_seconds: self.auto_lock_seconds,
             lock_when_hidden: self.lock_when_hidden,
             confirm_sensitive_copy: self.confirm_sensitive_copy,
@@ -418,6 +433,10 @@ impl SettingsState {
         operation()
     }
 
+    pub(crate) fn app_lock_policy(&self) -> crate::app_lock::AppLockPolicy {
+        crate::app_lock::AppLockPolicy::from(&self.0.lock().unwrap().current)
+    }
+
     pub fn get(&self) -> AppSettings {
         self.0.lock().unwrap().current.clone()
     }
@@ -438,7 +457,8 @@ impl SettingsState {
     }
 
     pub(crate) fn activate(&self, owner: &str) {
-        let path = config_store::account_path(&crate::data_dir(), owner, SETTINGS_FILE)
+        let path = self
+            .account_path(owner)
             .expect("authenticated owner has a valid profile path");
         self.activate_at(owner, &path);
     }
@@ -480,12 +500,37 @@ impl SettingsState {
             ));
         }
         inner.revision += 1;
+        inner.global.discovery_port = settings.discovery_port;
         inner.global.minimize_to_tray = settings.minimize_to_tray;
         inner.global.stay_signed_in = settings.stay_signed_in;
         inner.global.startup_verification = settings.startup_verification;
         inner.global.last_user = settings.last_user.clone();
         inner.current = AccountSettings::from(&settings).with_global(&inner.global);
         Ok(inner.global.clone())
+    }
+
+    fn commit_discovery_port(
+        &self,
+        owner: &str,
+        revision: u64,
+        port: Option<std::num::NonZeroU16>,
+        path: impl FnOnce() -> Option<std::path::PathBuf>,
+    ) -> Result<(), CommandError> {
+        let mut inner = self.0.lock().unwrap();
+        if inner.owner.as_deref() != Some(owner) || inner.revision != revision {
+            return Err(CommandError::Authorization("settings superseded".into()));
+        }
+        if inner.global.discovery_port == port {
+            return Ok(());
+        }
+        let path = path().ok_or_else(|| CommandError::Io("No settings directory".into()))?;
+        let mut global = inner.global.clone();
+        global.discovery_port = port;
+        config_store::write_account(&path, &global)?;
+        inner.global = global;
+        inner.current.discovery_port = port;
+        inner.revision += 1;
+        Ok(())
     }
 
     fn update_without_owner(&self, settings: AppSettings) -> Result<GlobalSettings, CommandError> {
@@ -882,6 +927,18 @@ fn require_settings_account(
 
 fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandError> {
     settings.screenshot_shortcuts.validate()?;
+    if settings.muted_groups.len() > 4096
+        || settings
+            .muted_groups
+            .iter()
+            .any(|id| id.is_empty() || id.len() > 256 || id.chars().any(char::is_control))
+    {
+        return Err(CommandError::InvalidInput(
+            "Invalid muted group list".into(),
+        ));
+    }
+    settings.muted_groups.sort();
+    settings.muted_groups.dedup();
     let level = settings.privacy_level;
     settings = settings.with_privacy_level(level);
     let hub = settings.bridge_hub_id.trim();
@@ -897,6 +954,7 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
 /// Linked preference records are not fresh local consent to relax protection.
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
+    next.discovery_port = previous.discovery_port;
     let level = next.privacy_level;
     next = next.with_privacy_level(level);
     let longer_or_disabled = |old: u32, new: u32| old > 0 && (new == 0 || new > old);
@@ -1006,13 +1064,46 @@ pub async fn set_app_settings<R: tauri::Runtime>(
             None => settings.clone(),
         };
         let next = normalize_settings(next)?;
-        if requires_identity_verification(&previous, &next) {
+        let port_changed = previous.discovery_port != next.discovery_port;
+        let port_only = patch
+            .as_ref()
+            .and_then(serde_json::Value::as_object)
+            .is_some_and(|fields| fields.len() == 1 && fields.contains_key("discovery_port"));
+        let reason = if port_changed {
+            Some("change the Mesh Talk local discovery port")
+        } else if requires_identity_verification(&previous, &next) {
+            Some("change Mesh-Talk privacy protections")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
             let verified = admission
                 .take()
                 .unwrap()
-                .verify_identity(password, "change Mesh-Talk privacy protections")
+                .verify_identity(password, reason)
                 .await?;
             admission = Some(verified);
+        }
+        if port_only {
+            return admission
+                .as_ref()
+                .unwrap()
+                .with_runtime(|runtime| {
+                    require_settings_account(runtime, expected_account.as_deref())?;
+                    state.commit_discovery_port(
+                        owner,
+                        entry_revision.unwrap(),
+                        next.discovery_port,
+                        || {
+                            #[cfg(test)]
+                            if let Some(path) = &state.2 {
+                                return Some(path.clone());
+                            }
+                            config_store::config_path(&app, SETTINGS_FILE)
+                        },
+                    )
+                })
+                .await;
         }
     }
     // Remembered credentials share authentication ordering with login, logout,
@@ -1274,6 +1365,15 @@ mod tests {
 
     #[tokio::test]
     async fn denied_saved_login_change_leaves_acknowledged_settings_untouched() {
+        assert_denied_settings_change(serde_json::json!({"stay_signed_in": true})).await;
+    }
+
+    #[tokio::test]
+    async fn denied_discovery_port_change_leaves_installation_untouched() {
+        assert_denied_settings_change(serde_json::json!({"discovery_port": 51000})).await;
+    }
+
+    async fn assert_denied_settings_change(patch: serde_json::Value) {
         use tauri::Manager;
         let root = tempfile::tempdir().unwrap();
         let auth = crate::state::AppState::new(crate::services::auth_service::AuthService::new(
@@ -1313,13 +1413,14 @@ mod tests {
             app.state(),
             Some("settings-owner".into()),
             state.get(),
-            Some(serde_json::json!({"stay_signed_in": true})),
+            Some(patch),
             None,
             None,
         )
         .await;
         assert!(matches!(result, Err(CommandError::Auth(_))));
         assert!(!state.get().stay_signed_in);
+        assert_eq!(state.get().discovery_port, None);
         assert!(!root.path().join("settings.json").exists());
         assert!(!root.path().join("account.json").exists());
     }
@@ -1364,7 +1465,7 @@ mod tests {
         let account = runtime.account_id().to_owned();
         *node.0.write().await = Some(runtime);
         let app = tauri::test::mock_builder()
-            .manage(auth)
+            .manage(auth.clone())
             .manage(state.clone())
             .manage(node.clone())
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -1379,7 +1480,7 @@ mod tests {
                 Some(lease.owner().into()),
                 state.get(),
                 Some(serde_json::json!({"ringtone": "digital"})),
-                Some(account),
+                Some(account.clone()),
                 None,
             ),
         )
@@ -1389,6 +1490,36 @@ mod tests {
         assert_eq!(state.get().ringtone, "digital");
         assert!(state.account_path(lease.owner()).unwrap().exists());
         assert!(state.1.try_lock().is_ok());
+        let global_path = root.path().join("settings.json");
+        let set_port = || {
+            set_app_settings(
+                app.handle().clone(),
+                app.state(),
+                app.state(),
+                app.state(),
+                Some(lease.owner().into()),
+                state.get(),
+                Some(serde_json::json!({"discovery_port": 51000})),
+                Some(account.clone()),
+                None,
+            )
+        };
+        std::fs::create_dir(&global_path).unwrap();
+        auth.app_lock().set_identity_verifier(|| Ok(()));
+        assert!(matches!(set_port().await, Err(CommandError::Io(_))));
+        assert_eq!(state.get().discovery_port, None);
+        std::fs::remove_dir(&global_path).unwrap();
+        let account_path = state.account_path(lease.owner()).unwrap();
+        let account_before = std::fs::read(&account_path).unwrap();
+        auth.app_lock().set_identity_verifier(|| Ok(()));
+        set_port().await.unwrap();
+        let global = config_store::read_account::<GlobalSettings>(&global_path);
+        assert_eq!(global.discovery_port.unwrap().get(), 51000);
+        assert_eq!(state.get().discovery_port, global.discovery_port);
+        assert_eq!(std::fs::read(&account_path).unwrap(), account_before);
+        auth.app_lock()
+            .set_identity_verifier(|| panic!("unchanged port must not prompt"));
+        set_port().await.unwrap();
         node.0.write().await.take().unwrap().stop().await;
     }
 
@@ -2029,6 +2160,7 @@ mod tests {
         };
         let bob = AccountSettings::default();
         let global = GlobalSettings {
+            discovery_port: std::num::NonZeroU16::new(51000),
             minimize_to_tray: false,
             stay_signed_in: true,
             startup_verification: true,
@@ -2036,6 +2168,8 @@ mod tests {
         };
         let alice_view = alice.with_global(&global);
         let bob_view = bob.with_global(&global);
+        assert_eq!(alice_view.discovery_port.unwrap().get(), 51000);
+        assert_eq!(alice_view.discovery_port, bob_view.discovery_port);
         assert_eq!(alice_view.retention_days, 7);
         assert_eq!(bob_view.retention_days, 0);
         assert!(!alice_view.notification_preview);
@@ -2237,6 +2371,29 @@ mod tests {
         let back: AppSettings = serde_json::from_str(&json).expect("deserializes");
         assert!(back.calls_enabled);
         assert_eq!(back.ringtone, "marimba");
+    }
+
+    #[test]
+    fn muted_groups_are_local_account_settings_with_legacy_defaults() {
+        let legacy: AppSettings = serde_json::from_str("{}").unwrap();
+        assert!(legacy.muted_groups.is_empty());
+        let mut settings = AppSettings {
+            muted_groups: vec!["group".into()],
+            ..Default::default()
+        };
+        let account = AccountSettings::from(&settings);
+        let encoded = serde_json::to_string(&account).unwrap();
+        let restored: AccountSettings = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(
+            restored
+                .with_global(&GlobalSettings::default())
+                .muted_groups,
+            vec!["group"]
+        );
+        assert!(AccountSettings::default().muted_groups.is_empty());
+        assert!(!shared::values(&settings).contains_key("settings.muted_groups"));
+        settings.muted_groups = vec![String::new()];
+        assert!(normalize_settings(settings).is_err());
     }
 
     #[test]

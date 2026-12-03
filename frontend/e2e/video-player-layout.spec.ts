@@ -139,6 +139,13 @@ for (const { width, height, viewport } of [
     await page.getByTestId("file-video").click();
     const player = page.getByTestId("file-video-player");
     await expect(player).toBeVisible();
+    const preview = page.getByTestId("file-video-lightbox");
+    const close = preview.getByRole("button", { name: "Close" });
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(preview.getByRole("button").last()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
     // Keep playback and native controls on a stable, unscaled surface.
     await page.evaluate(
       () =>

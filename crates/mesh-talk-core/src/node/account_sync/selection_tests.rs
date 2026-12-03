@@ -1886,6 +1886,7 @@ fn pairing_export_stops_at_record_budget_before_building_the_remaining_archive()
 
 #[tokio::test]
 async fn account_history_worker_drains_continuation_without_waiting_retry_interval() {
+    use crate::transport::diagnostics;
     use tokio::net::TcpListener;
     let (_dir, source, receiver) = sibling_nodes();
     for index in 0..40 {
@@ -1935,12 +1936,19 @@ async fn account_history_worker_drains_continuation_without_waiting_retry_interv
     // Replace only the original startup tick with one retained initial demand.
     // Disable periodic repair so it cannot rescue a lost continuation even if
     // the cold first page finishes just before the next ten-second tick.
+    // Run the explicit sample alone because the app counters are process-wide.
+    let observation =
+        std::env::var_os("MESH_MEASURE_ACCOUNT_CATCH_UP").map(|_| diagnostics::begin());
+    let started = std::time::Instant::now();
     receiver.account_sync_notify.notify_one();
     let worker = tokio::spawn(receiver.clone().run_account_history_loop_with_tick(None));
     // Bound the complete real transfer separately from every continuation gap.
     // No subsequent synthetic wake or explicit preparation turn is injected.
     let outcome = tokio::time::timeout(Duration::from_secs(15), async {
         loop {
+            if let Some(ticket) = observation {
+                assert!(diagnostics::sample(ticket).is_some());
+            }
             if receiver
                 .account_history(&receiver.account_id(), 100)
                 .unwrap()
@@ -1953,6 +1961,12 @@ async fn account_history_worker_drains_continuation_without_waiting_retry_interv
         }
     })
     .await;
+    let elapsed = started.elapsed();
+    let transport = observation.map(|ticket| {
+        let snapshot = diagnostics::sample(ticket);
+        diagnostics::stop(ticket);
+        snapshot.expect("isolated catch-up observation must stay active")
+    });
     *receiver.account_client_test_hook.lock().unwrap() = None;
     worker.abort();
     server.abort();
@@ -1960,6 +1974,17 @@ async fn account_history_worker_drains_continuation_without_waiting_retry_interv
     let _ = server.await;
     outcome.expect("all forty real history messages must finish within the fixture bound");
     let timing = continuation.lock().unwrap();
+    if let Some(transport) = transport {
+        assert!(transport.sent_frame_bytes > 0);
+        assert!(transport.received_frame_bytes > 0);
+        eprintln!(
+            "catch_up messages=40 elapsed_ms={} encrypted_frame_bytes={} continuations={} longest_gap_ms={}",
+            elapsed.as_millis(),
+            transport.sent_frame_bytes,
+            timing.continued_requests,
+            timing.longest_gap.as_millis()
+        );
+    }
     assert!(
         timing.continued_requests > 0,
         "a completed page must dispatch its retained continuation"
@@ -2140,11 +2165,17 @@ async fn archive_selectors_reuse_pages_and_scan_only_appends_but_invalidate_eras
     let public = receiver.identity.public();
     let (_, next, _) =
         source.export_sync_records(&public, None, true, false, AccountSyncVersion::V2);
+    assert!(next.is_some(), "fixture must resume a multi-page archive");
     let scanned = source.account_archive_cache.lock().unwrap().scanned_rows;
     source.export_sync_records(&public, next, true, false, AccountSyncVersion::V2);
     {
         let cache = source.account_archive_cache.lock().unwrap();
         assert_eq!(cache.builds, 1, "another page uses the same metadata index");
+        assert_eq!(
+            (cache.page_fullscan_steps, cache.page_source_checks),
+            (0, 1),
+            "archive continuation rescanned its prefix or repeated a conversation source check"
+        );
         assert_eq!(cache.scanned_rows, scanned);
     }
     source
@@ -6096,9 +6127,33 @@ async fn file_identity_repair_bounds_each_history_scan_and_advances_past_legacy_
             legacy.plaintext = b"unreadable legacy card".to_vec();
             rows.record_file_alias_durable(&legacy).unwrap();
         }
-        rows.record_file_alias_durable(&row).unwrap();
+        let mut unrelated = row.clone();
+        unrelated.conversation = ConversationId::new([73; 32]);
+        unrelated.event_id = EventId::new([74; 32]);
+        rows.record_file_alias_durable(&unrelated).unwrap();
     }
-    for _ in 0..16 {
+    sender
+        .file_message_identity_bundle(id)
+        .unwrap()
+        .expect("retained file identity");
+    assert!(
+        sender
+            .has_file_message_identity(row.conversation, id)
+            .unwrap()
+    );
+    let known_reads = sender.received_files.lock().unwrap().body_reads();
+    assert!(
+        sender
+            .pending_file_message_identities(&receiver.identity.public())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        sender.received_files.lock().unwrap().body_reads(),
+        known_reads,
+        "an indexed identity needs no archive body to establish that it is known"
+    );
+    for _ in 0..17 {
         let before = receiver.received_files.lock().unwrap().body_reads();
         assert!(
             receiver
@@ -6108,17 +6163,50 @@ async fn file_identity_repair_bounds_each_history_scan_and_advances_past_legacy_
             "each pass examines at most16 legacy rows before retaining its cursor"
         );
         let after = receiver.received_files.lock().unwrap().body_reads();
-        assert!(
-            after - before <= 16,
-            "selected bodies must respect the row budget"
+        assert_eq!(
+            after, before,
+            "non-manifest archive rows need no body reads"
         );
     }
+    let header_reads = super::super::transcript_repository::take_header_reads_for_test;
+    header_reads();
+    assert!(
+        receiver
+            .pending_file_message_identities(&sender.identity.public())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        header_reads(),
+        0,
+        "a completed unchanged scan should not reopen archive headers"
+    );
+    receiver
+        .received_files
+        .lock()
+        .unwrap()
+        .record_file_alias_durable(&row)
+        .unwrap();
+    for _ in 0..16 {
+        assert!(
+            receiver
+                .pending_file_message_identities(&sender.identity.public())
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let missing_reads = receiver.received_files.lock().unwrap().body_reads();
     assert_eq!(
         receiver
             .pending_file_message_identities(&sender.identity.public())
             .unwrap(),
         vec![(file, id)],
         "the next bounded pass reaches later metadata instead of restarting at old rows"
+    );
+    assert_eq!(
+        receiver.received_files.lock().unwrap().body_reads() - missing_reads,
+        1,
+        "only the missing identity in this peer's conversation needs its manifest"
     );
 }
 
@@ -6831,7 +6919,7 @@ async fn attachment_recall_context_is_shared_only_within_one_selection() {
 
 #[tokio::test]
 async fn attachment_recall_context_read_failure_is_not_empty_selection() {
-    let (_dir, source, _receiver, _) = manifest_only_attachment_fixture(1).await;
+    let (_dir, source, receiver, _) = manifest_only_attachment_fixture(1).await;
     // No host tasks run in this fixture. Fail the actual account-route SELECT,
     // then restore its table before assessing either outcome.
     source
@@ -6844,6 +6932,13 @@ async fn attachment_recall_context_read_failure_is_not_empty_selection() {
             Ok(())
         })
         .unwrap();
+    assert!(source.account_private_sibling_current(&receiver.identity.public()));
+    let absent =
+        source.attachment_for_sibling(ConversationId::new([97; 32]), &receiver.identity.public());
+    assert!(
+        matches!(absent, Ok(None)),
+        "a missing file must not enumerate account routes"
+    );
     let failed = source.select_sibling_attachment_page(None, HashSet::new(), false);
     source
         .storage
@@ -7008,7 +7103,7 @@ async fn held_attachment_terminal_cannot_decrement_replacement_handoff() {
             // releasing its predecessor's terminal result. The old active task
             // retains this peer's attachment slot until that release.
             while handoff_generation.load(Ordering::SeqCst) <= original_generation
-                || !source_status().is_some_and(|status| status.pending_attachments == 1)
+                || source_status().is_none_or(|status| status.pending_attachments != 1)
             {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }

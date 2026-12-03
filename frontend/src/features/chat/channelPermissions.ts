@@ -34,6 +34,26 @@ type ChannelParticipation = Partial<
     | "previous_account"
   >
 >;
+/** Resolve lifecycle flags from account authority, falling back only for legacy rows. */
+export function channelLifecycle(channel: ChannelParticipation | undefined) {
+  const access = channel?.account_access;
+  if (access === undefined)
+    return {
+      accessPending: false,
+      archived: channel?.archived === true,
+      dissolved: channel?.dissolved === true,
+      left: channel?.left === true,
+    };
+
+  const role = access?.role;
+  return {
+    accessPending: role === undefined || role === "unknown",
+    archived: false,
+    dissolved: role === "dissolved",
+    left: role === "left",
+  };
+}
+
 export function canParticipateChannel(
   channel: ChannelParticipation | null | undefined,
 ): boolean {

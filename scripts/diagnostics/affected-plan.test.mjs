@@ -328,6 +328,7 @@ test("acceptance harness changes select their focused integrity checks without c
     ["docs/evals/validation-velocity-ai-eval-suite.json", "node", "scripts/test-ai-eval.mjs"],
     ["docs/evals/README.md", "node", "scripts/test-ai-eval.mjs"],
     ["docs/evals/prompts/agent-contract-evaluator.md", "node", "scripts/test-ai-eval.mjs"],
+    ["scripts/ai-eval.mjs", "node", "scripts/test-ai-eval.mjs"],
     ["scripts/test-ai-eval.mjs", "node", "scripts/test-ai-eval.mjs"],
     ["scripts/diagnostics/hidden-contacts.mjs", "node", "scripts/diagnostics/native-ipc-boundary.test.mjs"],
     ["scripts/diagnostics/hidden-contacts-report.mjs", "node", "scripts/diagnostics/hidden-contacts-report.test.mjs"],

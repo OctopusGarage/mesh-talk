@@ -359,3 +359,38 @@ it("admits the queued refresh after the settled physical list releases its globa
     vi.useRealTimers();
   }
 });
+
+it("checks view eligibility before another page or a deferred physical retry", async () => {
+  const { store, api } = setup();
+  const page = Array.from({ length: 20 }, (_, i) => ({
+    ...item,
+    id: String(i),
+  }));
+  api.list.mockResolvedValue({ items: page, has_more: true });
+  await store.getState().load("");
+  api.list.mockResolvedValueOnce({
+    items: page.map((x) => ({ ...x, id: "other" + x.id })),
+    has_more: false,
+  });
+  await store.getState().load("", true);
+  expect(store.getState().items).toHaveLength(40);
+  let visible = true;
+  const eligible = () => visible;
+  let release!: () => void;
+  api.list.mockImplementationOnce(async () => {
+    await new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { items: page, has_more: true };
+  });
+  api.list.mockClear();
+  const active = store.getState().refresh(eligible);
+  await store.getState().refresh(eligible);
+  visible = false;
+  release();
+  await active;
+  await Promise.resolve();
+  expect(api.list).toHaveBeenCalledTimes(1);
+  expect(store.getState().items).toHaveLength(40);
+  expect(store.getState().loading).toBe(false);
+});

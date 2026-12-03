@@ -157,7 +157,9 @@ export function useDiagnosticsController(open: boolean, t: TFunction) {
     });
   const saveLogTail = () =>
     action("save", async (current) => {
-      const path = await saveDialog({ defaultPath: "mesh-talk-log.txt" });
+      const path = await saveDialog({
+        defaultPath: "mesh-talk-diagnostics.txt",
+      });
       if (current() && typeof path === "string") await obs.saveLogTail(path);
     });
   useEffect(() => {

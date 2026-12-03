@@ -7,6 +7,7 @@ mod simple_control;
 pub(in crate::node) use simple_control::{SimpleControl, normalize_simple_name};
 
 use super::channel::{ChannelBook, ChannelMembershipProjection};
+use super::channel_account_controls::{AccountChannelMutation, ChannelControlPublication};
 use super::node::now_millis;
 use super::*;
 use crate::channel::{ChannelMeta, ChannelState};
@@ -15,7 +16,7 @@ use crate::eventlog::LogError;
 use crate::eventlog::event::{ConversationId, EventId, EventKind};
 use crate::identity::device::PublicIdentity;
 use crate::node::channel::seal_keys_for;
-use crate::node::session::{request_durable_have, request_round_paged as request_round};
+use crate::node::session::request_durable_have;
 use futures_util::future::join_all;
 use futures_util::stream::{self, StreamExt};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -26,9 +27,13 @@ use tokio::sync::Notify;
 /// Limit one background recovery tick even when routes are stale or a peer stalls.
 const CHANNEL_RECOVERY_PEERS_PER_TICK: usize = 3;
 const CHANNEL_RECOVERY_PEER_TIMEOUT: Duration = Duration::from_secs(15);
+// One stalled peer must not delay another peer's clean range continuation.
+// Each child retains the existing whole-attempt deadline, protocol turn limits
+// and 500ms fair cadence; a finite batch hands unfinished work back to its owner.
+const CHANNEL_FANOUT_PEER_TURNS: usize = 4;
 const CHANNEL_RECOVERY_INTERVAL: Duration = Duration::from_secs(3);
 const CHANNEL_RECOVERY_WAKE_BATCH: usize = 8;
-const CHANNEL_RECOVERY_MAX_INTERVAL: Duration = Duration::from_secs(60);
+pub(in crate::node) const CHANNEL_RECOVERY_MAX_INTERVAL: Duration = Duration::from_secs(60);
 const CHANNEL_RECOVERY_GROUP_CONCURRENCY: usize = 2;
 
 /// Scheduling evidence only: no pending row or cached authority grants progress.
@@ -83,6 +88,10 @@ where
                 clean &= peer_clean;
                 if applied > 0 {
                     applied_progress = true;
+                    #[cfg(test)]
+                    node.trace_account_client(&node.identity.public(), || {
+                        "channel_recovery_parent_first_applied".into()
+                    });
                     break;
                 }
             }
@@ -96,6 +105,10 @@ where
     }
     // Abort is a request, not retirement. A first applied page keeps this
     // group's lane until every cancelled child has actually dropped its scope.
+    #[cfg(test)]
+    node.trace_account_client(&node.identity.public(), || {
+        "channel_recovery_parent_retirement_begin".into()
+    });
     children.abort_all();
     while let Some(result) = children.join_next().await {
         if let Err(error) = result
@@ -105,6 +118,10 @@ where
             failure = Some(error);
         }
     }
+    #[cfg(test)]
+    node.trace_account_client(&node.identity.public(), || {
+        "channel_recovery_parent_retirement_complete".into()
+    });
     if let Some(error) = failure {
         if error.is_panic() {
             std::panic::resume_unwind(error.into_panic());
@@ -173,11 +190,12 @@ struct ChannelControlReplay {
     upper: Option<[u8; 32]>,
     after: Option<[u8; 32]>,
     resweep: bool,
-    failed: BTreeSet<[u8; 32]>,
+    pending: BTreeSet<[u8; 32]>,
     retrying: bool,
     quiet: bool,
     at: tokio::time::Instant,
     backoff: ChannelRecoveryBackoff,
+    pending_progress: FanoutProgress,
 }
 impl ChannelControlReplay {
     fn new() -> Self {
@@ -186,11 +204,19 @@ impl ChannelControlReplay {
             upper: None,
             after: None,
             resweep: false,
-            failed: BTreeSet::new(),
+            pending: BTreeSet::new(),
             retrying: false,
             quiet: false,
             at: tokio::time::Instant::now(),
             backoff: ChannelRecoveryBackoff::default(),
+            pending_progress: FanoutProgress::Complete,
+        }
+    }
+    fn pending_delay(&mut self) -> Duration {
+        match self.pending_progress {
+            FanoutProgress::More => Duration::from_millis(500),
+            FanoutProgress::Limited => CHANNEL_RECOVERY_QUIET_INTERVAL,
+            _ => self.backoff.next_delay(0),
         }
     }
     fn invalidate(&mut self) {
@@ -204,6 +230,29 @@ impl ChannelControlReplay {
     }
 }
 
+/// A changing roster can keep an unreachable control busy indefinitely.
+#[derive(Default)]
+struct ControlRosterWake {
+    next: Option<tokio::time::Instant>,
+    pending: bool,
+}
+
+impl ControlRosterWake {
+    fn observe(&mut self, retrying: bool, now: tokio::time::Instant) -> bool {
+        if retrying && self.next.is_some_and(|next| next > now) {
+            self.pending = true;
+            return false;
+        }
+        self.pending = false;
+        self.next = retrying.then_some(now + CHANNEL_RECOVERY_MAX_INTERVAL);
+        true
+    }
+
+    fn deadline(&self) -> Option<tokio::time::Instant> {
+        self.next.filter(|_| self.pending)
+    }
+}
+
 /// Independent retained inputs share the canonical recovery parent's task.
 /// Remembered leases are scheduling evidence only, never dial authorization.
 struct ChannelControlInputs {
@@ -212,6 +261,7 @@ struct ChannelControlInputs {
     network: tokio::sync::watch::Receiver<u64>,
     availability: tokio::sync::watch::Receiver<u64>,
     maintenance: tokio::sync::watch::Receiver<u64>,
+    roster_wake: ControlRosterWake,
     input: [u8; 32],
     deadlines: ChannelControlDeadlines,
 }
@@ -230,24 +280,51 @@ impl ChannelControlInputs {
             network,
             availability,
             maintenance,
+            roster_wake: ControlRosterWake::default(),
             input,
             deadlines,
         }
     }
-    async fn changed(&mut self, node: &Node) -> Option<bool> {
-        let force = tokio::select! {
+    async fn changed(&mut self, node: &Node, retrying: bool) -> Option<bool> {
+        use super::work_observation::reason;
+        let roster_due = self.roster_wake.deadline();
+        let (force, cause, counter) = tokio::select! {
+            _ = async {
+                if let Some(at) = roster_due { tokio::time::sleep_until(at).await; }
+                else { std::future::pending::<()>().await }
+            } => return Some(self.roster_wake.observe(retrying, tokio::time::Instant::now())),
+
             change = self.metadata.recv() => match change {
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (true, "metadata", reason::REPLAY_METADATA_INPUT),
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
             },
-            change = self.network.changed() => { change.ok()?; true },
-            change = self.roster.changed() => { change.ok()?; false },
-            change = self.availability.changed() => { change.ok()?; false },
-            change = self.maintenance.changed() => { change.ok()?; false },
+            change = self.network.changed() => { change.ok()?; (true, "network", reason::REPLAY_NETWORK_INPUT) },
+            change = self.roster.changed() => { change.ok()?; (false, "roster", reason::REPLAY_ROSTER_INPUT) },
+            change = self.availability.changed() => { change.ok()?; (false, "availability", reason::REPLAY_AVAILABILITY_INPUT) },
+            change = self.maintenance.changed() => { change.ok()?; (false, "maintenance", reason::REPLAY_MAINTENANCE_INPUT) },
         };
         let (input, renewed) = node.channel_control_route_input(&mut self.deadlines);
         let changed = force || renewed || input != self.input;
+        if changed {
+            node.observe_mailbox_work(counter, None);
+            #[cfg(test)]
+            node.trace_account_client(&node.identity.public(), || format!(
+                "channel_control_input cause={cause} force={force} renewed={renewed} routes_changed={}", input != self.input,
+            ));
+        }
+        #[cfg(not(test))]
+        let _ = cause;
         self.input = input;
+        if changed && counter == reason::REPLAY_ROSTER_INPUT {
+            return Some(
+                self.roster_wake
+                    .observe(retrying, tokio::time::Instant::now()),
+            );
+        }
+        if changed {
+            // A full wake already includes the retained roster change.
+            self.roster_wake.pending = false;
+        }
         Some(changed)
     }
 }
@@ -256,6 +333,57 @@ impl ChannelControlInputs {
 struct ChannelDistributionOutcome {
     deferred: bool,
     failed: bool,
+    more: bool,
+    limited: bool,
+}
+
+/// Completion belongs to the original journal owner across bounded turns.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::node) enum FanoutProgress {
+    Complete,
+    More,
+    Limited,
+    Deferred,
+}
+
+impl FanoutProgress {
+    pub(in crate::node) fn observation_offset(self) -> usize {
+        match self {
+            Self::Complete => 0,
+            Self::More => 1,
+            Self::Limited => 2,
+            Self::Deferred => 3,
+        }
+    }
+    fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Deferred, _) | (_, Self::Deferred) => Self::Deferred,
+            (Self::More, _) | (_, Self::More) => Self::More,
+            (Self::Limited, _) | (_, Self::Limited) => Self::Limited,
+            _ => Self::Complete,
+        }
+    }
+}
+
+impl ChannelDistributionOutcome {
+    fn progress(&self) -> FanoutProgress {
+        if self.deferred {
+            FanoutProgress::Deferred
+        } else if self.more {
+            FanoutProgress::More
+        } else if self.limited {
+            FanoutProgress::Limited
+        } else {
+            FanoutProgress::Complete
+        }
+    }
+}
+
+#[derive(Debug)]
+struct ChannelSyncTurn {
+    bytes: u64,
+    complete: bool,
+    limited: bool,
 }
 
 const SMALL_CHANNEL_MEMBER_LIMIT: usize = 5;
@@ -393,9 +521,19 @@ struct CustodyCertificateKey {
 
 type ChannelCustodyCounts = Vec<(Option<usize>, Option<usize>)>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CustodyWitnessUse {
+    DisplayCount,
+    MemberRepair,
+}
+
+type RepairWitnessBindings = HashMap<([u8; 32], u32), (PublicIdentity, Option<String>)>;
+
 #[derive(Default)]
 pub(in crate::node) struct CustodyCertificateVerifier {
     verified: HashMap<CustodyCertificateKey, bool>,
+    // Only the background selector shares immutable bodies across rows of one page.
+    pub(in crate::node) repair_bindings: Option<RepairWitnessBindings>,
 }
 
 impl CustodyCertificateVerifier {
@@ -776,7 +914,33 @@ impl Node {
     pub(in crate::node) async fn auto_enroll_one_channel_sibling(
         self: &Arc<Self>,
     ) -> Result<bool, NodeError> {
-        let Some((channel, device)) = self.auto_enrollment_candidate()? else {
+        // Candidate selection reads a published canonical membership cut. Local
+        // control appended since the last turn must be prepared before an
+        // idempotence check can distinguish "already enrolled" from stale data.
+        let channels = self
+            .run_channel_repair_turn(|node| {
+                let me = node.user_id();
+                let book = node.channels.lock().expect("channels mutex not poisoned");
+                Ok(book
+                    .channel_ids()
+                    .into_iter()
+                    .filter(|id| {
+                        book.state(id).is_some_and(|state| {
+                            state.owner() == me
+                                && !state.is_dissolved()
+                                && state.owner_account_id().is_none()
+                        })
+                    })
+                    .collect::<Vec<_>>())
+            })
+            .await?;
+        for channel in channels {
+            self.await_channel_metadata_owned(channel).await?;
+        }
+        let candidate = self
+            .run_channel_repair_turn(|node| Ok(node.auto_enrollment_candidate()))
+            .await??;
+        let Some((channel, device)) = candidate else {
             return Ok(false);
         };
         self.add_channel_member_checked_if(channel, device, true, |commit| commit())
@@ -789,31 +953,42 @@ impl Node {
     pub(in crate::node) fn linked_invite_candidate(&self) -> Option<ConversationId> {
         let me = self.user_id();
         let account = self.account_id();
-        let peers: HashMap<_, _> = self
-            .routing_peers()
-            .into_iter()
-            .map(|peer| (peer.public.user_id(), peer))
-            .collect();
+        let peers = self.linked_invite_peers();
         let book = self.channels.lock().expect("channels mutex not poisoned");
         let mut channels = book.channel_ids();
         channels.sort_unstable_by_key(|id| *id.as_bytes());
         channels.into_iter().find(|channel| {
-            let Some(state) = book.state(channel) else {
-                return false;
-            };
-            state.pending_invite()
-                && !state.is_dissolved()
-                && state.is_member(&me)
-                && state.members().iter().any(|member| {
-                    member.user_id() != me
-                        && state.is_accepted_member(&member.user_id())
-                        && peers.get(&member.user_id()).is_some_and(|peer| {
-                            peer.public == *member
-                                && !peer.post_office
-                                && peer.account_id.as_deref() == Some(account.as_str())
-                        })
-                })
+            book.state(channel)
+                .is_some_and(|state| Self::linked_invite_eligible(state, &peers, &me, &account))
         })
+    }
+
+    fn linked_invite_peers(&self) -> HashMap<String, PeerRecord> {
+        self.routing_peers()
+            .into_iter()
+            .map(|peer| (peer.public.user_id(), peer))
+            .collect()
+    }
+
+    fn linked_invite_eligible(
+        state: &ChannelState,
+        peers: &HashMap<String, PeerRecord>,
+        me: &str,
+        account: &str,
+    ) -> bool {
+        state.pending_invite()
+            && !state.is_dissolved()
+            && state.is_member(me)
+            && state.members().iter().any(|member| {
+                let id = member.user_id();
+                id != me
+                    && state.is_accepted_member(&id)
+                    && peers.get(&id).is_some_and(|peer| {
+                        peer.public == *member
+                            && !peer.post_office
+                            && peer.account_id.as_deref() == Some(account)
+                    })
+            })
     }
 
     pub(in crate::node) async fn auto_accept_one_linked_invite(
@@ -822,8 +997,8 @@ impl Node {
         let Some(channel) = self.linked_invite_candidate() else {
             return Ok(false);
         };
-        self.accept_channel_invite(channel).await?;
-        Ok(true)
+        self.accept_channel_invite_inner(channel, true, |commit| commit())
+            .await
     }
 
     /// Run bounded anti-entropy for every host that serves TCP, including CLI and SDK nodes.
@@ -926,6 +1101,48 @@ impl Node {
         self.note_join_history_recovery_input();
     }
 
+    pub(in crate::node) async fn run_channel_repair_turn<T: Send + 'static>(
+        self: &Arc<Self>,
+        turn: impl FnOnce(&Self) -> Result<T, LogError> + Send + 'static,
+    ) -> Result<T, LogError> {
+        let retired = || LogError::AdmissionRejected("participant runtime retired".into());
+        let capacity = self
+            .runtime_work
+            .local_repair_capacity()
+            .await
+            .ok_or_else(retired)?;
+        let work = self.runtime_work.admit().ok_or_else(retired)?;
+        let node = self.clone();
+        match work
+            .spawn_local_repair_blocking(capacity, move || turn(&node))
+            .await
+        {
+            Ok(value) => value.into_inner(),
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            Err(error) => Err(LogError::Io(std::io::Error::other(error))),
+        }
+    }
+
+    async fn prepare_local_channel_recovery_owned(
+        self: &Arc<Self>,
+        input: bool,
+    ) -> LocalRecoveryWork {
+        self.run_channel_repair_turn(move |node| {
+            if input {
+                node.note_local_channel_recovery_input();
+            }
+            Ok(node.prepare_local_channel_recovery_turn())
+        })
+        .await
+        .unwrap_or_else(|error| {
+            log::warn!("channel local recovery deferred: {error}");
+            LocalRecoveryWork {
+                more: false,
+                retry_after: Some(CHANNEL_RECOVERY_INTERVAL),
+            }
+        })
+    }
+
     fn prepare_local_channel_recovery_turn(&self) -> LocalRecoveryWork {
         let work = match self.retry_channel_plaintext_turn() {
             Ok(work) => work,
@@ -951,19 +1168,31 @@ impl Node {
     /// Keep one remote turn and its leases alive while notified local work advances.
     /// The outer selection is inactive here, so this Notify has one consumer.
     async fn complete_channel_recovery_turn(
-        &self,
+        self: &Arc<Self>,
         mut remote: std::pin::Pin<&mut impl std::future::Future<Output = LocalRecoveryWork>>,
     ) -> LocalRecoveryWork {
         let mut work = LocalRecoveryWork::default();
         let mut consumed_notification = false;
+        let mut local: Option<futures_util::future::BoxFuture<'_, LocalRecoveryWork>> = None;
+        let mut dirty = false;
         loop {
             tokio::select! {
                 result = remote.as_mut() => { work.merge(result); break; },
                 () = self.channel_recovery_notify.notified() => {
                     consumed_notification = true;
-                    self.note_local_channel_recovery_input();
-                    work.merge(self.prepare_local_channel_recovery_turn());
-                    tokio::task::yield_now().await;
+                    if local.is_none() {
+                        local = Some(Box::pin(self.prepare_local_channel_recovery_owned(true)));
+                    } else {
+                        dirty = true;
+                    }
+                }
+                result = async { local.as_mut().expect("active local turn").await }, if local.is_some() => {
+                    work.merge(result);
+                    local = if std::mem::take(&mut dirty) {
+                        Some(Box::pin(self.prepare_local_channel_recovery_owned(true)))
+                    } else {
+                        None
+                    };
                 }
             }
         }
@@ -978,7 +1207,7 @@ impl Node {
     // Independent subscriptions never consume the local recovery Notify permit.
     async fn channel_custody_work_input(self: &Arc<Self>) -> Result<[u8; 32], LogError> {
         use sha2::{Digest, Sha256};
-        let projection = self.observe_group_projection_revision().await?;
+        let projection = self.observe_channel_custody_revision().await?;
         let custody = self
             .channel_custody
             .lock()
@@ -989,14 +1218,13 @@ impl Node {
             .roster
             .lock()
             .expect("roster mutex")
-            .peers()
-            .into_iter()
+            .peer_records()
             .map(|peer| {
                 let routes = peer.scheduling_endpoints();
                 let online = peer.presence_deadline(now).is_some_and(|at| at > now);
                 (
-                    peer.public,
-                    peer.account_id,
+                    peer.public.clone(),
+                    peer.account_id.clone(),
                     peer.post_office,
                     routes,
                     online,
@@ -1165,8 +1393,7 @@ impl Node {
             .roster
             .lock()
             .expect("roster mutex")
-            .peers()
-            .into_iter()
+            .peer_records()
             .map(|peer| {
                 let endpoints = peer.scheduling_endpoints();
                 let identity = (peer.public.ed25519_pub, peer.public.x25519_pub);
@@ -1181,8 +1408,8 @@ impl Node {
                 current_deadlines.insert(identity, deadline);
                 let online = deadline.is_some();
                 (
-                    peer.public,
-                    peer.account_id,
+                    peer.public.clone(),
+                    peer.account_id.clone(),
                     peer.post_office,
                     endpoints,
                     online,
@@ -1190,15 +1417,19 @@ impl Node {
             })
             .collect();
         peers.sort_unstable_by_key(|peer| (peer.0.ed25519_pub, peer.0.x25519_pub));
-        let (mut routes, proof_revision) = self
+        let (routes, proof_revision) = self
             .privacy
             .state
             .read()
             .expect("privacy state")
             .as_ref()
-            .map(|state| (state.routes.routes(), Some(state.proofs.revision())))
+            .map(|state| {
+                (
+                    state.routes.scheduling_digest(),
+                    Some(state.proofs.revision()),
+                )
+            })
             .unwrap_or_default();
-        routes.sort_unstable_by_key(|(public, ip)| (public.ed25519_pub, public.x25519_pub, *ip));
         let bytes = bincode::serialize(&(
             peers,
             routes,
@@ -1215,8 +1446,9 @@ impl Node {
 
     async fn replay_channel_controls_turn(self: &Arc<Self>, replay: &mut ChannelControlReplay) {
         if !replay.active {
+            replay.pending_progress = FanoutProgress::Complete;
             replay.upper = if replay.retrying {
-                replay.failed.last().copied()
+                replay.pending.last().copied()
             } else {
                 self.channels
                     .lock()
@@ -1232,7 +1464,7 @@ impl Node {
                 if replay.retrying {
                     use std::ops::Bound::{Excluded, Included, Unbounded};
                     let mut rows = replay
-                        .failed
+                        .pending
                         .range((replay.after.map_or(Unbounded, Excluded), Included(upper)));
                     let ids: Vec<_> = rows.by_ref().take(32).copied().collect();
                     let more = rows.next().is_some();
@@ -1266,15 +1498,16 @@ impl Node {
                 .pending_control_state(channel, &self.user_id())
                 .is_none()
             {
-                replay.failed.remove(channel.as_bytes());
+                replay.pending.remove(channel.as_bytes());
                 continue;
             }
             // One preparation/distribution per owner turn. Unvisited book rows
             // stay behind this cursor, so other local/remote lanes get a turn.
             more |= offset + 1 < page_len;
-            if let Err(error) = self.await_channel_metadata(channel).await {
+            if let Err(error) = self.await_channel_metadata_owned(channel).await {
                 log::warn!("channel replay preparation deferred: {error}");
-                replay.failed.insert(*channel.as_bytes());
+                replay.pending.insert(*channel.as_bytes());
+                replay.pending_progress = FanoutProgress::Deferred;
                 break;
             }
             let members = self
@@ -1287,17 +1520,28 @@ impl Node {
                 let outcome = self
                     .distribute_channel_targets_outcome(channel, &members, None, true, None)
                     .await;
-                if outcome.failed || outcome.deferred {
-                    replay.failed.insert(*channel.as_bytes());
+                let progress = if outcome.failed {
+                    FanoutProgress::Deferred
                 } else {
-                    replay.failed.remove(channel.as_bytes());
+                    outcome.progress()
+                };
+                self.observe_mailbox_work(
+                    super::work_observation::reason::FANOUT_REPLAY_COMPLETE
+                        + progress.observation_offset(),
+                    None,
+                );
+                replay.pending_progress = replay.pending_progress.combine(progress);
+                if progress != FanoutProgress::Complete {
+                    replay.pending.insert(*channel.as_bytes());
+                } else {
+                    replay.pending.remove(channel.as_bytes());
                 }
                 #[cfg(test)]
                 self.trace_account_client(&self.identity.public(), || {
                     format!("channel_control_retry_distributed {channel:?}")
                 });
             } else {
-                replay.failed.remove(channel.as_bytes());
+                replay.pending.remove(channel.as_bytes());
             }
             break;
         }
@@ -1312,9 +1556,9 @@ impl Node {
             replay.retrying = false;
             replay.at = tokio::time::Instant::now();
             replay.quiet = false;
-        } else if !replay.failed.is_empty() {
+        } else if !replay.pending.is_empty() {
             replay.retrying = true;
-            replay.at = tokio::time::Instant::now() + replay.backoff.next_delay(0);
+            replay.at = tokio::time::Instant::now() + replay.pending_delay();
             replay.quiet = false;
         } else {
             replay.retrying = false;
@@ -1332,6 +1576,7 @@ impl Node {
         let mut replay = ChannelControlReplay::new();
         let mut inputs = ChannelControlInputs::new(&self);
         loop {
+            let retrying = !replay.pending.is_empty();
             if tokio::time::Instant::now() >= replay.at
                 && (!replay.quiet || self.channel_recovery_periodic_enabled(periodic))
             {
@@ -1342,7 +1587,7 @@ impl Node {
                     loop {
                         tokio::select! {
                             () = &mut step => break,
-                            changed = inputs.changed(&self) => match changed {
+                            changed = inputs.changed(&self, retrying) => match changed {
                                 Some(changed) => dirty |= changed,
                                 None => return,
                             },
@@ -1356,14 +1601,45 @@ impl Node {
                 }
                 tokio::task::yield_now().await;
             } else {
-                tokio::select! {
+                let wait = async {
+                    tokio::select! {
                     _ = tokio::time::sleep_until(replay.at),
                         if !replay.quiet || self.channel_recovery_periodic_enabled(periodic) => {},
-                    changed = inputs.changed(&self) => match changed {
-                        Some(true) => replay.invalidate(),
-                        Some(false) => {},
-                        None => return,
-                    },
+                    changed = inputs.changed(&self, retrying) => return changed,
+                    }
+                    Some(false)
+                };
+                #[cfg(not(test))]
+                let changed = wait.await;
+                #[cfg(test)]
+                let changed = {
+                    let quiet = replay.quiet && !replay.active && replay.pending.is_empty();
+                    tokio::pin!(wait);
+                    let mut observed = false;
+                    std::future::poll_fn(|cx| {
+                        let result = std::future::Future::poll(wait.as_mut(), cx);
+                        if quiet
+                            && result.is_pending()
+                            && tokio::task::coop::has_budget_remaining()
+                            && !observed
+                        {
+                            observed = true;
+                            self.trace_account_client(&self.identity.public(), || {
+                                "channel_control_retry_idle_wait".into()
+                            });
+                        }
+                        result
+                    })
+                    .await
+                };
+                #[cfg(test)]
+                self.trace_account_client(&self.identity.public(), || {
+                    "channel_control_retry_wait_resumed".into()
+                });
+                match changed {
+                    Some(true) => replay.invalidate(),
+                    Some(false) => {}
+                    None => return,
                 }
             }
         }
@@ -1377,7 +1653,10 @@ impl Node {
         let mut cursor = 0usize;
         let mut last_target = None;
         let mut fallback_remaining = 0usize;
-        let mut fallback_failed = false;
+        let mut failed_groups = HashSet::new();
+        let mut sweep_groups = Vec::new();
+        let mut retry_cursor = 0usize;
+        let mut retry_sweep = false;
         let mut fallback_resweep = false;
         let mut fallback_retry = false;
         let node = &self;
@@ -1385,6 +1664,7 @@ impl Node {
         let mut network = self.network_changes.subscribe();
         let mut backoff = ChannelRecoveryBackoff::default();
         let mut fallback_at = tokio::time::Instant::now();
+        let mut full_repair_at = fallback_at;
         let mut local_at = Some(fallback_at);
         let mut local_continuation = false;
         let mut membership_needed = true;
@@ -1410,7 +1690,7 @@ impl Node {
                                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
                             },
                             _ = tokio::time::sleep_until(local_at.unwrap_or_else(tokio::time::Instant::now)), if local_at.is_some() => { input = !local_continuation; },
-                            _ = tokio::time::sleep_until(fallback_at), if self.channel_recovery_periodic_enabled(periodic) || fallback_retry => { input = fallback_remaining == 0; },
+                            _ = tokio::time::sleep_until(fallback_at), if self.channel_recovery_periodic_enabled(periodic) => { input = fallback_remaining == 0; },
                         }
                         true
                     }
@@ -1432,15 +1712,21 @@ impl Node {
                     let result = std::future::Future::poll(wait.as_mut(), cx);
                     // Cooperative budget exhaustion can also return Pending
                     // while an input is ready. Only observe an actual idle wait.
-                    if result.is_pending()
-                        && tokio::task::coop::has_budget_remaining()
-                        && quiet
-                        && !observed
+                    if result.is_pending() && tokio::task::coop::has_budget_remaining() && !observed
                     {
                         observed = true;
                         self.trace_account_client(&self.identity.public(), || {
-                            "channel_recovery_local_idle_wait".into()
+                            "channel_recovery_local_wait".into()
                         });
+                        self.trace_account_client(&self.identity.public(), || {
+                            format!("channel_recovery_local_wait_state continuation={local_continuation} retry_ms={:?} fallback_retry={fallback_retry}",
+                                local_at.map(|at| at.saturating_duration_since(tokio::time::Instant::now()).as_millis()))
+                        });
+                        if quiet {
+                            self.trace_account_client(&self.identity.public(), || {
+                                "channel_recovery_local_idle_wait".into()
+                            });
+                        }
                     }
                     result
                 })
@@ -1459,19 +1745,23 @@ impl Node {
                 }
             }
             if input {
-                self.note_local_channel_recovery_input();
                 membership_needed = true;
                 history_retry_at = None;
                 metadata_retry_at = metadata_retry_at.map(|_| tokio::time::Instant::now());
                 membership_retry_at = None;
             }
-            let mut work = self.prepare_local_channel_recovery_turn();
+            let mut work = self.prepare_local_channel_recovery_owned(input).await;
             let remote = async {
                 let mut result = LocalRecoveryWork::default();
                 let mut failure_delay = None;
                 if history_retry_at.is_none_or(|at| tokio::time::Instant::now() >= at) {
                     history_retry_at = None;
-                    match self.retry_join_history_owned() {
+                    match self
+                        .run_channel_repair_turn(|node| Ok(node.retry_join_history_owned()))
+                        .await
+                        .map_err(NodeError::from)
+                        .and_then(|result| result)
+                    {
                         Ok((channels, more)) => {
                             result.more |= more;
                             for channel in channels {
@@ -1492,7 +1782,12 @@ impl Node {
                 });
                 if metadata_retry_at.is_none_or(|at| tokio::time::Instant::now() >= at) {
                     let recovering = metadata_retry_at.take().is_some();
-                    match self.retry_group_metadata_turn() {
+                    match self
+                        .run_channel_repair_turn(|node| Ok(node.retry_group_metadata_turn()))
+                        .await
+                        .map_err(NodeError::from)
+                        .and_then(|result| result)
+                    {
                         Ok((channels, more)) => {
                             if recovering {
                                 if more {
@@ -1566,93 +1861,135 @@ impl Node {
                     }
                     targets
                 };
-                let active = discovered || !targets.is_empty();
-                if active {
+                // Targeted queue activity does not make a failed broad repair
+                // healthy. Only a changed route or a clean sweep resets it.
+                if discovered {
                     backoff.reset();
                 }
                 #[cfg(test)]
                 self.trace_account_client(&self.identity.public(), || {
                     format!("channel_recovery_targets_begin count={}", targets.len())
                 });
-                let failed = std::sync::atomic::AtomicBool::new(false);
-                let failed_ref = &failed;
-                stream::iter(targets)
-                    .for_each_concurrent(
-                        CHANNEL_RECOVERY_GROUP_CONCURRENCY,
-                        |(channel, cycle)| async move {
-                            if node.pull_channel_from_members(channel, cycle, false).await {
-                                failed_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                            }
-                        },
-                    )
-                    .await;
+                let mut targeted_failure = false;
+                let mut attempts = stream::iter(targets)
+                    .map(|(channel, cycle)| async move {
+                        (
+                            channel,
+                            node.pull_channel_from_members(channel, cycle, false).await,
+                        )
+                    })
+                    .buffer_unordered(CHANNEL_RECOVERY_GROUP_CONCURRENCY);
+                while let Some((channel, failed)) = attempts.next().await {
+                    if failed {
+                        targeted_failure = true;
+                        if self.channel_recovery_periodic_enabled(periodic) {
+                            failed_groups.insert(channel);
+                        }
+                    }
+                }
                 #[cfg(test)]
                 self.trace_account_client(&self.identity.public(), || {
                     "channel_recovery_targets_done".into()
                 });
                 // Notification-only tests exclude discovery-triggered repair as well.
-                if (self.channel_recovery_periodic_enabled(periodic)
-                    && (discovered || tokio::time::Instant::now() >= fallback_at))
-                    || (fallback_retry && tokio::time::Instant::now() >= fallback_at)
+                if self.channel_recovery_periodic_enabled(periodic)
+                    && (discovered || tokio::time::Instant::now() >= fallback_at)
                 {
                     #[cfg(test)]
                     self.trace_account_client(&self.identity.public(), || {
                         "channel_recovery_fallback_begin".into()
                     });
 
-                    if discovered && fallback_remaining != 0 {
-                        fallback_resweep = true;
+                    if discovered {
+                        full_repair_at = tokio::time::Instant::now();
+                        fallback_resweep |= fallback_remaining != 0;
                     }
                     if fallback_remaining == 0 {
-                        fallback_remaining = self.joined_channel_count();
+                        retry_sweep = tokio::time::Instant::now() < full_repair_at;
+                        if retry_sweep {
+                            sweep_groups.extend(failed_groups.iter().copied());
+                            sweep_groups.sort_unstable_by_key(|id: &ConversationId| *id.as_bytes());
+                        } else {
+                            sweep_groups = self.joined_channels_for_recovery();
+                            failed_groups.retain(|id| {
+                                sweep_groups
+                                    .binary_search_by_key(id.as_bytes(), |id| *id.as_bytes())
+                                    .is_ok()
+                            });
+                        }
+                        fallback_remaining = sweep_groups.len();
                     }
                     let batch = fallback_remaining.min(CHANNEL_RECOVERY_WAKE_BATCH);
                     fallback_remaining -= batch;
-                    let start = cursor;
-                    cursor = cursor.wrapping_add(batch);
-                    stream::iter(start..start.saturating_add(batch))
-                        .for_each_concurrent(
-                            CHANNEL_RECOVERY_GROUP_CONCURRENCY,
-                            |index| async move {
-                                if node.pull_one_channel_from_member(index).await {
-                                    failed_ref.store(true, std::sync::atomic::Ordering::Relaxed);
-                                }
-                            },
+                    // Early retries do not advance the quiet sweep's peer rotation.
+                    let batch_cursor = if retry_sweep {
+                        &mut retry_cursor
+                    } else {
+                        &mut cursor
+                    };
+                    let start = *batch_cursor;
+                    *batch_cursor = start.wrapping_add(batch);
+                    let targets = (start..start.saturating_add(batch)).map(|index| {
+                        (
+                            sweep_groups[index % sweep_groups.len()],
+                            index / sweep_groups.len(),
                         )
-                        .await;
+                    });
+                    let mut pulls = stream::iter(targets)
+                        .map(|(channel, cycle)| async move {
+                            (
+                                channel,
+                                node.pull_channel_from_members(channel, cycle, true).await,
+                            )
+                        })
+                        .buffer_unordered(CHANNEL_RECOVERY_GROUP_CONCURRENCY);
+                    while let Some((channel, failed)) = pulls.next().await {
+                        if failed {
+                            failed_groups.insert(channel);
+                        } else {
+                            failed_groups.remove(&channel);
+                        }
+                    }
+                    drop(pulls);
+                    if fallback_remaining == 0 {
+                        sweep_groups = Vec::new();
+                        if !retry_sweep && !fallback_resweep {
+                            full_repair_at =
+                                tokio::time::Instant::now() + CHANNEL_RECOVERY_QUIET_INTERVAL;
+                        }
+                    }
                     // Independent bounded jitter prevents synchronized idle repair bursts.
                     let jitter =
                         (now_millis() ^ u64::from(self.identity.public().ed25519_pub[0])) as u8;
-                    fallback_failed |= failed.load(std::sync::atomic::Ordering::Relaxed);
                     let delay = if fallback_remaining != 0 || std::mem::take(&mut fallback_resweep)
                     {
                         result.more = true;
                         Duration::ZERO
-                    } else if fallback_failed {
-                        fallback_failed = false;
+                    } else if !failed_groups.is_empty() {
                         let delay = backoff.next_delay(jitter);
                         failure_delay = Some(delay);
                         delay
                     } else {
                         fallback_retry = false;
-                        CHANNEL_RECOVERY_QUIET_INTERVAL
+                        backoff.reset();
+                        full_repair_at.saturating_duration_since(tokio::time::Instant::now())
                     };
                     fallback_at = tokio::time::Instant::now() + delay;
+                    if retry_sweep && fallback_remaining == 0 {
+                        fallback_at = fallback_at.min(full_repair_at);
+                    }
                 }
                 #[cfg(test)]
                 self.trace_account_client(&self.identity.public(), || {
                     "channel_recovery_fallback_done".into()
                 });
-                if failure_delay.is_none()
-                    && fallback_remaining == 0
-                    && failed.load(std::sync::atomic::Ordering::Relaxed)
-                {
+                if failure_delay.is_none() && fallback_remaining == 0 && targeted_failure {
                     failure_delay = Some(backoff.next_delay(0));
                 }
                 if let Some(delay) = failure_delay {
                     // Only failed attempted work owns an early repair deadline.
                     // Successful target invalidations do not rearm quiet scans.
-                    fallback_retry = true;
+                    fallback_retry = self.channel_recovery_periodic_enabled(periodic);
                     fallback_at = fallback_at.min(tokio::time::Instant::now() + delay);
                 }
                 result.merge(LocalRecoveryWork {
@@ -1687,13 +2024,21 @@ impl Node {
         }
     }
 
-    pub(in crate::node) fn joined_channel_count(&self) -> usize {
+    fn joined_channels_for_recovery(&self) -> Vec<ConversationId> {
         let me = self.user_id();
         let book = self.channels.lock().expect("channels mutex not poisoned");
-        book.channel_ids()
+        let mut channels: Vec<_> = book
+            .channel_ids()
             .into_iter()
             .filter(|id| book.state(id).is_some_and(|state| state.is_member(&me)))
-            .count()
+            .collect();
+        channels.sort_unstable_by_key(|id| *id.as_bytes());
+        channels
+    }
+
+    #[cfg(test)]
+    pub(in crate::node) fn joined_channel_count(&self) -> usize {
+        self.joined_channels_for_recovery().len()
     }
 
     /// Publish this device's signed per-channel replica preference. Receiving
@@ -1716,7 +2061,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -1758,7 +2103,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -1972,14 +2317,13 @@ impl Node {
         mut authority: Option<super::channel_account_authority::AccountAuthorityControl>,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<ConversationId, NodeError> {
-        let mut distribution = None;
-        authorize(&mut || {
+        let (channel, members) = super::message_actions::commit_control_if(authorize, || {
             let me = self.identity.public();
             let owner = me.user_id();
             if !members.iter().any(|m| m.user_id() == owner) {
                 members.push(me);
             }
-            let members = canonical_members(std::mem::take(&mut members));
+            let members = canonical_members(members);
             let channel = crate::channel::new_channel_id();
             let meta = ChannelMeta {
                 name: name.to_string(),
@@ -2049,10 +2393,8 @@ impl Node {
                     self.append_event(channel, EventKind::ChannelHistoryPolicy, history_policy())?;
                 }
             }
-            distribution = Some((channel, members.clone()));
-            Ok(())
+            Ok((channel, members))
         })?;
-        let (channel, members) = distribution.expect("authorized channel commit executed");
         self.await_channel_metadata(channel).await?;
         self.distribute_my_sender_key(channel, &members)?;
         // Key publication advances the signed source too. Complete that local
@@ -2235,8 +2577,7 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        let mut owner_control = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2253,22 +2594,13 @@ impl Node {
                     )
                 })?;
                 match self.try_account_channel_invite(channel, &new_member, proof)? {
-                    super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                        event,
-                        recipients,
-                    } => {
-                        owner_control = Some(event);
-                        distribution = Some(recipients);
+                    AccountChannelMutation::Applied(publication) => {
+                        if let Some(publication) = publication {
+                            distribution = Some(publication);
+                        }
                         return Ok(());
                     }
-                    super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                        distribution = Some(members);
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Unchanged => {
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Legacy => {
+                    AccountChannelMutation::Legacy => {
                         return Err(NodeError::Channel(
                             "group authority changed; retry the account invitation".into(),
                         ));
@@ -2326,17 +2658,15 @@ impl Node {
             let selected = self.select_join_history(channel, policy, now_millis())?;
             self.append_invitation_with_history(channel, &meta, &new_member, selected, policy)?;
             self.process_channel(channel);
-            distribution = Some(new_members.clone());
+            distribution = Some(ChannelControlPublication::recipients(new_members.clone()));
             Ok(())
         })?;
         drop(policy);
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        let Some(new_members) = distribution else {
+        let Some(publication) = distribution else {
             return Ok(false);
         };
-        self.distribute_channel(channel, &new_members).await;
+        let recipients = publication.admitted_recipients(self, channel).await?;
+        self.distribute_channel(channel, &recipients).await;
         Ok(true)
     }
 
@@ -2365,8 +2695,7 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        let mut owner_control = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2379,22 +2708,13 @@ impl Node {
                     .and_then(|state| state.member_account_id(member_user_id))
                     .unwrap_or("");
                 match self.try_account_channel_remove(channel, account)? {
-                    super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                        event,
-                        recipients,
-                    } => {
-                        owner_control = Some(event);
-                        distribution = Some(recipients);
+                    AccountChannelMutation::Applied(publication) => {
+                        if let Some(publication) = publication {
+                            distribution = Some(publication);
+                        }
                         return Ok(());
                     }
-                    super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                        distribution = Some(members);
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Unchanged => {
-                        return Ok(());
-                    }
-                    super::channel_account_controls::AccountChannelMutation::Legacy => {
+                    AccountChannelMutation::Legacy => {
                         return Err(NodeError::Channel(
                             "group authority changed; retry account removal".into(),
                         ));
@@ -2442,17 +2762,15 @@ impl Node {
             };
             self.append_event(channel, EventKind::MembershipChange, meta.encode())?;
             self.process_channel(channel);
-            distribution = Some(new_members.clone());
+            distribution = Some(ChannelControlPublication::recipients(new_members.clone()));
             Ok(())
         })?;
         drop(policy);
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        let Some(new_members) = distribution else {
+        let Some(publication) = distribution else {
             return Ok(());
         };
-        self.distribute_channel(channel, &new_members).await;
+        let recipients = publication.admitted_recipients(self, channel).await?;
+        self.distribute_channel(channel, &recipients).await;
         Ok(())
     }
 
@@ -2469,27 +2787,19 @@ impl Node {
         // Never retain it during network distribution.
         let policy = self.privacy.gate.read().await;
         let mut distribution = None;
-        let mut owner_control = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
                 .expect("channel membership commit lock");
             match self.try_account_channel_remove(channel, account_id)? {
-                super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                    event,
-                    recipients,
-                } => {
-                    owner_control = Some(event);
-                    distribution = Some(recipients);
+                AccountChannelMutation::Applied(publication) => {
+                    if let Some(publication) = publication {
+                        distribution = Some(publication);
+                    }
                     return Ok(());
                 }
-                super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                    distribution = Some(members);
-                    return Ok(());
-                }
-                super::channel_account_controls::AccountChannelMutation::Unchanged => return Ok(()),
-                super::channel_account_controls::AccountChannelMutation::Legacy => {}
+                AccountChannelMutation::Legacy => {}
             }
             let (name, members, epoch, owner) = {
                 let state = self.channel_control_state(channel)?;
@@ -2546,15 +2856,13 @@ impl Node {
             };
             self.append_event(channel, EventKind::MembershipChange, meta.encode())?;
             self.process_channel(channel);
-            distribution = Some(remaining);
+            distribution = Some(ChannelControlPublication::recipients(remaining));
             Ok(())
         })?;
         drop(policy);
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        if let Some(members) = distribution {
-            self.distribute_channel(channel, &members).await;
+        if let Some(publication) = distribution {
+            let recipients = publication.admitted_recipients(self, channel).await?;
+            self.distribute_channel(channel, &recipients).await;
         }
         Ok(())
     }
@@ -2582,7 +2890,7 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2641,28 +2949,20 @@ impl Node {
     ) -> Result<(), NodeError> {
         self.await_channel_metadata(channel).await?;
         let mut distribution = None;
-        let mut owner_control = None;
         let mut transfer = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
                 .expect("channel membership commit lock");
             match self.try_account_channel_transfer(channel, new_owner)? {
-                super::channel_account_controls::AccountChannelMutation::CommittedControl {
-                    event,
-                    recipients,
-                } => {
-                    owner_control = Some(event);
-                    distribution = Some(recipients);
+                AccountChannelMutation::Applied(publication) => {
+                    if let Some(publication) = publication {
+                        distribution = Some(publication);
+                    }
                     return Ok(());
                 }
-                super::channel_account_controls::AccountChannelMutation::Changed(members) => {
-                    distribution = Some(members);
-                    return Ok(());
-                }
-                super::channel_account_controls::AccountChannelMutation::Unchanged => return Ok(()),
-                super::channel_account_controls::AccountChannelMutation::Legacy => {}
+                AccountChannelMutation::Legacy => {}
             }
             let (owner, accepted, members) = {
                 let book = self.channels.lock().expect("channels mutex not poisoned");
@@ -2695,30 +2995,28 @@ impl Node {
                 None,
             )?;
             transfer = Some(event);
-            distribution = Some(members);
+            distribution = Some(ChannelControlPublication::recipients(members));
             Ok(())
         })?;
-        if let Some(event) = owner_control {
-            self.await_account_owner_control(channel, event).await?;
-        }
-        let Some(members) = distribution else {
+        let Some(publication) = distribution else {
             return Ok(());
         };
+        let recipients = publication.admitted_recipients(self, channel).await?;
         self.await_channel_metadata(channel).await?;
         if let Some(event) = transfer {
             let projection = self.account_group_projection(channel)?;
             if projection.ownership != Some(event)
-                || !projection
+                || projection
                     .state
                     .as_ref()
-                    .is_some_and(|state| state.owner() == new_owner)
+                    .is_none_or(|state| state.owner() != new_owner)
             {
                 return Err(NodeError::Channel(
                     "channel membership changed before ownership transfer completed".into(),
                 ));
             }
         }
-        self.distribute_channel(channel, &members).await;
+        self.distribute_channel(channel, &recipients).await;
         Ok(())
     }
 
@@ -2736,7 +3034,7 @@ impl Node {
         self.await_channel_metadata(channel).await?;
         let own_proof = self.own_group_proof();
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
@@ -2789,20 +3087,37 @@ impl Node {
         channel: ConversationId,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<(), NodeError> {
+        self.accept_channel_invite_inner(channel, false, authorize)
+            .await
+            .map(|_| ())
+    }
+
+    async fn accept_channel_invite_inner(
+        self: &Arc<Self>,
+        channel: ConversationId,
+        automatic: bool,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<bool, NodeError> {
         self.await_channel_metadata(channel).await?;
         let own_proof = self.own_group_proof();
+        // Route collection may advance unrelated channel admission. Capture
+        // bindings before serialization, then check this group's signed state.
+        let linked_peers = automatic.then(|| self.linked_invite_peers());
         let mut distribution = None;
-        authorize(&mut || {
+        super::message_actions::commit_control_if(authorize, || {
             let _membership = self
                 .channel_membership_commit
                 .lock()
                 .expect("channel membership commit lock");
-            if self
-                .account_group_projection(channel)?
-                .authority
-                .current_event()
-                .is_some()
+            let projection = self.account_group_projection(channel)?;
+            if let Some(peers) = &linked_peers
+                && !projection.state.as_ref().is_some_and(|state| {
+                    Self::linked_invite_eligible(state, peers, &self.user_id(), &self.account_id())
+                })
             {
+                return Ok(());
+            }
+            if projection.authority.current_event().is_some() {
                 let (members, event) = self.apply_account_self_control(
                     channel,
                     account_self_control::AccountSelfControlInput::Accept,
@@ -2827,7 +3142,7 @@ impl Node {
             Ok(())
         })?;
         let Some((members, event)) = distribution else {
-            return Ok(());
+            return Ok(false);
         };
         self.await_channel_metadata(channel).await?;
         if let Some(event) = event
@@ -2840,7 +3155,7 @@ impl Node {
             ));
         }
         self.distribute_channel(channel, &members).await;
-        Ok(())
+        Ok(true)
     }
 
     /// Retry signed departures after a peer was offline during the initial push.
@@ -2863,14 +3178,10 @@ impl Node {
             let book = self.channels.lock().expect("channels mutex not poisoned");
             let own = self.user_id();
             let mut controls = std::collections::HashMap::new();
-            for (id, members) in book
-                .pending_departures(&own)
-                .into_iter()
-                .chain(book.pending_acceptances(&own))
-                .chain(book.pending_transfers(&own))
-                .chain(book.pending_replica_preferences(&own))
-            {
-                controls.insert(id, members);
+            for id in book.channel_ids() {
+                if let Some(members) = book.pending_control_members(id, &own) {
+                    controls.insert(id, members);
+                }
             }
             for channel in released {
                 if let Some(state) = book.state(&channel) {
@@ -3088,7 +3399,7 @@ impl Node {
         let origin = std::panic::Location::caller();
         async move {
             self.observe_distribution_origin(origin, false);
-            if let Err(error) = self.await_channel_metadata(channel).await {
+            if let Err(error) = self.await_channel_metadata_owned(channel).await {
                 log::warn!("accepted channel control preparation deferred: {error}");
                 return;
             }
@@ -3105,16 +3416,28 @@ impl Node {
         channel: ConversationId,
         members: &'a [PublicIdentity],
         event: Option<EventId>,
-    ) -> impl std::future::Future<Output = bool> + Send + 'a {
+    ) -> impl std::future::Future<Output = FanoutProgress> + Send + 'a {
         let origin = std::panic::Location::caller();
         async move {
             self.observe_distribution_origin(origin, true);
-            if let Err(error) = self.await_channel_metadata(channel).await {
-                log::warn!("accepted channel control preparation deferred: {error}");
-                return false;
+            // An empty target list proves completion only for an installed
+            // channel. Unknown scopes have no accepted control to distribute.
+            if self
+                .channels
+                .lock()
+                .expect("channels mutex")
+                .state(&channel)
+                .is_none()
+            {
+                return FanoutProgress::Deferred;
             }
-            self.distribute_channel_targets(channel, members, None, true, event)
+            if let Err(error) = self.await_channel_metadata_owned(channel).await {
+                log::warn!("accepted channel control preparation deferred: {error}");
+                return FanoutProgress::Deferred;
+            }
+            self.distribute_channel_targets_outcome(channel, members, None, true, event)
                 .await
+                .progress()
         }
     }
 
@@ -3131,10 +3454,18 @@ impl Node {
     ) {
         self.distribute_channel_targets(channel, members, None, false, confirming)
             .await;
+        #[cfg(test)]
+        self.trace_account_client(&self.identity.public(), || {
+            "inline_fanout_offer_done".into()
+        });
         if automatic_inline {
             self.distribute_channel_targets(file, members, None, false, None)
                 .await;
         }
+        #[cfg(test)]
+        self.trace_account_client(&self.identity.public(), || {
+            "inline_fanout_chunks_done".into()
+        });
         let recipients: Vec<_> = members
             .iter()
             .filter(|member| member.user_id() != self.user_id())
@@ -3243,44 +3574,60 @@ impl Node {
         id: EventId,
         verifier: &mut CustodyCertificateVerifier,
     ) -> Result<Option<usize>, NodeError> {
+        self.channel_custody_count_using(channel, id, || {
+            let (principals, unreadable) = self
+                .confirmed_channel_custody_principals_with_verifier(
+                    channel,
+                    id,
+                    verifier,
+                    CustodyWitnessUse::DisplayCount,
+                )?;
+            Ok((principals.len(), unreadable))
+        })
+    }
+
+    fn channel_custody_count_using(
+        &self,
+        channel: ConversationId,
+        id: EventId,
+        witness_count: impl FnOnce() -> Result<(usize, bool), NodeError>,
+    ) -> Result<Option<usize>, NodeError> {
         let physical_member = {
             let book = self.channels.lock().expect("channels mutex");
             book.state(&channel)
                 .is_some_and(|state| self.channel_identity_matches_account(state))
         };
+        let local_device = self.user_id();
         let own_devices: HashSet<_> = self
             .linked_devices()
             .into_iter()
             .map(|device| device.public.user_id())
-            .chain(std::iter::once(self.user_id()))
+            .chain(std::iter::once(local_device.clone()))
             .collect();
-        let own_local = self
+        // One validated signed record supports both authorship predicates. Keep
+        // it row-local so repeated IDs still observe intervening changes.
+        let author = self
             .log
             .lock()
             .expect("log mutex")
             .get(&id)?
-            .is_some_and(|event| {
+            .filter(|event| {
                 event.conversation_id == channel
                     && matches!(event.kind, EventKind::Message | EventKind::FileManifest)
-                    && event.author.user_id() == self.user_id()
-            });
-        let own_signed = self
-            .log
-            .lock()
-            .expect("log mutex")
-            .get(&id)?
-            .is_some_and(|event| {
-                event.conversation_id == channel
-                    && matches!(event.kind, EventKind::Message | EventKind::FileManifest)
-                    && own_devices.contains(&event.author.user_id())
-            });
-        let own_archived = self
-            .received
-            .lock()
-            .expect("received mutex")
-            .entry(id)?
-            .is_some_and(|row| row.conversation == channel && own_devices.contains(&row.from));
-        if !own_signed && !own_archived {
+            })
+            .map(|event| event.author.user_id());
+        let own_local = author.as_deref() == Some(local_device.as_str());
+        let own_signed = author
+            .as_ref()
+            .is_some_and(|device| own_devices.contains(device));
+        if !own_signed
+            && !self
+                .received
+                .lock()
+                .expect("received mutex")
+                .entry(id)?
+                .is_some_and(|row| row.conversation == channel && own_devices.contains(&row.from))
+        {
             return Ok(None);
         }
         let observations = self.channel_custody_observations(channel, id);
@@ -3304,13 +3651,8 @@ impl Node {
         if !own_local && observations.is_empty() {
             return Ok(None);
         }
-        let (principals, unreadable) =
-            self.confirmed_channel_custody_principals_with_verifier(channel, id, verifier)?;
-        if unreadable && principals.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(principals.len()))
-        }
+        let (count, unreadable) = witness_count()?;
+        Ok((count != 0 || !unreadable).then_some(count))
     }
 
     /// One verified principal rule owns display, retry budgets and recheck peers.
@@ -3416,6 +3758,7 @@ impl Node {
         channel: ConversationId,
         id: EventId,
         verifier: &mut CustodyCertificateVerifier,
+        purpose: CustodyWitnessUse,
     ) -> Result<(HashSet<String>, bool), NodeError> {
         let (confirmed, observations) = self.effective_channel_custody_observations(channel, id)?;
         let members = self
@@ -3425,8 +3768,9 @@ impl Node {
             .state(&channel)
             .map(|state| state.members().to_vec())
             .unwrap_or_default();
-        // One decision reads every positive witness once. This request-local
-        // value never bypasses the next observation's durable readability check.
+        // Member repair treats an unknown count and zero identically. A relay
+        // supplies no member principal, so only display needs its readability
+        // to distinguish an unknown zero. Each row selects its current document.
         let bindings: HashMap<_, _> = observations
             .iter()
             .filter(|meta| !meta.tombstone)
@@ -3436,6 +3780,9 @@ impl Node {
                 else {
                     return None;
                 };
+                if purpose == CustodyWitnessUse::MemberRepair && holder.starts_with("relay:") {
+                    return None;
+                }
                 Some((
                     holder.as_str(),
                     self.channel_custody_holder_binding_with_verifier(&meta.key, verifier),
@@ -3531,9 +3878,26 @@ impl Node {
         event_id: EventId,
         peer: &PeerRecord,
     ) -> u64 {
-        self.sync_and_confirm_custody_admitted(channel, event_id, peer)
-            .await
-            .unwrap_or(0)
+        let mut bytes = 0u64;
+        for tick in 0..CHANNEL_FANOUT_PEER_TURNS {
+            let Ok(turn) = self
+                .sync_and_confirm_custody_admitted(channel, event_id, peer)
+                .await
+            else {
+                break;
+            };
+            bytes = bytes.saturating_add(turn.bytes);
+            if turn.complete || turn.limited {
+                break;
+            }
+            self.schedule_channel_recovery(channel);
+            if tick + 1 < CHANNEL_FANOUT_PEER_TURNS {
+                // A bounded successful continuation is active work, not retry
+                // backoff. Yield without delaying exact custody publication.
+                tokio::task::yield_now().await;
+            }
+        }
+        bytes
     }
 
     async fn sync_and_confirm_custody_admitted(
@@ -3541,15 +3905,33 @@ impl Node {
         channel: ConversationId,
         event_id: EventId,
         peer: &PeerRecord,
-    ) -> Result<u64, super::session::SessionError> {
+    ) -> Result<ChannelSyncTurn, super::session::SessionError> {
         let mut conn = self.privacy_sync_dial(peer.addr, &peer.public).await?;
         let before = conn.sent_frame_bytes();
         let store = self.sync_store(conn.peer_identity());
         let _reception = self
             .request_reception_scope(&store, &conn)
             .ok_or(crate::transport::TransportError::AdmissionDenied)?;
-        let round = request_round(&mut conn, &store, channel).await;
+        let round = super::session::request_sync_turn_paged(&mut conn, &store, channel).await;
         self.dispatch_received_sync_work(&store);
+        if let Ok(outcome) = &round
+            && !outcome.complete
+        {
+            // A bounded turn is not a failed exchange or proof about one exact
+            // message. Retire its captured view before asking for fresh custody.
+            let bytes = conn.sent_frame_bytes().saturating_sub(before);
+            let continue_history = !outcome.limited;
+            drop(_reception);
+            drop(store);
+            self.recycle_sync_channel(conn);
+            self.recheck_channel_custody_peer(channel, event_id, peer)
+                .await;
+            return Ok(ChannelSyncTurn {
+                bytes,
+                complete: false,
+                limited: !continue_history,
+            });
+        }
         if let Err(error) = round {
             // A failed whole-history exchange cannot establish completion. Its
             // partially consumed connection and reception capacity must retire
@@ -3606,7 +3988,11 @@ impl Node {
         if reusable {
             self.recycle_sync_channel(conn);
         }
-        Ok(bytes)
+        Ok(ChannelSyncTurn {
+            bytes,
+            complete: true,
+            limited: false,
+        })
     }
 
     /// Periodically verify one old claim without first syncing the missing
@@ -3684,21 +4070,46 @@ impl Node {
         peer: &PeerRecord,
     ) {
         let check = async {
-            let mut conn = self.privacy_sync_dial(peer.addr, &peer.public).await.ok()?;
-            let held = request_durable_have(&mut conn, channel, event_id)
-                .await
-                .ok()?;
+            // Exact custody uses the responder's qualified prepared-view entry
+            // point independently of any range continuation on this session.
+            let mut conn = match self.privacy_sync_dial(peer.addr, &peer.public).await {
+                Ok(conn) => conn,
+                Err(_error) => {
+                    #[cfg(test)]
+                    self.trace_account_client(&peer.public, || {
+                        format!("custody_probe_failed stage=dial error={_error}")
+                    });
+                    return None;
+                }
+            };
+            let held = match request_durable_have(&mut conn, channel, event_id).await {
+                Ok(held) => held,
+                Err(_error) => {
+                    #[cfg(test)]
+                    self.trace_account_client(&peer.public, || {
+                        format!("custody_probe_failed stage=query error={_error}")
+                    });
+                    return None;
+                }
+            };
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || format!("custody_probe_result held={held}"));
             self.recycle_sync_channel(conn);
             Some(held)
         };
         let Ok(Some(held)) = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, check).await
         else {
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || "custody_probe_unconfirmed".into());
             return;
         };
-        if self
-            .publish_channel_custody(channel, event_id, &peer.public, held, false, false)
-            .is_err()
+        if let Err(_error) =
+            self.publish_channel_custody(channel, event_id, &peer.public, held, false, false)
         {
+            #[cfg(test)]
+            self.trace_account_client(&peer.public, || {
+                format!("custody_probe_failed stage=publish error={_error}")
+            });
             return;
         }
         let changed = {
@@ -3711,6 +4122,10 @@ impl Node {
             };
             recorded.is_ok() && store.revision() != before
         };
+        #[cfg(test)]
+        self.trace_account_client(&peer.public, || {
+            format!("custody_probe_recorded changed={changed}")
+        });
         if changed {
             self.delivery_status_notify.notify_waiters();
         }
@@ -3780,35 +4195,33 @@ impl Node {
         let mut active_channels = Vec::new();
         let result: Result<Option<(ConversationId, EventId, PeerRecord)>, NodeError> = async {
             let me = self.user_id();
-            let mut channels: Vec<_> = {
+            active_channels = {
                 let book = self.channels.lock().expect("channels mutex not poisoned");
                 book.channel_ids()
                     .into_iter()
                     .filter_map(|id| {
                         let state = book.state(&id)?;
-                        (state.is_member(&me) && !state.is_dissolved())
-                            .then(|| (id, state.members().to_vec()))
+                        (state.is_member(&me) && !state.is_dissolved()).then_some(id)
                     })
                     .collect()
             };
-            if channels.is_empty() {
+            if active_channels.is_empty() {
                 progress.quiet_complete = true;
                 return Ok(None);
             }
-            channels.sort_unstable_by_key(|(channel, _)| *channel.as_bytes());
-            active_channels.extend(channels.iter().map(|(id, _)| *id));
+            active_channels.sort_unstable_by_key(|channel| *channel.as_bytes());
             cursors.retain(|id, _| {
                 active_channels
                     .binary_search_by(|value| value.as_bytes().cmp(id.as_bytes()))
                     .is_ok()
             });
             let now = tokio::time::Instant::now();
-            let Some(channel) = channels
+            let Some(channel) = active_channels
                 .iter()
                 .cycle()
-                .skip(cursor % channels.len())
-                .take(channels.len())
-                .map(|(id, _)| *id)
+                .skip(cursor % active_channels.len())
+                .take(active_channels.len())
+                .copied()
                 .find(|id| {
                     cursors.get(id).is_none_or(|state| {
                         state.generation != generation
@@ -3858,8 +4271,28 @@ impl Node {
                     })
                 })
                 .collect();
+            // This page only schedules work. Route changes wake the owner and a
+            // selected transfer still resolves its exact member route below.
+            let mut eligible_principals = HashSet::new();
+            let mut reachable_members = Vec::new();
+            for member in &members {
+                if let Some(principal) =
+                    self.channel_custody_member_principal(channel, member, None)
+                {
+                    eligible_principals.insert(principal.clone());
+                    if let Some(peer) = self.routing_peer(&member.user_id())
+                        && peer.public == *member
+                    {
+                        reachable_members.push((principal, peer));
+                    }
+                }
+            }
+            let target = eligible_principals.len().min(2);
             let mut missing_report = None;
-            let mut verifier = CustodyCertificateVerifier::default();
+            let mut verifier = CustodyCertificateVerifier {
+                repair_bindings: Some(HashMap::new()),
+                ..Default::default()
+            };
             for key in candidates {
                 // Advance fair scheduling before any attempt, while retaining
                 // the generation's original boundary across quiet pages.
@@ -3867,7 +4300,8 @@ impl Node {
                 covered |= reached;
                 let event_id = key.1;
                 let (report_first, report_cycle) = custody_retry_order(cycle);
-                if missing_report.is_none()
+                if !report_peers.is_empty()
+                    && missing_report.is_none()
                     && self
                         .channel_custody_observations(channel, event_id)
                         .is_empty()
@@ -3875,38 +4309,35 @@ impl Node {
                     missing_report = select_custody_peer(report_peers.clone(), cycle)
                         .map(|peer| (channel, event_id, peer));
                 }
-                let target = members
-                    .iter()
-                    .filter_map(|member| {
-                        self.channel_custody_member_principal(channel, member, None)
-                    })
-                    .collect::<HashSet<_>>()
-                    .len()
-                    .min(2);
-                if target == 0
-                    || self
-                        .channel_custody_count_with_verifier(channel, event_id, &mut verifier)?
-                        .unwrap_or(0)
-                        >= target
-                {
+                if reachable_members.is_empty() {
                     continue;
                 }
                 let (principals, _) = self.confirmed_channel_custody_principals_with_verifier(
                     channel,
                     event_id,
                     &mut verifier,
+                    CustodyWitnessUse::MemberRepair,
                 )?;
-                let peers = members
+                let peers: Vec<_> = reachable_members
                     .iter()
-                    .filter(|member| {
-                        self.channel_custody_member_principal(channel, member, None)
-                            .is_some_and(|principal| !principals.contains(&principal))
-                    })
-                    .filter_map(|member| {
-                        self.routing_peer(&member.user_id())
-                            .filter(|peer| peer.public == *member)
-                    })
+                    .filter(|(principal, _)| !principals.contains(principal))
+                    .map(|(_, peer)| peer.clone())
                     .collect();
+                // This page already selected locally authored messages/manifests.
+                // Current verified external holders can suppress a redundant repair
+                // without reading the payload. Report/display and actual transfers
+                // still have their own source and authority checks.
+                if peers.is_empty()
+                    || (principals.len() >= target
+                        && self
+                            .channels
+                            .lock()
+                            .expect("channels mutex")
+                            .state(&channel)
+                            .is_some_and(|state| self.channel_identity_matches_account(state)))
+                {
+                    continue;
+                }
                 let competing_report = missing_report
                     .as_ref()
                     .is_some_and(|(_, report_event, _)| *report_event == event_id);
@@ -3920,6 +4351,20 @@ impl Node {
                         return Ok(select_custody_peer(report_peers.clone(), report_cycle)
                             .map(|peer| (channel, event_id, peer)));
                     }
+                    // The page snapshot only rules out unneeded reads. Recheck
+                    // current replica policy and the route before selecting work.
+                    if self
+                        .channel_custody_member_principal(channel, &peer.public, None)
+                        .is_none_or(|principal| principals.contains(&principal))
+                    {
+                        continue;
+                    }
+                    let Some(peer) = self
+                        .routing_peer(&peer.public.user_id())
+                        .filter(|current| current.public == peer.public)
+                    else {
+                        continue;
+                    };
                     let _ = tokio::time::timeout(
                         CHANNEL_RECOVERY_PEER_TIMEOUT,
                         self.sync_and_confirm_custody(channel, event_id, &peer),
@@ -3930,7 +4375,7 @@ impl Node {
             }
             quiet_turn = missing_report.is_none();
             state.complete = quiet_turn && (short_page || covered);
-            progress.quiet_complete = channels.iter().all(|(id, _)| {
+            progress.quiet_complete = active_channels.iter().all(|id| {
                 cursors
                     .get(id)
                     .is_some_and(|state| state.generation == generation && state.complete)
@@ -3999,7 +4444,83 @@ impl Node {
             confirming,
         )
         .await
-        .deferred
+        .progress()
+            != FanoutProgress::Complete
+    }
+
+    /// Sharing-off must still publish this device's own public preference.
+    /// This supplements reconciliation; its exact Have never completes other
+    /// pending group effects or grants access to another author's history.
+    async fn publish_own_replica_preference(
+        &self,
+        channel: ConversationId,
+        peer: &PeerRecord,
+    ) -> Result<(), super::session::SessionError> {
+        let own_device = self.user_id();
+        let current = || {
+            let book = self.channels.lock().expect("channels mutex");
+            let event = book.disabled_replica_preference_event(channel, &own_device)?;
+            let state = book.state(&channel)?;
+            (!state.is_dissolved()
+                && state.is_accepted_member(&own_device)
+                && state.is_accepted_member(&peer.public.user_id())
+                && state.members().contains(&peer.public)
+                && state.members().contains(&self.identity.public()))
+            .then_some(event)
+        };
+        let Some(event_id) = current() else {
+            return Ok(());
+        };
+        let Some(event) = self.log.lock().expect("log mutex").get(&event_id)? else {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        };
+        if event.conversation_id != channel
+            || event.kind != EventKind::ChannelReplica
+            || event.author.ed25519_pub() != &self.identity.public().ed25519_pub
+            || event.ciphertext != [0]
+        {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        let permitted = || -> Result<bool, super::session::SessionError> {
+            if current() != Some(event_id) {
+                return Ok(false);
+            }
+            let projection = self
+                .account_group_projection(channel)
+                .map_err(|_| super::session::SessionError::ResourceUnavailable)?;
+            if projection.authority.current_event().is_none() {
+                return Ok(true);
+            }
+            let Some(proof) = self
+                .historical_author(&peer.public.ed25519_pub)
+                .filter(|proof| proof.public() == peer.public)
+            else {
+                return Ok(false);
+            };
+            Ok(projection
+                .authority
+                .grant_for_device(&peer.public, &proof)
+                .is_some()
+                && projection
+                    .authority
+                    .grant_for_device(&self.identity.public(), &self.own_group_proof())
+                    .is_some())
+        };
+        if !permitted()? {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        let mut connection = self.privacy_sync_dial(peer.addr, &peer.public).await?;
+        if !permitted()? {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        let _stored = super::session::push_signed_record(&mut connection, &event).await?;
+        if !permitted()? {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        // No fanout completion or effective preference is inferred here. A
+        // missing parent/unsupported peer leaves the original retry work intact.
+        self.recycle_sync_channel(connection);
+        Ok(())
     }
 
     async fn distribute_channel_targets_outcome(
@@ -4011,55 +4532,106 @@ impl Node {
         confirming: Option<EventId>,
     ) -> ChannelDistributionOutcome {
         let failed = std::sync::atomic::AtomicBool::new(false);
-        let result: Result<bool, NodeError> = async {
-            let me = self.identity.public().user_id();
-            let peers: Vec<PeerRecord> = {
-                members
+        let more = std::sync::atomic::AtomicBool::new(false);
+        let limited = std::sync::atomic::AtomicBool::new(false);
+        let result: Result<bool, NodeError> =
+            async {
+                let me = self.user_id();
+                let peers: Vec<PeerRecord> = members
                     .iter()
-                    .filter(|m| m.user_id() != me)
-                    .filter_map(|m| {
-                        self.routing_peer(&m.user_id())
-                            .filter(|peer| peer.public == *m)
+                    .filter_map(|member| {
+                        let device = member.user_id();
+                        if device == me {
+                            return None;
+                        }
+                        self.routing_peer(&device)
+                            .filter(|peer| peer.public == *member)
                     })
-                    .collect()
-            };
-            let targets = if let Some(limit) = fanout {
-                let start = self
-                    .log
-                    .lock()
-                    .expect("log mutex not poisoned")
-                    .conversation_len(&channel)?
-                    .wrapping_add(self.identity.public().ed25519_pub[0] as usize);
-                select_channel_targets(peers, members.len(), start, limit)
-            } else {
-                peers
-            };
-            // Controls still reach every routed member, but a stalled route must
-            // neither block healthy members nor create an unbounded dial burst.
-            let deferred = std::sync::atomic::AtomicBool::new(false);
-            stream::iter(targets)
+                    .collect();
+                let targets = if let Some(limit) = fanout {
+                    let start = self
+                        .log
+                        .lock()
+                        .expect("log mutex not poisoned")
+                        .conversation_len(&channel)?
+                        .wrapping_add(self.identity.public().ed25519_pub[0] as usize);
+                    select_channel_targets(peers, members.len(), start, limit)
+                } else {
+                    peers
+                };
+                // Controls still reach every routed member, but a stalled route must
+                // neither block healthy members nor create an unbounded dial burst.
+                let deferred = std::sync::atomic::AtomicBool::new(false);
+                stream::iter(targets)
                 .for_each_concurrent(CHANNEL_CONTROL_FANOUT_CONCURRENCY, |peer| {
                     let deferred = &deferred;
                     let failed = &failed;
+                    let more = &more;
+                    let limited = &limited;
                     async move {
                         let result = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
-                            if let Some(event) = confirming {
-                                self.sync_and_confirm_custody_admitted(channel, event, &peer)
-                                    .await
-                                    .map(|_| ())
-                            } else {
-                                let mut ch =
-                                    self.privacy_sync_dial(peer.addr, &peer.public).await?;
-                                let store = self.sync_store(ch.peer_identity());
-                                let _reception = self
-                                    .request_reception_scope(&store, &ch)
-                                    .ok_or(crate::transport::TransportError::AdmissionDenied)?;
-                                let round = request_round(&mut ch, &store, channel).await;
-                                self.dispatch_received_sync_work(&store);
-                                #[cfg(test)]
-                                self.trace_account_client(&peer.public, || {
-                                    match &round {
-                                        Ok(_) => "control_fanout_round_ok",
+                            self.publish_own_replica_preference(channel, &peer).await?;
+                            let mut force_fresh = false;
+                            for turn in 0..CHANNEL_FANOUT_PEER_TURNS {
+                                let continuing = std::sync::atomic::AtomicBool::new(false);
+                                let result = if let Some(event) = confirming {
+                                    self.sync_and_confirm_custody_admitted(channel, event, &peer)
+                                        .await
+                                        .map(|turn| {
+                                            #[cfg(test)]
+                                            self.trace_account_client(&peer.public, || format!(
+                                                "control_fanout_custody complete={} limited={}",
+                                                turn.complete, turn.limited
+                                            ));
+                                            if !turn.complete {
+                                                if turn.limited { limited } else { &continuing }
+                                                    .store(
+                                                        true,
+                                                        std::sync::atomic::Ordering::Relaxed,
+                                                    );
+                                            }
+                                        })
+                                } else {
+                                    let (mut ch, reused) = if force_fresh {
+                                        (self.privacy_dial(peer.addr, &peer.public).await?, false)
+                                    } else {
+                                        self.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
+                                            .await?
+                                    };
+                                    // Only the recovery attempt bypasses the pool;
+                                    // later clean continuations can reuse it again.
+                                    force_fresh = false;
+                                    let store = self.sync_store(ch.peer_identity());
+                                    let _reception = self
+                                        .request_reception_scope(&store, &ch)
+                                        .ok_or(crate::transport::TransportError::AdmissionDenied)?;
+                                    let round = super::session::request_sync_turn_paged(
+                                        &mut ch, &store, channel,
+                                    )
+                                    .await;
+                                    #[cfg(test)]
+                                    if let Ok(report) = &round {
+                                        self.trace_account_client(&peer.public, || format!(
+                                            "control_fanout_scope scope={channel:?} turn={turn} applied={} complete={} limited={}", report.applied, report.complete, report.limited,
+                                        ));
+                                    }
+                                    if round.as_ref().is_ok_and(|outcome| !outcome.complete) {
+                                        // Preserve the existing fanout ticket across a
+                                        // successful bounded turn with more work.
+                                        if round.as_ref().is_ok_and(|turn| turn.limited) {
+                                            limited
+                                        } else {
+                                            &continuing
+                                        }
+                                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                    self.dispatch_received_sync_work(&store);
+                                    #[cfg(test)]
+                                    self.trace_account_client(&peer.public, || {
+                                        match &round {
+                                        Ok(turn) if turn.complete => "control_fanout_round_ok",
+                                        Ok(turn) if turn.limited => "control_fanout_round_limited",
+                                        Ok(_) => "control_fanout_round_more",
                                         Err(super::session::SessionError::Store(
                                             LogError::StaleCursor,
                                         )) => "control_fanout_round_stale",
@@ -4088,32 +4660,66 @@ impl Node {
                                         }
                                     }
                                     .into()
-                                });
-                                if round.as_ref().is_err_and(|error| {
-                                    !matches!(
-                                        error,
-                                        super::session::SessionError::Transport(
-                                            crate::transport::TransportError::AdmissionDenied
+                                    });
+                                    if reused
+                                        && round.as_ref().is_err_and(
+                                            super::session_pool::retryable_sync_error,
                                         )
-                                    )
-                                }) {
-                                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                                        && turn + 1 < CHANNEL_FANOUT_PEER_TURNS
+                                    {
+                                        // A remote close can race pooled liveness checking.
+                                        // Spend one existing turn on a fresh authenticated
+                                        // stream before deferring this committed fanout.
+                                        drop(ch);
+                                        force_fresh = true;
+                                        #[cfg(test)]
+                                        self.trace_account_client(&peer.public, || {
+                                            "control_fanout_retry_fresh".into()
+                                        });
+                                        tokio::task::yield_now().await;
+                                        continue;
+                                    }
+                                    if round.as_ref().is_err_and(|error| {
+                                        !matches!(
+                                            error,
+                                            super::session::SessionError::Transport(
+                                                crate::transport::TransportError::AdmissionDenied
+                                            )
+                                        )
+                                    }) {
+                                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                    if round.is_ok() {
+                                        self.recycle_sync_channel(ch);
+                                    } else if round.as_ref().is_err_and(|error| {
+                                        matches!(
+                                            error,
+                                            super::session::SessionError::Store(
+                                                LogError::StaleCursor
+                                            )
+                                        ) || super::session_pool::retryable_sync_error(error)
+                                    }) {
+                                        // A changed local view or closed remote session did
+                                        // not finish this round. Keep the journal ticket
+                                        // for a fresh view through the existing backoff.
+                                        deferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                    Ok::<(), super::session::SessionError>(())
+                                };
+                                if result.is_ok()
+                                    && continuing.load(std::sync::atomic::Ordering::Relaxed)
+                                {
+                                    if turn + 1 < CHANNEL_FANOUT_PEER_TURNS {
+                                        // Preserve the four-turn owner budget while
+                                        // advancing preparation/comparison promptly.
+                                        tokio::task::yield_now().await;
+                                        continue;
+                                    }
+                                    more.store(true, std::sync::atomic::Ordering::Relaxed);
                                 }
-                                if round.is_ok() {
-                                    self.recycle_sync_channel(ch);
-                                } else if round.as_ref().is_err_and(|error| {
-                                    matches!(
-                                        error,
-                                        super::session::SessionError::Store(LogError::StaleCursor)
-                                    ) || super::session_pool::retryable_sync_error(error)
-                                }) {
-                                    // A changed local view or closed remote session did
-                                    // not finish this round. Keep the journal ticket
-                                    // for a fresh view through the existing backoff.
-                                    deferred.store(true, std::sync::atomic::Ordering::Relaxed);
-                                }
-                                Ok::<(), super::session::SessionError>(())
+                                return result;
                             }
+                            unreachable!("finite peer turn batch returns its final result")
                         })
                         .await;
                         if !matches!(
@@ -4145,41 +4751,44 @@ impl Node {
                     }
                 })
                 .await;
-            if replicate_to_post_office {
-                let result = self
-                    .replicate_to_post_office_targets_observing(
-                        channel,
-                        members
-                            .iter()
-                            .filter(|member| member.user_id() != me)
-                            .cloned()
-                            .collect(),
-                        confirming,
-                        Some(&failed),
-                    )
-                    .await;
-                if result.is_err() {
-                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                if replicate_to_post_office {
+                    let result = self
+                        .replicate_to_post_office_targets_observing(
+                            channel,
+                            members
+                                .iter()
+                                .filter(|member| member.user_id() != me)
+                                .cloned()
+                                .collect(),
+                            confirming,
+                            Some(&failed),
+                        )
+                        .await;
+                    if result.is_err() {
+                        failed.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    if let Err(super::session::SessionError::Transport(error)) = result
+                        && super::session_pool::local_capacity_busy(&error)
+                    {
+                        deferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
                 }
-                if let Err(super::session::SessionError::Transport(error)) = result
-                    && super::session_pool::local_capacity_busy(&error)
-                {
-                    deferred.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+                Ok(deferred.load(std::sync::atomic::Ordering::Relaxed))
             }
-            Ok(deferred.load(std::sync::atomic::Ordering::Relaxed))
-        }
-        .await;
+            .await;
         match result {
             Ok(deferred) => ChannelDistributionOutcome {
                 deferred,
                 failed: failed.load(std::sync::atomic::Ordering::Relaxed),
+                more: more.load(std::sync::atomic::Ordering::Relaxed),
+                limited: limited.load(std::sync::atomic::Ordering::Relaxed),
             },
             Err(error) => {
                 log::warn!("channel distribution deferred: {error}");
                 ChannelDistributionOutcome {
                     deferred: true,
                     failed: true,
+                    ..Default::default()
                 }
             }
         }
@@ -4189,23 +4798,12 @@ impl Node {
     /// every channel and member a turn without making the background loop dial the
     /// full group. Any member holding an event can serve it, even if its author is
     /// offline. The ordinary sync store enforces membership and validates events.
+    #[cfg(test)]
     pub(in crate::node) async fn pull_one_channel_from_member(
         self: &Arc<Self>,
         cursor: usize,
     ) -> bool {
-        let channels = {
-            let book = self.channels.lock().expect("channels mutex not poisoned");
-            let mut channels: Vec<_> = book
-                .channel_ids()
-                .into_iter()
-                .filter(|id| {
-                    book.state(id)
-                        .is_some_and(|state| state.is_member(&self.user_id()))
-                })
-                .collect();
-            channels.sort_unstable_by_key(|id| *id.as_bytes());
-            channels
-        };
+        let channels = self.joined_channels_for_recovery();
         if let Some(channel) = channels.get(cursor % channels.len().max(1)) {
             return self
                 .pull_channel_from_members(*channel, cursor / channels.len(), true)
@@ -4276,7 +4874,9 @@ impl Node {
             own.ed25519_pub[1] ^ channel_id.as_bytes()[1],
         ]));
         let start = rotation.wrapping_add(cursor) % peers.len();
+        let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let rounds = (0..peers.len().min(CHANNEL_RECOVERY_PEERS_PER_TICK)).map(|offset| {
+            let failed = failed.clone();
             let peer = peers[(start + offset) % peers.len()].clone();
             let node = self.clone();
             async move {
@@ -4323,50 +4923,81 @@ impl Node {
                         &conn,
                         super::reception_effects::ArrivalKind::CatchUp,
                     )?;
-                    let round = request_round(&mut conn, &store, channel).await;
-                    let received = reception.dispatch();
-                    let reason = match &round {
-                        Ok(report) if report.applied > 0 => {
-                            super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
+                    for turn in 0..CHANNEL_FANOUT_PEER_TURNS {
+                        let round =
+                            super::session::request_sync_turn_paged(&mut conn, &store, channel)
+                                .await;
+                        let received = reception.dispatch();
+                        let reason = match &round {
+                            Ok(report) if report.applied > 0 => {
+                                super::work_observation::reason::CHANNEL_SYNC_OK_APPLIED
+                            }
+                            Ok(_) => super::work_observation::reason::CHANNEL_SYNC_OK_ZERO,
+                            Err(super::session::SessionError::NoProgress) => {
+                                super::work_observation::reason::CHANNEL_SYNC_NO_PROGRESS
+                            }
+                            Err(super::session::SessionError::Transport(_)) => {
+                                super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED
+                            }
+                            Err(super::session::SessionError::Store(_)) => {
+                                super::work_observation::reason::CHANNEL_SYNC_STORE_FAILED
+                            }
+                            Err(
+                                super::session::SessionError::Serialization(_)
+                                | super::session::SessionError::UnexpectedMessage
+                                | super::session::SessionError::ResourceUnavailable,
+                            ) => super::work_observation::reason::CHANNEL_SYNC_PROTOCOL_FAILED,
+                        };
+                        node.observe_mailbox_work(reason, None);
+                        let report = match round {
+                            Ok(report) => report,
+                            Err(error) => {
+                                log::warn!("channel recovery exchange deferred: {error}");
+                                return None;
+                            }
+                        };
+                        #[cfg(test)]
+                        node.trace_account_client(&peer.public, || {
+                            format!("channel_recovery_sync_done channel={channel:?}")
+                        });
+                        #[cfg(test)]
+                        node.trace_account_client(&peer.public, || {
+                            format!(
+                                "channel_recovery_report applied={} rejected={} complete={} limited={}",
+                                report.applied,
+                                report.rejected.len(),
+                                report.complete,
+                                report.limited
+                            )
+                        });
+                        if !report.rejected.is_empty() {
+                            failed.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
-                        Ok(_) => super::work_observation::reason::CHANNEL_SYNC_OK_ZERO,
-                        Err(super::session::SessionError::NoProgress) => {
-                            super::work_observation::reason::CHANNEL_SYNC_NO_PROGRESS
+                        if report.applied == 0
+                            && report.rejected.is_empty()
+                            && !report.complete
+                            && !report.limited
+                            && turn + 1 < CHANNEL_FANOUT_PEER_TURNS
+                        {
+                            // More is a bounded continuation, not a failed attempt:
+                            // preparation, comparison and parent repair can advance
+                            // without applying a message in this turn. Keep the clean
+                            // stream and yield fairly; the four-turn cap still bounds
+                            // this peer's slot and failures retain their own backoff.
+                            tokio::task::yield_now().await;
+                            continue;
                         }
-                        Err(super::session::SessionError::Transport(_)) => {
-                            super::work_observation::reason::CHANNEL_SYNC_TRANSPORT_FAILED
+                        if !report.complete && !report.limited {
+                            node.schedule_channel_recovery(channel);
                         }
-                        Err(super::session::SessionError::Store(_)) => {
-                            super::work_observation::reason::CHANNEL_SYNC_STORE_FAILED
-                        }
-                        Err(
-                            super::session::SessionError::Serialization(_)
-                            | super::session::SessionError::UnexpectedMessage
-                            | super::session::SessionError::ResourceUnavailable,
-                        ) => super::work_observation::reason::CHANNEL_SYNC_PROTOCOL_FAILED,
-                    };
-                    node.observe_mailbox_work(reason, None);
-                    let report = match round {
-                        Ok(report) => report,
-                        Err(error) => {
-                            log::warn!("channel recovery exchange deferred: {error}");
-                            return None;
-                        }
-                    };
-                    #[cfg(test)]
-                    node.trace_account_client(&peer.public, || {
-                        format!("channel_recovery_sync_done channel={channel:?}")
-                    });
-                    #[cfg(test)]
-                    node.trace_account_client(&peer.public, || {
-                        format!(
-                            "channel_recovery_report applied={} rejected={}",
+                        node.recycle_sync_channel(conn);
+                        return Some((
                             report.applied,
-                            report.rejected.len()
-                        )
-                    });
-                    node.recycle_sync_channel(conn);
-                    Some((report.applied, report.rejected.is_empty(), received))
+                            report.complete && report.rejected.is_empty(),
+                            received,
+                        ));
+                    }
+                    unreachable!("finite peer turn batch returns its final result")
                 })
                 .await;
                 if result.is_err() {
@@ -4389,14 +5020,17 @@ impl Node {
                     node.trace_account_client(&peer.public, || {
                         "channel_recovery_reception_begin".into()
                     });
-                    if !received {
+                    // The local recovery pass already serviced retained work.
+                    // A clean, unchanged remote exchange owes no second scan.
+                    let needs_reception = !received && (applied > 0 || !clean);
+                    if needs_reception {
                         node.process_channel_reception(channel, "catch_up");
                     }
                     #[cfg(test)]
                     node.trace_account_client(&peer.public, || {
                         "channel_recovery_channel_reception_end".into()
                     });
-                    if !received {
+                    if needs_reception {
                         node.process_file_events_reception(channel, "catch_up");
                     }
                     #[cfg(test)]
@@ -4405,6 +5039,7 @@ impl Node {
                     });
                     Some((applied, clean))
                 } else {
+                    failed.store(true, std::sync::atomic::Ordering::Relaxed);
                     None
                 }
             }
@@ -4434,13 +5069,127 @@ impl Node {
             },
             checked,
         );
-        local_failed || !checked || !clean
+        // Incomplete successful pages already own a targeted continuation.
+        // Only actual failures should arm the broad anti-entropy fallback.
+        local_failed || !checked || failed.load(std::sync::atomic::Ordering::Relaxed)
     }
 }
 
 #[cfg(test)]
 mod fanout_tests {
     use super::*;
+
+    // Keep paused Tokio time fixed while a real blocking worker acknowledges
+    // its phase. A fixed count of reactor yields cannot certify OS-thread work.
+    async fn await_owner_phase(budget: Duration, mut ready: impl FnMut() -> bool) -> bool {
+        let until = Instant::now() + budget;
+        loop {
+            if ready() {
+                return true;
+            }
+            if Instant::now() >= until {
+                return false;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn roster_churn_retains_one_wake_during_unfinished_control_repair() {
+        let mut wake = ControlRosterWake::default();
+        let start = tokio::time::Instant::now();
+        assert!(wake.observe(true, start));
+        assert!(wake.deadline().is_none());
+        for seconds in [1, 20, 59] {
+            assert!(!wake.observe(true, start + Duration::from_secs(seconds)));
+            assert_eq!(wake.deadline(), Some(start + CHANNEL_RECOVERY_MAX_INTERVAL));
+        }
+        assert!(wake.observe(true, start + CHANNEL_RECOVERY_MAX_INTERVAL));
+        assert!(wake.deadline().is_none());
+        assert!(wake.observe(false, start + Duration::from_secs(61)));
+        assert!(wake.observe(true, start + Duration::from_secs(62)));
+    }
+
+    #[tokio::test]
+    async fn ready_channel_send_does_not_wait_for_unrelated_repair_capacity() {
+        use crate::{identity::account::Account, node::test_support::node_with_files};
+        let dir = tempfile::tempdir().unwrap();
+        let proof = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "fixture",
+            9,
+        );
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let channel = node
+            .create_channel("independent send", Vec::new())
+            .await
+            .unwrap();
+        let capacity = node.runtime_work.local_repair_capacity().await.unwrap();
+        let (entered, started) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let worker = node
+            .runtime_work
+            .admit()
+            .unwrap()
+            .spawn_local_repair_blocking(capacity, move || {
+                entered.send(()).unwrap();
+                held.recv().unwrap();
+            });
+        started.await.unwrap();
+        let sent = tokio::time::timeout(
+            Duration::from_millis(200),
+            node.send_channel_message(channel, b"independent"),
+        )
+        .await;
+        // Always release and join the actual held owner before asserting.
+        release.send(()).unwrap();
+        worker.await.unwrap().into_inner();
+        node.runtime_work.drain().await;
+        assert!(
+            sent.as_ref().is_ok_and(|result| result.is_ok()),
+            "a ready local send cannot borrow unrelated repair capacity: {sent:?}"
+        );
+        assert!(
+            node.channel_history(channel, 10)
+                .unwrap()
+                .iter()
+                .any(|row| row.text == b"independent")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn replay_progress_keeps_normal_continuations_out_of_failure_backoff() {
+        let mut replay = ChannelControlReplay::new();
+        for _ in 0..8 {
+            replay.pending_progress = FanoutProgress::More;
+            assert_eq!(replay.pending_delay(), Duration::from_millis(500));
+        }
+        assert_eq!(replay.backoff.idle_rounds, 0);
+        replay.pending_progress = FanoutProgress::Deferred;
+        assert_eq!(replay.pending_delay(), CHANNEL_RECOVERY_INTERVAL);
+        replay.pending_progress = FanoutProgress::More;
+        assert_eq!(replay.pending_delay(), Duration::from_millis(500));
+        replay.pending_progress = FanoutProgress::Deferred;
+        assert_eq!(replay.pending_delay(), CHANNEL_RECOVERY_INTERVAL * 2);
+        replay.pending_progress = FanoutProgress::Limited;
+        assert_eq!(replay.pending_delay(), CHANNEL_RECOVERY_QUIET_INTERVAL);
+        assert_eq!(replay.backoff.idle_rounds, 2);
+        assert_eq!(
+            FanoutProgress::More.combine(FanoutProgress::Limited),
+            FanoutProgress::More
+        );
+        assert_eq!(
+            FanoutProgress::More.combine(FanoutProgress::Deferred),
+            FanoutProgress::Deferred
+        );
+    }
+
     use crate::discovery::Announce;
     use crate::identity::device::DeviceIdentity;
     use std::net::{Ipv4Addr, SocketAddr};
@@ -4646,7 +5395,8 @@ mod fanout_tests {
                             == crate::node::AccountGroupExecution::Local;
                     }
                     if local { break; }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    source.distribute_account_group_effects(channel, &source.channel_members(channel)).await;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }).await.expect("cold group metadata must settle before injecting view invalidation");
             source.roster.lock().unwrap().forget(&target.identity.public());
@@ -4663,13 +5413,25 @@ mod fanout_tests {
                     crate::eventlog::event::Author::from_ed25519(source.identity.public().ed25519_pub), None, 2)
                     .unwrap().into_iter().next().unwrap().1
             };
+            tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
+                while source.channel_custody_count(channel, event).unwrap() != Some(1)
+                    || first.log.lock().unwrap().get(&event).unwrap().is_none() {
+                    source.distribute_channel_confirming(channel, &[first.identity.public()], Some(event)).await;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            }).await.expect("normal first-holder setup must finish before view invalidation");
             assert_eq!(source.channel_custody_count(channel, event).unwrap(), Some(1));
             assert!(first.log.lock().unwrap().get(&event).unwrap().is_some());
             assert!(target.log.lock().unwrap().get(&event).unwrap().is_none());
             if held {
                 target.roster.lock().unwrap().forget(&source.identity.public());
                 target.sessions.clear();
-                target.pull_channel_from_members(channel, 0, false).await;
+                tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
+                    while target.log.lock().unwrap().get(&event).unwrap().is_none() {
+                        target.pull_channel_from_members(channel, 0, false).await;
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    }
+                }).await.expect("normal adjacent member pull must finish before view invalidation");
                 assert!(target.log.lock().unwrap().get(&event).unwrap().is_some(),
                     "positive custody must be backed by a real member pull and retained original");
             }
@@ -4684,7 +5446,7 @@ mod fanout_tests {
                 let expected = target.identity.public();
                 let invalidations = invalidations.clone();
                 move |peer, phase| {
-                    if peer == expected && phase == "network_view_captured" && invalidations.load(Ordering::SeqCst) < 2 {
+                    if peer == expected && (phase == "network_view_captured" || phase == "network_view_requalified") && invalidations.load(Ordering::SeqCst) < 2 {
                         let node = weak.upgrade().unwrap();
                         let profile = node.device_sync_policy().profile;
                         // Invalidate the actual finite source view through a real
@@ -4695,12 +5457,32 @@ mod fanout_tests {
                     }
                 }
             }));
-            let failure = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT,
-                source.sync_and_confirm_custody_admitted(channel, event, &peer)).await.unwrap();
+            let failure = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
+                loop {
+                    let round = source.sync_and_confirm_custody_admitted(channel, event, &peer).await;
+                    match &round {
+                        Ok(turn) if !turn.complete && !turn.limited => {
+                            // A remote preparation More precedes capture of a
+                            // local view, so it has not reached the fault yet.
+                            tokio::time::sleep(Duration::from_millis(500)).await;
+                        }
+                        _ => break round,
+                    }
+                }
+            }).await.expect("the real local view capture must reach its injected invalidation");
             assert!(matches!(failure, Err(super::super::session::SessionError::Store(LogError::StaleCursor))),
                 "the helper must preserve the actual local stale-view failure: {failure:?}");
-            let distribution = source.distribute_channel_targets_outcome(channel,
-                &[target.identity.public()], None, false, Some(event)).await;
+            let distribution = tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
+                loop {
+                    let turn = source.distribute_channel_targets_outcome(channel,
+                        &[target.identity.public()], None, false, Some(event)).await;
+                    if turn.more && !turn.failed && !turn.deferred {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                    } else {
+                        break turn;
+                    }
+                }
+            }).await.expect("the distribution must reach the second actual source invalidation");
             assert!(distribution.failed && distribution.deferred,
                 "independent exact custody must not falsely finish the interrupted history/control round");
             assert_eq!(invalidations.load(Ordering::SeqCst), 2);
@@ -4769,15 +5551,24 @@ mod fanout_tests {
                 )
                 .unwrap();
             let peer = source.routing_peer(&holder.user_id()).unwrap();
-            source
-                .sync_and_confirm_custody_admitted(channel, event, &peer)
-                .await
-                .unwrap();
-            holder.process_channel(channel);
-            source
-                .sync_and_confirm_custody_admitted(channel, event, &peer)
-                .await
-                .unwrap();
+            tokio::time::timeout(CHANNEL_RECOVERY_PEER_TIMEOUT, async {
+                loop {
+                    let turn = source
+                        .sync_and_confirm_custody_admitted(channel, event, &peer)
+                        .await
+                        .unwrap();
+                    holder.process_channel(channel);
+                    if turn.complete
+                        && holder.log.lock().unwrap().get(&event).unwrap().is_some()
+                        && source.channel_custody_count(channel, event).unwrap() == Some(1)
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+            })
+            .await
+            .expect("normal exact-copy setup must finish before measuring notifications");
             assert!(holder.log.lock().unwrap().get(&event).unwrap().is_some());
             // Leave the published positive witness unchanged. The first probe
             // must still notify when it repairs only the local custody fact.
@@ -4902,6 +5693,7 @@ mod fanout_tests {
     }
 
     struct ControlRetryProbe {
+        wake_reasons: Arc<std::sync::Mutex<std::collections::VecDeque<String>>>,
         scans: Arc<std::sync::atomic::AtomicUsize>,
         dispatches: Arc<std::sync::atomic::AtomicUsize>,
         groups: Arc<std::sync::Mutex<HashSet<String>>>,
@@ -4911,10 +5703,12 @@ mod fanout_tests {
         completed: tokio::sync::mpsc::UnboundedReceiver<()>,
         selected: tokio::sync::mpsc::UnboundedReceiver<()>,
         local_idle: tokio::sync::mpsc::UnboundedReceiver<()>,
+        control_idle: tokio::sync::watch::Receiver<Option<(usize, usize)>>,
     }
 
     fn control_retry_probe(node: &Node) -> ControlRetryProbe {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        let wake_reasons = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let scans = Arc::new(AtomicUsize::new(0));
         let dispatches = Arc::new(AtomicUsize::new(0));
         let groups = Arc::new(std::sync::Mutex::new(HashSet::new()));
@@ -4924,13 +5718,34 @@ mod fanout_tests {
         let (completed, completion_receiver) = tokio::sync::mpsc::unbounded_channel();
         let (selected, receiver) = tokio::sync::mpsc::unbounded_channel();
         let (local_idle, idle_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (control_idle, control_idle_receiver) = tokio::sync::watch::channel(None);
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let wake_reasons = wake_reasons.clone();
             let scans = scans.clone();
             let dispatches = dispatches.clone();
             let groups = groups.clone();
             let per_group = per_group.clone();
             let local_lanes = local_lanes.clone();
             move |_, phase| {
+                if phase.starts_with("channel_control_input ") {
+                    let mut reasons = wake_reasons.lock().unwrap();
+                    if reasons.len() == 128 {
+                        reasons.pop_front();
+                    }
+                    reasons.push_back(phase.to_owned());
+                }
+
+                if phase == "channel_control_retry_wait_resumed"
+                    || phase.starts_with("channel_control_retry_selected count=")
+                {
+                    control_idle.send_replace(None);
+                }
+                if phase == "channel_control_retry_idle_wait" {
+                    control_idle.send_replace(Some((
+                        scans.load(Ordering::SeqCst),
+                        dispatches.load(Ordering::SeqCst),
+                    )));
+                }
                 if phase.starts_with("channel_recovery_") && phase.ends_with("_entered") {
                     *local_lanes
                         .lock()
@@ -4961,6 +5776,7 @@ mod fanout_tests {
             }
         }));
         ControlRetryProbe {
+            wake_reasons,
             scans,
             dispatches,
             groups,
@@ -4970,6 +5786,7 @@ mod fanout_tests {
             completed: completion_receiver,
             selected: receiver,
             local_idle: idle_receiver,
+            control_idle: control_idle_receiver,
         }
     }
 
@@ -5257,7 +6074,7 @@ mod fanout_tests {
         for node in &nodes {
             node.set_post_office_enabled(false);
         }
-        let probes = [
+        let mut probes = [
             control_retry_probe(&nodes[0]),
             control_retry_probe(&nodes[1]),
         ];
@@ -5267,6 +6084,7 @@ mod fanout_tests {
             tokio::spawn(nodes[0].clone().run_accept_loop(left_listener)),
             tokio::spawn(nodes[1].clone().run_accept_loop(right_listener)),
         ];
+        let phase = std::cell::Cell::new("invitation setup");
         let outcome = std::panic::AssertUnwindSafe(async {
             tokio::time::timeout(Duration::from_secs(20), async {
                 let group = nodes[0].create_channel_invited("settled duplex controls", vec![nodes[1].identity.public()]).await.unwrap();
@@ -5284,13 +6102,26 @@ mod fanout_tests {
                     }
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
+                phase.set("authenticated duplex warmup");
                 // Explicit authenticated warmup is not the measured oracle: each
                 // full parent must serve the real session in both directions.
                 for (from, to) in [(0, 1), (1, 0)] {
-                    let mut connection = nodes[from].privacy_dial(addresses[to], &nodes[to].identity.public()).await.unwrap();
-                    let store = nodes[from].sync_store(&nodes[to].identity.public());
-                    super::super::session::request_round(&mut connection, &store, group).await.unwrap();
+                    loop {
+                        let mut connection = nodes[from].privacy_dial(addresses[to], &nodes[to].identity.public()).await.unwrap();
+                        let store = nodes[from].sync_store(&nodes[to].identity.public());
+                        match super::super::session::request_round(&mut connection, &store, group).await {
+                            Ok(_) => break,
+                            Err(super::super::session::SessionError::Store(LogError::StaleCursor)) => {},
+                            Err(error) if super::super::session_pool::retryable_sync_error(&error) => {},
+                            Err(error) => panic!("authenticated duplex warmup failed: {error}"),
+                        }
+                        // Concurrent control publication can invalidate this
+                        // setup stream. Reopen within the original outer budget;
+                        // the later unchanged-source window remains the oracle.
+                        tokio::task::yield_now().await;
+                    }
                 }
+                phase.set("local metadata query readiness");
                 for node in &nodes {
                     settle_group_metadata(node, group);
                     assert!(node.channels.lock().unwrap().pending_control_state(group, &node.user_id()).is_some(), "retained signed controls remain permanent replay facts after successful sync");
@@ -5307,12 +6138,55 @@ mod fanout_tests {
                     assert!(!metadata.query_pending);
                     assert_eq!(metadata.announcement.unwrap().content.as_deref(), Some("signed metadata before observation"));
                 }
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                // Warmup may consume the original 15-second public presence
+                // lease under instrumentation. Qualify a fresh real signed
+                // observation before measuring unchanged routing inputs.
+                for (index, node) in nodes.iter().enumerate() {
+                    node.roster.lock().unwrap().update(
+                        &proofs[1 - index],
+                        std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                        &node.user_id(),
+                    );
+                }
+                phase.set("control owners idle observation");
+                // Observe retained CURRENT idle state, not queued historical
+                // acknowledgements. Leaving the real wait clears this state.
+                loop {
+                    for probe in &mut probes {
+                        loop {
+                            let idle = *probe.control_idle.borrow_and_update();
+                            if idle == Some((
+                                probe.scans.load(Ordering::SeqCst),
+                                probe.dispatches.load(Ordering::SeqCst),
+                            )) {
+                                break;
+                            }
+                            probe.control_idle.changed().await
+                                .expect("the actual control owner must remain observable");
+                        }
+                    }
+                    if probes.iter().all(|probe| *probe.control_idle.borrow() == Some((
+                        probe.scans.load(Ordering::SeqCst),
+                        probe.dispatches.load(Ordering::SeqCst),
+                    ))) {
+                        break;
+                    }
+                }
                 let snapshot = || nodes.iter().zip(&probes).map(|(node, probe)| (
                     node.log.lock().unwrap().repository().unwrap().source_revision().unwrap(),
                     probe.scans.load(Ordering::SeqCst),
                     probe.dispatches.load(Ordering::SeqCst),
                 )).collect::<Vec<_>>();
+                // The unchanged-input oracle is valid only while the public
+                // route evidence remains live for the entire quiet window.
+                let quiet_end = Instant::now() + Duration::from_secs(3);
+                for node in &nodes {
+                    assert!(node.roster.lock().unwrap().peers().iter().all(|peer|
+                        peer.presence_deadline(Instant::now()).is_some_and(|deadline| deadline > quiet_end)
+                    ), "quiet observation requires live public routes throughout its window");
+                }
+                phase.set("unchanged-source quiet window");
+                for probe in &probes { probe.wake_reasons.lock().unwrap().clear(); }
                 let before = snapshot();
                 assert!(before.iter().all(|(_, scans, dispatches)| *scans > 0 && *dispatches > 0), "both real control owners must have selected and completed outbound work before observation: {before:?}");
                 // No foreground preparation, manual retry, fake publisher or
@@ -5321,8 +6195,12 @@ mod fanout_tests {
                 let after = snapshot();
                 eprintln!("two full authenticated parents (source, scans, distributions): {before:?} -> {after:?}");
                 assert_eq!(before.iter().map(|row| row.0).collect::<Vec<_>>(), after.iter().map(|row| row.0).collect::<Vec<_>>(), "source movement indicates unfinished catch-up rather than a qualified unchanged-source replay regression");
-                assert_eq!(after, before, "successful retained controls must settle across two full authenticated parents before sparse repair");
-            }).await.expect("real two-parent control fixture must finish within its bounded protocol window");
+                let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
+                assert_eq!(after, before, "successful retained controls must settle across two full authenticated parents before sparse repair: wake_reasons={wake_reasons:?}");
+            }).await.unwrap_or_else(|_| {
+                let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
+                panic!("real two-parent control fixture must finish within its bounded protocol window: phase={} wake_reasons={wake_reasons:?}", phase.get());
+            });
         }).catch_unwind().await;
         for (node, worker) in nodes.iter().zip(workers) {
             stop_control_retry_owner(node, worker).await;
@@ -5420,12 +6298,10 @@ mod fanout_tests {
             node.clone()
                 .run_accept_loop_without_account_repair(listener),
         );
-        let started = tokio::time::timeout(Duration::from_secs(5), probe.selected.recv())
-            .await
-            .is_ok_and(|value| value.is_some());
-        for _ in 0..256 {
-            tokio::task::yield_now().await;
-        }
+        let started = await_owner_phase(Duration::from_secs(5), || {
+            probe.dispatches.load(Ordering::SeqCst) > 0 && probe.completed.try_recv().is_ok()
+        })
+        .await;
         let before = probe.dispatches.load(Ordering::SeqCst);
         tokio::time::advance(Duration::from_secs(10)).await;
         for _ in 0..128 {
@@ -5444,12 +6320,12 @@ mod fanout_tests {
         node.set_channel_replica_enabled(channel, true)
             .await
             .unwrap();
-        let value_selected = tokio::time::timeout(Duration::from_secs(1), probe.selected.recv())
-            .await
-            .is_ok_and(|v| v.is_some());
-        let value_completed = tokio::time::timeout(Duration::from_secs(1), probe.completed.recv())
-            .await
-            .is_ok_and(|v| v.is_some());
+        let value_selected =
+            await_owner_phase(Duration::from_secs(1), || probe.selected.try_recv().is_ok()).await;
+        let value_completed = await_owner_phase(Duration::from_secs(1), || {
+            probe.completed.try_recv().is_ok()
+        })
+        .await;
         for _ in 0..128 {
             tokio::task::yield_now().await;
         }
@@ -5923,19 +6799,18 @@ mod fanout_tests {
                 node.complete_channel_recovery_turn(remote.as_mut()).await
             }
         });
-        for _ in 0..16 {
-            tokio::task::yield_now().await;
-        }
         node.channel_recovery_notify.notify_one();
-        for _ in 0..32 {
-            tokio::task::yield_now().await;
-        }
+        let progressed = await_owner_phase(Duration::from_secs(5), || {
+            entered.load(Ordering::SeqCst) > 0
+        })
+        .await;
         let local_progress = entered.load(Ordering::SeqCst);
         let held_alive = !worker.is_finished();
         release.send(()).unwrap();
         let _ = worker.await.unwrap();
+        node.runtime_work.drain().await;
         assert!(
-            local_progress > 0,
+            progressed && local_progress > 0,
             "local SQL work progresses before remote release"
         );
         assert!(
@@ -5985,11 +6860,21 @@ mod fanout_tests {
         let entered = Arc::new(AtomicUsize::new(0));
         let history = Arc::new(std::sync::Mutex::new(HashSet::new()));
         let lanes = Arc::new(std::sync::Mutex::new(HashMap::<String, usize>::new()));
+        let idle = Arc::new(AtomicUsize::new(0));
+        let wait_state = Arc::new(std::sync::Mutex::new(String::new()));
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
             let entered = entered.clone();
             let history = history.clone();
             let lanes = lanes.clone();
+            let idle = idle.clone();
+            let wait_state = wait_state.clone();
             move |_, phase| {
+                if phase.starts_with("channel_recovery_local_wait_state ") {
+                    *wait_state.lock().unwrap() = phase.clone();
+                }
+                if phase == "channel_recovery_local_idle_wait" {
+                    idle.fetch_add(1, Ordering::SeqCst);
+                }
                 if (phase.ends_with("_entered") && phase.starts_with("channel_recovery_"))
                     || phase == "channel_recovery_fallback_begin"
                 {
@@ -6007,9 +6892,26 @@ mod fanout_tests {
             node.clone()
                 .run_local_channel_recovery_loop(Arc::new(Notify::new()), true),
         );
+        // The fixture has 65 independent durable publications. A scheduler
+        // yield cannot acknowledge their blocking work, and a single startup
+        // wall-clock budget measures database throughput rather than settling.
+        // Bound each observable owner step; retain the original finite turn cap.
+        let mut completed = false;
         for _ in 0..4096 {
-            tokio::task::yield_now().await;
+            if history.lock().unwrap().len() == 65 && idle.load(Ordering::SeqCst) > 0 {
+                completed = true;
+                break;
+            }
+            let before = entered.load(Ordering::SeqCst);
+            assert!(
+                await_owner_phase(Duration::from_secs(5), || {
+                    entered.load(Ordering::SeqCst) > before || idle.load(Ordering::SeqCst) > 0
+                })
+                .await,
+                "each admitted owner step must finish before its progress deadline"
+            );
         }
+        node.runtime_work.drain().await;
         let before = entered.load(Ordering::SeqCst);
         let visited = history.lock().unwrap().len();
         let before_lanes = lanes.lock().unwrap().clone();
@@ -6029,12 +6931,19 @@ mod fanout_tests {
         for _ in 0..512 {
             tokio::task::yield_now().await;
         }
-        let after = entered.load(Ordering::SeqCst);
-        let after_lanes = lanes.lock().unwrap().clone();
         worker.abort();
         let _ = worker.await;
+        node.runtime_work.drain().await;
+        let after = entered.load(Ordering::SeqCst);
+        let after_lanes = lanes.lock().unwrap().clone();
         eprintln!(
-            "valid65 owner turns {before}->{after}; entered lanes before={before_lanes:?} after={after_lanes:?}"
+            "valid65 owner turns {before}->{after}; visited={visited} idle={} state={}; entered lanes before={before_lanes:?} after={after_lanes:?}",
+            idle.load(Ordering::SeqCst),
+            wait_state.lock().unwrap()
+        );
+        assert!(
+            completed,
+            "all 65 channels must reach the actual completed owner boundary"
         );
         assert_eq!(
             indexed, 65,
@@ -6093,10 +7002,20 @@ mod fanout_tests {
         }).unwrap();
         let failures = Arc::new(AtomicUsize::new(0));
         let entered = Arc::new(AtomicUsize::new(0));
+        let waits = Arc::new(AtomicUsize::new(0));
+        let idle = Arc::new(AtomicUsize::new(0));
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
             let failures = failures.clone();
             let entered = entered.clone();
+            let waits = waits.clone();
+            let idle = idle.clone();
             move |_, phase| {
+                if phase == "channel_recovery_local_wait" {
+                    waits.fetch_add(1, Ordering::SeqCst);
+                }
+                if phase == "channel_recovery_local_idle_wait" {
+                    idle.fetch_add(1, Ordering::SeqCst);
+                }
                 if phase == "channel_recovery_local_failure" {
                     failures.fetch_add(1, Ordering::SeqCst);
                 }
@@ -6109,19 +7028,22 @@ mod fanout_tests {
             node.clone()
                 .run_local_channel_recovery_loop(Arc::new(Notify::new()), false),
         );
-        for _ in 0..256 {
-            tokio::task::yield_now().await;
-        }
+        let started = await_owner_phase(Duration::from_secs(5), || {
+            failures.load(Ordering::SeqCst) > 0 && waits.load(Ordering::SeqCst) > 0
+        })
+        .await;
         let first = failures.load(Ordering::SeqCst);
         tokio::time::advance(Duration::from_secs(2)).await;
         for _ in 0..128 {
             tokio::task::yield_now().await;
         }
         let early = failures.load(Ordering::SeqCst);
+        let before_waits = waits.load(Ordering::SeqCst);
         tokio::time::advance(Duration::from_secs(1)).await;
-        for _ in 0..128 {
-            tokio::task::yield_now().await;
-        }
+        let retried_observed = await_owner_phase(Duration::from_secs(5), || {
+            failures.load(Ordering::SeqCst) > first && waits.load(Ordering::SeqCst) > before_waits
+        })
+        .await;
         let retried = failures.load(Ordering::SeqCst);
         node.channel_checkpoints
             .profile()
@@ -6132,9 +7054,10 @@ mod fanout_tests {
             })
             .unwrap();
         node.channel_recovery_notify.notify_one();
-        for _ in 0..512 {
-            tokio::task::yield_now().await;
-        }
+        let recovered_observed = await_owner_phase(Duration::from_secs(5), || {
+            entered.load(Ordering::SeqCst) > 0 && idle.load(Ordering::SeqCst) > 0
+        })
+        .await;
         let recovered = entered.load(Ordering::SeqCst);
         let settled = failures.load(Ordering::SeqCst);
         tokio::time::advance(Duration::from_secs(9)).await;
@@ -6144,14 +7067,15 @@ mod fanout_tests {
         let final_failures = failures.load(Ordering::SeqCst);
         worker.abort();
         let _ = worker.await;
-        assert!(first > 0, "a real SQL error was injected");
+        node.runtime_work.drain().await;
+        assert!(started && first > 0, "a real SQL error was injected");
         assert_eq!(early, first, "failure backoff does not admit an early turn");
         assert!(
-            retried > early,
+            retried_observed && retried > early,
             "failure retries at its owned three-second deadline"
         );
         assert!(
-            recovered > 0,
+            recovered_observed && recovered > 0,
             "Notify resumes successful discovery without waiting for quiet repair"
         );
         assert_eq!(final_failures, settled);
@@ -6196,6 +7120,7 @@ mod fanout_tests {
         let visits = Arc::new(std::sync::Mutex::new(HashMap::<String, usize>::new()));
         let injected = Arc::new(AtomicBool::new(false));
         let turns = Arc::new(AtomicUsize::new(0));
+        let parked = Arc::new(AtomicBool::new(false));
         let weak = Arc::downgrade(&node);
         let second = format!("{:?}", channels[1]);
         let first_channel = channels[0];
@@ -6203,7 +7128,14 @@ mod fanout_tests {
             let visits = visits.clone();
             let injected = injected.clone();
             let turns = turns.clone();
+            let parked = parked.clone();
             move |_, phase| {
+                if phase == "channel_recovery_local_wait" {
+                    parked.store(true, Ordering::SeqCst);
+                }
+                if phase == "channel_recovery_plaintext_entered" {
+                    parked.store(false, Ordering::SeqCst);
+                }
                 if phase == "channel_recovery_plaintext_done" {
                     turns.fetch_add(1, Ordering::SeqCst);
                 }
@@ -6229,18 +7161,32 @@ mod fanout_tests {
             node.clone()
                 .run_local_channel_recovery_loop(Arc::new(Notify::new()), true),
         );
-        for _ in 0..2048 {
-            tokio::task::yield_now().await;
-        }
+        let completed = await_owner_phase(Duration::from_secs(5), || {
+            let observed = visits.lock().unwrap();
+            parked.load(Ordering::SeqCst)
+                && observed
+                    .get(&format!("{first_channel:?}"))
+                    .copied()
+                    .unwrap_or(0)
+                    >= 2
+                && observed.contains_key(&format!("{after_cut:?}"))
+        })
+        .await;
+        node.runtime_work.drain().await;
         let before = turns.load(Ordering::SeqCst);
         let observed = visits.lock().unwrap().clone();
         tokio::time::advance(Duration::from_secs(9)).await;
         for _ in 0..256 {
             tokio::task::yield_now().await;
         }
-        let after = turns.load(Ordering::SeqCst);
         worker.abort();
         let _ = worker.await;
+        node.runtime_work.drain().await;
+        let after = turns.load(Ordering::SeqCst);
+        assert!(
+            completed,
+            "the finite post-cut sweep must reach its actual wait boundary"
+        );
         assert!(injected.load(Ordering::SeqCst));
         assert!(
             observed
@@ -6286,10 +7232,15 @@ mod fanout_tests {
         }).unwrap();
         let failures = Arc::new(AtomicUsize::new(0));
         let turns = Arc::new(AtomicUsize::new(0));
+        let idle = Arc::new(AtomicUsize::new(0));
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
             let failures = failures.clone();
             let turns = turns.clone();
+            let idle = idle.clone();
             move |_, phase| {
+                if phase == "channel_recovery_local_idle_wait" {
+                    idle.fetch_add(1, Ordering::SeqCst);
+                }
                 if phase == "channel_recovery_file_failure" {
                     failures.fetch_add(1, Ordering::SeqCst);
                 }
@@ -6302,9 +7253,10 @@ mod fanout_tests {
             node.clone()
                 .run_local_channel_recovery_loop(Arc::new(Notify::new()), false),
         );
-        for _ in 0..256 {
-            tokio::task::yield_now().await;
-        }
+        let started = await_owner_phase(Duration::from_secs(5), || {
+            failures.load(Ordering::SeqCst) > 0
+        })
+        .await;
         let first = failures.load(Ordering::SeqCst);
         let retained = node
             .channel_checkpoints
@@ -6340,6 +7292,7 @@ mod fanout_tests {
                     .next_runtime(None)
                     .unwrap()
                     .is_none()
+                    && idle.load(Ordering::SeqCst) > 0
                 {
                     break;
                 }
@@ -6353,11 +7306,12 @@ mod fanout_tests {
         for _ in 0..128 {
             tokio::task::yield_now().await;
         }
-        let after = turns.load(Ordering::SeqCst);
         worker.abort();
         let _ = worker.await;
+        node.runtime_work.drain().await;
+        let after = turns.load(Ordering::SeqCst);
         assert!(
-            first > 0,
+            started && first > 0,
             "a real file-discovery SQL error reached the owner"
         );
         assert!(
@@ -6436,9 +7390,14 @@ mod fanout_tests {
         node.clear_metadata_display_values_for_test();
         let consumer_failed = node.channel_metadata(channel).is_err();
         let failures = Arc::new(AtomicUsize::new(0));
+        let waits = Arc::new(AtomicUsize::new(0));
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
             let failures = failures.clone();
+            let waits = waits.clone();
             move |_, phase| {
+                if phase == "channel_recovery_local_wait" {
+                    waits.fetch_add(1, Ordering::SeqCst);
+                }
                 if phase == "channel_recovery_metadata_failed" {
                     failures.fetch_add(1, Ordering::SeqCst);
                 }
@@ -6449,9 +7408,10 @@ mod fanout_tests {
             node.clone()
                 .run_local_channel_recovery_loop(Arc::new(Notify::new()), true),
         );
-        for _ in 0..512 {
-            tokio::task::yield_now().await;
-        }
+        let failed_observed = await_owner_phase(Duration::from_secs(5), || {
+            failures.load(Ordering::SeqCst) > 0 && waits.load(Ordering::SeqCst) > 0
+        })
+        .await;
         let failed = failures.load(Ordering::SeqCst);
         ui.borrow_and_update();
         node.channel_checkpoints
@@ -6464,10 +7424,12 @@ mod fanout_tests {
                 Ok(())
             })
             .unwrap();
+        let before_waits = waits.load(Ordering::SeqCst);
         tokio::time::advance(Duration::from_secs(3)).await;
-        for _ in 0..512 {
-            tokio::task::yield_now().await;
-        }
+        let recovered = await_owner_phase(Duration::from_secs(5), || {
+            waits.load(Ordering::SeqCst) > before_waits && ui.has_changed().unwrap()
+        })
+        .await;
         let recovered_ui = ui.has_changed().unwrap();
         let metadata = node.channel_metadata(channel).unwrap();
         ui.borrow_and_update();
@@ -6475,20 +7437,21 @@ mod fanout_tests {
         for _ in 0..128 {
             tokio::task::yield_now().await;
         }
-        let repeated_ui = ui.has_changed().unwrap();
         let after_source = node.channel_checkpoints.source_binding(channel).unwrap();
         worker.abort();
         let _ = worker.await;
+        node.runtime_work.drain().await;
+        let repeated_ui = ui.has_changed().unwrap();
         assert!(
             consumer_failed,
             "the actual display query encountered the field I/O failure"
         );
         assert!(
-            failed > 0,
+            failed_observed && failed > 0,
             "a real field hydration SELECT failed after index readiness"
         );
         assert!(
-            recovered_ui,
+            recovered && recovered_ui,
             "successful owner retry refreshes consumers that swallowed the first field error"
         );
         assert!(!metadata.query_pending);
@@ -6526,10 +7489,15 @@ mod fanout_tests {
         assert_eq!(node.joined_channel_count(), 0);
         let entered = Arc::new(AtomicUsize::new(0));
         let fallbacks = Arc::new(AtomicUsize::new(0));
+        let idle = Arc::new(AtomicUsize::new(0));
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
             let entered = entered.clone();
             let fallbacks = fallbacks.clone();
+            let idle = idle.clone();
             move |_, phase| {
+                if phase == "channel_recovery_local_idle_wait" {
+                    idle.fetch_add(1, Ordering::SeqCst);
+                }
                 // This existing hook runs only after orphan/discovery/resume and
                 // next-runtime SQL completed; it is not a scheduler mirror count.
                 if phase.starts_with("channel_recovery_runtime_queue ") {
@@ -6549,7 +7517,9 @@ mod fanout_tests {
                 tokio::task::yield_now().await;
             }
         }
-        drain_ready().await;
+        let started =
+            await_owner_phase(Duration::from_secs(5), || idle.load(Ordering::SeqCst) > 0).await;
+        node.runtime_work.drain().await;
         // Permit all legitimate cold-start work. The old repair backoff grows
         // through 3/6/12/24 seconds; four 60-second steps put its next repair beyond the
         // following nine-second measurement. A settled 300-second owner has no due repair either.
@@ -6569,15 +7539,16 @@ mod fanout_tests {
             tokio::time::advance(CHANNEL_RECOVERY_INTERVAL).await;
             drain_ready().await;
         }
-        let after = entered.load(Ordering::SeqCst);
-        let after_fallbacks = fallbacks.load(Ordering::SeqCst);
         worker.abort();
         let _ = worker.await;
+        node.runtime_work.drain().await;
+        let after = entered.load(Ordering::SeqCst);
+        let after_fallbacks = fallbacks.load(Ordering::SeqCst);
         eprintln!(
             "settled local owner measured postSQL turns {baseline}->{after}, fallback turns {before_fallbacks}->{after_fallbacks}, empty={empty}"
         );
         assert!(
-            baseline > 0,
+            started && baseline > 0,
             "Actual owner startup must have entered business work"
         );
         assert!(
@@ -7261,17 +8232,18 @@ mod fanout_tests {
             &proof,
         );
         node.set_post_office_enabled(false);
-        // The unadvertised second member keeps the target at two independent
-        // principals. Each row therefore exercises both count and below-target
-        // confirmed-principal selection without opening any retry connection.
+        // Unadvertised members keep the target at two independent
+        // principals. Each row already has the only reachable witness.
         let other = DeviceIdentity::generate();
+        let third = DeviceIdentity::generate();
         let channel = node
             .create_channel(
                 "multirow custody intrinsic reuse",
-                vec![holder.public(), other.public()],
+                vec![holder.public(), other.public(), third.public()],
             )
             .await
             .unwrap();
+        let relay = DeviceIdentity::generate();
         let mut ids = Vec::new();
         for body in [
             b"first".as_slice(),
@@ -7286,6 +8258,13 @@ mod fanout_tests {
             node.publish_channel_custody(channel, event, &holder.public(), true, false, false)
                 .unwrap();
             assert_eq!(node.channel_custody_count(channel, event).unwrap(), Some(1));
+            node.publish_channel_custody(channel, event, &relay.public(), true, false, true)
+                .unwrap();
+            assert_eq!(
+                node.channel_post_office_custody_count(channel, event)
+                    .unwrap(),
+                Some(1)
+            );
             ids.push(event);
         }
         let members = node.channel_custody_repair_members(channel);
@@ -7295,7 +8274,7 @@ mod fanout_tests {
                 .filter_map(|member| node.channel_custody_member_principal(channel, member, None))
                 .collect::<HashSet<_>>()
                 .len(),
-            2
+            3
         );
         let keys = node
             .log
@@ -7317,6 +8296,17 @@ mod fanout_tests {
             .unwrap()
             .source_revision()
             .unwrap();
+        let body_reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let before_reads = body_reads();
+        let witness_reads = || node.account_documents.lock().unwrap().body_read_count();
+        let before_witnesses = witness_reads();
         let database = node.storage.database();
         let changes = database.read(|c| Ok(c.total_changes())).unwrap();
         let commits = database.successful_write_commits();
@@ -7337,6 +8327,16 @@ mod fanout_tests {
                 .is_none()
         );
         *node.account_client_test_hook.lock().unwrap() = None;
+        assert_eq!(
+            body_reads(),
+            before_reads,
+            "an already witnessed reachable member needs no signed message body"
+        );
+        assert_eq!(
+            witness_reads() - before_witnesses,
+            1,
+            "the three signed rows reference one immutable member witness"
+        );
         let actual = verifies.load(Ordering::SeqCst);
         assert_eq!(
             cursors[&channel].after,
@@ -7363,6 +8363,55 @@ mod fanout_tests {
         assert_eq!(
             actual, 1,
             "one bounded custody retry turn must reuse identical certificate intrinsics across count and principal decisions"
+        );
+        // A third reachable member has no claim. Two independently witnessed
+        // holders already meet the target. Counting and peer selection must
+        // use the same two verified documents for this row.
+        for id in &ids {
+            node.publish_channel_custody(channel, *id, &other.public(), true, false, false)
+                .unwrap();
+            assert_eq!(node.channel_custody_count(channel, *id).unwrap(), Some(2));
+        }
+        node.roster.lock().unwrap().update(
+            &Announce::new_with_account(&third, &Account::generate(), "third", 9),
+            "127.0.0.1".parse().unwrap(),
+            &node.user_id(),
+        );
+        let witness_reads = || node.account_documents.lock().unwrap().body_read_count();
+        let before = witness_reads();
+        let before_bodies = body_reads();
+        let mut progress = CustodyRetryProgress::default();
+        assert!(
+            node.retry_channel_custody_turn(0, &mut HashMap::new(), 2, &mut progress)
+                .await
+                .is_none()
+        );
+        assert!(progress.quiet_complete);
+        assert_eq!(
+            body_reads(),
+            before_bodies,
+            "enough verified holders must not hydrate a message to skip repair"
+        );
+        assert_eq!(witness_reads() - before, 2);
+
+        let mut verifier = CustodyCertificateVerifier {
+            repair_bindings: Some(HashMap::new()),
+            ..Default::default()
+        };
+        let key = crate::node::account_documents::AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: hex::encode(ids[0].as_bytes()),
+            holder: holder.user_id(),
+        };
+        assert!(
+            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier)
+                .is_some()
+        );
+        node.publish_channel_custody(channel, ids[0], &holder.public(), false, false, false)
+            .unwrap();
+        assert!(
+            node.channel_custody_holder_binding_with_verifier(&key, &mut verifier)
+                .is_none()
         );
     }
 
@@ -7619,6 +8668,95 @@ mod fanout_tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let failed_peer = DeviceIdentity::generate();
+        let proof = Announce::new(&failed_peer, "failed peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            crate::identity::account::Account::generate(),
+            &proof,
+        );
+        let quiet = node.create_channel("quiet", vec![]).await.unwrap();
+        let failed = node
+            .create_channel("failed", vec![failed_peer.public()])
+            .await
+            .unwrap();
+        let refusing = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let route = Announce::new(
+            &failed_peer,
+            "failed peer",
+            refusing.local_addr().unwrap().port(),
+        );
+        node.roster.lock().unwrap().update(
+            &route,
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            &node.user_id(),
+        );
+        let refusing_peer = tokio::spawn(async move {
+            while let Ok((socket, _)) = refusing.accept().await {
+                drop(socket);
+            }
+        });
+        node.channel_recovery_pending.lock().unwrap().clear();
+        let quiet_attempts = Arc::new(AtomicUsize::new(0));
+        let failed_attempts = Arc::new(AtomicUsize::new(0));
+        let retry_wait = Arc::new(AtomicBool::new(false));
+        *node.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+            let quiet_attempts = quiet_attempts.clone();
+            let failed_attempts = failed_attempts.clone();
+            let retry_wait = retry_wait.clone();
+            let quiet_begin = format!("channel_recovery_local_begin channel={quiet:?}");
+            let failed_begin = format!("channel_recovery_local_begin channel={failed:?}");
+            move |_, phase| {
+                if phase.contains("fallback_retry=true") {
+                    retry_wait.store(true, Ordering::Relaxed);
+                }
+                if phase == quiet_begin {
+                    quiet_attempts.fetch_add(1, Ordering::Relaxed);
+                }
+                if phase == failed_begin {
+                    failed_attempts.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }));
+        let worker = tokio::spawn(
+            node.clone()
+                .run_local_channel_recovery_loop(Arc::new(Notify::new()), true),
+        );
+        let started = await_owner_phase(Duration::from_secs(10), || {
+            retry_wait.load(Ordering::Relaxed)
+        })
+        .await;
+        let quiet_before = quiet_attempts.load(Ordering::Relaxed);
+        let failed_before = failed_attempts.load(Ordering::Relaxed);
+        retry_wait.store(false, Ordering::Relaxed);
+        tokio::time::advance(CHANNEL_RECOVERY_MAX_INTERVAL).await;
+        let retried = await_owner_phase(Duration::from_secs(10), || {
+            retry_wait.load(Ordering::Relaxed)
+                && failed_attempts.load(Ordering::Relaxed) > failed_before
+        })
+        .await;
+        worker.abort();
+        let _ = worker.await;
+        refusing_peer.abort();
+        let _ = refusing_peer.await;
+        node.runtime_work.drain().await;
+        assert!(started && quiet_before > 0 && failed_before > 0);
+        assert!(retried, "the failed peer must still receive a retry");
+        assert_eq!(
+            quiet_attempts.load(Ordering::Relaxed),
+            quiet_before,
+            "a peer failure must not force an unrelated healthy group to rerun local recovery"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn group_recovery_reconnect_resets_idle_backoff_immediately() {
         let dir = tempfile::tempdir().unwrap();
         let (dm, _) = tokio::sync::mpsc::unbounded_channel();
@@ -7641,15 +8779,18 @@ mod fanout_tests {
             .create_channel("reconnect", vec![DeviceIdentity::generate().public()])
             .await
             .unwrap();
+        let mut probe = control_retry_probe(&node);
         let worker = tokio::spawn(
             node.clone()
                 .run_channel_recovery_loop(Arc::new(Notify::new())),
         );
         // Establish the real owner's settled startup before observing its
         // sparse quiet-repair deadline. No peer/transport failure owns a retry.
-        for _ in 0..256 {
-            tokio::task::yield_now().await;
-        }
+        let startup_completed = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().contains_key(&channel)
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
         let startup = node.channel_recovery.lock().unwrap().contains_key(&channel);
         node.channel_recovery.lock().unwrap().clear();
         tokio::time::advance(CHANNEL_RECOVERY_QUIET_INTERVAL - Duration::from_secs(1)).await;
@@ -7658,9 +8799,11 @@ mod fanout_tests {
         }
         let early = node.channel_recovery.lock().unwrap().contains_key(&channel);
         tokio::time::advance(Duration::from_secs(1)).await;
-        for _ in 0..256 {
-            tokio::task::yield_now().await;
-        }
+        let repair_completed = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().contains_key(&channel)
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
         let repaired = node.channel_recovery.lock().unwrap().contains_key(&channel);
         node.channel_recovery.lock().unwrap().clear();
         tokio::time::advance(CHANNEL_RECOVERY_QUIET_INTERVAL - Duration::from_secs(1)).await;
@@ -7671,13 +8814,20 @@ mod fanout_tests {
         let notified_at = tokio::time::Instant::now();
         node.network_changes
             .send_modify(|revision| *revision = revision.wrapping_add(1));
-        for _ in 0..256 {
-            tokio::task::yield_now().await;
-        }
+        let network_completed = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().contains_key(&channel)
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
         let restored = node.channel_recovery.lock().unwrap().contains_key(&channel);
         let completed_at = tokio::time::Instant::now();
         worker.abort();
         let _ = worker.await;
+        node.runtime_work.drain().await;
+        assert!(
+            startup_completed && repair_completed && network_completed,
+            "each recovery turn reaches its actual parked boundary"
+        );
         assert!(startup, "startup repair visits the joined channel");
         assert!(
             !early,
@@ -7734,13 +8884,16 @@ mod fanout_tests {
         channels.sort_unstable_by_key(|id| *id.as_bytes());
         // Creation notifications precede subscription. Startup must drain the
         // captured sweep of 12 groups in bounded turns of 8 and 4 groups before it can settle.
+        let mut probe = control_retry_probe(&node);
         let worker = tokio::spawn(
             node.clone()
                 .run_channel_recovery_loop(Arc::new(Notify::new())),
         );
-        for _ in 0..512 {
-            tokio::task::yield_now().await;
-        }
+        let startup_completed = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().len() == channels.len()
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
         let startup = node.channel_recovery.lock().unwrap().len();
         node.channel_recovery.lock().unwrap().clear();
         let target = channels[11];
@@ -7748,9 +8901,11 @@ mod fanout_tests {
             node.schedule_channel_recovery(target);
         }
         let coalesced = node.channel_recovery_pending.lock().unwrap().len();
-        for _ in 0..256 {
-            tokio::task::yield_now().await;
-        }
+        let target_completed = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().contains_key(&target)
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
         let targeted = node.channel_recovery.lock().unwrap().contains_key(&target);
         let unrelated = node
             .channel_recovery
@@ -7769,12 +8924,19 @@ mod fanout_tests {
         // No further notification is sent. At the owned repair deadline the
         // rotating fallback must still visit every group, including the tail.
         tokio::time::advance(Duration::from_secs(1)).await;
-        for _ in 0..512 {
-            tokio::task::yield_now().await;
-        }
+        let repair_completed = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().len() == channels.len()
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
         let repaired = node.channel_recovery.lock().unwrap().len();
         worker.abort();
         let _ = worker.await;
+        node.runtime_work.drain().await;
+        assert!(
+            startup_completed && target_completed && repair_completed,
+            "each finite sweep must reach its actual parked boundary"
+        );
         assert_eq!(
             startup,
             channels.len(),

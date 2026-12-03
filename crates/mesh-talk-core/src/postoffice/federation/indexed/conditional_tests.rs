@@ -121,12 +121,18 @@ pub(super) struct PairFixture {
     pub(super) server: DeviceIdentity,
 }
 pub(super) fn pair_fixture() -> PairFixture {
+    pair_fixture_with_mailboxes(1)
+}
+fn pair_fixture_with_mailboxes(count: usize) -> PairFixture {
     let (ar, a) = office(DeviceIdentity::generate());
     let (br, b) = office(DeviceIdentity::generate());
-    let event = opaque_event(1, &DeviceIdentity::generate(), &DeviceIdentity::generate());
     let now = unix_now();
-    a.state.record(&event, now, None).unwrap();
-    b.state.record(&event, now, None).unwrap();
+    let author = DeviceIdentity::generate();
+    for _ in 0..count {
+        let event = opaque_event(1, &author, &DeviceIdentity::generate());
+        a.state.record(&event, now, None).unwrap();
+        b.state.record(&event, now, None).unwrap();
+    }
     prepare(&a);
     prepare(&b);
     let client = DeviceIdentity::generate();
@@ -341,23 +347,45 @@ async fn accepted_conditional_version_cannot_downgrade_after_early_storage_close
 
 #[tokio::test]
 async fn full_mailbox_batch_cannot_seed_an_unchanged_proof_or_skip_its_remainder() {
+    converge_full_batch(false).await;
+}
+
+#[tokio::test]
+async fn bidirectional_append_tails_cannot_prove_equality_before_the_remainder() {
+    converge_full_batch(true).await;
+}
+
+async fn converge_full_batch(split: bool) {
     let pair = pair_fixture();
     pair_round(&pair).await.unwrap();
     let events = (0..17)
         .map(|_| opaque_event(1, &DeviceIdentity::generate(), &DeviceIdentity::generate()))
         .collect::<Vec<_>>();
-    for event in &events {
-        pair.local
+    for (index, event) in events.iter().enumerate() {
+        let endpoint = if !split || index % 2 == 0 {
+            &pair.local
+        } else {
+            &pair.remote
+        };
+        endpoint
             .office
             .state
             .record(event, unix_now(), None)
             .unwrap();
     }
     prepare(&pair.local.office);
+    prepare(&pair.remote.office);
     assert_eq!(pair_round(&pair).await.unwrap(), MAX_MAILBOXES_PER_EXCHANGE);
+    prepare(&pair.local.office);
     prepare(&pair.remote.office);
     assert_eq!(pair_round(&pair).await.unwrap(), 1);
     for event in &events {
+        assert!(
+            pair.local
+                .office
+                .durable_have(&event.conversation_id, &event.id)
+                .unwrap()
+        );
         assert!(
             pair.remote
                 .office
@@ -365,6 +393,7 @@ async fn full_mailbox_batch_cannot_seed_an_unchanged_proof_or_skip_its_remainder
                 .unwrap()
         );
     }
+    prepare(&pair.local.office);
     prepare(&pair.remote.office);
     let before_warm = changes(&pair.local);
     assert_eq!(pair_round(&pair).await.unwrap(), 0);
@@ -372,4 +401,83 @@ async fn full_mailbox_batch_cannot_seed_an_unchanged_proof_or_skip_its_remainder
     let warmed = changes(&pair.local);
     assert_eq!(pair_round(&pair).await.unwrap(), 0);
     assert_eq!(changes(&pair.local), warmed);
+}
+
+#[tokio::test]
+async fn single_append_federation_reconciles_only_changed_mailboxes_after_population() {
+    let pair = pair_fixture_with_mailboxes(512);
+    let counters = || {
+        let mut rows = 0;
+        let mut commits = 0;
+        for endpoint in [&pair.local, &pair.remote] {
+            let db = endpoint.office.state.profile().database();
+            rows += changes(endpoint);
+            commits += db.successful_write_commits();
+        }
+        (rows, commits)
+    };
+    let reclaim = || {
+        for endpoint in [&pair.local, &pair.remote] {
+            while crate::postoffice::storage::federation::cleanup_step(
+                endpoint.office.state.profile(),
+                unix_now(),
+            )
+            .unwrap()
+            {}
+        }
+    };
+    let measure = async || {
+        let (rows, commits) = counters();
+        let moved = pair_round(&pair).await.unwrap();
+        reclaim();
+        let after = counters();
+        (moved, after.0 - rows, after.1 - commits)
+    };
+    let initial = measure().await;
+    assert_eq!(initial.0, 0);
+    let author = DeviceIdentity::generate();
+    let local_only = crate::postoffice::opaque::RelayMailbox::new(
+        &author,
+        &DeviceIdentity::generate().public(),
+        &pair.server.public(),
+    )
+    .unwrap()
+    .wrap(&opaque_event(2, &author, &DeviceIdentity::generate()))
+    .unwrap();
+    pair.local
+        .office
+        .state
+        .record(&local_only, unix_now(), None)
+        .unwrap();
+    prepare(&pair.local.office);
+    let local_only = measure().await;
+    assert_eq!(local_only, (0, 0, 0));
+
+    let changed = opaque_event(3, &author, &DeviceIdentity::generate());
+    pair.remote
+        .office
+        .state
+        .record(&changed, unix_now(), None)
+        .unwrap();
+    prepare(&pair.remote.office);
+    let transfer = measure().await;
+    assert_eq!(transfer.0, 1);
+    assert!(
+        pair.local
+            .office
+            .durable_have(&changed.conversation_id, &changed.id)
+            .unwrap()
+    );
+    prepare(&pair.local.office);
+    let reprove = measure().await;
+    assert_eq!(reprove.0, 0);
+    assert!(
+        transfer.1 + reprove.1 < 256,
+        "transfer={transfer:?} reprove={reprove:?}"
+    );
+    let idle = measure().await;
+    assert_eq!(idle, (0, 0, 0));
+    eprintln!(
+        "512 federated mailboxes (moved, changed rows, write commits) initial={initial:?} local_only={local_only:?} transfer={transfer:?} reprove={reprove:?} idle={idle:?}"
+    );
 }

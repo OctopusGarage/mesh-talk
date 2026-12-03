@@ -85,7 +85,9 @@ commit remains the exact source identity.
 the Pages workflow and public-site browser fixtures. It copies the landing assets
 without the separately owned Marketplace content, builds the manual, and emits
 project-root `index.md`, `llms.txt`, `llms-full.txt` and `sitemap.xml`. Pass `--url`
-with an absolute HTTPS directory URL for another deployment. Queries, fragments,
+with an absolute HTTPS directory URL for another deployment. The generated 404
+page resolves its styles, language script and recovery links from that deployment
+path even when the missing URL is several directories deep. Queries, fragments,
 credentials and non-HTTPS publication bases are rejected; local HTTP preview is
 separate from the canonical publication base.
 

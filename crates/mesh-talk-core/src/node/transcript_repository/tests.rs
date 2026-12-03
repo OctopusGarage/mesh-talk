@@ -356,6 +356,27 @@ fn file_selector_is_scoped_metadata_and_deleted_ordinals_cascade() {
     assert_eq!(tail.rows.len(), 1);
     assert_eq!(tail.rows[0].conversation, conv(2));
     assert_eq!(files.body_reads(), 0);
+    let manifests = files
+        .authored_manifest_page("alice", None, TranscriptPageLimit::default())
+        .unwrap();
+    assert_eq!(manifests.rows.len(), 2);
+    assert!(manifests.next.is_none());
+    assert_eq!(manifests.rows[0], (ordinal, row.event_id, conv(9)));
+    let other = files
+        .authored_manifest_page("bob", None, TranscriptPageLimit::new(1, 256).unwrap())
+        .unwrap();
+    assert!(other.rows.is_empty());
+    assert_eq!(
+        other.next,
+        Some(ordinal),
+        "skipped senders advance the bounded cursor"
+    );
+    assert_eq!(
+        files.body_reads(),
+        0,
+        "discovery must not hydrate file cards"
+    );
+
     assert_eq!(
         messages
             .header_scan_page(None, None, TranscriptPageLimit::default())
@@ -607,6 +628,17 @@ fn received_lookup_alias_and_conflicts_remain_exact() {
     files.record_file_alias_durable(&alias).unwrap();
     files.record_file_alias_durable(&alias).unwrap();
     assert_eq!(files.count(None).unwrap(), 2);
+    let candidates = [conv(2), conv(9), conv(1), conv(1)];
+    let before = files.body_reads();
+    let mut matched = files.populated_file_hosts(&candidates).unwrap();
+    matched.sort_by_key(|host| *host.as_bytes());
+    assert_eq!(matched, [conv(1), conv(2)]);
+    assert_eq!(files.body_reads(), before);
+    assert!(
+        files
+            .populated_file_hosts(&[conv(1); MAX_PAGE_ROWS + 1])
+            .is_err()
+    );
     alias.from = "mallory".into();
     assert!(files.record_file_alias_durable(&alias).is_err());
     assert_eq!(
@@ -615,6 +647,7 @@ fn received_lookup_alias_and_conflicts_remain_exact() {
             .unwrap(),
         1
     );
+    assert_eq!(files.populated_file_hosts(&candidates).unwrap(), [conv(2)]);
     assert_eq!(
         files
             .entry(original.event_id)
@@ -1391,6 +1424,42 @@ fn warm_metadata_reads_reuse_statements_and_observe_current_rows() {
         1
     );
     assert_eq!(repository.body_reads(), 0);
+
+    let existing = repository
+        .header_scan_page(Some(&conv(1)), None, TranscriptPageLimit::default())
+        .unwrap()
+        .rows[0]
+        .ordinal;
+    let removed = current.rows[0].ordinal;
+    owner
+        .database()
+        .read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+    for _ in 0..4 {
+        let row = repository.row_by_ordinal(existing).unwrap().unwrap();
+        assert_eq!(row.header.sequence, 1);
+        assert!(repository.row_by_ordinal(removed).unwrap().is_none());
+    }
+    assert_eq!(repository.body_reads(), 4);
+    let ordinal_statement =
+        format!("SELECT {HEADER_COLUMNS} FROM transcript_rows WHERE kind=?1 AND ordinal=?2");
+    let runs = owner
+        .database()
+        .read(|c| {
+            Ok([
+                c.prepare_cached(&ordinal_statement)?
+                    .get_status(StatementStatus::Run),
+                c.prepare_cached(
+                    "SELECT sender,plaintext FROM transcript_bodies WHERE ordinal=?1",
+                )?
+                .get_status(StatementStatus::Run),
+            ])
+        })
+        .unwrap();
+    assert_eq!(runs, [8, 4], "point reads must reuse both SQL programs");
 }
 
 #[test]

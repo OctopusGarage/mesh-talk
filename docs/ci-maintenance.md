@@ -21,6 +21,14 @@ in ignored `tmp/` or PR/CI artifacts; durable decisions belong in the owning gui
 For producer/consumer artifact handoffs, pass the successful upload's immutable
 artifact ID instead of rediscovering it by name. Keep source, run, attempt and
 content-digest validation at the consumer; an artifact ID alone is not acceptance.
+A partial rerun may reuse a successful producer from an earlier attempt of the
+same workflow run. Keep that producer's attempt in its sealed archive/evidence,
+and record the current consumer attempt separately. Select the latest eligible
+artifact for each required role/shard, then verify its own attempt together with
+the unchanged source, run, compiler/configuration and content bindings. Reject
+missing, ambiguous, future or mismatched evidence; a newer failed producer must
+not be hidden by silently falling back to older successful output. Full inventory
+and upstream-success requirements still apply after a partial rerun.
 Release evidence recording and upload retain their verified-draft prerequisite but run
 after final publication failure or cancellation. Keep failure summaries actionable and
 source-bound. Nonpublishing branch runs retain workflow-artifact evidence without requiring
@@ -498,7 +506,7 @@ of the optional extended-browser jobs. Each OS uses its own producer conclusion:
 skipped producers omit only their own reports; missing or unknown conclusions
 fail. Failed or cancelled admitted producers still render available diagnostics
 before incomplete evidence fails. The collector checks all platform-specific
-current-attempt shards (eight macOS, four Linux/Windows); fixing the upstream
+current-attempt shards (sixteen macOS, four Linux/Windows); fixing the upstream
 failure and rerunning the selected producers supplies that evidence, rather than
 omitting those OSes.
 
@@ -563,9 +571,11 @@ owner's explicit placement. Record old and selected paths; a different machine's
 faster result does not prove that disk placement caused a prior failure. Preserve
 durability, ordering and deadlines while qualifying the new hosted environment.
 
-Full Chromium uses eight macOS partitions and four each on Linux and Windows.
+Full Chromium uses sixteen macOS partitions and four each on Linux and Windows.
 Desktop browsers inherit the reusable workflow's four-slot per-OS limit; preserve
-Health and WebKit admission before the macOS burst and the existing job watchdog.
+Health and both WebKit execution partitions before the macOS burst. The Ubuntu
+WebKit evidence collector runs alongside Chromium and remains a final acceptance
+prerequisite. Keep the existing job watchdog.
 Windows has an independent caller gated by Health and scope, without waiting for
 unrelated macOS WebKit work. Portable and final acceptance still require explicit
 success from Linux, macOS and Windows; HTML presentation remains independent.
@@ -596,7 +606,7 @@ counts: tracing modes can produce distinct worker groups and uneven tails.
 Shuffle may reorder work only after shard allocation; verify its actual effect
 before treating it as rebalancing. Preserve required trace evidence and evaluate
 the complete DAG under the global runner quota.
-macOS Chromium retains eight serial runners and four admission slots, but allocates
+macOS Chromium uses sixteen partitions with one browser worker each and four admission slots, but allocates
 its complete public CLI inventory by sorted project/file/full-title round robin
 before Playwright groups worker-scoped trace options. Equal contiguous case counts
 can concentrate expensive trace-enabled journeys in one partition while seven
@@ -738,6 +748,7 @@ policy, no retries and no LLVM coverage instrumentation. Reject inherited LLVM
 activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
 and run attempt. Preserve the existing Windows eight serial instrumented shards.
+The producer retains Cargo’s HTML compilation timings and logs the elapsed time for dSYM generation and hashing. Read these alongside nextest archive/extraction timings and the runner start timestamp when investigating the critical path.
 Hosted CI admits the remaining-workspace producer immediately after full scope,
 in parallel with the native Host lane. Two archive consumers depend only on scope
 and that producer; they do not wait for Host, Health or WebKit. The native lane
@@ -783,8 +794,13 @@ uninstrumented remaining-workspace consumers plus native Host coverage.
 
 The Linux consumers restore no Rust cache, install no frontend dependencies and
 compile no Cargo targets. They install the producer's exact Rust version,
-matching LLVM tools, pinned prebuilt Nextest/llvm-cov and required Tauri runtime
-packages. Both producer and consumer dependency installers explicitly request every
+matching LLVM tools and required Tauri runtime packages. The producer installs
+pinned prebuilt Nextest and llvm-cov once. Consumers fetch those binaries by
+immutable artifact ID and verify their checksums and source/run/attempt identity
+before executing them. Consumers install the verified tools at the producer’s
+Cargo binary path so the sealed LLVM coverage wrapper path stays identical. This
+removes external tool downloads from test fan-out.
+Both producer and consumer dependency installers explicitly request every
 package sealed by the Linux runtime identity, including `libc6`. Preinstalled
 runner-image copies can remain older when only development or runtime dependencies
 are requested. Keep exact package equality as an admission gate. The installer
@@ -965,6 +981,12 @@ do not depend on developer-installed tools or add scanner setup to every runner
 just to exercise scheduling. Keep real scanner acceptance in its existing job.
 Exercise interrupted log finalization as well as child retirement through the
 existing [process-owner controls](ai-coding-reliability.md#r03-actual-work-owns-its-lifetime).
+Observe stream settlement even if cancellation has already destroyed the log.
+End only a live stream so a second close attempt cannot mask the cause of
+cancellation or the command's exit status.
+When a test asserts localized output or resource keys, await the production
+catalog loader or language switch before reading them. Keep each fixture
+independent of catalogs loaded by other tests.
 Compare nested budgets before adding an outer subprocess timeout: several valid
 inner probes can exhaust it before the behavior under test starts. A passing PR
 run cannot qualify an unbounded environmental dependency for later main runs.
@@ -1162,6 +1184,10 @@ manifest-owned target inventory before running anything. Failed enumeration, an
 empty list, duplicates, omissions or unknown targets fail the job, as do individual
 target failures. Keep this assertion at the execution owner; shell loop command
 substitution alone does not propagate discovery failure under `set -e`.
+The same runner resolves the detached fuzz manifest with `--locked` before
+starting any target. When a Core dependency changes, review the detached lock
+alongside the workspace lock. Declare minimum versions for APIs used by Core
+so standalone consumers cannot resolve a version that omits those APIs.
 
 `scripts/ci/glib-migration.py` evaluates every resolved glib branch, rather than
 treating a newer parallel branch as proof that an older stack was removed. Its
@@ -1317,3 +1343,13 @@ This does not lower the configured patch target for ordinary new changes or
 replace dev's current-head protected integration checks. Large ordinary diffs
 remain fully measured within a bounded 32 MiB Git output budget; over-budget
 input fails rather than becoming an empty or truncated patch.
+
+ASan archive builds use `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and
+`CARGO_PROFILE_TEST_DEBUG=line-tables-only` throughout the workflow. This retains
+source/line backtraces while avoiding full variable/type DWARF generation in the
+instrumented core test binary. The existing archive identity seals these profile
+variables across producer and consumers. Sanitizer instrumentation, leak detection,
+assertions, the complete test inventory and deadlines remain required. Two hosted
+archive attempts lost runner communication during compilation; this reduces build
+resource demand but does not establish OOM as their cause. See the
+[Cargo debug profile reference](https://doc.rust-lang.org/cargo/reference/profiles.html#debug).

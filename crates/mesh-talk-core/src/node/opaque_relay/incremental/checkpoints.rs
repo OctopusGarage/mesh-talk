@@ -7,7 +7,7 @@ thread_local! {
     static HINT_OPEN_ATTEMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn hint_key(mailbox: ConversationId, inner: EventId) -> Vec<u8> {
+pub(super) fn hint_key(mailbox: ConversationId, inner: EventId) -> Vec<u8> {
     let mut key = b"wrapper-v1".to_vec();
     key.extend_from_slice(mailbox.as_bytes());
     key.extend_from_slice(inner.as_bytes());
@@ -84,7 +84,33 @@ struct PreviousTargetReceipt {
     completed: Option<CompletedUpload>,
 }
 
+const DISPATCH_RECEIPT_MARKER: &[u8] = b"MTHP1";
+fn receipt_bytes(receipt: &Receipt) -> bincode::Result<Vec<u8>> {
+    if let Some(prefix) = receipt.dispatched {
+        let mut bytes = DISPATCH_RECEIPT_MARKER.to_vec();
+        bincode::serialize_into(&mut bytes, &(receipt, prefix))?;
+        Ok(bytes)
+    } else {
+        bincode::serialize(receipt)
+    }
+}
+
 fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
+    // Ordinary receipts keep their deployed encoding. Its leading Option tag
+    // cannot collide with the ASCII marker on a dispatch-prefix envelope.
+    if let Some(body) = bytes.strip_prefix(DISPATCH_RECEIPT_MARKER) {
+        let (mut receipt, prefix): (Receipt, DispatchedRanks) = bounded(body)?;
+        if prefix.last < 0
+            || !receipt
+                .completed
+                .as_ref()
+                .is_some_and(|proof| proof.targets.len() <= MAX_RESULTS)
+        {
+            return None;
+        }
+        receipt.dispatched = Some(prefix);
+        return Some(receipt);
+    }
     bounded::<Receipt>(bytes)
         .filter(|receipt| {
             receipt
@@ -109,6 +135,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 runtime: old.runtime,
                 session_only: old.session_only,
                 completed: old.completed,
+                dispatched: None,
                 repair: None,
             })
         })
@@ -127,6 +154,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 runtime: old.runtime,
                 session_only: old.session_only,
                 completed: None,
+                dispatched: None,
                 repair: None,
             })
         })
@@ -140,6 +168,7 @@ fn receipt_body(bytes: &[u8]) -> Option<Receipt> {
                 runtime: old.runtime,
                 session_only: old.session_only,
                 completed: None,
+                dispatched: None,
                 repair: None,
             })
         })
@@ -505,6 +534,7 @@ impl Node {
             runtime,
             session_only: false,
             completed: None,
+            dispatched: None,
             repair: None,
         })
     }
@@ -535,7 +565,7 @@ impl Node {
             .lock()
             .expect("opaque cache")
             .session_epoch();
-        let body = bincode::serialize(&state(p).receipt)
+        let body = receipt_bytes(&state(p).receipt)
             .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
         if let Some(sealed) = self.seal_mailbox_hint(&state(p).key, body)
             && sealed.len() <= 16384
@@ -602,6 +632,60 @@ mod tests {
     use crate::identity::{account::Account, device::DeviceIdentity};
     use crate::postoffice::IndexedPostOffice;
     use crate::storage::profile::ProfileStorageLease;
+
+    #[tokio::test]
+    async fn outbound_wrapper_lookup_reuses_only_authenticated_mailbox_mapping() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = crate::discovery::Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        let mailbox = ConversationId::new([23; 32]);
+        let other = ConversationId::new([24; 32]);
+        let inner = EventId::new([25; 32]);
+        let outer = EventId::new([26; 32]);
+        node.remember_wrapper_id(mailbox, inner, outer);
+        HINT_OPEN_ATTEMPTS.with(|n| n.set(0));
+        for _ in 0..4 {
+            assert_eq!(node.known_upload_wrapper(mailbox, inner), Some(outer));
+        }
+        assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 1);
+        assert_eq!(node.known_upload_wrapper(other, inner), None);
+        node.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .put_wrapper_hint(&hint_key(other, inner), b"bad")
+            .unwrap();
+        assert_eq!(node.known_upload_wrapper(other, inner), None);
+        node.remember_wrapper_id(other, inner, inner);
+        assert_eq!(node.known_upload_wrapper(other, inner), Some(inner));
+        assert_eq!(node.known_upload_wrapper(mailbox, inner), Some(outer));
+
+        let second = EventId::new([27; 32]);
+        let second_outer = EventId::new([28; 32]);
+        let missing = EventId::new([29; 32]);
+        node.remember_wrapper_id(mailbox, second, second_outer);
+        node.opaque_upload_cache.lock().unwrap().history_wrappers = HistoryWrappers::default();
+        HINT_OPEN_ATTEMPTS.with(|n| n.set(0));
+        node.warm_history_wrappers(mailbox, &[inner, second, missing]);
+        assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 2);
+        assert_eq!(node.known_upload_wrapper(mailbox, inner), Some(outer));
+        assert_eq!(
+            node.known_upload_wrapper(mailbox, second),
+            Some(second_outer)
+        );
+        assert_eq!(HINT_OPEN_ATTEMPTS.with(|n| n.get()), 2);
+        node.remember_wrapper_id(mailbox, missing, outer);
+        assert_eq!(node.known_upload_wrapper(mailbox, missing), Some(outer));
+    }
 
     #[test]
     fn previous_receipt_preserves_receive_progress_without_upload_completion() {
@@ -746,6 +830,7 @@ mod tests {
             runtime: [0; 16],
             session_only: false,
             completed: Some(proof),
+            dispatched: None,
             repair: Some(Repair {
                 captured: MailboxCursor {
                     store_uuid: [3; 16],
@@ -791,7 +876,16 @@ mod tests {
                 scan_complete: false,
             }),
         };
-        let body = bincode::serialize(&receipt).unwrap();
+        let original = bincode::serialize(&receipt).unwrap();
+        assert_eq!(receipt_bytes(&receipt).unwrap(), original);
+        assert!(receipt_body(&original).unwrap().dispatched.is_none());
+        receipt.dispatched = Some(DispatchedRanks {
+            job: [4; 16],
+            last: 1024,
+        });
+        let body = receipt_bytes(&receipt).unwrap();
+        assert!(receipt_body(&body).unwrap() == receipt);
+        assert!(receipt_body(&body[..body.len() - 1]).is_none());
         assert!(
             bincode::serialized_size(&Sealed {
                 body: body.clone(),
@@ -853,7 +947,7 @@ mod tests {
             }
             lease
         };
-        let count = || *node.profile_compaction_leases.lock().unwrap();
+        let count = || node.profile_compaction_leases.lock().unwrap().active;
         drop(install(b"repair"));
         assert_eq!(
             count(),
@@ -991,6 +1085,212 @@ mod tests {
                 .await
                 .unwrap();
         (channel, task)
+    }
+
+    #[tokio::test]
+    async fn cancelled_publication_resumes_after_last_accepted_row_within_page() {
+        interrupted_upload(Interruption::History).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_file_dispatch_resumes_only_on_the_same_relay_store() {
+        interrupted_upload(Interruption::File).await;
+        interrupted_upload(Interruption::ReplacedFileStore).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_history_publication_resumes_after_competing_views_evict_its_cursor() {
+        interrupted_upload(Interruption::DisplacedHistory).await;
+        interrupted_upload(Interruption::DisplacedHistoryWithNewSource).await;
+    }
+
+    #[tokio::test]
+    async fn displaced_file_dispatch_preserves_only_a_current_relay_and_source_prefix() {
+        interrupted_upload(Interruption::DisplacedFile).await;
+        interrupted_upload(Interruption::DisplacedFileWithReplacement).await;
+        interrupted_upload(Interruption::DisplacedFileWithNewSource).await;
+    }
+
+    enum Interruption {
+        DisplacedFile,
+        DisplacedFileWithReplacement,
+        DisplacedFileWithNewSource,
+        History,
+        File,
+        ReplacedFileStore,
+        DisplacedHistory,
+        DisplacedHistoryWithNewSource,
+    }
+
+    async fn interrupted_upload(scenario: Interruption) {
+        let file_dispatch = matches!(
+            scenario,
+            Interruption::File
+                | Interruption::ReplacedFileStore
+                | Interruption::DisplacedFile
+                | Interruption::DisplacedFileWithNewSource
+                | Interruption::DisplacedFileWithReplacement
+        );
+        let replace_store = matches!(
+            scenario,
+            Interruption::ReplacedFileStore | Interruption::DisplacedFileWithReplacement
+        );
+        let evict_view = matches!(
+            scenario,
+            Interruption::DisplacedHistory
+                | Interruption::DisplacedHistoryWithNewSource
+                | Interruption::DisplacedFile
+                | Interruption::DisplacedFileWithNewSource
+                | Interruption::DisplacedFileWithReplacement
+        );
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        use crate::eventlog::{Event, EventKind};
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let remote = DeviceIdentity::generate();
+        let peer = remote.public();
+        let proof = crate::discovery::Announce::new_with_account(
+            &remote,
+            &Account::generate(),
+            "Peer",
+            47475,
+        );
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.set_bridge_discovery_enabled(true);
+        let conversation =
+            crate::node::conversation::dm_conversation_id(&node.identity.public(), &peer);
+        let relay = DeviceIdentity::generate();
+        let mut office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(relay_root.path()).unwrap(),
+            &relay_root.path().join("relay.log"),
+            "pw",
+            DeviceIdentity::generate(),
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        for seq in 1..=9 {
+            let event = Event::new(
+                &node.identity,
+                conversation,
+                seq,
+                expected.last().copied().into_iter().collect(),
+                seq,
+                0,
+                EventKind::Message,
+                vec![7; 32],
+            );
+            expected.push(event.id);
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        let replacement = tempfile::tempdir().unwrap();
+        let mut accepted = Vec::new();
+        for turn in 0..3 {
+            let mailbox = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+            if replace_store && turn == 2 {
+                office = IndexedPostOffice::open_with_lease(
+                    ProfileStorageLease::acquire(replacement.path()).unwrap(),
+                    &replacement.path().join("relay.log"),
+                    "pw",
+                    DeviceIdentity::generate(),
+                )
+                .unwrap();
+            }
+            if file_dispatch && (turn == 0 || (replace_store && turn == 2)) {
+                let first = node.log.lock().unwrap().get(&expected[0]).unwrap().unwrap();
+                office.ingest(mailbox.wrap(&first).unwrap()).unwrap();
+            }
+            let mut progress = if file_dispatch {
+                OpaqueMailboxProgress::new_file_dispatch(
+                    &relay.public(),
+                    &peer,
+                    conversation,
+                    mailbox,
+                    None,
+                )
+            } else {
+                OpaqueMailboxProgress::new_history_publication(
+                    &relay.public(),
+                    &peer,
+                    conversation,
+                    mailbox,
+                )
+            };
+            let (mut channel, server) = connection(&node, office.clone(), &relay).await;
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                while progress.uploaded().len() < 3 {
+                    let done = node
+                        .advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
+                        .await
+                        .unwrap();
+                    assert!(done == Some(false) || progress.uploaded().len() == 3);
+                }
+            })
+            .await
+            .unwrap();
+            accepted.extend(progress.uploaded().iter().map(|(inner, _)| *inner));
+            drop(progress);
+            drop(channel);
+            server.await.unwrap();
+            if evict_view && turn < 2 {
+                // All four competing owners are live. The unfinished publication
+                // has passed its protection deadline and yields the heavy view.
+                let now = std::time::Instant::now() + UNFINISHED_IDLE;
+                let generation = node.privacy.generation.load(Ordering::Acquire);
+                let mut competing = Vec::new();
+                let mut removed_history_view = false;
+                for index in 0..MAX_VIEWS {
+                    let (lease, retired) = node
+                        .opaque_upload_cache
+                        .lock()
+                        .unwrap()
+                        .acquire(&[index as u8], UploadScope::History, generation, now)
+                        .unwrap();
+                    removed_history_view |= retired
+                        .as_ref()
+                        .is_some_and(|entry| entry.lock().unwrap().view.is_some());
+                    node.retire_mailbox_upload_entry(retired);
+                    competing.push(lease);
+                }
+                assert!(removed_history_view);
+                if turn == 1
+                    && matches!(
+                        scenario,
+                        Interruption::DisplacedHistoryWithNewSource
+                            | Interruption::DisplacedFileWithNewSource
+                    )
+                {
+                    let event = Event::new(
+                        &node.identity,
+                        conversation,
+                        10,
+                        vec![expected[8]],
+                        10,
+                        0,
+                        EventKind::Message,
+                        vec![9; 32],
+                    );
+                    node.log.lock().unwrap().append_durable(event).unwrap();
+                }
+            }
+        }
+        if replace_store
+            || matches!(
+                scenario,
+                Interruption::DisplacedHistoryWithNewSource
+                    | Interruption::DisplacedFileWithNewSource
+            )
+        {
+            expected.copy_within(0..3, 6);
+        }
+        assert_eq!(
+            accepted, expected,
+            "each new stream must start at the first unacknowledged row"
+        );
     }
 
     async fn completed_round(
@@ -1254,6 +1554,7 @@ mod tests {
             runtime,
             session_only: false,
             completed: None,
+            dispatched: None,
             repair: Some(Repair {
                 captured: cursor.clone(),
                 witness: pending_repair_witness(&[owner]).0,
@@ -1516,6 +1817,7 @@ mod tests {
             runtime,
             session_only: false,
             completed: None,
+            dispatched: None,
             repair: Some(Repair {
                 captured: cursor.clone(),
                 witness: pending_repair_witness(&[owner]).0,
@@ -1715,6 +2017,7 @@ mod tests {
             runtime: old_runtime,
             session_only: false,
             completed: None,
+            dispatched: None,
             repair: Some(Repair {
                 captured: cursor.clone(),
                 witness: [7; 32],

@@ -6,10 +6,8 @@
 ## Save one message or a discussion
 
 1. Open a message's context menu and choose **Add to Favorites**.
-2. To collect a discussion, choose **Select messages**, select up to 100 messages
-   in that conversation, then choose **Collect**.
-3. Optionally add a title and overall description. Expand **Message note** to
-   explain individual messages without changing their original content.
+2. To collect a discussion, choose **Select messages**, select up to 100 messages in that conversation, then choose **Collect**.
+3. Optionally add a title and overall description. Expand **Message note** to explain individual messages without changing their original content.
 4. Choose **Save**. Cancel leaves the collection unchanged.
 
 For example, collect a troubleshooting discussion, title it “Deployment runbook”,

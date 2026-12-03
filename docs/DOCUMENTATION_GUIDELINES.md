@@ -269,6 +269,10 @@ remove superseded proposals, implementation plans, investigation notes, duplicat
 runbooks and completed-work reports. Git history preserves prior versions; do not
 add archive directories or placeholder documents just to retain old filenames.
 
+Track future product work by topic in the [roadmap](roadmap.md). Use maintained
+guides and the current implementation to assess what has shipped. Treat scratch
+plans and local run logs as historical evidence for their specific revisions.
+
 Use ignored `tmp/` for implementation research and scratch scripts. Generated
 validation output belongs under ignored `target/`, coverage or Playwright output
 directories. Delete disposable notes when the work is complete. Keep screenshots

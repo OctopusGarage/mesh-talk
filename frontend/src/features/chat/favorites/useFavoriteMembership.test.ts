@@ -71,6 +71,45 @@ it("keeps quiet membership idle for five minutes and does not republish identica
   expect(mock.inspect).toHaveBeenCalledTimes(2);
   expect(renders).toBe(baseline);
 });
+it("skips announcement rows and reuses the request for unchanged messages", async () => {
+  const readId = vi.fn(() => "one");
+  const messages = [
+    {
+      ...message,
+      get id() {
+        return readId();
+      },
+    },
+    {
+      ...message,
+      id: "announcement:revision",
+      announcement: {
+        revision: "revision",
+        content: "Notice",
+        author: "peer",
+        authored_at: Date.now(),
+      },
+    },
+  ];
+  await mount("first", messages);
+  expect(mock.inspect).toHaveBeenCalledExactlyOnceWith("alice", {
+    kind: "account",
+    target: "peer",
+    message_ids: ["one"],
+  });
+  const initialReads = readId.mock.calls.length;
+  await mount("first", messages);
+  expect(readId).toHaveBeenCalledTimes(initialReads);
+  expect(mock.inspect).toHaveBeenCalledTimes(1);
+
+  await mount("first", [...messages, { ...message, id: "two" }]);
+  expect(mock.inspect).toHaveBeenLastCalledWith("alice", {
+    kind: "account",
+    target: "peer",
+    message_ids: ["one", "two"],
+  });
+});
+
 it("refreshes owner state and foreground activation, ignoring other owners and roster", async () => {
   await mount();
   await act(async () => {
@@ -87,13 +126,28 @@ it("refreshes owner state and foreground activation, ignoring other owners and r
   expect(mock.inspect).toHaveBeenCalledTimes(3);
 });
 it("parks hidden recovery and resumes on return", async () => {
-  await mount();
+  await mount(
+    "first",
+    [1, 2].map((i) => ({
+      ...message,
+      id: String(i),
+      expiresAtMs: Date.now() + i * 1000,
+    })),
+  );
   Object.defineProperty(document, "visibilityState", {
     configurable: true,
     value: "hidden",
   });
   await act(async () => document.dispatchEvent(new Event("visibilitychange")));
-  await act(async () => vi.advanceTimersByTimeAsync(600000));
+  await act(async () => {
+    notifySyncInvalidation({
+      owner: "alice",
+      kind: "state",
+      scope: "documents",
+    });
+    await vi.advanceTimersByTimeAsync(600000);
+    notifySyncInvalidation({ owner: "alice", kind: "state" });
+  });
   expect(mock.inspect).toHaveBeenCalledTimes(1);
   Object.defineProperty(document, "visibilityState", {
     configurable: true,
@@ -179,4 +233,39 @@ it("ignores pure sync status but retains same-owner document and legacy membersh
     notifySyncInvalidation({ owner: "alice", kind: "state" }),
   );
   expect(mock.inspect).toHaveBeenCalledTimes(baseline + 2);
+});
+
+it("drains a timed-out second page before starting one invalidated scan", async () => {
+  let release!: (value: { saved_message_ids: string[] }) => void;
+  mock.inspect
+    .mockResolvedValueOnce({ saved_message_ids: [] })
+    .mockImplementationOnce(
+      () =>
+        new Promise((done) => {
+          release = done;
+        }),
+    );
+  await mount(
+    "paged",
+    Array.from({ length: 501 }, (_, i) => ({ ...message, id: String(i) })),
+  );
+  expect(mock.inspect).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    notifySyncInvalidation({ owner: "alice", kind: "state" });
+    await vi.advanceTimersByTimeAsync(10_001);
+    notifySyncInvalidation({ owner: "alice", kind: "state" });
+  });
+  expect(mock.inspect).toHaveBeenCalledTimes(2);
+  await act(async () => release({ saved_message_ids: [] }));
+  expect(mock.inspect).toHaveBeenCalledTimes(4);
+});
+
+it("recomputes the outstanding wall deadline on foreground after a clock jump", async () => {
+  const end = Date.now() + 60_000;
+  await mount("first", [{ ...message, expiresAtMs: end }]);
+  vi.setSystemTime(end - 100);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  const reads = mock.inspect.mock.calls.length;
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(mock.inspect).toHaveBeenCalledTimes(reads + 1);
 });

@@ -1,3 +1,8 @@
+import {
+  scheduleRefreshDeadline,
+  subscribeRefreshActivation,
+  isRefreshVisible,
+} from "@/lib/recoveryRefresh";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 /** Display retirement only; original/native authority is checked independently. */
@@ -34,36 +39,38 @@ export function useFavoriteClock(
   useEffect(() => {
     if (!Number.isFinite(next) || !current()) return;
     let active = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
     const arm = () => {
-      timer = setTimeout(
-        tick,
+      cancel = scheduleRefreshDeadline(
         Math.min(
           2_147_483_647,
           clockCheck,
           Math.max(1, Math.ceil(next - readNow())),
         ),
+        tick,
       );
     };
     const tick = () => {
-      timer = undefined;
+      cancel = undefined;
       if (!active || !current()) return;
       const at = readNow();
       publish(at);
       if (at < next) arm();
     };
     const foreground = () => {
-      if (active && current() && document.visibilityState !== "hidden")
-        publish(readNow());
+      if (active && current() && isRefreshVisible()) {
+        cancel?.();
+        tick();
+      }
     };
     arm();
-    window.addEventListener("focus", foreground);
-    document.addEventListener("visibilitychange", foreground);
+    const dispose = subscribeRefreshActivation(foreground, {
+      background: false,
+    });
     return () => {
       active = false;
-      clearTimeout(timer);
-      window.removeEventListener("focus", foreground);
-      document.removeEventListener("visibilitychange", foreground);
+      cancel?.();
+      dispose();
     };
   }, [next, clockCheck, current, readNow]);
   return now;

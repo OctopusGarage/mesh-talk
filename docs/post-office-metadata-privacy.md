@@ -41,10 +41,11 @@ signed sync wire. Old clients cannot upload their clear events to a new
 production relay. No automatic clear-metadata fallback exists.
 
 Trusted relays exchange a bounded inventory and reconcile only version-3
-opaque mailboxes over identity-pinned Noise connections. The inventory
+opaque mailboxes over authenticated Noise connections. Relay exchange requires
+explicit identity pins or mutually verified, expiring memberships issued by an
+operator-approved network authority (see [relay membership](../SECURITY.md#relay-membership-and-software-integrity)). The inventory
 contains pseudonymous mailbox IDs, event-set digests, and original arrival
-times. Unchanged mailboxes require no event sync. A relay outside the shared
-identity pin list cannot read the federation inventory. Federation extends
+times. Unchanged mailboxes require no event sync. Federation extends
 metadata visibility to every trusted relay in the group: they can correlate
 the same pseudonymous mailbox and event IDs across sites, but cannot decrypt
 the inner event. The legacy format remains relay-specific.
@@ -67,6 +68,13 @@ hide TCP addresses, existing discovery observations or immediate introducers.
 | Pairwise opaque mailbox ID                     | Selecting the stored queue for sync; version 3 uses the same pseudonym across trusted relays |
 | Pseudonymous outer author and opaque event ID  | Relay event-log integrity and deduplication                                                  |
 | Size bucket, count, upload/pull time           | Storage, traffic, and retrieval behavior                                                     |
+
+During an upload, the receiving relay sees the identity and IP address of its
+immediate peer. For a federated transfer, that peer is another relay.
+The stored envelope contains neither the peer’s IP address nor a readable
+original author. Later attribution to a particular device from a stored copy
+depends on additional evidence, such as observations retained from a connection.
+A shared network address alone cannot identify the person who wrote a message.
 
 The relay can correlate uploads and pulls to infer who communicates with
 whom, even though the mailbox ID has no readable identity or conversation
@@ -156,13 +164,19 @@ recipient isolation, and signed inner-event validation. A production relay
 test rejects an old clear-header upload. The full backend suite includes
 delivery receipts, consent-gated files, restart, and private-mode cases.
 
-The current sync engine still exchanges the complete set of IDs for one
-mailbox. An in-memory seen-ID cache avoids downloading the same accepted blobs
-on every poll. After a recipient restart, it may download the mailbox once
-more before local duplicate detection; the cache never suppresses a retry
-for an event whose inner history has not been accepted. The relay's
-whole-conversation eviction and no-ACK retention model remain. A future
-cursor/ACK protocol can reduce bandwidth and storage, but
-must preserve durable recipient commit before deletion and handle replay and
-crash recovery. Do not claim sender/recipient anonymity or metadata forward
-secrecy from this implementation.
+Current indexed relays negotiate mailbox delta sync. Receivers use bounded
+cursor pages and fetch selected wrappers. Qualified receive checkpoints can
+resume after restart. A mailbox watch can wake a quiet receiver when the
+relay changes. Recipient delivery requires separate durable acceptance
+evidence.
+
+Peers that explicitly lack delta support use the legacy ID exchange and
+seen-ID hints. A failed exchange after successful negotiation stays on the
+indexed recovery path. Both paths preserve deduplication and retry events
+whose durable acceptance is unresolved.
+
+Relay retention remains independent of recipient receipts. Whole-mailbox
+eviction and age limits can remove a copy before a recipient reconnects.
+Recovery then depends on another retained, reachable, authorized source.
+Do not claim sender/recipient anonymity or metadata forward secrecy from this
+implementation.

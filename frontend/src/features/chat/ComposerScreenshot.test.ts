@@ -205,3 +205,38 @@ it("keeps ordinary copied files when staged screenshot ownership is invalidated"
   ).toContain("report.txt");
   expect(container.querySelector('[title="screenshot.png"]')).toBeNull();
 });
+
+it("admits a screenshot only once for two background Enter events in the same turn", async () => {
+  const file = new File(["png"], "screenshot.png", { type: "image/png" });
+  let fail!: (error: Error) => void;
+  paste.mockReturnValueOnce(
+    new Promise<void>((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await render(file);
+  container.querySelector("textarea")!.blur();
+  const enter = () =>
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  await act(async () => {
+    enter();
+    enter();
+  });
+  expect(paste).toHaveBeenCalledExactlyOnceWith([file]);
+  await act(async () => fail(new Error("Attachment was not accepted")));
+  expect(
+    container.querySelector('[data-testid="composer-pending-files"]'),
+  ).not.toBeNull();
+
+  await act(async () => enter());
+  expect(paste).toHaveBeenCalledTimes(2);
+  expect(
+    container.querySelector('[data-testid="composer-pending-files"]'),
+  ).toBeNull();
+});

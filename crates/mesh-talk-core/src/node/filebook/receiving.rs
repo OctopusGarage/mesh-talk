@@ -138,6 +138,19 @@ impl IndexedFileBook {
         }
         // Lock order is schedule -> profile. No profile callback acquires the
         // scheduling owner. Publish rotation only after the SQL operation succeeds.
+        // A quiet direct or receipt exchange can visit a scope with no file
+        // work while unrelated transfers are blocked. Use the conversation
+        // index before loading or rotating the shared pending queue.
+        let pending = self.profile.database().read(|c| {
+            self.check_receive_owner(c)?;
+            let mut query = c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM file_receive_pending WHERE account=?1 AND conversation=?2)",
+            )?;
+            query.query_row(params![self.account.as_slice(), conversation.as_bytes().as_slice()], |row| row.get::<_, bool>(0)).map_err(Into::into)
+        })?;
+        if !pending {
+            return Ok(Vec::new());
+        }
         let mut runtime = self.receive_order.lock().expect("file receive order");
         let small = self.profile.database().transaction(|c| {
             self.check_receive_owner(c)?;

@@ -77,12 +77,16 @@ cached ports. IPv4/IPv6 support follows available sockets and interface scope.
 
 ## Network changes and recovery
 
-All desktop, CLI and post-office discovery sockets observe non-loopback interface
-names, addresses and interface indexes every two seconds. A changed inventory
+Desktop, CLI and post-office discovery observe non-loopback interface names,
+addresses and interface indexes. Linux, macOS and Windows reconcile on link or address notifications.
+Other platforms and failed subscriptions check every two seconds. A changed inventory
 rejoins LAN multicast and wakes the existing announce/scan producers; a desktop's
 shared trigger also refreshes routed candidates. Inventory ordering and duplicates
 do not create changes, and an enumeration failure retains the last observation.
-The 30-second periodic multicast join remains a retry fallback. Every advertisement
+The 30-second periodic multicast join remains a retry fallback and also repairs
+missed interface notifications. Known-endpoint keepalives park when no eligible
+endpoint exists and resume on roster observation. Active keepalives retain their
+lease cadence. Every advertisement
 and routed probe still passes the current visibility/scope gates.
 
 Fresh signed announcements supply current TCP endpoints. Changed local interfaces
@@ -95,8 +99,7 @@ a newer signed listening port supersedes a cached port on that same IP. Alternat
 routes retain their bounded race and shared socket budget.
 
 Transport errors retire failed pooled sessions. The 15-second complete-exchange
-budget remains available on stable high-latency routes. The two-second observation period and per-exchange
-timeouts are scheduling bounds, not an end-to-end delivery SLA. Recovery still
+budget remains available on stable high-latency routes. The two-second fallback poll and per-exchange timeouts are scheduling bounds, not an end-to-end delivery SLA. Recovery still
 requires an allowed IP path, fresh discoverable/pinned endpoints and retained
 message state. A configured federation seed whose IP actually changes may need
 its explicit endpoint updated if neither LAN discovery nor another retained route
@@ -124,7 +127,7 @@ python3 scripts/e2e-network-handoff.py --image <linux-runtime-image> \
 1. Establish the actual permitted IP route outside Mesh Talk.
 2. Run compatible Mesh Talk nodes and allow the target discovery UDP port plus
    its advertised TCP listener through the relevant ACL/firewall.
-3. In **Settings → Connection & delivery**, select **Device discovery scope →
+3. In **Settings → Network & delivery**, select **Device discovery scope →
    Local and routed networks**. Automatic discovery uses available local VPN
    clients; **Connection → Rescan** refreshes their inventories. If automatic
    discovery is unavailable, choose **Add device address…** and enter the other
@@ -132,10 +135,10 @@ python3 scripts/e2e-network-handoff.py --image <linux-runtime-image> \
 4. Validate the discovered identity; normal private-contact/group permissions
    still apply. A blocked TCP listener can prevent delivery after discovery.
 
-The managed discovery contract is platform-independent: desktops use UDP 47474;
+The managed discovery contract is platform-independent: desktops default to UDP 47474;
 every post office uses dedicated UDP 47478 and also participates on shared LAN
 UDP 47474. The macOS and Windows service installers enforce these ports.
-Desktop inventories probe both role ports on each candidate host. Both share
+Desktop inventories probe their effective local discovery port and the managed relay port on each candidate host. Both share
 the same interleaved 256-endpoint budget; duplicate endpoints are queried once
 per snapshot. The port numbers identify entry points; only signed responses
 establish service identity and advertise its TCP port: managed post offices use
@@ -143,8 +146,11 @@ TCP 47479; desktop clients automatically choose and attempt to reuse their port.
 VPN inventories advertise hosts, not Mesh Talk service ports. The raw headless
 CLI retains custom discovery ports for isolated deployments/tests, which must
 supply explicit discovery endpoints; they are not automatically discovered by
-the desktop inventory. The current desktop manual-address form supplies the
-default port only, while CLI `/probe <ip:discovery-port>` supports custom ports.
+the desktop inventory unless it uses the matching port. Desktop **Local UDP
+discovery port** changes the local listener and announcement port on the next
+runtime startup. The manual-address form accepts `host:port` (or `[IPv6]:port`)
+for an explicit remote port, while a bare host uses 47474. CLI
+`/probe <ip:discovery-port>` also supports explicit ports.
 Production services must retain the managed role ports. A device-to-device VPN edge exposes those
 endpoints, not all machines on their neighboring LANs. Tailscale-only and
 EasyTier-only devices still need a shared permitted route or a separately

@@ -344,6 +344,18 @@ pub(crate) fn cleanup_step(profile: &ProfileStorage, now: u64) -> Result<bool, L
         .federation_cancellations()
         .reclaim_candidate()
         .or_else(|| profile.federation_cancellations().peek());
+    // With no cancellation hint an empty session index needs no write
+    // transaction. Session admission publishes a wake after its commit.
+    if hint.is_none()
+        && !profile.database().read(|c| {
+            Ok(
+                c.prepare_cached("SELECT EXISTS(SELECT 1 FROM relay_federation_sessions)")?
+                    .query_row([], |row| row.get::<_, bool>(0))?,
+            )
+        })?
+    {
+        return Ok(false);
+    }
     let (progress, consumed)=profile.database().transaction(|c| {
         let hinted=if let Some((id,owner))=hint { c.prepare_cached("SELECT session_id,owner_epoch FROM relay_federation_sessions WHERE session_id=?1 AND owner_epoch=?2")?.query_row(params![id,owner],|r|Ok((r.get(0)?,r.get(1)?))).optional()? } else {None};
         if hint.is_some() && hinted.is_none() { return Ok((true,hint)); }
@@ -368,8 +380,10 @@ pub(crate) fn cleanup_step(profile: &ProfileStorage, now: u64) -> Result<bool, L
         let selected=keys.len()+local_keys.len();
         let rows=i64::try_from(selected).map_err(|_|LogError::RepositoryCounterExhausted)?;
         let bytes=rows.checked_mul(ENTRY_BYTES).ok_or(LogError::RepositoryCounterExhausted)?;
-        c.execute("UPDATE relay_federation_sessions SET row_charge=row_charge-?2,byte_charge=byte_charge-?3 WHERE session_id=?1",params![id,rows,bytes])?;
-        c.execute("UPDATE relay_federation_runtime SET staged_rows=staged_rows-?1,staged_bytes=staged_bytes-?2 WHERE singleton=1",params![rows,bytes])?;
+        if selected > 0 {
+            c.execute("UPDATE relay_federation_sessions SET row_charge=row_charge-?2,byte_charge=byte_charge-?3 WHERE session_id=?1",params![id,rows,bytes])?;
+            c.execute("UPDATE relay_federation_runtime SET staged_rows=staged_rows-?1,staged_bytes=staged_bytes-?2 WHERE singleton=1",params![rows,bytes])?;
+        }
         if selected<PAGE_SIZE {
             let charge:(i64,i64)=c.prepare_cached("SELECT row_charge,byte_charge FROM relay_federation_sessions WHERE session_id=?1")?.query_row([id],|r|Ok((r.get(0)?,r.get(1)?)))?;
             if charge!=(0,SESSION_BYTES){return Err(invalid("federation staging charge differs from retained rows"))}

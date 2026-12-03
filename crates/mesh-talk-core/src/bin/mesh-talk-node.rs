@@ -40,6 +40,8 @@ mod network_config;
 mod reception;
 #[path = "mesh-talk-node/relay_runtime.rs"]
 mod relay_runtime;
+#[path = "mesh-talk-node/service_output.rs"]
+mod service_output;
 use federation_config::{FederationSeed, parse_fingerprint};
 use federation_runtime::run_federation_loop;
 
@@ -83,6 +85,9 @@ struct Args {
     /// the post-office role (no DM REPL — it only relays).
     #[arg(long)]
     post_office: bool,
+    /// Private directory for bounded service output (provisioned by the installer).
+    #[arg(long, requires = "post_office")]
+    service_log_dir: Option<std::path::PathBuf>,
     /// Share this public node with an opted-in post-office bridge directory.
     #[arg(long)]
     bridge_discovery: bool,
@@ -208,6 +213,9 @@ fn save_verified_peers(path: &std::path::Path, peers: &BTreeSet<String>) -> std:
 /// bare `println!` would not reach a parent process promptly — every
 /// rig-observable line must go through here.
 fn emit(line: &str) {
+    if service_output::record(line) {
+        return;
+    }
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}");
@@ -227,54 +235,93 @@ impl Args {
     }
 }
 
-// The core write observer emits static source locations and numeric counters.
-// Keep ordinary logs (which can contain peer or message context) off this sink.
-struct SqlWorkLogger;
-static SQL_WORK_LOGGER: SqlWorkLogger = SqlWorkLogger;
-fn sql_work_line(target: &str, level: log::Level, message: &str) -> bool {
-    (target == "mesh_talk_core::node::node"
-        && level == log::Level::Info
-        && message.starts_with("sql-write-work "))
-        || (target == "mesh_talk_core::postoffice::maintenance"
-            && level == log::Level::Debug
-            && (message.starts_with("indexed relay physical cleanup: ")
-                || message.starts_with("indexed relay physical checkpoint deferred: ")))
+use mesh_talk_core::postoffice::diagnostics::{HEALTH_TARGET, PHYSICAL_WORK_TARGET};
+use mesh_talk_core::storage::SQL_WORK_TARGET;
+
+struct NodeLogger {
+    managed: bool,
+    trace_work: bool,
 }
-impl log::Log for SqlWorkLogger {
+
+impl log::Log for NodeLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        (metadata.target() == "mesh_talk_core::node::node" && metadata.level() == log::Level::Info)
-            || (metadata.target() == "mesh_talk_core::postoffice::maintenance"
-                && metadata.level() == log::Level::Debug)
+        match (metadata.target(), metadata.level()) {
+            (HEALTH_TARGET, log::Level::Info | log::Level::Warn | log::Level::Error) => {
+                self.managed
+            }
+            (SQL_WORK_TARGET, log::Level::Info) | (PHYSICAL_WORK_TARGET, log::Level::Debug) => {
+                self.trace_work
+            }
+            _ => false,
+        }
     }
     fn log(&self, record: &log::Record<'_>) {
-        if self.enabled(record.metadata()) {
-            let message = record.args().to_string();
-            if sql_work_line(record.target(), record.level(), &message) {
-                emit(&message);
-            }
-        }
+        self.route(record, emit);
     }
     fn flush(&self) {}
 }
-fn initialize_sql_work_logger() {
-    if std::env::var_os("MESH_TALK_TRACE_WORK").as_deref() == Some(std::ffi::OsStr::new("1")) {
-        let installed = log::set_logger(&SQL_WORK_LOGGER).is_ok();
-        if installed {
-            log::set_max_level(log::LevelFilter::Debug);
+
+impl NodeLogger {
+    fn route(&self, record: &log::Record<'_>, write: impl FnOnce(&str)) {
+        use log::Log;
+        if self.enabled(record.metadata()) {
+            if record.target() == HEALTH_TARGET {
+                write(&service_output::health_line(record.level(), *record.args()));
+            } else {
+                write(&record.args().to_string());
+            }
         }
+    }
+}
+
+fn initialize_node_logger() {
+    let trace_work =
+        std::env::var_os("MESH_TALK_TRACE_WORK").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let managed = service_output::managed();
+    if !managed && !trace_work {
+        return;
+    }
+    static LOGGER: std::sync::OnceLock<NodeLogger> = std::sync::OnceLock::new();
+    let installed = log::set_logger(LOGGER.get_or_init(|| NodeLogger {
+        managed,
+        trace_work,
+    }))
+    .is_ok();
+    if installed {
+        log::set_max_level(if trace_work {
+            log::LevelFilter::Debug
+        } else {
+            log::LevelFilter::Info
+        });
+    }
+    if trace_work {
         emit(&format!(
             "work_observer logger_installed={} static_max={} runtime_max={}",
             installed,
             log::STATIC_MAX_LEVEL,
             log::max_level()
         ));
-        log::info!(target: "mesh_talk_core::node::node", "sql-write-work diagnostic_probe=true");
+        log::info!(target: SQL_WORK_TARGET, "sql-write-work diagnostic_probe=true");
     }
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    initialize_sql_work_logger();
+    let result = run().await;
+    if let Err(error) = &result
+        && service_output::managed()
+    {
+        let category = service_output::exit_category(error.as_ref());
+        emit(&service_output::health_line(
+            log::Level::Error,
+            format_args!("operation=service_exit {category}"),
+        ));
+        return Err(category.into());
+    }
+    result
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("federation")) {
         return federation_config::run_cli();
     }
@@ -282,6 +329,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return network_config::run_cli();
     }
     let mut args = Args::parse();
+    if args.post_office {
+        service_output::initialize(args.service_log_dir.take());
+    }
+    initialize_node_logger();
     args.apply_discovery_defaults();
     if let Some(path) = args.federation_config.as_deref() {
         args.federation_peers = federation_config::load(path)?;
@@ -742,10 +793,17 @@ async fn run_post_office(
             std::future::pending().await
         }
     };
-    emit(&format!(
-        "post-office {user_id} listening on tcp/{tcp_port}, discovery udp/{}",
-        args.discovery_port
-    ));
+    if service_output::managed() {
+        emit(&service_output::health_line(
+            log::Level::Info,
+            format_args!("operation=service_start state=listening"),
+        ));
+    } else {
+        emit(&format!(
+            "post-office {user_id} listening on tcp/{tcp_port}, discovery udp/{}",
+            args.discovery_port
+        ));
+    }
     if federation_enabled {
         emit("post-office federation ready; software integrity not attested");
     }
@@ -1518,38 +1576,5 @@ mod tests {
     #[test]
     fn empty_roster_is_not_found() {
         assert_eq!(resolve_recipient(&[], "ab"), Err(ResolveError::NotFound));
-    }
-}
-
-#[cfg(test)]
-mod sql_work_logger_tests {
-    use super::sql_work_line;
-    #[test]
-    fn diagnostic_filter_excludes_other_logs_and_payloads() {
-        let target = "mesh_talk_core::node::node";
-        let line = "sql-write-work [static-owner.rs:10 commits=2 rows=3] overflow_commits=0 overflow_rows=0";
-        assert!(sql_work_line(target, log::Level::Info, line));
-        assert!(sql_work_line(
-            "mesh_talk_core::postoffice::maintenance",
-            log::Level::Debug,
-            "indexed relay physical cleanup: 64 iterations, free pages 2000 -> 1936, SQL pages 8000 -> 7936"
-        ));
-        assert!(!sql_work_line(
-            "mesh_talk_core::postoffice::maintenance",
-            log::Level::Debug,
-            "unrelated private context"
-        ));
-        assert!(!sql_work_line("other", log::Level::Info, line));
-        assert!(!sql_work_line(target, log::Level::Debug, line));
-        assert!(!sql_work_line(
-            target,
-            log::Level::Info,
-            "peer identity or message context"
-        ));
-        assert!(!sql_work_line(
-            target,
-            log::Level::Info,
-            "sql-write-workaround private context"
-        ));
     }
 }

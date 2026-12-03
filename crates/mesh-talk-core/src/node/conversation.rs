@@ -29,6 +29,22 @@ pub(in crate::node) fn dm_conversation_id_from_ed25519(
     ConversationId::new(hasher.finalize().into())
 }
 
+/// A missing peer proof can arrive later. The signed author's device-pair
+/// conversation is immutable, so an unrelated scope can never become DM work.
+pub(crate) fn receives_device_pair_event(
+    local: crate::eventlog::Author,
+    author: crate::eventlog::Author,
+    conversation: ConversationId,
+    control: bool,
+) -> bool {
+    let local = local.ed25519_pub();
+    let author = author.ed25519_pub();
+    conversation == dm_conversation_id_from_ed25519(local, author)
+        || (!control
+            && conversation
+                == super::delivery_receipt::delivery_conversation_id_from_ed25519(local, author))
+}
+
 /// Domain separator for account-conversation-id derivation.
 const ACCOUNT_CONV_DOMAIN: &[u8] = b"mesh-talk-account-conversation-v1";
 

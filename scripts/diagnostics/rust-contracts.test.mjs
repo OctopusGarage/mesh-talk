@@ -11,6 +11,7 @@ import { loadRequirements } from "../validation/pr-scenarios.mjs";
 const rootUrl = new URL("../../", import.meta.url);
 const root = fileURLToPath(rootUrl);
 const packages = new Map([
+  ["mesh-talk-protocol", "crates/mesh-talk-protocol"],
   ["mesh-talk-core", "crates/mesh-talk-core"],
   ["mesh-talk", "src-tauri"],
   ["mesh-talk-integrations", "crates/mesh-talk-integrations"],
@@ -259,7 +260,7 @@ test("source evidence follows declared path modules and Cargo name prefixes with
 });
 
 // Source evidence catches accidental empty/fabricated filters without compiling
-// four crates. Cargo's actual per-platform --list inventory remains authoritative.
+// the workspace. Cargo's actual per-platform --list inventory remains authoritative.
 test("every Rust selector has nonignored library test evidence in its owning module", () => {
   const sources = new Map([...packages].map(([name, directory]) => [name,
     librarySources(directory, sourceFiles.filter(path => existsSync(new URL(path, rootUrl))), read),
@@ -276,4 +277,14 @@ test("every Rust selector has nonignored library test evidence in its owning mod
       }
     }
   }
+});
+
+test("SDK acceptance selects protocol, transport and the real ratchet caller by default", () => {
+  const select = (...ids) => JSON.parse(execFileSync(process.execPath,
+    ["scripts/ci/foundation-select.mjs", ...ids], { cwd: root, stdio: ["ignore", "pipe", "pipe"] }));
+  const ratchet = select("core-ratchet");
+  assert.deepEqual(select("core-ratchet", "core-ratchet"), ratchet);
+  assert.ok(ratchet.some(([pkg, filter]) => pkg === "mesh-talk-core" && filter === "dm_messages_are_forward_secret_over_the_ratchet"));
+  assert.deepEqual(select(), [["mesh-talk-protocol", null], ...select("core-transport", "core-ratchet")]);
+  assert.throws(() => select("unknown-owner"), /No Rust consumer selectors/);
 });

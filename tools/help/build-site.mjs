@@ -1,6 +1,7 @@
 import { cp, readFile, writeFile } from "node:fs/promises";
 import { resolve, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { escapeHtml } from "./render.mjs";
 import { buildHelp } from "./build.mjs";
 import { repositoryRoot } from "./load.mjs";
 import {
@@ -36,11 +37,23 @@ export async function buildPublicSite({
     recursive: true,
     filter: (path) => path !== join(source, "market"),
   });
+  // A static host serves this page at the missing URL, at any nesting depth.
+  const recoveryPath = join(destination, "404.html");
+  const recovery = await readFile(recoveryPath, "utf8");
+  const sitePath = base.pathname.startsWith("//")
+    ? "/." + base.pathname
+    : base.pathname;
+  await writeFile(
+    recoveryPath,
+    recovery.replace(
+      /((?:href|src)=")\/mesh-talk\//g,
+      (_, attribute) => attribute + escapeHtml(sitePath),
+    ),
+  );
   let html = await readFile(join(destination, "index.html"), "utf8");
   // Rebase this project's absolute metadata while preserving external destinations.
-  html = html.replaceAll(
-    "https://octopusgarage.github.io/mesh-talk/",
-    base.href,
+  html = html.replaceAll("https://octopusgarage.github.io/mesh-talk/", () =>
+    escapeHtml(base.href),
   );
   const schema = {
     "@context": "https://schema.org",
@@ -60,7 +73,8 @@ export async function buildPublicSite({
     throw Error("Missing public site metadata marker");
   html = html.replace(
     marker,
-    `<script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>`,
+    () =>
+      `<script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>`,
   );
   await writeFile(join(destination, "index.html"), html);
   const helpBase = new URL("help/", base);

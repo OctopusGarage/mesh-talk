@@ -389,3 +389,84 @@ describe("customization pack", () => {
     },
   );
 });
+
+it("validates icon packs only through the app icon import boundary", () => {
+  const manifest = {
+    format: 1,
+    id: "test.icons",
+    version: "1.0.0",
+    name: "Icons",
+    kind: "app-icon",
+    icons: [{ id: "ball", label: "Ball", file: "images/ball.png" }],
+  };
+  const icon = readFileSync(
+    new URL("../../../src-tauri/icons/icon.png", import.meta.url),
+  );
+  const pack = archive(manifest, { "images/ball.png": icon });
+  expect(parsePack(pack, true)).toMatchObject({
+    kind: "app-icon",
+    icons: [
+      {
+        id: "ball",
+        label: "Ball",
+        url: expect.stringMatching(/^data:image\/png;base64,/),
+      },
+    ],
+  });
+  expect(() => parsePack(pack)).toThrow("Unknown pack kind");
+  expect(() =>
+    parsePack(archive(manifest, { "images/ball.png": png }), true),
+  ).toThrow("512 × 512");
+  expect(() =>
+    parsePack(
+      archive(
+        { ...manifest, icons: [...manifest.icons, ...manifest.icons] },
+        { "images/ball.png": icon },
+      ),
+      true,
+    ),
+  ).toThrow("duplicate");
+});
+
+it("loads optional tray, window, and brand presentation for an icon theme", () => {
+  const icon = readFileSync(
+    new URL("../../../src-tauri/icons/icon.png", import.meta.url),
+  );
+  const file = "images/ball.png";
+  const pack = parsePack(
+    archive(
+      {
+        format: 1,
+        id: "test.themes",
+        version: "1.0.0",
+        name: "Themes",
+        kind: "app-icon",
+        icons: [
+          {
+            id: "ball",
+            label: "Ball",
+            file,
+            tray: "images/tray.png",
+            brand: file,
+            brandText: "  弗利萨 Talk  ",
+            window: file,
+          },
+        ],
+      },
+      { [file]: icon, "images/tray.png": icon },
+    ),
+    true,
+  );
+  const pngUrl = expect.stringMatching(/^data:image\/png;base64,/);
+  expect(pack).toMatchObject({
+    icons: [
+      {
+        desktop: undefined,
+        tray: pngUrl,
+        brand: pngUrl,
+        brandText: "弗利萨 Talk",
+        window: pngUrl,
+      },
+    ],
+  });
+});

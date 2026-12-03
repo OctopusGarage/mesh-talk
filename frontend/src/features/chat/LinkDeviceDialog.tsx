@@ -1,3 +1,4 @@
+import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Smartphone, KeyRound, Loader2, Copy, Check, X } from "lucide-react";
@@ -33,6 +34,8 @@ import { useCopyFeedback } from "./useCopyFeedback";
 import { useSerialPoll } from "./useSerialPoll";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
+
+const DEVICE_SYNC_REFRESH_MS = 5_000;
 
 const SYNC_OPTIONS = [
   { category: "history", label: "historySync" },
@@ -233,13 +236,17 @@ function OwnedLinkDeviceDialog({
 
   useSerialPoll(
     open,
-    5_000,
+    DEVICE_SYNC_REFRESH_MS,
     () => chat.getDeviceSyncStatus(owner),
     (statuses) => {
       setSyncStatus(statuses);
       setSyncStatusError(null);
     },
     (error) => setSyncStatusError(errorMessage(error)),
+    "state",
+    (change) => isDeviceSyncInvalidation(change, owner),
+    // Availability expiry is time-derived and does not always emit a status wake.
+    DEVICE_SYNC_REFRESH_MS,
   );
 
   useSerialPoll(
@@ -259,6 +266,9 @@ function OwnedLinkDeviceDialog({
       setLoginStatus(null);
       setLoginStatusFailed(true);
     },
+    "account_profile",
+    (change) => change.owner === owner,
+    DEVICE_SYNC_REFRESH_MS,
   );
 
   const setSyncCategory = async (category: SyncCategory, enabled: boolean) => {

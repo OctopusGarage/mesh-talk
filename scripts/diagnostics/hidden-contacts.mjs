@@ -11,7 +11,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { verifyNativeBuild } from "../validation/native-build.mjs";
 import { captureNativeEvidence, captureNativeFailure, collectNativeApplicationLogs, nativeDriverEvidence, nativeInvalidCredentialTexts } from "./native-capture.mjs";
 import { validateEvidence } from "./hidden-contacts-report.mjs";
-import { enterNativeAccount, coreScenarios, restartedCoreScenarios, writeChildCommand, receiptScenarios, receiptRestartScenario, receiptColdRestartCheckpoint, cliListenerEndpoint, receiptPeerEndpointContext, signedPeerObservation, nativeWindowsKeyboardScript, nativeControlKeyName, sendNativeLinuxKey, settledSignedInSession, settledPrivacyMode, settledPrivacyConfirmationDismissal, startPrivacyDialogTrace } from "./native-core-scenarios.mjs";
+import { retireNativeAppGroup, enterNativeAccount, coreScenarios, restartedCoreScenarios, writeChildCommand, receiptScenarios, receiptRestartScenario, receiptColdRestartCheckpoint, cliListenerEndpoint, receiptPeerEndpointContext, signedPeerObservation, nativeWindowsKeyboardScript, nativeControlKeyName, sendNativeLinuxKey, settledSignedInSession, settledPrivacyMode, settledPrivacyConfirmationDismissal, startPrivacyDialogTrace } from "./native-core-scenarios.mjs";
+
+// This suite asserts actual native focus, keyboard handling and paint.
+if (process.platform === "darwin" && process.env.GITHUB_ACTIONS !== "true"
+    && process.env.NATIVE_CONTACT_ALLOW_FOREGROUND !== "1") {
+  throw new Error(
+    "Native contact acceptance activates windows. Run it on a dedicated desktop, or set NATIVE_CONTACT_ALLOW_FOREGROUND=1 for an intentional foreground run.",
+  );
+}
 
 const executableSuffix = process.platform === "win32" ? ".exe" : "";
 const gitSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -38,6 +46,7 @@ let previousScenario = started;
 const report = { schema: 1, platform: process.platform, native: true, mocked: false, scenarios: {}, startedAt: new Date().toISOString(), input: "embedded W3C DOM automation in actual native webview; contextmenu and focus-before-click dialog triggers use execute; keyboard uses in-process AppKit on macOS, owned-PID OS input on Windows/Linux; no physical keyboard user study", driver: nativeDriverEvidence(await readFile(new URL("../../Cargo.lock", import.meta.url), "utf8")), kdf: { example: "fast-test-kdf (existing dev-dependency)", cli: "regular production KDF" } };
 const invalidCredentialTexts = await nativeInvalidCredentialTexts();
 const owned = new Set();
+const appGroups = new Set();
 report.schema = 2;
 report.sourceSha = sourceSha;
 report.buildVerified = initialBuildProof.buildVerified;
@@ -47,7 +56,9 @@ let app, peer, session, endpoint, account, userId, signedInUser, previousReceipt
 const registeredOwners = new Map();
 const redact = value => String(value).replaceAll(password, "[REDACTED]");
 function launch(binary, args) {
-  const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: false });
+  const detached = process.platform === "linux" && binary === appBinary;
+  const child = spawn(binary, args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: false, detached });
+  if (detached && child.pid) appGroups.add(child);
   owned.add(child);
   child.output = "";
   child.receiptListener = null;
@@ -61,6 +72,10 @@ function launch(binary, args) {
   return child;
 }
 async function stop(child, graceful = false) {
+  if (appGroups.has(child)) {
+    await retireNativeAppGroup(child.pid);
+    appGroups.delete(child);
+  }
   if (!child || !owned.has(child)) return;
   if (graceful) {
     try { await writeChildCommand(child, "/quit\n"); }
@@ -232,6 +247,15 @@ async function passed(name, observations, captures = []) {
   console.log(`PASS ${name}`);
 }
 async function startApp() {
+  const startupLog = join(fixture, "app", "logs", "mesh-talk.log");
+  const startupMetricCount = async () => {
+    const log = await readFile(startupLog, "utf8").catch(error => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    });
+    return (log.match(/\bdesktop_host_ready_ms=\d+\b/gu) ?? []).length;
+  };
+  const previousStartupMetrics = await startupMetricCount();
   const port = await freePort();
   endpoint = `http://127.0.0.1:${port}`;
   app = launch(appBinary, [join(fixture, "app"), String(port), String(discoveryPort)]);
@@ -239,6 +263,10 @@ async function startApp() {
     if (!owned.has(app)) throw new Error(`app exited: ${app.output}`);
     return (await request("GET", "/status"))?.ready;
   });
+  await until("one host initialization metric while desktop is running", async () => {
+    assert.ok(owned.has(app), "desktop exited before emitting readiness metric");
+    return await startupMetricCount() === previousStartupMetrics + 1;
+  }, 5000);
   const value = await request("POST", "/session", { capabilities: { alwaysMatch: {} } });
   session = value.sessionId;
   assert.ok(session, "native session created");
@@ -533,10 +561,10 @@ try {
     }
   } catch { /* Preserve the original failure if the native driver has exited. */ }
 } finally {
-  for (const child of [...owned]) {
+  for (const child of new Set([...owned, ...appGroups])) {
     try { await stop(child, child === peer); } catch (error) { report.cleanupFailure = redact(error.message); process.exitCode = 1; }
   }
-  report.applicationLogs = await collectNativeApplicationLogs({ fixture, output, retired: owned.size === 0, password });
+  report.applicationLogs = await collectNativeApplicationLogs({ fixture, output, retired: owned.size === 0 && appGroups.size === 0, password });
   report.cleanSource = initialStatus === "" && execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim() === "" && execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim() === gitSha;
   const finalBuildProof = await verifyNativeBuild({ sourceSha, appBinary, nodeBinary, expectedManifestDigest: initialBuildProof.manifestDigest });
   report.buildVerified = initialBuildProof.buildVerified && finalBuildProof.buildVerified && initialBuildProof.manifestDigest === finalBuildProof.manifestDigest;

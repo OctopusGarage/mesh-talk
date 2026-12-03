@@ -29,6 +29,29 @@ pub(super) fn database(dir: &tempfile::TempDir) -> Arc<EncryptedDatabase> {
 }
 
 #[test]
+fn count_and_last_id_matches_clock_order_without_body_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let repository = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let identity = DeviceIdentity::generate();
+    let first = event(&identity, 1, vec![], 4, EventKind::Message);
+    let tied = event(&identity, 2, vec![], 4, EventKind::Message);
+    let older = event(&identity, 3, vec![], 1, EventKind::Message);
+    let conv = first.conversation_id;
+    assert_eq!(repository.count_and_last_id(&conv).unwrap(), (0, None));
+    for item in [&first, &tied, &older] {
+        repository.append(item).unwrap();
+    }
+    let before = repository.body_read_counts();
+    for _ in 0..2 {
+        assert_eq!(
+            repository.count_and_last_id(&conv).unwrap(),
+            (3, Some(first.id.max(tied.id)))
+        );
+    }
+    assert_eq!(repository.body_read_counts(), before);
+}
+
+#[test]
 fn repeated_event_point_reads_reuse_statements_and_keep_current_source_checks() {
     use rusqlite::StatementStatus;
     let dir = tempfile::tempdir().unwrap();
@@ -69,8 +92,8 @@ fn repeated_event_point_reads_reuse_statements_and_keep_current_source_checks() 
         .unwrap();
     assert_eq!(
         runs,
-        [8, 8, 4, 16],
-        "unchanged event reads repeatedly discarded their compiled SQL"
+        [0, 8, 4, 8],
+        "point reads must reuse their compiled queries without a second existence probe"
     );
     assert_eq!(
         db.successful_write_commits(),
@@ -95,6 +118,56 @@ fn repeated_event_point_reads_reuse_statements_and_keep_current_source_checks() 
     })
     .unwrap();
     assert_eq!(repository.get(&first.id).unwrap(), Some(first));
+}
+
+#[test]
+fn retained_prefix_reuses_active_scope_only_within_one_read() {
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let repository = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let identity = DeviceIdentity::generate();
+    let first = event(&identity, 1, vec![], 1, EventKind::Message);
+    let second = event(&identity, 2, vec![first.id], 2, EventKind::Message);
+    for e in [&first, &second] {
+        repository.append(e).unwrap();
+    }
+    let third = Event::new(
+        &identity,
+        ConversationId::new([2; 32]),
+        1,
+        vec![],
+        1,
+        1,
+        EventKind::Message,
+        vec![7; 128],
+    );
+    repository.append(&third).unwrap();
+    let missing = EventId::new([9; 32]);
+    repository.scope_queries.store(0, Ordering::Relaxed);
+    assert_eq!(
+        repository
+            .retained_prefix_len(&[first.id, second.id, missing])
+            .unwrap(),
+        2
+    );
+    assert_eq!(repository.scope_queries.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        repository
+            .retained_prefix_len(&[first.id, third.id, second.id])
+            .unwrap(),
+        3
+    );
+    repository.begin_retirement(&first.conversation_id).unwrap();
+    assert_eq!(
+        repository
+            .retained_prefix_len(&[missing, first.id])
+            .unwrap(),
+        0
+    );
+    assert!(matches!(
+        repository.retained_prefix_len(&[third.id, first.id]),
+        Err(LogError::ConversationRetiring)
+    ));
 }
 
 #[test]
@@ -738,7 +811,9 @@ fn indexed_selectors_have_covering_id_plan_and_no_temporary_sort() {
     let db = database(&dir);
     EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
     db.read(|c| {
+        let scoped = format!("EXPLAIN QUERY PLAN {SELECT_SCOPED_RETAINED_ID}");
         for sql in [
+            scoped.as_str(),
             "EXPLAIN QUERY PLAN SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2 ORDER BY id",
             "EXPLAIN QUERY PLAN SELECT id FROM retained_events WHERE domain=?1 AND conversation=?2 AND id>?3 ORDER BY id LIMIT 8",
         ] {
@@ -1803,6 +1878,191 @@ fn runtime_metadata_received_work_retries_fairly_and_reopens_without_body_reads(
 }
 
 #[test]
+fn runtime_metadata_dm_scope_filters_new_and_preexisting_non_dm_tickets() {
+    use crate::node::{conversation, delivery_receipt};
+    let dir = tempfile::tempdir().unwrap();
+    let (profile, old, local, account) = receive_profile(&dir);
+    let owner = Author::from_ed25519(local.public().ed25519_pub);
+    let peer = DeviceIdentity::generate();
+    let unrelated = event(&peer, 1, vec![], 1, EventKind::Message);
+    old.append(&unrelated).unwrap();
+    old.initialize_receiving(owner, &account.public()).unwrap();
+    assert_eq!(
+        old.pending_receive_ids(unrelated.conversation_id, 1, 8192)
+            .unwrap(),
+        [unrelated.id]
+    );
+    drop(old);
+    let repo = EventRepository::from_profile(profile, EventDomainId(*b"MeshPartEventsV1")).unwrap();
+    repo.initialize_scoped_receiving(
+        owner,
+        &account.public(),
+        conversation::receives_device_pair_event,
+    )
+    .unwrap();
+    let dm = conversation::dm_conversation_id(&local.public(), &peer.public());
+    let receipt = delivery_receipt::delivery_conversation_id(&local.public(), &peer.public());
+    let signed =
+        |conv, seq, kind| Event::new(&peer, conv, seq, vec![], seq, seq, kind, vec![42; 32]);
+    let message = signed(dm, 2, EventKind::Message);
+    let action = signed(dm, 3, EventKind::React);
+    let acknowledgment = signed(receipt, 4, EventKind::Message);
+    let other_action = signed(receipt, 5, EventKind::React);
+    let new_chunk = signed(unrelated.conversation_id, 6, EventKind::Message);
+    for e in [
+        &message,
+        &action,
+        &acknowledgment,
+        &other_action,
+        &new_chunk,
+    ] {
+        repo.append(e).unwrap();
+    }
+    let before = repo.body_read_counts();
+    assert!(
+        repo.pending_receive_ids(unrelated.conversation_id, 128, 1)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        repo.pending_control_ids(receipt, 128, 1)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        repo.pending_receive_ids(dm, 128, 8192).unwrap(),
+        [message.id]
+    );
+    assert_eq!(
+        repo.pending_control_ids(dm, 128, 8192).unwrap(),
+        [action.id]
+    );
+    assert_eq!(
+        repo.pending_receive_ids(receipt, 128, 8192).unwrap(),
+        [acknowledgment.id]
+    );
+    super::receiving::take_receive_selection_work();
+    assert!(
+        repo.pending_receive_ids(unrelated.conversation_id, 128, 1)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(super::receiving::take_receive_selection_work(), (0, 0));
+    assert_eq!(repo.body_read_counts(), before);
+    assert!(repo.has(&unrelated.id).unwrap() && repo.has(&new_chunk.id).unwrap());
+}
+
+#[test]
+fn runtime_metadata_quiet_receive_skips_queue_selection_and_observes_new_commits() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_profile, repository, local, account) = receive_profile(&directory);
+    repository
+        .initialize_receiving(
+            Author::from_ed25519(local.public().ed25519_pub),
+            &account.public(),
+        )
+        .unwrap();
+    let message = event(
+        &DeviceIdentity::generate(),
+        1,
+        vec![],
+        1,
+        EventKind::Message,
+    );
+    let conv = message.conversation_id;
+    super::receiving::take_receive_selection_work();
+    assert!(
+        repository
+            .pending_receive_ids(conv, 1, 8192)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        repository
+            .pending_control_ids(conv, 1, 8192)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(super::receiving::take_receive_selection_work(), (0, 0));
+    repository.append(&message).unwrap();
+    assert!(
+        repository
+            .pending_control_ids(conv, 1, 8192)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        repository.pending_receive_ids(conv, 1, 8192).unwrap(),
+        vec![message.id]
+    );
+    assert!(super::receiving::take_receive_selection_work().0 > 0);
+}
+
+#[test]
+fn receive_retry_reuses_complete_ids_until_queue_evidence_changes() {
+    let directory = tempfile::tempdir().unwrap();
+    let (_profile, repo, local, account) = receive_profile(&directory);
+    repo.initialize_receiving(
+        Author::from_ed25519(local.public().ed25519_pub),
+        &account.public(),
+    )
+    .unwrap();
+    let remote = DeviceIdentity::generate();
+    let message = event(&remote, 1, vec![], 1, EventKind::Message);
+    let conv = message.conversation_id;
+    repo.append(&message).unwrap();
+    assert!(!repo.discover_receives().unwrap());
+    assert_eq!(
+        repo.pending_receive_ids(conv, 128, 8192).unwrap(),
+        [message.id]
+    );
+    assert!(super::receiving::take_receive_selection_work().0 > 0);
+    for _ in 0..4 {
+        assert_eq!(
+            repo.pending_receive_ids(conv, 128, 8192).unwrap(),
+            [message.id]
+        );
+        assert_eq!(
+            super::receiving::take_receive_selection_work(),
+            (0, 0),
+            "unchanged retry rejoined retained event metadata"
+        );
+    }
+    assert!(matches!(
+        repo.pending_receive_ids(conv, 128, 1),
+        Err(LogError::PageBudgetTooSmall { .. })
+    ));
+    assert!(
+        repo.pending_control_ids(conv, 128, 8192)
+            .unwrap()
+            .is_empty()
+    );
+    let next = event(&remote, 2, vec![message.id], 2, EventKind::Message);
+    repo.append(&next).unwrap();
+    assert_eq!(
+        repo.pending_receive_ids(conv, 128, 8192).unwrap(),
+        [message.id, next.id]
+    );
+    repo.complete_control(message.id).unwrap();
+    assert_eq!(
+        repo.pending_receive_ids(conv, 128, 8192).unwrap(),
+        [next.id]
+    );
+    for limit in 1..=9 {
+        assert_eq!(
+            repo.pending_receive_ids(conv, limit, 8192).unwrap(),
+            [next.id]
+        );
+    }
+    super::receiving::take_receive_selection_work();
+    assert_eq!(repo.pending_receive_ids(conv, 1, 8192).unwrap(), [next.id]);
+    assert!(
+        super::receiving::take_receive_selection_work().0 > 0,
+        "eviction must cost one fresh indexed selection"
+    );
+}
+
+#[test]
 fn runtime_metadata_receive_selection_vm_work_is_independent_of_retained_history() {
     for controls in [false, true] {
         let mut measured = Vec::new();
@@ -1861,7 +2121,7 @@ fn runtime_metadata_receive_selection_vm_work_is_independent_of_retained_history
             .unwrap();
             assert_eq!(ids, vec![pending.id]);
             assert_eq!(repository.body_read_counts(), before);
-            measured.push(super::receiving::receive_selection_work());
+            measured.push(super::receiving::take_receive_selection_work());
         }
         // Count real bundled SQLite VM instructions, including rejected join
         // work; a LIMIT on returned rows cannot establish this bound.
@@ -2467,6 +2727,25 @@ fn runtime_metadata_receive_control_bootstrap_qualifies_account_before_page() {
     assert_eq!(last.len(), 1);
     assert_ne!(last[0].header.id, next_control.id);
     assert_eq!(returned.body_read_counts(), (0, 0));
+}
+
+#[test]
+fn profile_publication_lookup_distinguishes_absent_and_incompatible_schema() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    assert!(repo.profile_publication_id(&[7; 32]).unwrap().is_none());
+    db.transaction(|c| {
+        c.execute_batch("CREATE VIEW profile_publication_hints AS SELECT 1 AS sequence")?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(repo.profile_publication_id(&[7; 32]).is_err());
+    db.transaction(|c| {
+        c.execute_batch("DROP VIEW profile_publication_hints; CREATE TABLE profile_publication_hints(sequence INTEGER)")?;
+        Ok(())
+    }).unwrap();
+    assert!(repo.profile_publication_id(&[7; 32]).is_err());
 }
 
 #[test]

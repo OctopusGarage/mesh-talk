@@ -1,12 +1,12 @@
 import { imageDimensions } from "./imageDimensions";
 import { unzipSync, strFromU8 } from "fflate";
 
-export interface PackBase {
+export interface PackBase<Kind = "avatar" | "theme" | "sticker"> {
   format: 1;
   id: string;
   version: string;
   name: string;
-  kind: "avatar" | "theme" | "sticker";
+  kind: Kind;
 }
 
 export interface AvatarPack extends PackBase {
@@ -28,6 +28,21 @@ export interface ThemePack extends PackBase {
 export interface StickerPack extends PackBase {
   kind: "sticker";
   stickers: { id: string; label: string; fallback: string; url: string }[];
+}
+
+export interface AppIconVariant {
+  id: string;
+  label: string;
+  url: string;
+  desktop?: string;
+  tray?: string;
+  brand?: string;
+  brandText?: string;
+  window?: string;
+}
+
+export interface AppIconPack extends PackBase<"app-icon"> {
+  icons: AppIconVariant[];
 }
 
 export type CustomizationPack = AvatarPack | ThemePack | StickerPack;
@@ -79,6 +94,18 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function parseBrandText(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (
+    typeof value !== "string" ||
+    /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ||
+    [...value.trim()].length > 32
+  ) {
+    throw new Error("Invalid app icon brand text");
+  }
+  return value.trim() || undefined;
+}
+
 function named(value: unknown, field: string, max = 80): string {
   if (typeof value !== "string" || !value.trim() || value.length > max) {
     throw new Error(`Invalid ${field}`);
@@ -107,6 +134,11 @@ export function referencedPackImages(manifest: unknown): string[] {
     references = raw.avatars.map((item) => object(item).file);
   } else if (raw.kind === "sticker" && Array.isArray(raw.stickers)) {
     references = raw.stickers.map((item) => object(item).file);
+  } else if (raw.kind === "app-icon" && Array.isArray(raw.icons)) {
+    references = raw.icons.flatMap((item) => {
+      const { file, desktop, tray, brand, window } = object(item);
+      return [file, desktop, tray, brand, window];
+    });
   } else if (raw.kind === "theme") {
     references = [raw.wallpaper, raw.crest];
     if (Array.isArray(raw.wallpapers)) {
@@ -167,7 +199,15 @@ function image(
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
-export function parsePack(bytes: Uint8Array): CustomizationPack {
+export function parsePack(bytes: Uint8Array): CustomizationPack;
+export function parsePack(
+  bytes: Uint8Array,
+  allowAppIcons: true,
+): CustomizationPack | AppIconPack;
+export function parsePack(
+  bytes: Uint8Array,
+  allowAppIcons = false,
+): CustomizationPack | AppIconPack {
   if (bytes.length > MAX_PACK_ZIP_BYTES)
     throw new Error("Pack ZIP is too large");
   let total = 0;
@@ -239,6 +279,56 @@ export function parsePack(bytes: Uint8Array): CustomizationPack {
     version: raw.version,
     name: named(raw.name, "name"),
   };
+  if (raw.kind === "app-icon" && allowAppIcons) {
+    if (!Array.isArray(raw.icons) || !raw.icons.length || raw.icons.length > 24)
+      throw new Error("Invalid app icon list");
+    const ids = new Set<string>();
+    const icons = raw.icons.map((item) => {
+      const entry = object(item);
+      const id = named(entry.id, "app icon id", 40);
+      if (!/^[a-z0-9][a-z0-9_-]*$/.test(id) || ids.has(id))
+        throw new Error("Invalid or duplicate app icon id");
+      ids.add(id);
+      const iconImage = (value: unknown) => {
+        const file = path(value);
+        const png = files[file];
+        const dimensions =
+          png && png.length <= 512 * 1024 && imageDimensions(png, "image/png");
+        if (
+          !file.endsWith(".png") ||
+          !dimensions ||
+          dimensions.width !== 512 ||
+          dimensions.height !== 512
+        )
+          throw new Error("App icons must be 512 × 512 PNGs of up to 512 KiB");
+        return image(files, file);
+      };
+      const url = iconImage(entry.file);
+      const hasSurfaces = [
+        entry.desktop,
+        entry.tray,
+        entry.brand,
+        entry.window,
+      ].some((value) => value !== undefined);
+      return {
+        id,
+        label: named(entry.label, "app icon label"),
+        url,
+        desktop:
+          entry.desktop !== undefined
+            ? iconImage(entry.desktop)
+            : hasSurfaces
+              ? undefined
+              : url,
+        tray: entry.tray === undefined ? undefined : iconImage(entry.tray),
+        brand: entry.brand === undefined ? undefined : iconImage(entry.brand),
+        brandText: parseBrandText(entry.brandText),
+        window:
+          entry.window === undefined ? undefined : iconImage(entry.window),
+      };
+    });
+    return { ...base, kind: "app-icon", icons };
+  }
   if (raw.kind === "avatar") {
     if (raw.category !== "personal" && raw.category !== "group")
       throw new Error("Invalid avatar category");

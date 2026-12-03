@@ -7,10 +7,13 @@ const m = vi.hoisted(() => ({
   saveFile: vi.fn(),
   saveFileToDir: vi.fn(),
   remember: vi.fn(),
+  savedPath: vi.fn(),
+  reveal: vi.fn(),
   refresh: vi.fn(),
-  ready: true,
+  ready: true as boolean | undefined,
   dir: "/configured",
 }));
+vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: m.reveal }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: m.save, open: m.open }));
 vi.mock("@/lib/api/messageFavorites", () => ({
   messageFavorites: {
@@ -25,18 +28,25 @@ vi.mock("./download", () => ({
   effectiveDownloadDir: async () => m.dir,
   defaultSavePath: async (name: string) => `${m.dir}/${name}`,
 }));
-vi.mock("./savedDownloads", () => ({ rememberSavedDownload: m.remember }));
+vi.mock("./savedDownloads", () => ({
+  rememberSavedDownload: m.remember,
+  savedDownloadPath: m.savedPath,
+}));
 vi.mock("@/store/fileAvailability", () => ({
   refreshFileAvailability: m.refresh,
   useFileAvailability: {
-    getState: () => ({ statuses: { fc: { ready: m.ready } } }),
+    getState: () => ({
+      statuses: m.ready === undefined ? {} : { fc: { ready: m.ready } },
+    }),
   },
 }));
-import { saveAttachment } from "./attachmentSave";
+import { revealSavedAttachment, saveAttachment } from "./attachmentSave";
 import { encodeStickerMediaName } from "./stickerMedia";
 const file = { fileConv: "fc", name: "report.txt", mime: "text/plain" };
 beforeEach(() => {
   vi.clearAllMocks();
+  m.savedPath.mockReset();
+  m.reveal.mockReset().mockResolvedValue(undefined);
   m.ready = true;
   m.favoriteAvailable.mockResolvedValue(true);
   m.saveFavorite.mockResolvedValue("/chosen/report.txt");
@@ -45,6 +55,21 @@ beforeEach(() => {
   m.save.mockResolvedValue("/chosen/report.txt");
   m.saveFileToDir.mockResolvedValue("/configured/report (2).txt");
 });
+it("returns quietly if attachment availability is reclaimed", async () => {
+  m.ready = undefined;
+  const lease = { current: () => true };
+  expect(await saveAttachment(file, lease, { mode: "as" })).toBeNull();
+  expect(m.save).not.toHaveBeenCalled();
+
+  m.ready = true;
+  m.refresh.mockImplementationOnce(async () => {
+    m.ready = undefined;
+  });
+  expect(await saveAttachment(file, lease, { mode: "as" })).toBeNull();
+  expect(m.save).toHaveBeenCalledOnce();
+  expect(m.saveFile).not.toHaveBeenCalled();
+});
+
 it("refreshes cached readiness after the dialog before exporting", async () => {
   m.refresh.mockImplementationOnce(async () => {
     m.ready = false;
@@ -179,4 +204,37 @@ it("favorite export rechecks retained reference after the dialog", async () => {
     { mode: "as", source: "favorite" },
   );
   expect(m.saveFavorite).not.toHaveBeenCalled();
+});
+
+it("reveals only a path resolved for the current saved attachment", async () => {
+  const reportError = vi.fn();
+  m.savedPath.mockReturnValueOnce("/Current/download.pdf");
+  await revealSavedAttachment("fc", { current: () => true }, reportError);
+  expect(m.savedPath).toHaveBeenCalledExactlyOnceWith("fc");
+  expect(m.reveal).toHaveBeenCalledExactlyOnceWith("/Current/download.pdf");
+  await revealSavedAttachment("fc", { current: () => true }, reportError);
+  m.savedPath.mockReturnValueOnce("/Retired/download.pdf");
+  await revealSavedAttachment("fc", { current: () => false }, reportError);
+  expect(m.savedPath).toHaveBeenCalledTimes(2);
+  expect(m.reveal).toHaveBeenCalledOnce();
+  expect(reportError).not.toHaveBeenCalled();
+});
+
+it("reports a native reveal failure only to the session that initiated it", async () => {
+  let current = true;
+  const lease = { current: () => current };
+  const reportError = vi.fn();
+  const denied = new Error("native reveal denied");
+  m.savedPath.mockReturnValue("/Current/download.pdf");
+  m.reveal.mockRejectedValueOnce(denied);
+  await revealSavedAttachment("fc", lease, reportError);
+  expect(reportError).toHaveBeenCalledExactlyOnceWith(denied);
+
+  m.reveal.mockImplementationOnce(async () => {
+    current = false;
+    throw denied;
+  });
+  await revealSavedAttachment("fc", lease, reportError);
+  expect(m.reveal).toHaveBeenCalledTimes(2);
+  expect(reportError).toHaveBeenCalledOnce();
 });

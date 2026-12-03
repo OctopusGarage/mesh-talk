@@ -23,6 +23,32 @@ fn append_messages(node: &Node, channel: crate::eventlog::ConversationId, count:
 }
 
 #[tokio::test]
+async fn batch_membership_checks_distinct_device_keys_with_one_checkpoint_read() {
+    let root = tempfile::tempdir().unwrap();
+    let (node, _) = super::tests::node(&root.path().join("owner"));
+    let first = crate::identity::device::DeviceIdentity::generate().public();
+    let second = crate::identity::device::DeviceIdentity::generate().public();
+    let mut substituted = first.clone();
+    substituted.x25519_pub = second.x25519_pub;
+    let channel = node
+        .create_channel("Shared", vec![first.clone(), second.clone()])
+        .await
+        .unwrap();
+    crate::node::test_support::settle_group_metadata(&node, channel);
+    let before = node.channel_checkpoints.state_hydrations();
+    let mut remaining = vec![first, second, substituted.clone()];
+    let resolved_all = node
+        .visit_shared_group_members(|members| {
+            remaining.retain(|peer| !members.contains(peer));
+            remaining.is_empty()
+        })
+        .unwrap();
+    assert!(!resolved_all);
+    assert_eq!(remaining, [substituted]);
+    assert_eq!(node.channel_checkpoints.state_hydrations() - before, 1);
+}
+
+#[tokio::test]
 async fn current_group_membership_warm_queries_read_no_historical_bodies() {
     for count in [32, 128] {
         let root = tempfile::tempdir().unwrap();
@@ -146,5 +172,48 @@ async fn current_group_membership_unapplied_leave_fails_closed_and_advances_boun
             .unwrap()
             .body_read_counts(),
         before
+    );
+}
+
+#[tokio::test]
+async fn group_voice_member_requires_the_exact_accepted_device() {
+    let root = tempfile::tempdir().unwrap();
+    let (node, _) = super::tests::node(&root.path().join("alice"));
+    let (invitee, _) = super::tests::node(&root.path().join("bob"));
+    let group = node
+        .create_channel_invited("Voice", vec![invitee.identity.public()])
+        .await
+        .unwrap();
+    let accepted_group = node
+        .create_channel("Accepted voice", vec![invitee.identity.public()])
+        .await
+        .unwrap();
+    crate::node::test_support::settle_group_metadata(&node, accepted_group);
+    node.roster.lock().unwrap().update(
+        &invitee.own_group_proof(),
+        std::net::Ipv4Addr::LOCALHOST.into(),
+        &node.user_id(),
+    );
+    crate::node::test_support::settle_group_metadata(&node, group);
+    assert_eq!(
+        node.group_voice_member(group, &node.user_id()).unwrap(),
+        Some(node.account_id())
+    );
+    assert_eq!(
+        node.group_voice_member(group, &invitee.user_id()).unwrap(),
+        None
+    );
+    assert_eq!(
+        node.group_voice_member(accepted_group, &invitee.user_id())
+            .unwrap(),
+        Some(invitee.account_id())
+    );
+    assert_eq!(
+        node.group_voice_member(
+            crate::eventlog::ConversationId::new([91; 32]),
+            &node.user_id()
+        )
+        .unwrap(),
+        None
     );
 }

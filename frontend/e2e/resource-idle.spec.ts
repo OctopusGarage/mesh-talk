@@ -190,19 +190,30 @@ test("roster reception updates presence without reloading unrelated state", asyn
       }
     }
   }
-  await page.evaluate(() => {
-    (
-      window as unknown as {
-        __resourceProbe: { wake: (kind: "state") => void };
-      }
-    ).__resourceProbe.wake("state");
-  });
-  await expect
-    .poll(async () => (await snapshot()).counts.list_channels ?? 0)
-    .toBeGreaterThan(after.list_channels ?? 0);
+  const wakeState = () =>
+    page.evaluate(() => {
+      (
+        window as unknown as {
+          __resourceProbe: { wake: (kind: "state") => void };
+        }
+      ).__resourceProbe.wake("state");
+    });
+  const beforeBroad = (await snapshot()).counts;
+  await wakeState();
   await expect
     .poll(async () => (await snapshot()).counts.get_account_documents ?? 0)
-    .toBeGreaterThan(after.get_account_documents ?? 0);
+    .toBeGreaterThan(beforeBroad.get_account_documents ?? 0);
+  await expect.poll(async () => (await snapshot()).pending).toBe(0);
+  expect((await snapshot()).counts.list_channels ?? 0).toBe(
+    beforeBroad.list_channels ?? 0,
+  );
+
+  await page.clock.fastForward(30_001);
+  const beforeRepair = (await snapshot()).counts.list_channels ?? 0;
+  await wakeState();
+  await expect
+    .poll(async () => (await snapshot()).counts.list_channels ?? 0)
+    .toBeGreaterThan(beforeRepair);
 });
 
 test.describe("live date display", () => {
