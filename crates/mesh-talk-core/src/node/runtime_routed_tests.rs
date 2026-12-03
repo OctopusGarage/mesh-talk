@@ -2594,7 +2594,7 @@ async fn profile_publication_unchanged_relay_round_uses_quiet_deadline() {
                         server_failure.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                     }
                 }
-                if crate::node::session::mailbox::serve(
+                if crate::postoffice::mailbox_service::serve(
                     &mut channel,
                     &store,
                     &bytes,

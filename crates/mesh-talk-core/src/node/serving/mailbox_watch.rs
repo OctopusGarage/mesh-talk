@@ -1,8 +1,8 @@
 //! Participant-owned mailbox watches; hints invalidate, existing drains ingest.
 use super::*;
 use crate::node::work_observation::reason as work;
-use crate::postoffice::{MailboxWatchToken, opaque::RelayMailbox};
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
+use mesh_talk_protocol::mailbox::{RelayMailbox, watch::MailboxWatchToken};
 
 type Watch = (SecureChannel<TcpStream>, Vec<MailboxWatchToken>);
 const WATCH_REPAIR: Duration = Duration::from_secs(300);

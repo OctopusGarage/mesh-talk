@@ -1225,7 +1225,7 @@ async fn assert_late_profile_parent_recovery(cache_mode: u8) {
             .unwrap();
         let sealed: (Vec<u8>, Vec<u8>) = bincode::deserialize(&sealed).unwrap();
         let saved: (
-            Option<crate::postoffice::MailboxCursor>,
+            Option<mesh_talk_protocol::mailbox::rpc::MailboxCursor>,
             Vec<EventId>,
             i64,
             i64,
@@ -1642,7 +1642,7 @@ async fn exchange_receive_with_cancellation(
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
-            if super::super::session::mailbox::serve(
+            if crate::postoffice::mailbox_service::serve(
                 &mut channel,
                 &store,
                 &bytes,
@@ -2691,7 +2691,7 @@ async fn incremental_receive_restart_preserves_child_pending_and_repairs_missing
         .expect("completed receive page must persist its pending IDs");
     let sealed: (Vec<u8>, Vec<u8>) = bincode::deserialize(&receipt).unwrap();
     let saved: (
-        Option<crate::postoffice::MailboxCursor>,
+        Option<mesh_talk_protocol::mailbox::rpc::MailboxCursor>,
         Vec<EventId>,
         i64,
         i64,
@@ -2888,7 +2888,7 @@ async fn incremental_receive_rejects_corrupt_or_unsigned_modified_checkpoint_aft
             // Accepting this blob would fetch only the new parent and lose child.
             let mut sealed: (Vec<u8>, Vec<u8>) = bincode::deserialize(&original).unwrap();
             let mut receipt: (
-                Option<crate::postoffice::MailboxCursor>,
+                Option<mesh_talk_protocol::mailbox::rpc::MailboxCursor>,
                 Vec<EventId>,
                 i64,
                 i64,

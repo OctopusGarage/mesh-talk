@@ -10,7 +10,7 @@ use crate::node::{
     privacy_sync::{HistorySyncStamp, HistoryUpload},
     session::{self, mailbox},
 };
-use crate::postoffice::{MailboxCursor, MailboxDeltaPage};
+use mesh_talk_protocol::mailbox::rpc::{MailboxCursor, MailboxDeltaPage};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;

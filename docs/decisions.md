@@ -355,3 +355,12 @@ Support summaries contain fixed fields and counts. The raw local preview remains
 available for deeper investigation. Managed macOS relay output rotates in the
 node that owns the file descriptor. Both paths reclaim space on writes without
 an idle maintenance timer. See [operational logging](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
+## Mailbox protocol and post-office ownership
+
+Keep the desktop and dual-role headless CLI on the shared core library. The
+application protocol package owns mailbox RPC and watch frame bytes, including
+the watch token. The indexed post office adapts its storage to the existing
+mailbox service port. Participant sessions own request policy and response
+validation. Preserve connection-scoped negotiation, resource admission and
+legacy fallback when changing either side.

@@ -1074,9 +1074,15 @@ mod tests {
             let mut custody = 0;
             while let Ok(bytes) = channel.recv().await {
                 custody += usize::from(session::durable_have_query_for_test(&bytes).is_some());
-                mailbox::serve(&mut channel, &store, &bytes, &budget, &mut authorized)
-                    .await
-                    .unwrap();
+                crate::postoffice::mailbox_service::serve(
+                    &mut channel,
+                    &store,
+                    &bytes,
+                    &budget,
+                    &mut authorized,
+                )
+                .await
+                .unwrap();
             }
             custody
         });
