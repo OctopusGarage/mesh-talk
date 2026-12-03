@@ -1,0 +1,9 @@
+再看看个新问题：整个app的日志系统是怎样的？，什么原理？有没有定期归档清理等机制？调研一下客户的app完善的日志系统是怎样的，现在这个项目是否需要优化，保持日志系统优雅可靠专业，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+再看看个新问题：整个app的日志系统是怎样的？，什么原理？有没有定期归档清理等机制？调研一下客户的app完善的日志系统是怎样的，现在这个项目是否需要优化，保持日志系统优雅可靠专业，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你逐个全面优化一下，continue；continue；continue；continue；
