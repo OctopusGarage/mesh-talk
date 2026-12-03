@@ -4,6 +4,20 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { waitForProcessGroup } from "../validation/stage.mjs";
+
+// The caller creates a private POSIX session for the Linux WebView host.
+export async function retireNativeAppGroup(pid, graceMs = 10000) {
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  const signal = value => {
+    try { process.kill(-pid, value); }
+    catch (error) { if (error.code !== "ESRCH") throw error; }
+  };
+  signal("SIGTERM");
+  if (await waitForProcessGroup(pid, { attempts: 100, timeoutMs: graceMs })) return;
+  signal("SIGKILL");
+  assert.ok(await waitForProcessGroup(pid), `Native application process group ${pid} did not retire`);
+}
 
 export function writeChildCommand(child, text) {
   return new Promise((resolve, reject) => {
