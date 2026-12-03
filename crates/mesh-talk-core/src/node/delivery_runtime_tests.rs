@@ -634,6 +634,90 @@ async fn durable_account_dm_recovers_after_a_fresh_handshake_failure() {
 }
 
 #[tokio::test]
+async fn foreground_profile_flush_isolates_slow_device_and_bounds_total_wait() {
+    use std::time::Duration;
+    let source = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let slow = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let fast = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let stalled = Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "Slow",
+        slow.local_addr().unwrap().port(),
+    );
+    let bob = DeviceIdentity::generate();
+    let bob_account = Account::generate();
+    let healthy = Announce::new_with_account(
+        &bob,
+        &bob_account,
+        "Healthy",
+        fast.local_addr().unwrap().port(),
+    );
+    let (sender, _) = node(
+        source.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &stalled,
+    );
+    let alice = Announce::new_with_account(&sender.identity, &sender.account, "Alice", 9);
+    let (receiver, _) = node(dest.path(), bob, bob_account, &alice);
+    sender.roster.lock().unwrap().update(
+        &healthy,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        &sender.user_id(),
+    );
+    sender.set_profile_display_name("Published").unwrap();
+    let targets = [&stalled, &healthy].map(|proof| {
+        let peer = sender
+            .roster
+            .lock()
+            .unwrap()
+            .get(&proof.user_id)
+            .unwrap()
+            .clone();
+        let conv = sender
+            .prepare_current_profile_delivery(&peer)
+            .unwrap()
+            .unwrap();
+        (peer, conv)
+    });
+    let observer = receiver.clone();
+    let serve = tokio::spawn(receiver.run_accept_loop(fast));
+    let mut flush = tokio::spawn({
+        let sender = sender.clone();
+        async move { sender.flush_published_profile(targets.into()).await }
+    });
+    let (socket, _) = tokio::time::timeout(Duration::from_secs(3), slow.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    // Wait for actual receiver persistence while the first handshake is still held.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !observer
+            .account_profile(&sender.account_id())
+            .unwrap()
+            .is_some_and(|p| p.display_name == "Published")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("healthy device must receive the revision behind a held peer");
+    assert!(!flush.is_finished());
+    tokio::time::pause();
+    tokio::time::advance(super::route_timing::MAX_CONTROL_DEADLINE + Duration::from_secs(1)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(2), &mut flush)
+        .await
+        .unwrap()
+        .unwrap();
+    drop(socket);
+    serve.abort();
+    let _ = serve.await;
+}
+
+#[tokio::test]
 async fn immediate_delivery_budget_covers_the_entire_account_fanout() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -10312,6 +10396,15 @@ fn expired_received_attachment_loses_readiness_after_cleanup() {
 
 #[tokio::test]
 async fn online_retry_delivers_parked_dm_on_recipient_return() {
+    online_retry_fixture(false).await;
+}
+
+#[tokio::test]
+async fn online_retry_delivers_to_previously_unknown_device_of_recipient_account() {
+    online_retry_fixture(true).await;
+}
+
+async fn online_retry_fixture(new_device: bool) {
     use std::time::Duration;
     let ad = tempfile::tempdir().unwrap();
     let bd = tempfile::tempdir().unwrap();
@@ -10323,15 +10416,77 @@ async fn online_retry_delivers_parked_dm_on_recipient_return() {
     let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ap = Announce::new_with_account(&alice, &aa, "Alice", al.local_addr().unwrap().port());
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", bl.local_addr().unwrap().port());
-    let (a, _) = node(ad.path(), alice, aa, &bp);
+    let initial = if new_device {
+        Announce::new_with_account(&DeviceIdentity::generate(), &bob_account, "Desktop", 9)
+    } else {
+        bp.clone()
+    };
+    let alice_keys = alice.secret_bytes();
+    let account_key = aa.secret_bytes();
+    let (a, _) = node(ad.path(), alice, aa, &initial);
     let (b, mut received) = node(bd.path(), bob, bob_account, &ap);
     let id = a
         .enqueue_to_account(&b.account_id(), b"on return", None)
         .await
         .unwrap();
     // Exercise the ordinary first flush with neither a recipient nor a relay route.
-    a.roster.lock().unwrap().forget(&bp.public());
+    a.roster.lock().unwrap().forget(&initial.public());
     a.flush_delivery(id).await;
+    if new_device {
+        let outsider = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Other",
+            9,
+        );
+        a.roster
+            .lock()
+            .unwrap()
+            .update(&outsider, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
+        assert!(
+            a.prepare_online_account_copy(
+                &outsider.public(),
+                &b.account_id(),
+                super::node::now_millis(),
+                None
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(
+            a.delivery
+                .lock()
+                .unwrap()
+                .message(id)
+                .unwrap()
+                .destinations
+                .len(),
+            1
+        );
+    }
+    let second = if new_device {
+        // Restore only the original route to admit another parked message.
+        a.roster
+            .lock()
+            .unwrap()
+            .update(&initial, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
+        let second = a
+            .enqueue_to_account(&b.account_id(), b"another", None)
+            .await
+            .unwrap();
+        a.roster.lock().unwrap().forget(&initial.public());
+        Some(second)
+    } else {
+        None
+    };
+    let (fault_tx, mut faults) = mpsc::unbounded_channel();
+    if new_device {
+        *a.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+            if phase == "account_copy_deferred" {
+                let _ = fault_tx.send(());
+            }
+        }));
+    }
     let mut workers = tokio::task::JoinSet::new();
     workers.spawn(a.clone().run_accept_loop(al));
     workers.spawn(b.clone().run_accept_loop(bl));
@@ -10340,18 +10495,54 @@ async fn online_retry_delivers_parked_dm_on_recipient_return() {
             .await
             .is_err()
     );
+    if new_device {
+        a.log.lock().unwrap().fail_reads(true);
+    }
     a.roster
         .lock()
         .unwrap()
         .update(&bp, IpAddr::V4(Ipv4Addr::LOCALHOST), &a.user_id());
-    let result = tokio::time::timeout(Duration::from_secs(8), async {
-        assert_eq!(received.recv().await.unwrap().text, b"on return");
-        while a.delivery_status(id) != Some(DeliveryStatus::Delivered) {
+    if new_device {
+        tokio::time::timeout(Duration::from_secs(5), faults.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        a.log.lock().unwrap().fail_reads(false);
+    }
+    let result = tokio::time::timeout(Duration::from_secs(12), async {
+        let mut expected = std::collections::HashMap::from([(id, b"on return".as_slice())]);
+        if let Some(second) = second {
+            expected.insert(second, b"another");
+        }
+        while !expected.is_empty() {
+            let dm = received.recv().await.unwrap();
+            assert_eq!(dm.text, expected.remove(&dm.message_id.unwrap()).unwrap());
+        }
+        while [Some(id), second]
+            .into_iter()
+            .flatten()
+            .any(|logical| a.delivery_status(logical) != Some(DeliveryStatus::Delivered))
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await;
     workers.shutdown().await;
+    if new_device {
+        a.runtime_work.close();
+        a.runtime_work.drain().await;
+        a.close_profile().unwrap();
+        let (reopened, _) = node(
+            ad.path(),
+            DeviceIdentity::from_secret_bytes(alice_keys.0, alice_keys.1),
+            Account::from_secret_bytes(account_key),
+            &bp,
+        );
+        assert_eq!(
+            reopened.delivery_status(id),
+            Some(DeliveryStatus::Delivered)
+        );
+    }
     result.expect("recipient return delivers the parked envelope and its authenticated receipt");
 }
 

@@ -204,7 +204,7 @@ impl Node {
             }
             Ok(())
         })?;
-        self.sync_published_device_events(delivery).await;
+        self.flush_published_profile(delivery).await;
         Ok(())
     }
 

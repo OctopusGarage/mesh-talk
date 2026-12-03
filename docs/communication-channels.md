@@ -46,6 +46,10 @@ An authorized edit with an unchanged value can still succeed. The communication 
 selects eligible destinations and the compatible envelope, enforces limits,
 and delegates attempts and recovery to the existing operation owner.
 
+A newly verified recipient device can rearm an eligible pending account DM within
+the retry window. A transient local failure retains that device’s scan position
+and retries after three seconds, with fresh identity and eligibility checks.
+
 A recipient, a source of data and a network hop can be three different parties.
 A group member or sibling can supply data only under the operation's source
 policy. A post office can hold an opaque copy. Its custody acknowledgement
@@ -68,7 +72,11 @@ own [network contracts](network-design-reference.md#module-inventory-and-contrac
   a local effect with zero targets. The legacy device-addressed reaction has
   its own wire payload. The DM owner selects the recipient, seals the payload
   and admits the signed event. Direct and office sync for these controls and
-  foreground profile edits share the [outbound sync owner](../crates/mesh-talk-core/src/node/serving.rs).
+  foreground profile edits share a two-recipient foreground flush. Each admitted
+  recipient gets independent, time-bounded direct and office attempts. A profile
+  edit bounds the entire network wait to one control deadline (60 seconds);
+  retained profile revisions remain eligible for the existing publisher. Controls
+  attempt every accepted device in bounded batches. See the [outbound sync owner](../crates/mesh-talk-core/src/node/serving.rs).
 - For new work, extend the typed entry point with matching authority, durability
   and recovery semantics. Keep routing, per-device crypto and office selection
   out of UI commands and content codecs. A feature needing different semantics

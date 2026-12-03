@@ -6,6 +6,7 @@ use super::sentlog::SentEntry;
 use super::*;
 use crate::discovery::roster::PeerRecord;
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
+use crate::identity::device::PublicIdentity;
 
 /// Application controls using the historical per-device v1 envelope.
 pub(super) enum AccountControl {
@@ -454,6 +455,100 @@ impl Node {
         accepted.ok_or_else(|| {
             NodeError::Authorization("authorization did not execute acceptance".into())
         })
+    }
+
+    pub(super) fn prepare_online_account_copy(
+        &self,
+        peer: &PublicIdentity,
+        account: &str,
+        observed: u64,
+        after: Option<(u64, EventId)>,
+    ) -> Result<Option<(u64, EventId)>, NodeError> {
+        let mut store = self.delivery.lock().expect("delivery lock");
+        self.recover_delivery(&mut store)?;
+        let Some(key) = store.next_account_retry(account, observed, after) else {
+            return Ok(None);
+        };
+        let Some(proof) = self.historical_author(&peer.ed25519_pub).filter(|p| {
+            p.public() == *peer && p.account_id().as_deref() == Some(account) && p.verify()
+        }) else {
+            return Ok(None);
+        };
+        if account == self.account_id()
+            || !self.known_account_allowed(peer)
+            || !self.personal_peer_allowed(peer, Some(&proof))
+            || !self.routing_peer(&peer.user_id()).is_some_and(|p| {
+                p.public == *peer
+                    && p.account_id.as_deref() == Some(account)
+                    && p.presence_deadline(std::time::Instant::now()).is_some()
+            })
+        {
+            return Ok(None);
+        }
+        let m = store.message(key.1).expect("pending account index");
+        if m.destinations.iter().any(|d| d.device == *peer) {
+            return Ok(Some(key));
+        }
+        let Some(sent) = self
+            .sentlog
+            .lock()
+            .expect("sent lock")
+            .account_entry(&m.conversation, *m.logical_id.as_bytes())?
+        else {
+            return Ok(Some(key));
+        };
+        let Some(envelope) = super::dm_envelope::DmEnvelope::decode_ref(&sent.plaintext) else {
+            return Ok(Some(key));
+        };
+        if envelope.msg_id != *m.logical_id.as_bytes()
+            || envelope.route.sender_account != self.account_id()
+            || envelope.route.recipient_account != account
+            || crate::expiry::deadline(envelope.body).is_some_and(|ms| ms <= now_millis())
+            || self.message_recalled_selected(
+                m.conversation,
+                m.logical_id,
+                Some(account),
+                Some(&self.account_id()),
+            )?
+        {
+            return Ok(Some(key));
+        }
+        let mut message = m.clone();
+        let (wire, prepared) = self
+            .dm_ratchet
+            .lock()
+            .expect("ratchet lock")
+            .prepare_encrypt(&self.identity, peer, &sent.plaintext)?;
+        let conv = dm_conversation_id(&self.identity.public(), peer);
+        let event = {
+            let log = self.log.lock().expect("log lock");
+            let (parents, lamport) = log.prepare(&conv)?;
+            let author = Author::from_ed25519(self.identity.public().ed25519_pub);
+            Event::new(
+                &self.identity,
+                conv,
+                log.next_sequence(&conv, &author)?,
+                parents,
+                lamport,
+                message.wall_clock,
+                EventKind::Message,
+                wire,
+            )
+        };
+        message.destinations.push(DeliveryDestination {
+            device: peer.clone(),
+            account: Some(account.to_owned()),
+            event,
+            receipt_eligible: true,
+        });
+        let copy =
+            DeliveryTransaction::AccountDeviceCopy(Box::new(DeliveryTransaction::Outgoing {
+                message,
+                sent,
+                ratchets: vec![prepared],
+            }));
+        self.commit_outgoing_transaction(&mut store, copy)?;
+        Ok(Some(key))
     }
 
     // Host authority precedes the delivery journal across preparation and WAL.

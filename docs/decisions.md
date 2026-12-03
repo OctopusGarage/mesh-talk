@@ -38,9 +38,12 @@ caller intent to the current production entry points.
 
 ## Retry unconfirmed outgoing messages when the recipient comes online
 
-After the initial send, a verified offline-to-online transition on the addressed
-device admits one automatic retry for messages up to ten days old. Opening the
+After the initial send, an online transition on a verified device of the recipient
+account admits unconfirmed account DMs up to ten days old. A newly discovered
+device receives a separately encrypted copy with the original logical ID and
+send time. A device-addressed SDK send stays bound to its original device. Opening the
 local window, periodic maintenance and repeated heartbeats do not admit a retry.
+A transient local scan failure retains the same device and cursor for a delayed retry.
 Keep delivery evidence available for late authenticated receipts at any age.
 See the [delivery scheduling contract](scheduled-work.md).
 

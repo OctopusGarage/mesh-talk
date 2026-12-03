@@ -45,6 +45,18 @@ pub(super) const QUIET_REPAIR_INTERVAL: std::time::Duration =
 
 const CONTROL_EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+// One cursor per device. A transient read or worker failure must not consume
+// the only online edge that can introduce this device to parked messages.
+#[derive(Clone)]
+struct AccountCopyScan {
+    peer: PublicIdentity,
+    account: String,
+    observed: u64,
+    after: Option<(u64, EventId)>,
+}
+
+const ACCOUNT_COPY_RETRY: std::time::Duration = std::time::Duration::from_secs(3);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DeliveryAttemptContext {
     ImmediateFlush,
@@ -1885,6 +1897,7 @@ impl Node {
                         DeliveryTransaction::Requested { .. }
                         | DeliveryTransaction::GroupRequested { .. }
                         | DeliveryTransaction::AccountGroupFile { .. }
+                        | DeliveryTransaction::AccountDeviceCopy(_)
                         | DeliveryTransaction::AccountInvitation { .. } => false,
                     });
             let transaction_id = store.pending_transactions().first().map(|tx| tx.id());
@@ -3172,6 +3185,9 @@ impl Node {
             .lock()
             .expect("roster lock")
             .online_notifications();
+        let mut account_scans = std::collections::VecDeque::<AccountCopyScan>::new();
+        let mut deferred_scans =
+            std::collections::VecDeque::<(tokio::time::Instant, AccountCopyScan)>::new();
         let mut roster_open = true;
         loop {
             tokio::select! {
@@ -3200,13 +3216,38 @@ impl Node {
                         None => std::future::pending::<()>().await,
                     }
                 } => {},
+                _ = async {
+                    match deferred_scans.front() {
+                        Some((deadline, _)) => tokio::time::sleep_until(*deadline).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some((_, scan)) = deferred_scans.pop_front() {
+                        account_scans.push_back(scan);
+                    }
+                },
                 _ = online_notify.notified() => {
                     let edges = self.roster.lock().expect("roster lock").take_online_peers();
                     let peers: Vec<_> = edges.into_iter().map(|(peer, observed)| {
                         let ms = observed.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
                         (peer, ms)
                     }).collect();
-                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) {
+                    for (peer, observed) in &peers {
+                        let account = self.roster.lock().expect("roster lock")
+                            .get(&peer.user_id()).filter(|p| p.public == *peer)
+                            .and_then(|p| p.account_id.clone());
+                        if let Some(account) = account
+                            && self.delivery.lock().expect("delivery lock")
+                                .next_account_retry(&account, *observed, None).is_some()
+                        {
+                            account_scans.retain(|scan| &scan.peer != peer);
+                            deferred_scans.retain(|(_, scan)| &scan.peer != peer);
+                            account_scans.push_back(AccountCopyScan {
+                                peer: peer.clone(), account, observed: *observed, after: None,
+                            });
+                        }
+                    }
+                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() {
                         continue;
                     }
                 },
@@ -3240,6 +3281,41 @@ impl Node {
             // Only a successful empty turn may park. Errors fall back to
             // the existing active pace and preserve repair progress.
             idle_repair = None;
+            if let Some(mut scan) = account_scans.pop_front() {
+                let Some(work) = self.runtime_work.admit() else {
+                    return;
+                };
+                let node = self.clone();
+                let attempt = scan.clone();
+                let result = work
+                    .spawn_blocking(move || {
+                        node.prepare_online_account_copy(
+                            &attempt.peer,
+                            &attempt.account,
+                            attempt.observed,
+                            attempt.after,
+                        )
+                    })
+                    .await;
+                let result = result
+                    .map(|work| work.into_inner())
+                    .map_err(|err| err.to_string())
+                    .and_then(|result| result.map_err(|err| err.to_string()));
+                match result {
+                    Ok(Some(key)) => {
+                        scan.after = Some(key);
+                        account_scans.push_back(scan);
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        log::warn!("account device copy deferred: {error}");
+                        #[cfg(test)]
+                        self.trace_account_client(&scan.peer, || "account_copy_deferred".into());
+                        deferred_scans
+                            .push_back((tokio::time::Instant::now() + ACCOUNT_COPY_RETRY, scan));
+                    }
+                }
+            }
             // A new route for an active peer/eligible relay must not wait behind
             // an exchange still blocked on its old endpoint. Refresh timestamps
             // and unrelated peers do not invalidate the bounded control batch.
@@ -3565,7 +3641,8 @@ impl Node {
             // Preserve the circular reconciliation scan and pacing whenever
             // a verified-device or bridge policy can authorize proactive pulls.
             // Check real worker ownership before parking on an empty snapshot.
-            if !has_durable_work
+            if account_scans.is_empty()
+                && !has_durable_work
                 && controls.is_empty()
                 && file_scheduler.workers.is_empty()
                 && file_scheduler.transfers.is_empty()

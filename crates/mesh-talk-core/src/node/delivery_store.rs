@@ -156,6 +156,20 @@ pub(crate) struct OutgoingDelivery {
 }
 
 impl OutgoingDelivery {
+    fn extends(&self, previous: &Self) -> bool {
+        self.logical_id == previous.logical_id
+            && self.conversation == previous.conversation
+            && self.wall_clock == previous.wall_clock
+            && self.sender_account == previous.sender_account
+            && self.recipient_account == previous.recipient_account
+            && self.destinations.len() == previous.destinations.len() + 1
+            && self.destinations.starts_with(&previous.destinations)
+            && self
+                .destinations
+                .last()
+                .is_some_and(|d| d.receipt_eligible && d.account == self.recipient_account)
+    }
+
     fn belongs_to(&self, own: &PublicIdentity, account: &str) -> bool {
         self.sender_account == account
             && self
@@ -459,6 +473,7 @@ pub(crate) enum DeliveryTransaction {
         witness: super::channels::account_self_control::LegacyMemberLeaveWitness,
         events: Vec<Event>,
     },
+    AccountDeviceCopy(Box<DeliveryTransaction>),
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,7 +505,8 @@ impl DeliveryTransaction {
 
     pub(crate) fn body(&self) -> &Self {
         match self {
-            Self::Requested { transaction, .. }
+            Self::AccountDeviceCopy(transaction)
+            | Self::Requested { transaction, .. }
             | Self::GroupRequested { transaction, .. }
             | Self::AccountGroupFile { transaction, .. }
             | Self::AccountInvitation { transaction, .. } => transaction.body(),
@@ -554,7 +570,8 @@ impl DeliveryTransaction {
             return invitation.id;
         }
         match self.body() {
-            Self::Requested { .. }
+            Self::AccountDeviceCopy(_)
+            | Self::Requested { .. }
             | Self::GroupRequested { .. }
             | Self::AccountGroupFile { .. }
             | Self::AccountInvitation { .. } => unreachable!(),
@@ -668,6 +685,7 @@ pub(crate) struct DeliveryStore {
     requests: BTreeMap<[u8; 32], RequestRecord>,
     messages: BTreeMap<EventId, OutgoingDelivery>,
     completed: BTreeMap<EventId, CompletedDelivery>,
+    pending_accounts: BTreeSet<(String, u64, EventId)>,
     retry_by_device: BTreeSet<RetryIndexKey>,
     online_scans: VecDeque<OnlineRetryScan>,
     ready_destinations: BTreeMap<EventId, SendTrigger>,
@@ -924,7 +942,8 @@ impl DeliveryStore {
         }
         for tx in &self.pending {
             let valid = match tx.body() {
-                DeliveryTransaction::Requested { .. }
+                DeliveryTransaction::AccountDeviceCopy(_)
+                | DeliveryTransaction::Requested { .. }
                 | DeliveryTransaction::GroupRequested { .. }
                 | DeliveryTransaction::AccountGroupFile { .. }
                 | DeliveryTransaction::AccountInvitation { .. } => unreachable!(),
@@ -1098,6 +1117,7 @@ impl DeliveryStore {
             requests: BTreeMap::new(),
             messages: BTreeMap::new(),
             completed: BTreeMap::new(),
+            pending_accounts: BTreeSet::new(),
             retry_by_device: BTreeSet::new(),
             online_scans: VecDeque::new(),
             ready_destinations: BTreeMap::new(),
@@ -1417,7 +1437,8 @@ impl DeliveryStore {
             self.journal.sync()?;
             return Ok(tx.id());
         }
-        if matches!(tx.body(), DeliveryTransaction::Outgoing { message, .. } | DeliveryTransaction::OutgoingManifest { message, .. } if self.messages.contains_key(&message.logical_id) || self.completed.contains_key(&message.logical_id))
+        if !matches!(tx, DeliveryTransaction::AccountDeviceCopy(_))
+            && matches!(tx.body(), DeliveryTransaction::Outgoing { message, .. } | DeliveryTransaction::OutgoingManifest { message, .. } if self.messages.contains_key(&message.logical_id) || self.completed.contains_key(&message.logical_id))
         {
             return Err(invalid("delivery message already installed"));
         }
@@ -1621,7 +1642,8 @@ impl DeliveryStore {
         self.validate_group_file_transaction(tx, log)?;
         self.validate_group_invitation_transaction(tx, log)?;
         match tx.body() {
-            DeliveryTransaction::Requested { .. }
+            DeliveryTransaction::AccountDeviceCopy(_)
+            | DeliveryTransaction::Requested { .. }
             | DeliveryTransaction::GroupRequested { .. }
             | DeliveryTransaction::AccountGroupFile { .. }
             | DeliveryTransaction::AccountInvitation { .. } => {
@@ -1761,7 +1783,9 @@ impl DeliveryStore {
                 for prepared in ratchets {
                     ratchet.commit_prepared(prepared)?;
                 }
-                for destination in &message.destinations {
+                for destination in
+                    &message.destinations[message.destinations.len() - ratchets.len()..]
+                {
                     log.append_durable(destination.event.clone())?;
                 }
                 sent.record_durable(entry)?;
@@ -2452,9 +2476,24 @@ impl DeliveryStore {
         | DeliveryTransaction::OutgoingManifest { message, .. } =
             self.pending.last().expect("accepted transaction").body()
         {
-            for destination in &message.destinations {
-                self.ready_destinations
-                    .insert(destination.event.id, SendTrigger::Accepted);
+            let copy = matches!(
+                self.pending.last(),
+                Some(DeliveryTransaction::AccountDeviceCopy(_))
+            );
+            let first = if copy {
+                message.destinations.len() - 1
+            } else {
+                0
+            };
+            for destination in &message.destinations[first..] {
+                self.ready_destinations.insert(
+                    destination.event.id,
+                    if copy {
+                        SendTrigger::PeerOnline
+                    } else {
+                        SendTrigger::Accepted
+                    },
+                );
             }
         }
     }
@@ -2469,6 +2508,30 @@ impl DeliveryStore {
                 .iter()
                 .any(|d| self.ready_destinations.get(&d.event_id) == Some(&SendTrigger::Accepted))
         })
+    }
+
+    pub(super) fn next_account_retry(
+        &self,
+        account: &str,
+        observed: u64,
+        after: Option<(u64, EventId)>,
+    ) -> Option<(u64, EventId)> {
+        use std::ops::Bound::{Excluded, Included};
+        let cutoff = super::node::now_millis().saturating_sub(RETRY_WINDOW_MS);
+        if cutoff > observed {
+            return None;
+        }
+        let start = after.filter(|p| p.0 >= cutoff).map_or(
+            Included((account.to_owned(), cutoff, EventId::new([0; 32]))),
+            |(clock, id)| Excluded((account.to_owned(), clock, id)),
+        );
+        self.pending_accounts
+            .range((
+                start,
+                Included((account.to_owned(), observed, EventId::new([255; 32]))),
+            ))
+            .next()
+            .map(|(_, clock, id)| (*clock, *id))
     }
 
     pub(crate) fn queue_online_retries(
@@ -2815,6 +2878,7 @@ impl DeliveryStore {
                 Ok(false)
             }
             OutboxRecord::Message(message) => match self.messages.get(&message.logical_id) {
+                Some(existing) if message.extends(existing) => Ok(false),
                 Some(existing) if existing != message => {
                     Err(invalid("conflicting delivery metadata"))
                 }
@@ -2875,6 +2939,16 @@ impl DeliveryStore {
         };
         if let Some(id) = changed {
             if let Some(m) = self.messages.get(&id) {
+                if let Some(account) = &m.recipient_account
+                    && m.conversation
+                        == super::conversation::account_conversation_id(&m.sender_account, account)
+                    && m.destinations
+                        .first()
+                        .is_some_and(|d| d.event.kind == EventKind::Message)
+                {
+                    self.pending_accounts
+                        .remove(&(account.clone(), m.wall_clock, id));
+                }
                 for d in &m.destinations {
                     self.retry_by_device.remove(&(
                         d.device.ed25519_pub,
@@ -3131,6 +3205,16 @@ impl DeliveryStore {
         }
         if let Some(id) = changed {
             if let Some(m) = self.messages.get(&id) {
+                if let Some(account) = &m.recipient_account
+                    && m.conversation
+                        == super::conversation::account_conversation_id(&m.sender_account, account)
+                    && m.destinations
+                        .first()
+                        .is_some_and(|d| d.event.kind == EventKind::Message)
+                {
+                    self.pending_accounts
+                        .insert((account.clone(), m.wall_clock, id));
+                }
                 for d in &m.destinations {
                     self.retry_by_device.insert((
                         d.device.ed25519_pub,
@@ -3794,6 +3878,33 @@ impl DeliveryStore {
     }
 
     fn validate_transaction(&self, tx: &DeliveryTransaction) -> Result<(), LogError> {
+        if let DeliveryTransaction::AccountDeviceCopy(inner) = tx {
+            let DeliveryTransaction::Outgoing {
+                message,
+                sent,
+                ratchets,
+            } = inner.as_ref()
+            else {
+                return Err(invalid("invalid account copy"));
+            };
+            if !self
+                .messages
+                .get(&message.logical_id)
+                .is_some_and(|previous| message.extends(previous) || message == previous)
+                || DmEnvelope::decode_ref(&sent.plaintext).is_none()
+                || ratchets.len() != 1
+            {
+                return Err(invalid("unbound account copy"));
+            }
+            self.validate_message(message)?;
+            let mut tail = message.clone();
+            tail.destinations = vec![
+                tail.destinations
+                    .pop()
+                    .ok_or_else(|| invalid("missing account destination"))?,
+            ];
+            return self.validate_outgoing_message(&tail, sent, ratchets);
+        }
         if let Some((input, witness, body)) = tx.invitation_binding() {
             if self.profile.as_ref().is_some_and(|(_, profile)| {
                 profile.device != witness.own.public()
@@ -3813,7 +3924,8 @@ impl DeliveryStore {
         }
 
         match tx.body() {
-            DeliveryTransaction::Requested { .. }
+            DeliveryTransaction::AccountDeviceCopy(_)
+            | DeliveryTransaction::Requested { .. }
             | DeliveryTransaction::GroupRequested { .. }
             | DeliveryTransaction::AccountGroupFile { .. }
             | DeliveryTransaction::AccountInvitation { .. } => {
@@ -4349,7 +4461,8 @@ impl DeliveryStore {
 
 fn metadata_for(tx: &DeliveryTransaction) -> Option<OutboxRecord> {
     match tx.body() {
-        DeliveryTransaction::Requested { .. }
+        DeliveryTransaction::AccountDeviceCopy(_)
+        | DeliveryTransaction::Requested { .. }
         | DeliveryTransaction::GroupRequested { .. }
         | DeliveryTransaction::AccountGroupFile { .. }
         | DeliveryTransaction::AccountInvitation { .. } => {

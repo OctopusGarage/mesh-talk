@@ -301,10 +301,34 @@ impl Node {
         self: &std::sync::Arc<Self>,
         accepted: impl IntoIterator<Item = (PeerRecord, ConversationId)>,
     ) {
-        for (peer, conv) in accepted {
-            self.deliver_direct(&peer, conv).await.ok();
-            self.replicate_to_post_office(conv).await.ok();
-        }
+        use futures_util::{StreamExt, stream};
+
+        // Bound live recipients and retain an attempt for every committed control.
+        // Both routes borrow this operation; cancellation drops their sockets.
+        stream::iter(accepted)
+            .for_each_concurrent(2, |(peer, conv)| async move {
+                let _ = tokio::join!(
+                    self.adaptive_control_timeout(&peer.public, self.deliver_direct(&peer, conv)),
+                    tokio::time::timeout(
+                        super::route_timing::MAX_CONTROL_DEADLINE,
+                        self.replicate_to_post_office(conv),
+                    )
+                );
+            })
+            .await;
+    }
+
+    /// Retained profile revisions already have a recovery owner. Limit the
+    /// entire foreground flush even when the number of eligible devices grows.
+    pub(super) async fn flush_published_profile(
+        self: &Arc<Self>,
+        deliveries: Vec<(PeerRecord, ConversationId)>,
+    ) {
+        let _ = tokio::time::timeout(
+            super::route_timing::MAX_CONTROL_DEADLINE,
+            self.sync_published_device_events(deliveries),
+        )
+        .await;
     }
 
     /// Dial `peer` directly and run one sync round for `conv`. Best-effort: the

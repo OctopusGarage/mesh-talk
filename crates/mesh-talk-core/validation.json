@@ -38,6 +38,8 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "foreground_profile_flush_isolates_slow_device_and_bounds_total_wait",
+            "online_retry_delivers_to_previously_unknown_device_of_recipient_account",
             "control_dispatch_requires_a_successful_single_use_commit",
             "setting_an_avatar_propagates_to_a_peer_account_over_loopback",
             "signed_avatar_reaches_a_peer_through_a_post_office_without_direct_tcp",
@@ -2209,7 +2211,7 @@
         "summary": "Retry immutable delivery work across routed latency with bounded independent control lanes and cancellation-owned tasks.",
         "invariants": [
           {
-            "name": "New outgoing messages admit one first attempt. Only a verified recipient online edge rearms retained messages up to ten days old. Expiry leaves late receipt processing eligible. Exercise online_retry_ regressions across discovery, indexed selection and loopback delivery.",
+            "name": "New outgoing messages admit one first attempt. A verified recipient device online edge rearms retained messages up to ten days old. Account-addressed DMs extend the original pending logical message to newly verified devices of that account. Expiry leaves late receipt processing eligible. Exercise online_retry_ regressions across discovery, indexed selection and loopback delivery.",
             "reference": "docs/scheduled-work.md"
           },
           {
