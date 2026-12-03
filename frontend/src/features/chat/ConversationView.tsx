@@ -353,9 +353,16 @@ export function ConversationView() {
     `${owner}:${authGeneration}:${receptionScope}:${key}`,
   );
   const closeSearchContext = () => {
+    const request = useChat.getState().activeRequest;
     useChat.setState({ searchTarget: null });
     // Let the canonical recent rows replace context before moving their viewport.
-    requestAnimationFrame(() => viewport.jumpToLatest());
+    requestAnimationFrame(() => {
+      if (
+        useChat.getState().activeRequest === request &&
+        useAuth.getState().generation === authGeneration
+      )
+        viewport.jumpToLatest();
+    });
   };
   const ready = useChat((s) => s.ready);
   const bootFailed = useChat((s) => s.bootFailed);
@@ -1136,6 +1143,7 @@ export function ConversationView() {
           onCamera={attachments.openCamera}
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
+            const request = useChat.getState().activeRequest;
             const current = () => {
               const auth = useAuth.getState();
               const conversation = useChat.getState().active;
@@ -1173,7 +1181,14 @@ export function ConversationView() {
                   }) ?? false)
               : admitText(text, replyTo?.id ?? null, expiresAtSend());
             const finish = (accepted: boolean) => {
-              if (accepted && current()) {
+              if (
+                accepted &&
+                current() &&
+                useChat.getState().activeRequest === request
+              ) {
+                if (useChat.getState().searchTarget?.key === key)
+                  closeSearchContext();
+                else viewport.jumpToLatest();
                 setExpiryDurationMs(null);
                 setReply(null);
                 setPrefill(null);

@@ -206,6 +206,18 @@ test.describe("Mesh-Talk UI flow", () => {
         ),
       )
       .toBeLessThan(48);
+
+    await log.hover();
+    await page.mouse.wheel(0, -10_000);
+    await expect(jump).toBeVisible();
+    await box.fill("sent while reading history");
+    await box.press("Shift+Enter");
+    await expect(jump).toBeVisible();
+    await box.press("Enter");
+    await expect(
+      log.getByText("sent while reading history", { exact: true }),
+    ).toBeInViewport();
+    await expect(jump).toBeHidden();
   });
 
   test("initial variable-height history keeps latest navigation available across resize", async ({
@@ -627,6 +639,12 @@ test.describe("Mesh-Talk UI flow", () => {
       "exact-two",
     );
     await expect(page.locator('[data-message-id="exact-one"]')).toBeVisible();
+    const composer = page.getByTestId("composer-input");
+    await composer.fill("sent from search history");
+    await composer.press("Enter");
+    await expect(
+      page.getByRole("log").getByText("sent from search history", { exact: true }),
+    ).toBeInViewport();
   });
 
   test("unavailable exact search context stays in the dialog with useful feedback", async ({
