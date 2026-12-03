@@ -21,7 +21,7 @@ text while the clipboard still holds this app's copy.
 Privacy & security shows the acknowledged device settings separately from an
 unapplied preset. It also shows whether saved login is enabled, the local agent's
 actual running status, and the number of selected conversations. **Manage agent
-access** opens its existing General settings editor; viewing or retrying the
+access** opens the **Agent access** settings page; viewing or retrying the
 status does not grant or revoke access. A status-read failure remains unknown.
 
 Agent authorization may be temporary or continuous. Its expiry and renewal
@@ -149,7 +149,7 @@ memory after display.
 
 ## Network privacy and contact lists
 
-**Settings → Connection & delivery → Invisible mode** stops public presence
+**Settings → Network & delivery → Invisible mode** stops public presence
 announcements. Accounts you manually allow under **Reply permissions**, and
 accounts you contact first, can reach you while invisible. Existing joined
 groups keep group-only access. The permission list is saved for the signed-in
@@ -157,7 +157,7 @@ user on this device; it does not sync to other devices. Offline relay delivery
 requires a manually allowed trusted relay account. Invisible mode is not IP
 anonymity: old packets and a network port scan can still reveal the device.
 
-The same **Connection & delivery** page separates:
+The same **Network & delivery** page separates:
 
 - **Use post offices**: master switch for relay data and directory participation.
 - **Send / Receive through post offices**: independent content directions. Sending

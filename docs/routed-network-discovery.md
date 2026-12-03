@@ -127,7 +127,7 @@ python3 scripts/e2e-network-handoff.py --image <linux-runtime-image> \
 1. Establish the actual permitted IP route outside Mesh Talk.
 2. Run compatible Mesh Talk nodes and allow the target discovery UDP port plus
    its advertised TCP listener through the relevant ACL/firewall.
-3. In **Settings → Connection & delivery**, select **Device discovery scope →
+3. In **Settings → Network & delivery**, select **Device discovery scope →
    Local and routed networks**. Automatic discovery uses available local VPN
    clients; **Connection → Rescan** refreshes their inventories. If automatic
    discovery is unavailable, choose **Add device address…** and enter the other

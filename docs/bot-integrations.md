@@ -323,7 +323,7 @@ for manually managed clients. Settings takes precedence after an explicit choice
 
 ## Revoke, inspect and stop
 
-Desktop General settings also shows recent activity for the **Local agent
+**Settings → Agent access** shows recent activity for the **Local agent
 interface**. It includes recent accepted and retried sends, with time and target
 conversation, without message bodies, credentials or raw retry keys. Acceptance
 does not prove recipient delivery. The view contains at most 20 sends from the existing seven-day audit window

@@ -103,7 +103,7 @@ for connection issues.
 
 The interface supports English, Spanish, Portuguese, Japanese, Korean, Simplified
 Chinese, Traditional Chinese and Cantonese. Change it in
-**Settings → General → Language**; see [language preferences](docs/help/topics/language.md).
+**Settings → Appearance & language → Language**; see [language preferences](docs/help/topics/language.md).
 The website offers the same choices. Help articles are currently written in English.
 
 ### Build from source

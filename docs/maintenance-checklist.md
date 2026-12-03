@@ -95,7 +95,7 @@ for executable test selection.
 | Add/move a module, test, guide, script or workflow                             | M04, M16–M17, M20; update the owning implementation map if decisions move                        |
 | Receive stale documentation, incorrect AI answers or missing-selector evidence | Follow the cited claim back to its owner, then select every affected representation and consumer |
 
-For example, renaming **Connection & delivery** affects the setting UI and locale
+For example, renaming **Network & delivery** affects the setting UI and locale
 strings, manual steps/targets, online/offline help, screenshots and associated
 tests. Regenerate the AI exports from the updated manual rather than editing a
 second LLM-only instruction. A new relay limit also affects its owning network

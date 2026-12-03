@@ -124,7 +124,7 @@ A sticker library:
 
 A sticker pack has 1–100 stickers. Each sticker ID is unique within its pack, uses lowercase letters, digits, underscores, or hyphens, and is at most 40 characters. `fallback` is required, at most eight Unicode code points, and appears when a recipient has not installed the same pack. New sends snapshot the selected sticker image and a short semantic label, then deliver them as encrypted media with a pack/sticker identity and fallback. Choose a concise label that describes the emotion or situation, such as `Wave` or `静下心`; it is used in conversation previews and quoted replies, not the source filename. Recipients do not need to install the pack to view the image. Older ID-only messages still depend on an installed matching pack. Google Noto is a removable 40-sticker pack available from the marketplace. Older unprefixed Noto messages retain emoji fallbacks when the pack is removed. Noto Favorites has been retired from the active catalog; existing installations and messages remain usable.
 
-Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
+Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
 
 ### Build and check your ZIP
 
@@ -361,7 +361,7 @@ pack format.
 
 ## App icon
 
-In **Settings → Appearance → App icon**, import a PNG up to 4 MiB and
+In **Settings → Appearance & language → App icon**, import a PNG up to 4 MiB and
 2048 × 2048 pixels, or restore the default. Mesh Talk stores a copy on the
 current computer so the original file can be moved. The icon preference is
 local to the installation.
@@ -373,7 +373,7 @@ Mesh Talk. Application bundles and the system tray keep their bundled icons.
 
 ## Desktop app icon libraries
 
-Open **Settings → Appearance → App icon → Browse icon packs**. Choose a design
+Open **Settings → Appearance & language → App icon → Browse icon packs**. Choose a design
 to apply all artwork supplied by that design. macOS supports the Dock and menu
 bar status icon. Windows supports the Mesh Talk desktop shortcut, system tray,
 and live window icon. Linux supports the tray and live window where the desktop
