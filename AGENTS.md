@@ -92,9 +92,8 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 ## Coding Style & Naming Conventions
 
 - Rust: `cargo fmt` (4-space, `snake_case` modules, `UpperCamelCase` types) +
-  **`cargo clippy --all-targets -- -D warnings`** (must match CI — `--all-targets` covers
-  tests/benches).
-- Frontend: `npm run format` (Prettier) + `npm run lint` (ESLint flat config).
+  **`make lint`** (`cargo clippy --workspace --all-targets -- -D warnings`).
+- From `frontend/`: `npm run format` (Prettier) + `npm run lint` (ESLint flat config).
 - Write documentation and reusable prompts in English unless a specific exception is needed.
 - Reference `specifications/development_conventions.md` for naming nuances.
 

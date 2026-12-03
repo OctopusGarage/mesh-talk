@@ -61,7 +61,7 @@ each layer. The [script index](scripts/README.md) lists the entry points.
 ## Coding style
 
 - **Rust**: `cargo fmt` (4-space indent, `snake_case` modules, `UpperCamelCase`
-  types) and `cargo clippy --all-targets -- -D warnings`. Keep unit tests inline in a
+  types) and `make lint`. Keep unit tests inline in a
   `#[cfg(test)] mod tests`.
 - **Frontend**: `npx prettier --write src/` in `frontend/`.
 - Match the surrounding code; see `specifications/development_conventions.md`.
@@ -85,9 +85,10 @@ Quick local equivalents are wrapped in the **`/audit`** Claude command.
 Use the [canonical glossary](CONTEXT.md) and [DDD conventions](docs/domain-design.md)
 for domain terms, identity kinds and identifier translations. See
 [module ownership](docs/module-boundaries.md) for layering and
-[`AGENTS.md`](AGENTS.md) for repository conventions. The frontend talks
-to the backend only through Tauri `commands`; networking changes (`udp`, `tcp`,
-discovery, reconnection) should mirror the docs under `specifications/`.
+[`AGENTS.md`](AGENTS.md) for repository conventions. The frontend invokes Tauri
+commands and subscribes to host events. Follow the [event-driven design guide](docs/event-driven-design.md)
+when adding a listener and the [network design reference](docs/network-design-reference.md)
+when changing discovery or transport.
 
 ## Commit & pull request guidelines
 
