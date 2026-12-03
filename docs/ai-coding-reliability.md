@@ -58,6 +58,8 @@ correctness rules below; a smaller resource chart does not prove preserved recov
 | Locks, callbacks, synchronous dispatch, UI freezes                       | [R01](#r01-lock-order-and-reentrant-calls), [R02](#r02-thread-and-scheduler-progress), [R10](#r10-evidence-that-exercises-the-failure)                |
 | Background work, native providers, logout, shutdown or cancellation      | [R02](#r02-thread-and-scheduler-progress), [R03](#r03-actual-work-owns-its-lifetime), [R06](#r06-exact-authority-and-stale-completions)               |
 | Network requests, retries, polling, queues or batches                    | [R03](#r03-actual-work-owns-its-lifetime), [R04](#r04-deadlines-cover-the-whole-operation), [R05](#r05-bounded-work-must-also-make-progress)          |
+| A paged worker keeps running but never reaches the end | [Unfinished pages and fairness across turns](#unfinished-pages-and-fairness-across-turns) · [Repeated preparation and finite recovery](#repeated-preparation-and-finite-recovery) |
+| A passing test misses the failure seen in production | [Fixtures that bypass production paths](#fixtures-that-bypass-production-paths) · [Test selection and browser observations](#test-selection-and-browser-observations) |
 | React effects, IPC reads, dialogs, optimistic updates or mutation status | [R06](#r06-exact-authority-and-stale-completions), [R07](#r07-observation-is-not-mutation-ownership), [R10](#r10-evidence-that-exercises-the-failure) |
 | Storage, settings, imports, deletion or recovery                         | [R06](#r06-exact-authority-and-stale-completions), [R08](#r08-durable-state-and-failure-semantics), [R09](#r09-bound-input-and-resource-use)          |
 | IPC/API inputs, files, media or protocol changes                         | [R06](#r06-exact-authority-and-stale-completions), [R08](#r08-durable-state-and-failure-semantics), [R09](#r09-bound-input-and-resource-use)          |
@@ -495,6 +497,8 @@ and [group invitation tests](../crates/mesh-talk-core/src/node/account_group/tes
 
 ## R05: Bounded work must also make progress
 
+### Admission and retry deadlines
+
 When an online transition is consumed once, retain the selected device and scan
 cursor across transient local errors. Exercise recovery with the original device
 still online and two pending items. Reconnecting the fixture can hide lost work.
@@ -585,6 +589,8 @@ bounded custody cursor even when their chunks have a separate transport owner.
 Keep record custody distinct from complete file-byte availability in UI details.
 For mixed-kind indexed pages, bound each covering range before merging so a
 small status page cannot sort the whole retained history.
+
+### Missed wakes and incomplete observations
 
 When replacing fast polling with sparse recovery, preserve the progress that the
 old poll accidentally supplied. A completed record is not active demand, but a
@@ -693,6 +699,8 @@ The
 [group-file authorization regression](../crates/mesh-talk-core/src/node/group_file_authorization_tests.rs)
 holds a real stale checkpoint, checks quiet backoff, then drives the actual
 checkpoint owner and verifies continuation before the deadline expires.
+
+### Shared budgets and eligibility checks
 
 Bound work across owners as well as inside a page. One physical mailbox must not
 be rescanned by every outgoing attachment merely because its export conversation
@@ -846,6 +854,8 @@ source and authenticated mailbox. Test both the complete caller and an append
 after cache eviction by counting actual relay requests. See the
 [mailbox regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_tests.rs).
 
+### Unfinished pages and fairness across turns
+
 A deferred cursor with no remote continuation still owns local work. Retain it
 in the scheduler queue beneath its exact retry deadline; retaining a timestamp
 in an unreachable checkpoint loses recovery. The account document contention
@@ -994,6 +1004,8 @@ older disabled observation. The participant regression
 `routed_inventory_disclosure_change_during_read_remains_pending` holds that read
 and advances activation before releasing it.
 
+### Pending demand and unavailable dependencies
+
 Separate remembered routes, fresh availability and synchronization demand. A
 certificate or cached endpoint permits neither an assumption of online presence
 nor endless bulk retries. Scope private authenticated availability to the exact
@@ -1071,6 +1083,8 @@ advisory selection into a grant. Keep fallible pages, current membership and
 replica checks, and final exchange authority. The [file recovery regressions](../crates/mesh-talk-core/src/node/serving.rs)
 count real offer/scope queries across multiple peers and retain direct fallback,
 read failure recovery, replica opt-out, membership removal and source rotation.
+
+### Repeated preparation and finite recovery
 
 Compare repeated exact queries with their first preparation too. A metadata-only
 probe cache does not eliminate selection reconstruction in a different request
@@ -2106,6 +2120,8 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 ## R10: Evidence that exercises the failure
 
+### Failure injection and observable outcomes
+
 For a synchronous notification shared by independent consumers, inject a failing
 listener before a healthy one. The [invalidation tests](../frontend/src/lib/events.test.ts)
 check delivery order and publisher progress; the [activation tests](../frontend/src/lib/recoveryRefresh.test.ts)
@@ -2266,6 +2282,8 @@ finishes. Per-instance first-poll and actual-join controls distinguish isolated
 startup from ordinary ambient startup. This does not prove the cause of a past
 send timeout or qualify production behavior under network pressure.
 
+### Test selection and browser observations
+
 Bind executable probes to the owning package, target kind and complete test
 identity, and require exactly one runnable match. A matching binary basename is
 not authority: Cargo can emit library and binary targets with the same name,
@@ -2413,6 +2431,8 @@ same control. The viewport unit regressions cover delayed geometry, disclosure
 reveal and insertion/resize pinning under reader intent; real browser delivery
 and media scenarios qualify the virtualizer interaction.
 
+### Fixtures that bypass production paths
+
 Raw storage injection in concurrency fixtures must publish through the normal
 owner notification before requiring a peer's unrelated scope to settle. Preserve
 the protected in-flight page, exact inventory assertions and original latency
@@ -2521,6 +2541,8 @@ and recipient installation in timing evidence; a publication-begin trace is not
 proof of completion. Preserve bounded owner-phase diagnostics through recovery
 without extending the measured deadline or warming away the required cold work.
 
+### Test deadlines and workload size
+
 A progressing serial test partition can exhaust its job watchdog without a hung
 case. Equal case counts do not imply equal cost when a runner groups cases by
 worker options before sharding. The [Chromium inventory owner](../scripts/evals/chromium-evidence.mjs)
@@ -2590,6 +2612,8 @@ and terminal deliveries plus concurrent live and duplicate signals; repeated
 extra rows only multiply traced render work. Keep the separate large-history
 window case and deterministic announcement-coalescing/deduplication tests in
 [conversation reception](group-conversation-reception.md).
+
+### Deterministic stalls and recovery
 
 Use barriers, deferred promises, injected provider/storage stalls and controlled
 clocks at the actual boundary. Prefer an observable progress assertion to an
@@ -2720,6 +2744,8 @@ retain separate live-provider mutation and re-comparison coverage.
 Timeout diagnostics retain pending/error results instead of unwrapping another
 history query and masking the primary failure.
 
+### Connection state and fixture preconditions
+
 An offline fixture that needs prompt connection failure must own and observe
 actual transport closure; reserving a TCP port does not guarantee refusal or
 retire a pending dial. The [own-copy fixture](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
@@ -2841,6 +2867,8 @@ Before holding unrelated work in a full-host regression, observe the listener's
 actual accept admission. Spawning a child is not proof it has been polled; work
 in a scheduler-local slot may remain unavailable to other workers. Keep startup
 readiness separate from the measured held-work progress condition.
+
+### Bounded diagnostics and reproducible evidence
 
 A deadlock regression must not hang its own runner: bound coordination, arrange
 fixture release even when assertions fail, and use an isolated process with an

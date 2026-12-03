@@ -81,7 +81,7 @@ review before renaming.
    - Consider workspace organization for multi-crate projects
 2. **Git Hooks**:
    - The pre-commit hook checks repository hygiene, staged whitespace and source formatting
-   - Run affected tests during development; run the full suite before PR submission
+   - Run affected tests during development. Follow the [validation stages](../docs/testing-feedback-loop.md#validation-stages-and-agent-responsibilities) for publication and merge.
 
 ## Git Workflow
 

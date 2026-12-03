@@ -30,8 +30,9 @@ Common loops:
 ```bash
 make tauri-dev      # run the desktop app (backend + frontend) with hot reload
 make frontend-dev   # frontend only (Vite dev server)
+# Give each CLI node its own directory for its identity, account and history.
 cargo run -p mesh-talk-core --bin mesh-talk-node -- \
-  --keystore /tmp/alice.keystore --password pw --name alice
+  --keystore /tmp/mesh-talk-alice/device.keystore --password pw --name alice
 ```
 
 ## Build, test, lint
@@ -41,7 +42,7 @@ cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 | `make build`                                                                   | `cargo build --release`                                             |
 | `make test-focused TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` | Affected Rust unit tests during development                         |
 | `cd frontend && npm test -- src/features/chat/settingsDialogSession.test.ts`   | Affected frontend unit test file                                    |
-| `make test`                                                                    | Full Rust workspace suite before PR submission or in CI             |
+| `make test`                                                                    | Full Rust workspace suite, run locally or in CI before merge             |
 | `make e2e`                                                                     | Multi-process backend E2E (real `mesh-talk-node` rigs over UDP/TCP) |
 | `make lint`                                                                    | `cargo clippy --workspace --all-targets -- -D warnings`             |
 | `make format`                                                                  | `cargo fmt` + `prettier` on the frontend                            |
@@ -97,8 +98,10 @@ discovery, reconnection) should mirror the docs under `specifications/`.
   e.g. `feat(network): …`, `fix(contacts): …`. See
   `specifications/git_standards.md`.
 - Squash WIP commits; link related issues.
-- Run `make check` before requesting review, and state the validation commands
-  you ran in the PR (minimum `make test`).
+- Run the affected checks and record the commands, results and remaining evidence in the PR.
+  Publish the committed candidate with `./scripts/create-pr.sh -- <gh pr create options>`.
+  See the [validation stages](docs/testing-feedback-loop.md#validation-stages-and-agent-responsibilities)
+  for optional full local preflight and required checks before merge.
 - Networking changes should ship an integration assertion proving discovery or
   relay behavior.
 
