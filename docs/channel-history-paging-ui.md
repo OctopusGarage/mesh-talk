@@ -1,3 +1,12 @@
-Group history requests one recent remote page when opened. Older pages require an explicit action using the opaque returned cursor. Preparing, blocked, offline and reset states permit manual retry; unsupported peers are not retried automatically. Closing or changing scope discards pending UI completions.
+# Group history paging
 
-The remote paging API is separate from the existing local history display window: the dialog still projects at most 500 local messages. Paging does not imply that the UI displays the entire remote backlog. Account history remains local only.
+Opening group history requests one recent page from a remote peer. To load an
+older page, the user requests it explicitly. The client passes the opaque cursor
+from the previous response.
+
+Users can retry a request in the preparing, blocked, offline or reset state.
+The client skips automatic retries for unsupported peers. Closing the dialog or
+switching scope discards pending results from the previous view.
+
+The dialog displays up to 500 local messages, even when more remote pages are
+available. Account history uses only local data.

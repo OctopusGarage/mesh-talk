@@ -293,7 +293,6 @@ keys or guarantee erasure of browser, operating-system or process memory.
 For implementation details, see [the architecture](ARCHITECTURE.md). For backup
 limits, see [backup and recovery](backup-recovery.md).
 
-
 ## Personal communication controls
 
 Approved contacts only is opt-in for unsolicited personal messages, calls and

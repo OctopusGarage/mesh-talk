@@ -49,26 +49,13 @@ cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 
 ### Test layers
 
-1. **Unit** — `cargo test -p mesh-talk-core --lib` (fast: test builds use cheap KDF
-   params via `cfg(test)` / the `fast-test-kdf` feature, so the security KDF is real in
-   release but instant in tests).
-2. **Backend E2E** — `make e2e`: the `#[ignore]`d multi-process rigs (two-node DM,
-   history-across-restart, post-office offline delivery). Run for explicit validation,
-   PR/release gates, or CI (`e2e-backend.yml`).
-3. **UI E2E** — `cd frontend && npm run e2e`: Playwright drives the real React app against
-   mocked Tauri IPC and walks the full business flow. It includes large-roster stress,
-   keyboard and touch checks, theme snapshots with explicit pack fixtures, and representative WCAG A/AA scans.
-   Add stable `data-testid` selectors for controls exercised by browser tests. CI runs
-   them in `e2e-ui.yml`.
-4. **Fuzz** — `cargo check --manifest-path fuzz/Cargo.toml --bins` compiles the decoder
-   targets on stable Rust. The weekly or manual Fuzz workflow runs them under nightly
-   libFuzzer; see [`fuzz/README.md`](fuzz/README.md).
+Use the [testing guidelines](specifications/testing_guidelines.md) for unit test placement
+and focused commands. Backend E2E exercises real node processes over UDP and TCP.
+Playwright drives React with mocked Tauri IPC. Use the [platform guide](docs/platform-validation.md)
+for native WebView checks and the [fuzz guide](fuzz/README.md) for decoder testing.
 
-> **CPU note.** `.cargo/config.toml` caps `jobs`/`RUST_TEST_THREADS` so a parallel build
-> doesn't saturate the machine; for ad-hoc runs prefer `cargo test -- --test-threads=2`.
-> Filter while iterating with the `make test-focused` selectors above.
-> See the [feedback loop](docs/testing-feedback-loop.md)
-> and [script index](scripts/README.md) for the gate triggers.
+The [testing feedback loop](docs/testing-feedback-loop.md) explains when to run
+each layer. The [script index](scripts/README.md) lists the entry points.
 
 ## Coding style
 

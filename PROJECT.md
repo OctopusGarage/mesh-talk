@@ -28,6 +28,3 @@ vendor-operated account service is required.
 - Preserve full device/account bindings, cryptographic domains and versioned wire contracts.
 - Run affected tests during development; reserve comprehensive gates for explicit requests, PR/review and CI.
 - Update the owning guide when behavior changes. Personal plans and temporary evidence remain untracked.
-
-This entry point provides navigation. Detailed feature inventories, technology
-versions and implementation history belong to their references and Git history.

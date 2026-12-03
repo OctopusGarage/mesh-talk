@@ -591,7 +591,6 @@ No additional package-version planner or automatic commit-list body is required.
 supports reviewing draft content and assembling assets before publication. The existing
 artifact/source checks and immutable publication path continue to own that transition.
 
-
 [VS Code Insiders](https://code.visualstudio.com/insiders/) demonstrates an explicit daily
 experimental channel; [Zed's release policy](https://zed.dev/faq) separates early access from
 stability, and [RustDesk's Nightly workflow](https://github.com/rustdesk/rustdesk/blob/master/.github/workflows/flutter-nightly.yml)

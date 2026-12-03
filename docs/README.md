@@ -1,17 +1,9 @@
 # Documentation
 
-This is the navigation hub for Mesh-Talk's current guides, technical references, and
-validation guidance. Start with the path that matches your task. The
-[documentation guidelines](DOCUMENTATION_GUIDELINES.md) explain where new information
-belongs and how to keep the site, README, and guides aligned.
-
-Use the [project decision log](decisions.md) to find or record conclusions
-that affect future work. Deferred product requirements are recorded in the
-[product roadmap](roadmap.md).
-
-For feature changes or a maintenance sweep, use the
-[change alignment checklist](maintenance-checklist.md). It maps maintained
-surfaces to their owners, change triggers, evidence and follow-up records.
+Start with the task table below. For design decisions, see the [decision log](decisions.md);
+for deferred work, see the [roadmap](roadmap.md). When changing a feature, use the
+[maintenance checklist](maintenance-checklist.md) to identify affected surfaces and the
+[documentation guidelines](DOCUMENTATION_GUIDELINES.md) to choose where to write.
 
 | I want to…                                    | Start here                                                   | Continue with                                                                                                                                    |
 | --------------------------------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -131,7 +123,7 @@ subscriptions and incoming HTTP webhooks are later stages.
 | [`CONTRIBUTING.md`](../CONTRIBUTING.md)                                                       | How to set up, build, test, and submit changes.                                                                |
 | [`docs/module-boundaries.md`](module-boundaries.md)                                           | Maintained feature owners, reuse seams, sidebar modules and coordination rules for parallel development.       |
 | [`specifications/development_conventions.md`](../specifications/development_conventions.md)   | Coding standards, naming, error handling, performance, cross-platform conventions.                             |
-| [`specifications/testing_guidelines.md`](../specifications/testing_guidelines.md)             | The three test layers — inline unit, multi-process backend E2E, Playwright UI E2E.                             |
+| [`specifications/testing_guidelines.md`](../specifications/testing_guidelines.md)             | Test placement, focused commands and evidence by layer.                             |
 | [`docs/testing-feedback-loop.md`](testing-feedback-loop.md)                                   | Focused local test commands, module boundaries, and full-gate triggers.                                        |
 | [`docs/ci-maintenance.md`](ci-maintenance.md)                                                 | CI cost and reliability decisions, safe reuse, coverage-preserving refactoring and regression prevention.      |
 | [`docs/build-retention.md`](build-retention.md)                                               | Shared build archives, compiler-cache budget, worktree discovery, and cleanup coordination.                    |
@@ -194,8 +186,3 @@ retains retired records without presenting them as current documentation.
 | [`docs/ARCHITECTURE.md` § Security posture](ARCHITECTURE.md#8-security-posture-summary) | Crypto primitives, domain separation, forward secrecy, and known limitations by design.                              |
 | [`docs/evals/prompts/independent-review.md`](evals/prompts/independent-review.md)       | Clone-and-review steps plus a copyable English prompt for an evidence-based AI-assisted security and product review. |
 | [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md)                                           | Community conduct expectations.                                                                                      |
-
-The `docs/evals/` directory contains maintained evaluation inputs. Feature guides
-and the architecture reference own current behavior; verify changes against code.
-Keep temporary plans, investigations and research under ignored `tmp/`.
-Promote lasting decisions into the owning guide; Git history retains retired reports.

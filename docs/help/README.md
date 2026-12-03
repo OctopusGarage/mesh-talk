@@ -14,11 +14,13 @@ and the technical [documentation map](../README.md).
 | --------------------------------------- | ---------------------------------------------------- |
 | Understand capabilities and limitations | [About Mesh-Talk](topics/about-mesh-talk.md)         |
 | Get started                             | [Start using Mesh-Talk](topics/first-run.md)         |
+| Change your name or avatar              | [Profile](topics/profile.md)                         |
 | Find another person                     | [Find people on your network](topics/find-people.md) |
 | Connect another site                    | [Connect across networks](topics/routed-networks.md) |
 | Set up offline delivery                 | [Use post offices](topics/post-offices.md)           |
 | Understand pending or failed messages   | [Message delivery](topics/delivery.md)               |
 | Share attachments                       | [Send and receive files](topics/send-files.md)       |
+| Capture a screenshot                    | [Screenshots](topics/screenshots.md)                 |
 | Choose where files are saved            | [Download folder](topics/download-location.md)       |
 | Start a group or catch up on messages   | [Channels](topics/channels.md)                       |
 | Try calling                             | [Experimental calls](topics/calls.md)                |
@@ -30,14 +32,11 @@ and the technical [documentation map](../README.md).
 | Search or retain local messages         | [History](topics/history.md)                         |
 | Keep a recoverable copy                 | [Backup and restore](topics/backup.md)               |
 | Change theme or wallpaper               | [Appearance](topics/appearance.md)                   |
+| Install customization packs             | [Customization packs](topics/customization-packs.md) |
 | Let a local agent send updates          | [Local agent access](topics/local-agent-access.md)   |
 | Change language or startup behavior     | [General settings](topics/language.md)               |
 | Install a newer release                 | [Updates](topics/updates.md)                         |
 | Investigate connectivity                | [Diagnostics](topics/diagnostics.md)                 |
-
-Additional tasks: [change your name and avatar](topics/profile.md),
-[capture a screenshot](topics/screenshots.md), and
-[install customization packs](topics/customization-packs.md).
 
 ## Ask an external AI
 

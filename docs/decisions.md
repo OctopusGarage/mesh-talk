@@ -164,10 +164,8 @@ The existing frontend history projection already defaults to 200 records in
 `frontend/src/store/conversationHistory.ts`. No seven-day retention filter or
 cryptographic/control-event truncation is introduced.
 
-Legacy budget exhaustion can interrupt an old-peer exchange; that channel is
-retired and follows the existing transport retry policy. It is not recycled as a
-clean `Limited` range turn. New-profile `More`/`Limited` retain the explicit fair
-continuation/sparse-repair behavior described above.
+For legacy exchange failures and range-turn continuation, see the
+[indexed range budget](performance-requirements.md#indexed-range-preparation-and-continuation).
 
 ### Separate recent navigation from causal completeness
 
@@ -318,7 +316,6 @@ threshold to trigger investigation. Record the effective workload alongside
 the OS counters. Keep repeated custody probes on the shared relay pager, with
 a demand-grown 16 MiB cache target inside the headless memory budget.
 See [headless post-office nodes](performance-requirements.md#headless-post-office-nodes).
-
 
 ## Reuse confirmed mailbox dispatch across ordinary appends
 
