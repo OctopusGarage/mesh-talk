@@ -120,6 +120,8 @@
         "failed",
         "receipt",
         "read receipt",
+        "forward messages",
+        "转发消息",
         "消息未送达",
         "发送失败",
         "已读",
