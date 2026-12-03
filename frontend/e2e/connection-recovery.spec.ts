@@ -38,9 +38,17 @@ test("connection details distinguish load failure from an empty network", async 
   await expect(dialog.getByRole("alert")).toContainText(
     "Couldn’t load network details",
   );
+  await page.getByTestId("diagnostics-tab-help").click();
+  await expect(dialog.getByText(/netsh advfirewall/)).toHaveCount(0);
+  await expect(page.getByTestId("diagnostics-offline-connect")).toBeVisible();
+  await page.getByTestId("diagnostics-tab-overview").click();
   await dialog.getByRole("button", { name: "Retry" }).click();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByText("Discovery port")).toBeVisible();
+  await page.getByTestId("diagnostics-tab-help").click();
+  await expect(dialog.getByText(/netsh advfirewall/)).toContainText(
+    "protocol=TCP localport=47101",
+  );
 });
 
 test("a late network load cannot replace details after reopening", async ({

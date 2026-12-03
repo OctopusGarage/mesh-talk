@@ -132,6 +132,8 @@ bridges have different reachability requirements.
      path to the peer or post office is up
 
 2. **Firewall Settings**
+   - If network details fail to load, use **Overview → Retry** in Diagnostics.
+     **Troubleshoot** shows port-specific firewall commands once the ports are known.
    - Allow the actual TCP listening port shown at startup or in Diagnostics;
      the CLI can use a fixed `--port` when a firewall rule needs one
    - Allow discovery UDP on the configured discovery port (47474 for a participant; 47478 for routed post-office discovery)

@@ -627,8 +627,9 @@ function CommandLine({ cmd }: { cmd: string }) {
 function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
   const { t } = useTranslation();
   const [offlineOpen, setOfflineOpen] = useState(false);
-  const udp = info?.discovery_port ?? 47474;
-  const tcp = info?.listen_tcp_port ?? 0;
+  const udp = info?.discovery_port;
+  const tcp = info?.listen_tcp_port;
+  const hasPorts = !!udp && !!tcp;
   const noNetwork = info?.interfaces.length === 0;
   const app = "mesh-talk";
   return (
@@ -636,9 +637,11 @@ function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
       icon={<ShieldAlert className="h-4 w-4" />}
       title={t("diagnostics.troubleshoot")}
     >
-      <p className="text-xs leading-relaxed text-muted-foreground">
-        {t("diagnostics.troubleshootHint", { udp, tcp })}
-      </p>
+      {hasPorts && (
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {t("diagnostics.troubleshootHint", { udp, tcp })}
+        </p>
+      )}
       <Button
         variant="secondary"
         size="sm"
@@ -654,25 +657,29 @@ function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
         noNetwork={noNetwork}
       />
       <div className="space-y-3">
-        <div className="space-y-1">
-          <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            Windows
-          </p>
-          <CommandLine
-            cmd={`netsh advfirewall firewall add rule name="${app} UDP discovery" dir=in action=allow protocol=UDP localport=${udp}\nnetsh advfirewall firewall add rule name="${app} TCP" dir=in action=allow protocol=TCP localport=${tcp}`}
-          />
-        </div>
-        <div className="space-y-1">
-          <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            Linux (ufw / firewalld)
-          </p>
-          <CommandLine
-            cmd={`sudo ufw allow ${udp}/udp comment '${app} discovery'\nsudo ufw allow ${tcp}/tcp comment '${app}'`}
-          />
-          <CommandLine
-            cmd={`sudo firewall-cmd --add-port=${udp}/udp --permanent\nsudo firewall-cmd --add-port=${tcp}/tcp --permanent\nsudo firewall-cmd --reload`}
-          />
-        </div>
+        {hasPorts && (
+          <>
+            <div className="space-y-1">
+              <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                Windows
+              </p>
+              <CommandLine
+                cmd={`netsh advfirewall firewall add rule name="${app} UDP discovery" dir=in action=allow protocol=UDP localport=${udp}\nnetsh advfirewall firewall add rule name="${app} TCP" dir=in action=allow protocol=TCP localport=${tcp}`}
+              />
+            </div>
+            <div className="space-y-1">
+              <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                Linux (ufw / firewalld)
+              </p>
+              <CommandLine
+                cmd={`sudo ufw allow ${udp}/udp comment '${app} discovery'\nsudo ufw allow ${tcp}/tcp comment '${app}'`}
+              />
+              <CommandLine
+                cmd={`sudo firewall-cmd --add-port=${udp}/udp --permanent\nsudo firewall-cmd --add-port=${tcp}/tcp --permanent\nsudo firewall-cmd --reload`}
+              />
+            </div>
+          </>
+        )}
         <div className="space-y-1">
           <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
             macOS
