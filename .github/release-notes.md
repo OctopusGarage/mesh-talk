@@ -1,7 +1,7 @@
 ## Mesh-Talk `__TAG__`
 
 End-to-end-encrypted LAN messenger (Rust + Tauri 2 + React). No central server or
-sign-up — peers on the same local network discover each other over signed broadcasts and chat
+sign-up — peers on the same local network discover each other through signed UDP multicast announcements and chat
 directly with forward secrecy. Includes 1:1 DMs, group channels, file sharing, reactions,
 replies, @mentions, search, and multi-device.
 
@@ -108,12 +108,10 @@ gh attestation verify mesh-talk___TAG___<os>_<arch>.zip --repo '__REPOSITORY__' 
 
 ### First run (unsigned app)
 
-- **macOS**: right-click the app → **Open** (first time only). If it's blocked as "damaged",
-  clear the quarantine flag. Use the **full path** `/usr/bin/xattr` — a Homebrew or Conda `xattr`
-  earlier in your `PATH` can shadow the system one and won't accept `-r`:
-  `/usr/bin/xattr -dr com.apple.quarantine /Applications/mesh-talk.app`
-- **Windows**: SmartScreen → **More info** → **Run anyway**.
-- **Linux**: `chmod +x *.AppImage` and run it, or install the `.deb` / `.rpm`.
+On macOS and Windows, the installer can trigger a publisher warning. Follow
+**Verifying your download** above before opening the package. If verification
+fails, discard the download and obtain a fresh copy from this release. For
+platform-specific launch issues, see the [troubleshooting guide](https://github.com/__REPOSITORY__/blob/__TAG__/specifications/troubleshooting_guide.md#platform-specific-issues).
 
 ### Using it
 
@@ -121,18 +119,14 @@ Launch the app and register a username + password — your keys are generated an
 encrypted on-device (PBKDF2 + AES-GCM); there is no central account. Other people running
 Mesh-Talk on the **same LAN** appear automatically; click a peer to start chatting.
 
-For offline delivery (so peers still receive messages when you're not both online), run the
-headless relay on an always-on machine:
-
-```sh
-mesh-talk-node --keystore ./relay.keystore --password-file ./relay.password \
-  --name post-office --post-office --port 47475
-```
+To offer offline delivery, run a post office on an always-on machine. Use the
+[relay deployment steps](https://github.com/__REPOSITORY__/blob/__TAG__/specifications/deployment_guide.md#running-the-node)
+to prepare a dedicated profile, supply its password file and select the listening ports.
 
 The post office stores encrypted event wrappers. It needs routing metadata to
 deliver them, and connection timing can reveal communication patterns. See the
 [relay metadata privacy guide](https://github.com/__REPOSITORY__/blob/__TAG__/docs/post-office-metadata-privacy.md).
 
 Full documentation: [README](https://github.com/__REPOSITORY__#readme) ·
-[ARCHITECTURE](https://github.com/__REPOSITORY__/blob/main/docs/ARCHITECTURE.md) ·
+[ARCHITECTURE](https://github.com/__REPOSITORY__/blob/__TAG__/docs/ARCHITECTURE.md) ·
 [SECURITY](https://github.com/__REPOSITORY__/blob/main/SECURITY.md)
