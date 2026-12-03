@@ -95,7 +95,7 @@ pub(super) fn report(raw: &str) -> String {
     }
     format!(
         "Mesh Talk {} ({}/{})\nScope: recent process-wide log tail\nWarnings: {warnings}\nErrors: {errors}\nUI render failures: {render_failures}\n",
-        env!("CARGO_PKG_VERSION"),
+        crate::updates::current_build_version(),
         std::env::consts::OS,
         std::env::consts::ARCH
     )
@@ -120,6 +120,10 @@ mod tests {
         let summary = report(
             "[date][time][ERROR][mesh_talk::ui] render_failed\n[date][time][WARN][net] secret /Users/alice 127.0.0.1\nsecret",
         );
+        assert!(summary.starts_with(&format!(
+            "Mesh Talk {} (",
+            crate::updates::current_build_version()
+        )));
         assert!(summary.contains("Warnings: 1\nErrors: 1\nUI render failures: 1"));
         assert!(!summary.contains("secret"));
     }

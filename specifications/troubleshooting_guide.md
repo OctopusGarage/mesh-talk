@@ -73,7 +73,8 @@ bridges have different reachability requirements.
 1. **Timing Issues**
    - Mesh-Talk re-announces over multicast every 2 seconds (with a startup burst)
    - Normally wait ~10-15 seconds for startup discovery. If the startup probes were
-     lost, use **Rescan** or allow up to five minutes for background subnet recovery.
+     lost, open **More → Connection → Peers** and choose **Announce now**, or allow
+     up to five minutes for background subnet recovery.
    - Restart the application if peers still don't appear
 
 2. **Network Load**
@@ -345,8 +346,9 @@ directory. Use **More → Connection → Logs** to inspect relevant entries.
 
 Search the [project issue tracker](https://github.com/OctopusGarage/mesh-talk/issues)
 for the symptom. For a new bug report, include the Mesh-Talk version, OS version,
-steps to reproduce and exact error. Review any log excerpts for identifiers and
-network addresses before posting. For a suspected vulnerability, follow the
+steps to reproduce and exact error. **More → Connection → Logs → Save support
+summary** creates a shareable report with aggregate counts. Review any raw log
+excerpts for identifiers and network addresses before posting. For a suspected vulnerability, follow the
 [private reporting procedure](../SECURITY.md#reporting-a-vulnerability).
 
 For release-specific differences, check the

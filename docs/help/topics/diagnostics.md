@@ -8,15 +8,22 @@ Choose **More → Connection**, or **Connection Diagnostics…** in the desktop 
 
 1. Check whether the app has usable network interfaces and a listening endpoint.
 2. Review discovered peers and the freshness of their observations.
-3. Use rescan when appropriate and inspect the result.
+3. In **Peers**, choose **Announce now** to announce this device and rescan the LAN. Check the peer list for a fresh observation.
 4. Open troubleshooting for platform-specific firewall guidance or the manual connection flow.
-5. Inspect or export relevant log information only if you need it for further support.
+5. If you need to report a problem, open **Logs**.
 
 A known endpoint may be a gateway or relay. Presence, authorization and successful transport are different facts. Avoid treating a listed IP as the person's physical location or proof of delivery.
 
 ## Share only what is needed
 
-Save support summary exports the app version, platform and aggregate counts from recent process-wide logs. Show and Copy expose raw log text, which can include network addresses and identifiers. Review them before sharing publicly. This help reader and its documentation MCP do not read or upload your diagnostics, chats or files.
+In **Logs**, choose **Save support summary** to save a text file with the app
+version, operating system, processor architecture, and counts of warnings,
+errors and UI render failures in the recent log. The counts can include earlier
+sign-in sessions on this installation.
+
+**Show tail** displays recent log text. **Copy log tail** copies that text to the
+clipboard. It can contain paths, network addresses and identifiers. Review the
+excerpt before sharing it.
 
 ## Choose the next guide
 

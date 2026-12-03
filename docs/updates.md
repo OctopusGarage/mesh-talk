@@ -446,8 +446,8 @@ The root `Cargo.toml` field `[workspace.package].version` is the single authorit
 product target. All workspace packages inherit it with `version.workspace = true`; Tauri
 omits its own version and resolves the inherited Cargo version. Root `package.json` is a
 private tooling package whose version is a generated projection for release automation.
-Its lockfile's root records and the four local-package records in `Cargo.lock` must agree
-with Cargo. The private `frontend/package.json` and its lockfile have no product version.
+Its lockfile’s root records and the workspace package records in `Cargo.lock` must match
+the workspace version. The private `frontend/package.json` and its lockfile have no product version.
 The frontend obtains the running app's logical version from the host.
 
 Use the version owner rather than editing those projections by hand:
