@@ -17,7 +17,9 @@ there is no central server. Key security properties:
   directly over a Noise-encrypted TCP channel on the local network.
 - **End-to-end encryption** — DMs use a Double Ratchet, group
   channels a sender-key ratchet; transport is Noise (`snow`) with the peer's device
-  identity bound into the handshake. Relays only ever see ciphertext. Forward
+  identity bound into the handshake. Message content stays encrypted at a relay.
+  The relay sees the connecting device’s authenticated identity and IP address
+  and can infer communication relationships from [mailbox activity](docs/post-office-metadata-privacy.md#what-remains-visible). Forward
   secrecy has the bootstrap and key-distribution limitations described below.
 - **Encryption at rest** — per-device/account keystores and the message stores are
   encrypted with a key derived from the user's password (PBKDF2-600k + AES-256-GCM);

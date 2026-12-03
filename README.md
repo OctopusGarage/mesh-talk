@@ -183,7 +183,9 @@ protocol mechanisms and trust boundaries.
 | Different LANs    | Existing routed discovery or an opt-in post-office bridge | Mesh-Talk does not create a VPN or join IP subnets.              |
 | Recipient offline | A post office stores encrypted events for later delivery  | Mailboxes are capacity-limited and expire after at most 30 days. |
 
-The post office cannot read message content, but it can observe routing metadata. It is
+A post office cannot read DM content by relaying it. It sees the IP address and authenticated
+identity of each directly connected device. Uploads and retrievals for the same mailbox can
+help it infer which devices communicate. It is
 an optional delivery path; equal trusted relays can exchange signed presence and encrypted
 mailboxes over reachable paths. The
 [network topology guide](docs/network-topologies.md) explains which paths support

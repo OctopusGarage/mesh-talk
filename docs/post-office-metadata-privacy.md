@@ -41,10 +41,11 @@ signed sync wire. Old clients cannot upload their clear events to a new
 production relay. No automatic clear-metadata fallback exists.
 
 Trusted relays exchange a bounded inventory and reconcile only version-3
-opaque mailboxes over identity-pinned Noise connections. The inventory
+opaque mailboxes over authenticated Noise connections. Relay exchange requires
+explicit identity pins or mutually verified, expiring memberships issued by an
+operator-approved network authority (see [relay membership](../SECURITY.md#relay-membership-and-software-integrity)). The inventory
 contains pseudonymous mailbox IDs, event-set digests, and original arrival
-times. Unchanged mailboxes require no event sync. A relay outside the shared
-identity pin list cannot read the federation inventory. Federation extends
+times. Unchanged mailboxes require no event sync. Federation extends
 metadata visibility to every trusted relay in the group: they can correlate
 the same pseudonymous mailbox and event IDs across sites, but cannot decrypt
 the inner event. The legacy format remains relay-specific.
@@ -67,6 +68,13 @@ hide TCP addresses, existing discovery observations or immediate introducers.
 | Pairwise opaque mailbox ID                     | Selecting the stored queue for sync; version 3 uses the same pseudonym across trusted relays |
 | Pseudonymous outer author and opaque event ID  | Relay event-log integrity and deduplication                                                  |
 | Size bucket, count, upload/pull time           | Storage, traffic, and retrieval behavior                                                     |
+
+During an upload, the receiving relay sees the identity and IP address of its
+immediate peer. For a federated transfer, that peer is another relay.
+The stored envelope contains neither the peer’s IP address nor a readable
+original author. Later attribution to a particular device from a stored copy
+depends on additional evidence, such as observations retained from a connection.
+A shared network address alone cannot identify the person who wrote a message.
 
 The relay can correlate uploads and pulls to infer who communicates with
 whom, even though the mailbox ID has no readable identity or conversation
