@@ -2,10 +2,11 @@
 
 This document describes the platform-specific permissions and configurations implemented for Mesh-Talk to ensure proper operation across different operating systems.
 
-> **Networking note (all platforms):** Mesh-Talk discovers peers via signed UDP
+> **Desktop networking (all platforms):** Mesh-Talk discovers peers via signed UDP
 > **multicast** (group `224.0.0.167`, port `47474` by default) and connects over
 > Noise-encrypted TCP on an OS-assigned port. The host firewall must permit UDP 47474
-> and the chosen TCP port.
+> and the chosen TCP port. For headless participants and post offices, see the
+> [role-specific listener defaults](deployment_guide.md#running-the-node).
 >
 > **At-rest secrets (all platforms):** identity/account keystores and protocol stores
 > are encrypted with PBKDF2-HMAC-SHA256 (600k rounds) + AES-256-GCM under the login

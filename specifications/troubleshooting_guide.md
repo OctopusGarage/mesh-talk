@@ -97,7 +97,7 @@ bridges have different reachability requirements.
 1. **Use a Different Port** (headless node)
 
    ```bash
-   ./mesh-talk-node --keystore ~/.mesh-talk/node.keystore --password 'your-password' \
+   ./target/release/mesh-talk-node --keystore ~/.mesh-talk/participant/device.keystore --password 'your-password' \
      --name "YourName" --port 7001
    ```
 
@@ -113,8 +113,8 @@ bridges have different reachability requirements.
    - Stop a process you own through its normal shutdown path before reusing the port
 
 3. **Use an OS-assigned Port**
-   - Omit `--port` or pass `--port 0` on the CLI; an explicitly requested
-     occupied port fails to bind
+   - Pass `--port 0` to request an OS-assigned port. Omitting the flag uses
+     an OS-assigned port for a participant and TCP 47479 for a post office.
    - The startup line and in-app Diagnostics show the actual listening port
 
 ### Connection Refused Errors
@@ -135,7 +135,7 @@ bridges have different reachability requirements.
 2. **Firewall Settings**
    - Allow the actual TCP listening port shown at startup or in Diagnostics;
      the CLI can use a fixed `--port` when a firewall rule needs one
-   - Allow discovery UDP on the configured discovery port (47474 by default)
+   - Allow discovery UDP on the configured discovery port (47474 for a participant; 47478 for routed post-office discovery)
 
 3. **Network Connectivity**
    - Test basic connectivity:
@@ -186,12 +186,10 @@ bridges have different reachability requirements.
    - Verify that TCP connections can be established
    - Check router and firewall settings
 
-3. **Application Logs**
-   - Run the headless node with debug logging to see detailed information:
-     ```bash
-     RUST_LOG=debug ./mesh-talk-node --keystore ~/.mesh-talk/node.keystore \
-       --password "<pw>" --name "YourName"
-     ```
+3. **Check what the participant observed.** Read the TCP and discovery ports
+   printed at startup. Enter `/peers` to inspect the current roster or
+   `/probe <ip:discovery-port>` to send a discovery query to a known endpoint.
+   A sent query alone does not establish peer discovery or message delivery.
 
 ## Platform-Specific Issues
 
@@ -234,9 +232,8 @@ bridges have different reachability requirements.
    - Download and install WebView2 from Microsoft's website
    - Or use the installer that includes WebView2
 
-2. **SmartScreen Bypass**
-   - Click "More info" and then "Run anyway"
-   - Add the application to Windows Defender exclusions
+2. **Verify an installer flagged by SmartScreen**
+   - Check the download source and follow the [release verification instructions](../docs/updates.md) before running the installer.
 
 3. **Firewall Configuration**
    - Allow Mesh-Talk through Windows Firewall
@@ -422,21 +419,20 @@ not needed.
 
 ## Advanced Troubleshooting
 
-### Enable Debug Logging
+### Observe headless storage work
 
-For detailed troubleshooting information, enable debug logging:
-
-```bash
-RUST_LOG=debug ./mesh-talk-node --keystore ~/.mesh-talk/node.keystore \
-  --password "<pw>" --name "YourName"
-```
-
-For even more detailed logging:
+For a storage-write investigation, start the source-built CLI from the repository
+root with its work observer enabled. Use the keystore path for the profile under
+investigation and stop its existing owner before restarting it.
 
 ```bash
-RUST_LOG=trace ./mesh-talk-node --keystore ~/.mesh-talk/node.keystore \
-  --password "<pw>" --name "YourName"
+MESH_TALK_TRACE_WORK=1 ./target/release/mesh-talk-node \
+  --keystore ~/.mesh-talk/participant/device.keystore --password "<pw>" --name "YourName"
 ```
+
+Check the startup `work_observer` line for logger installation and level.
+The observer selects SQL write-work and relay physical-cleanup diagnostics.
+For discovery and delivery, use the participant commands above.
 
 ### Network Diagnostics
 

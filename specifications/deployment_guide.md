@@ -8,9 +8,9 @@ This guide provides instructions for deploying Mesh-Talk on different platforms 
 2. [Headless Node Deployment](#headless-node-deployment)
 3. [GUI Version Deployment](#gui-version-deployment)
 4. [Platform-Specific Instructions](#platform-specific-instructions)
-   - [macOS](#macos)
-   - [Windows](#windows)
-   - [Linux](#linux)
+   - [macOS](#macos-deployment)
+   - [Windows](#windows-deployment)
+   - [Linux](#linux-deployment)
 5. [Troubleshooting](#troubleshooting)
 
 ## Prerequisites
@@ -82,11 +82,14 @@ verification, and a persistent Docker Engine setup.
 
 ### Running the node
 
+From the repository root, use a separate profile directory for each role. For
+the relay example, first provision the private password file described below.
+
 ```bash
 # a normal headless node
-./mesh-talk-node --keystore ~/.mesh-talk/node.keystore --password "<pw>" --name "YourName"
+./target/release/mesh-talk-node --keystore ~/.mesh-talk/participant/device.keystore --password "<pw>" --name "YourName"
 # run as a store-and-forward relay
-./mesh-talk-node --keystore ~/.mesh-talk/relay.keystore --password-file ~/.mesh-talk/relay.password --name "relay" --post-office
+./target/release/mesh-talk-node --keystore ~/.mesh-talk/relay/device.keystore --password-file ~/.mesh-talk/relay.password --name "relay" --post-office
 ```
 
 Parameters:
@@ -99,8 +102,8 @@ Parameters:
   owner. Back it up alongside the keystore; losing it makes the stored relay
   identity and ciphertext unreadable.
 - `--name`: this node's display name on the LAN — **required**
-- `--port`: TCP port for peer connections (default: OS-assigned)
-- `--discovery-port`: UDP discovery port (default: 47474; local discovery shares a port, while routed probing can target an explicit remote port)
+- `--port`: TCP port for peer connections (participant: OS-assigned; post office: 47479)
+- `--discovery-port`: UDP discovery port (participant: 47474; post office: 47478). With its default discovery port, a post office also announces on the shared LAN port 47474.
 - `--post-office`: run in relay mode (stores-and-forwards recipient-encrypted
   opaque event wrappers for offline peers)
 
@@ -127,9 +130,9 @@ Pending events stored only in the older clear-header format require the
 original sender to retry through an opaque mailbox or deliver directly.
 See [relay metadata privacy](../docs/post-office-metadata-privacy.md).
 
-Discovery uses signed UDP **multicast** (group `224.0.0.167`, port 47474 by default);
-peer connections are Noise-encrypted TCP on an OS-assigned (or `--port`) port. The host
-firewall must permit UDP 47474 (multicast 224.0.0.167) and the chosen TCP port.
+Allow LAN multicast to `224.0.0.167` on UDP 47474. For routed discovery, allow
+UDP to the configured discovery port. Allow inbound TCP on the node’s listener
+port from the networks it serves.
 
 ### Data directory ownership
 
@@ -268,7 +271,7 @@ checksums and verification artifacts:
 
 ## Platform-Specific Instructions
 
-### macOS
+### macOS deployment
 
 #### Prerequisites
 
@@ -323,7 +326,7 @@ For distribution outside the App Store, you may need to code sign the applicatio
 codesign --force --deep --sign "Developer ID Application: YOUR_NAME" /path/to/mesh-talk.app
 ```
 
-### Windows
+### Windows deployment
 
 #### Prerequisites
 
@@ -336,7 +339,7 @@ codesign --force --deep --sign "Developer ID Application: YOUR_NAME" /path/to/me
 2. Run the installer and follow the installation wizard
 3. Launch from the Start menu
 
-### Linux
+### Linux deployment
 
 #### Prerequisites
 
