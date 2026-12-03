@@ -132,14 +132,11 @@ pub async fn send_to_account(
             .detached(move |runtime, admission| {
                 Box::pin(async move {
                     let node = runtime.handle();
-                    let id = node
-                        .enqueue_to_account_if(&account, text.as_bytes(), reply, |accept| {
-                            admission.authorize_accept(runtime, accept)
-                        })
-                        .await
-                        .map_err(CommandError::from)?;
-                    node.flush_delivery(id).await;
-                    Ok(())
+                    node.send_to_account_if(&account, text.as_bytes(), reply, |accept| {
+                        admission.authorize_accept(runtime, accept)
+                    })
+                    .await
+                    .map_err(CommandError::from)
                 })
             })
             .await
@@ -182,19 +179,16 @@ pub async fn send_sticker(
                             )
                             .await
                             .map_err(CommandError::from),
-                        None => {
-                            let id = node
-                                .enqueue_sticker_to_account_if(
-                                    &conv_id,
-                                    &sticker_id,
-                                    fallback.as_bytes(),
-                                    |accept| admission.authorize_accept(runtime, accept),
-                                )
-                                .await
-                                .map_err(CommandError::from)?;
-                            node.flush_delivery(id).await;
-                            Ok(())
-                        }
+                        None => node
+                            .send_sticker_to_account_expiring_if(
+                                &conv_id,
+                                &sticker_id,
+                                fallback.as_bytes(),
+                                expires_at_ms,
+                                |accept| admission.authorize_accept(runtime, accept),
+                            )
+                            .await
+                            .map_err(CommandError::from),
                     }
                 })
             })

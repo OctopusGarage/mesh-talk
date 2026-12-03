@@ -296,7 +296,20 @@ impl Node {
         text: &[u8],
         reply_to: Option<EventId>,
     ) -> Result<(), NodeError> {
-        let id = self.enqueue_to_account(target, text, reply_to).await?;
+        self.send_to_account_if(target, text, reply_to, |accept| accept())
+            .await
+    }
+
+    pub async fn send_to_account_if(
+        self: &std::sync::Arc<Self>,
+        target: &str,
+        text: &[u8],
+        reply_to: Option<EventId>,
+        authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
+        let id = self
+            .enqueue_to_account_if(target, text, reply_to, authorize)
+            .await?;
         self.flush_delivery(id).await;
         Ok(())
     }
@@ -307,8 +320,28 @@ impl Node {
         sticker_id: &str,
         fallback: &[u8],
     ) -> Result<(), NodeError> {
+        self.send_sticker_to_account_expiring_if(target, sticker_id, fallback, None, |accept| {
+            accept()
+        })
+        .await
+    }
+
+    pub async fn send_sticker_to_account_expiring_if(
+        self: &std::sync::Arc<Self>,
+        target: &str,
+        sticker_id: &str,
+        fallback: &[u8],
+        expires_at_ms: Option<u64>,
+        authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
         let id = self
-            .enqueue_sticker_to_account(target, sticker_id, fallback)
+            .enqueue_sticker_to_account_expiring_if(
+                target,
+                sticker_id,
+                fallback,
+                expires_at_ms,
+                authorize,
+            )
             .await?;
         self.flush_delivery(id).await;
         Ok(())

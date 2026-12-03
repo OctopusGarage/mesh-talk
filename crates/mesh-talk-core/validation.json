@@ -24,6 +24,22 @@
       ]
     },
     {
+      "id": "core-account-send-admission",
+      "paths": [
+        "crates/mesh-talk-core/src/node/dm.rs",
+        "src-tauri/src/chat_commands/messaging.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "send_to_account_delivers_to_a_peer_account_over_loopback",
+            "account_sticker_send_preserves_deadline_and_host_authority"
+          ]
+        }
+      ]
+    },
+    {
       "id": "core-channel-control-publication",
       "paths": [
         "crates/mesh-talk-core/src/node/message_actions.rs",

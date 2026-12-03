@@ -9940,6 +9940,37 @@ async fn send_to_account_delivers_to_a_peer_account_over_loopback() {
     source_runtime.stop().await;
 }
 
+#[tokio::test]
+async fn account_sticker_send_preserves_deadline_and_host_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = crate::identity::account::Account::generate();
+    let proof =
+        crate::discovery::Announce::new_with_account(&DeviceIdentity::generate(), &peer, "peer", 1);
+    let (node, _, _) = super::test_support::node_with_files(
+        dir.path(),
+        DeviceIdentity::generate(),
+        crate::identity::account::Account::generate(),
+        &proof,
+    );
+    let target = peer.account_id();
+    let deadline = super::now_millis() + 300_000;
+    let rejected = node
+        .send_sticker_to_account_expiring_if(&target, "wave", b"wave", Some(deadline), |_| {
+            Err(NodeError::Authorization("host retired".into()))
+        })
+        .await;
+    assert!(matches!(rejected, Err(NodeError::Authorization(_))));
+    assert!(node.account_history(&target, 10).unwrap().is_empty());
+    node.send_sticker_to_account_expiring_if(&target, "wave", b"wave", Some(deadline), |accept| {
+        accept()
+    })
+    .await
+    .unwrap();
+    let history = node.account_history(&target, 10).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].expires_at_ms, Some(deadline));
+}
+
 /// Two-node ACCOUNT recall over the wire: the sender recalls their own account message and
 /// the RECEIVER tombstones it — exercising recalled_targets_account's peer path (decrypt the
 /// RecallEnvelope, bind the claimed sender account to the authenticating peer, authorise
