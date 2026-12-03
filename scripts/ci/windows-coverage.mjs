@@ -471,13 +471,13 @@ export function validateProfilePath(profile, root, directory = path.join(root, "
 
 // Consumer reruns reuse the immutable artifact selected by the producer job.
 // Keep its attempt in archive identity while rejecting impossible future builds.
-export function windowsProducerAttempt(env) {
+export function archiveProducerAttempt(env, key = "MESH_WINDOWS_PRODUCER_ATTEMPT") {
   assert.match(
     env.GITHUB_RUN_ATTEMPT ?? "",
     /^[1-9]\d*$/u,
     "Invalid consumer attempt",
   );
-  const producer = env.MESH_WINDOWS_PRODUCER_ATTEMPT ?? env.GITHUB_RUN_ATTEMPT;
+  const producer = env[key] ?? env.GITHUB_RUN_ATTEMPT;
   assert.match(producer, /^[1-9]\d*$/u, "Invalid producer attempt");
   assert.ok(
     BigInt(producer) <= BigInt(env.GITHUB_RUN_ATTEMPT),
@@ -612,8 +612,10 @@ async function identity(
     runnerSha256: await fileHash(fileURLToPath(import.meta.url)),
     runId: process.env.GITHUB_RUN_ID,
     runAttempt: profile.name === "windows"
-      ? windowsProducerAttempt(process.env)
-      : process.env.GITHUB_RUN_ATTEMPT,
+      ? archiveProducerAttempt(process.env)
+      : profile.name === "macos-remaining"
+        ? archiveProducerAttempt(process.env, "MESH_MACOS_PRODUCER_ATTEMPT")
+        : process.env.GITHUB_RUN_ATTEMPT,
   };
 }
 async function list(args, options) {
@@ -1210,6 +1212,7 @@ export async function consume(
     sourceSha: manifest.identity.sourceSha,
     runId: manifest.identity.runId,
     runAttempt: manifest.identity.runAttempt,
+    ...(profile.name === "macos-remaining" ? { executionAttempt: process.env.GITHUB_RUN_ATTEMPT } : {}),
     shard,
     archiveSha256: manifest.archiveSha256,
     manifestSha256: await fileHash(path.join(directory, "manifest.json")),
@@ -1378,6 +1381,7 @@ export async function collectDefaultArchive(
       "Missing or duplicate consumer shard",
     );
     seen.add(receipt.shard);
+    if (!linux) assert.equal(receipt.executionAttempt, trusted.executionAttempts?.[receipt.shard - 1] ?? trusted.runAttempt, "Wrong shard execution attempt");
     if (linux) {
       const coverage = path.join(output, "coverage.lcov");
       assert.equal(
@@ -1465,8 +1469,29 @@ function requireDigest(value) {
   assert.match(value ?? "", /^[a-f0-9]{64}$/u, "Trusted digest required");
 }
 
+export function macShardAttempts(pages, env) {
+  const producer = Number(archiveProducerAttempt(env, "MESH_MACOS_PRODUCER_ATTEMPT"));
+  const current = Number(env.GITHUB_RUN_ATTEMPT);
+  const jobs = pages.flatMap(page => page.jobs);
+  return archiveProfile("macos-remaining").partitions.map(shard => {
+    const name = `macOS remaining tests (${shard}/2)`;
+    const candidates = jobs.filter(job => job.name === name);
+    const latest = Math.max(...candidates.map(job => job.run_attempt));
+    assert.ok(Number.isSafeInteger(latest) && latest >= producer && latest <= current, `Invalid attempt for ${name}`);
+    const winners = candidates.filter(job => job.run_attempt === latest);
+    assert.equal(winners.length, 1, `Ambiguous attempt for ${name}`);
+    assert.equal(winners[0].conclusion, "success", `Unsuccessful latest attempt for ${name}`);
+    return String(latest);
+  });
+}
+
 async function main(args) {
   const [mode, ...values] = args;
+  if (mode === "resolve-macos-attempts" && values.length === 0) {
+    const attempts = macShardAttempts(JSON.parse(readFileSync(0, "utf8")), process.env);
+    attempts.forEach((attempt, index) => console.log(`MESH_MACOS_SHARD_${index + 1}_ATTEMPT=${attempt}`));
+    return;
+  }
   if (mode === "produce" && values.length === 1)
     await produce(path.resolve(values[0]));
   else if (mode === "consume" && values.length === 3)
@@ -1522,7 +1547,8 @@ async function main(args) {
         archiveSha256: values[4],
         sourceSha: process.env.GITHUB_SHA,
         runId: process.env.GITHUB_RUN_ID,
-        runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+        runAttempt: archiveProducerAttempt(process.env, "MESH_MACOS_PRODUCER_ATTEMPT"),
+        executionAttempts: [1, 2].map(shard => process.env[`MESH_MACOS_SHARD_${shard}_ATTEMPT`] ?? process.env.GITHUB_RUN_ATTEMPT),
         jobResults: {
           native: process.env.MESH_MACOS_NATIVE_RESULT,
           producer: process.env.MESH_MACOS_PRODUCER_RESULT,

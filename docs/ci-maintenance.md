@@ -29,6 +29,12 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
+For a hosted macOS remaining-test shard that GitHub could not assign, rerun the
+failed jobs on the same source. Consumers download the successful producer's
+immutable binary and metadata artifact IDs. The collector checks each receipt
+against the latest successful job attempt for that specific shard and rejects
+a later unsuccessful attempt. If the one-day binary artifact has expired, rerun
+the macOS remaining archive producer and its dependents.
 Release evidence recording and upload retain their verified-draft prerequisite but run
 after final publication failure or cancellation. Keep failure summaries actionable and
 source-bound. Nonpublishing branch runs retain workflow-artifact evidence without requiring
