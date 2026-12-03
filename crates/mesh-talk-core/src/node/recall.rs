@@ -287,21 +287,15 @@ impl Node {
             ));
         }
 
-        let envelope = RecallEnvelope::new(
+        let control = super::dm::AccountControl::Recall(RecallEnvelope::new(
             my_account.clone(),
             target_account_id.to_string(),
             *target.as_bytes(),
-        )
-        .encode();
+        ));
         let mut deliveries = Vec::new();
         authorize(&mut || {
             let targets = self.account_fanout_targets(target_account_id);
-            let _ = self.append_account_controls(
-                &targets,
-                EventKind::Delete,
-                &envelope,
-                &mut deliveries,
-            );
+            let _ = self.append_account_controls(&targets, &control, &mut deliveries);
             // Account recalls retain their best-effort fanout contract, including
             // a durable local recall when every destination is currently unavailable.
             self.record_my_recall(acct_conv, target, wall)?;

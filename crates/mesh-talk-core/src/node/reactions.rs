@@ -94,21 +94,19 @@ impl Node {
     ) -> Result<(), NodeError> {
         let my_account = self.account.account_id();
         let dests = self.account_fanout_targets(target_account_id);
-        let envelope = ReactionEnvelope::new(
+        let control = super::dm::AccountControl::Reaction(ReactionEnvelope::new(
             my_account.clone(),
             target_account_id.to_string(),
             *target.as_bytes(),
             emoji.to_string(),
             remove,
-        )
-        .encode();
+        ));
         // Account reactions retain best-effort device fanout. Reject failed
         // local persistence, but do not stop other destinations on a send failure.
         let acct_conv = account_conversation_id(&my_account, target_account_id);
         let mut deliveries = Vec::new();
         authorize(&mut || {
-            let failure =
-                self.append_account_controls(&dests, EventKind::React, &envelope, &mut deliveries);
+            let failure = self.append_account_controls(&dests, &control, &mut deliveries);
             if deliveries.is_empty()
                 && let Some(error) = failure
             {
@@ -719,8 +717,13 @@ mod acceptance_tests {
                 let mut accepted = Vec::new();
                 let error = node.append_account_controls(
                     &[targets[0].clone(), healthy],
-                    EventKind::React,
-                    b"control",
+                    &crate::node::dm::AccountControl::Reaction(ReactionEnvelope::new(
+                        node.account_id(),
+                        peer_account.account_id(),
+                        *target.as_bytes(),
+                        "👍".to_owned(),
+                        false,
+                    )),
                     &mut accepted,
                 );
                 assert!(matches!(

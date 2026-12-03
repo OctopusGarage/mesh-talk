@@ -7,6 +7,12 @@ use super::*;
 use crate::discovery::roster::PeerRecord;
 use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 
+/// Application controls using the historical per-device v1 envelope.
+pub(super) enum AccountControl {
+    Reaction(ReactionEnvelope),
+    Recall(RecallEnvelope),
+}
+
 impl Node {
     pub(in crate::node) fn account_fanout_targets(
         &self,
@@ -20,15 +26,18 @@ impl Node {
     pub(super) fn append_account_controls(
         &self,
         targets: &[PeerRecord],
-        kind: EventKind,
-        envelope: &[u8],
+        control: &AccountControl,
         accepted: &mut Vec<(PeerRecord, ConversationId)>,
     ) -> Option<NodeError> {
         let own = self.identity.public();
+        let (kind, envelope) = match control {
+            AccountControl::Reaction(action) => (EventKind::React, action.encode()),
+            AccountControl::Recall(action) => (EventKind::Delete, action.encode()),
+        };
         let mut last_error = None;
         for peer in targets {
             let conv = dm_conversation_id(&own, &peer.public);
-            let result = crate::dm::seal(&self.identity, &peer.public.x25519_pub, envelope)
+            let result = crate::dm::seal(&self.identity, &peer.public.x25519_pub, &envelope)
                 .map_err(NodeError::Seal)
                 .and_then(|wire| self.append_event(conv, kind, wire));
             match result {
