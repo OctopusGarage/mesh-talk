@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8XNYRG5PTMGXJVW1YNX9TZ3",
+  "session_id": "01a23a5f-9389-7792-ae8e-78d588d7b661",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-03T10:07:18.604572Z",
+  "branch": "fix/pr391-win",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "src-tauri/src/app_icon.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "34e421b70458",
+  "checkpoint_transcript_start": 1345,
+  "transcript_lines_at_start": 1345,
+  "compact_transcript_start": 227,
+  "token_usage": {
+    "input_tokens": 69038,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 8069248,
+    "output_tokens": 5095,
+    "api_call_count": 39,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 68,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 62,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 31
+  }
+}

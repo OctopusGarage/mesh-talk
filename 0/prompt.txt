@@ -1,0 +1,60 @@
+Background command completed (exit 0): /bin/zsh -lc 'tail -10 tmp/ci391-opt/backend-budget-tests.log; cd tmp/ci391-opt/candidate && export CARGO_TARGET_DIR="$PWD/../rust-benchmark-target" CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2 CARGO_PROFIL...
+
+Output tail:
+✔ backend evidence rejects successful Cargo invocations that ran zero tests (9.117333ms)
+✔ backend evidence requires every expected scenario exactly once, not ignored (0.700041ms)
+✔ backend evaluates every independent suite after a failure and retains a failing verdict (0.370875ms)
+✔ filtered large-folder acceptance rejects zero, duplicate, failed and skipped execution (2.471208ms)
+✔ instrumented backend execution preserves the exact ignored scenario selection (0.467958ms)
+✔ backend timeout preserves the absolute deadline without a startup SLA (3526.15075ms)
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc 'cd tmp/ci391-opt/candidate && ../rust-benchmark-target/debug/deps/large_directory_enqueue-4a8994bb8def37c9 large_directory_enqueue_uses_compact_manifest_instead_of_frame_error --exact --...
+
+Output tail:
+Large-folder acceptance: 1 real scenario passed
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "cd tmp/ci391-opt && tail -7 backend-native-build.log && cat backend-native-run.log && jq '{sourceSha,platform,suites:[.suites|to_entries[]|[.key,.value.passed,(.value.scenarios|length)]]...
+
+Output tail:
+...3.2
+   Compiling fallible-iterator v0.3.0
+   Compiling memchr v2.7.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling itoa v1.0.15
+   Compiling image v0.25.10
+   Compiling tar v0.4.46
+   Compiling argon2 v0.5.3
+   Compiling mesh-talk-protocol v0.4.6 (/Users/kingsonwu/programming/OctopusGarage/mesh-talk/tmp/ci391-opt/candidate/crates/mesh-talk-protocol)
+   Compiling mesh-foundation-blob v0.1.0-alpha.7
+   Compiling clap v4.6.7
+   Compiling uuid v1.29.2
+   Compiling base64 v0.23.1
+   Compiling ppv-lite86 v0.2.21
+   Compiling rand_chacha v0.10.0
+   Compiling pbkdf2 v0.12.2
+   Compiling rusqlite v0.42.0
+   Compiling mesh-talk-core v0.4.6 (/Users/kingsonwu/programming/OctopusGarage/mesh-talk/tmp/ci391-opt/candidate/crates/mesh-talk-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3m 30s
+     Running tests/large_directory_enqueue.rs (../rust-benchmark-target/debug/deps/large_directory_enqueue-77bca8068d0b24f0)
+Large-folder acceptance: 1 real scenario passed
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on b7d25f5:
+  - native-core / Real native UI (ubuntu-24.04) https://github.com/OctopusGarage/mesh-talk/actions/runs/47077732647/job/144153615455
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 5ac963b:
+  - Backend core (windows-2022) https://github.com/OctopusGarage/mesh-talk/actions/runs/47081191136/job/144165540812
+  - windows / Windows workspace build https://github.com/OctopusGarage/mesh-talk/actions/runs/47081191222/job/144165551960
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
