@@ -1,0 +1,13 @@
+不是固定到任务栏的啊，改完还是旧的图标，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你直接在requirements-work修改和提交。continue；continue；continue；continue；continue；
+
+---
+
+将本地requirements-work的所有提交都推送到https://github.com/OctopusGarage/mesh-talk/pull/391， continue；continue；continue；continue；continue；continue；
+
+---
+
+系统通知栏弹出的消息的app icon是否也可以自定义，使用设置的icon？？analyze；analyze；analyze；analyze；analyze；
