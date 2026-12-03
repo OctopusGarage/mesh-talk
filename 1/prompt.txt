@@ -1,0 +1,26 @@
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/help/topics/updates.md');s=p.read_text();a=s.index('4. Review');b=s.index('Switching back',a);s=s[:a]+'''4. Review the release note...
+
+Output tail:
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 463.732791
+/var/folders/rg/b52905gn6qdglk3bcm9rrp7w0000gn/T/tmp.qhz4GWVDmb/help/v/0.4.6/updates.html
+/var/folders/rg/b52905gn6qdglk3bcm9rrp7w0000gn/T/tmp.qhz4GWVDmb/help/updates.html
+./scripts/ai-eval-smoke.sh
+ai-eval-smoke: delivery, smoke, and AI rule contracts are wired.
+node scripts/validation/standards.mjs
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work cce54b8b] docs: align installation, update and recovery guidance with the app
+ 1 file changed, 3 insertions(+), 2 deletions(-)
