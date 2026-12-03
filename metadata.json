@@ -3,8 +3,10 @@
   "checkpoint_id": "01M8XAC6T7ZEBRKCCWQ4Y0VJ8S",
   "strategy": "manual-commit",
   "branch": "requirements-work",
-  "checkpoints_count": 1,
-  "files_touched": null,
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".github/release-notes.md"
+  ],
   "sessions": [
     {
       "metadata": "/0/metadata.json",
@@ -12,19 +14,26 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 11132,
+    "input_tokens": 25627,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 701056,
-    "output_tokens": 1894,
-    "api_call_count": 6
+    "cache_read_tokens": 4009728,
+    "output_tokens": 5052,
+    "api_call_count": 24
   },
   "redaction": {
-    "replacements": 130323,
+    "replacements": 130339,
     "layers": {
-      "betterleaks": 257,
+      "betterleaks": 273,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 19,

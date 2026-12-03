@@ -1,0 +1,28 @@
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('docs/bot-integrations.md');s=p.read_text();assert s.count('Settings → Integrations')==1;p.write_text(s.replace('Settings → Integrations'...
+
+Output tail:
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work 37234775] docs: correct agent setup navigation in integration guide
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('crates/mesh-talk-core/README.md');s=p.read_text().replace('discovers peers on the LAN and runs a 1:1 DM REPL.','discovers peers on the L...
+
+Output tail:
+Participant started, printed command inventory and usage, rejected unknown peer and invalid file ID, and exited cleanly.
+./scripts/ai-eval-smoke.sh
+ai-eval-smoke: delivery, smoke, and AI rule contracts are wired.
+Structural standards: pass; 1315 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[requirements-work 4a55b2d9] docs(core): explain participant commands and recipient selection
+ 1 file changed, 11 insertions(+), 2 deletions(-)
