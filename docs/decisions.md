@@ -25,8 +25,9 @@ mailbox retry eligibility for the original recipient envelope until exact
 custody, delivery, cancellation or expiry of the retry window. Use the existing
 [delivery scheduler](scheduled-work.md) and its bounded network lanes. A receipt
 from the intended recipient remains the completion criterion. When replaying
-history, advance past records outside the mailbox envelope size limit so
-subsequent representable DMs can acquire custody independently.
+history, use bounded two-record publication for direct-frame-sized events above the
+single-envelope limit on incremental mailboxes. Preserve the signed original
+so recipients can admit dependent messages through the ordinary ancestry checks.
 
 ## One shared decision log
 

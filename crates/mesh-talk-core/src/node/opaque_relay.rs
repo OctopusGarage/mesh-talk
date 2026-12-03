@@ -243,6 +243,7 @@ pub(in crate::node) struct OpaqueMailboxProgress {
     missing_parents: Option<(EventId, Vec<EventId>)>,
     required_parent: Option<EventId>,
     processed_events: HashMap<EventId, ProcessedWrapper>,
+    assembled: std::collections::VecDeque<(EventId, Event)>,
     wrapper_ids: HashMap<EventId, EventId>,
     wrappers: Mutex<WrapperCache>,
     incremental: incremental::Mode,
@@ -250,6 +251,16 @@ pub(in crate::node) struct OpaqueMailboxProgress {
 }
 
 impl OpaqueMailboxProgress {
+    fn open_history(
+        &self,
+        outer: &Event,
+    ) -> Result<Event, crate::postoffice::opaque::MailboxError> {
+        if let Some((_, event)) = self.assembled.iter().find(|(id, _)| *id == outer.id) {
+            return Ok(event.clone());
+        }
+        self.mailbox.open(outer)
+    }
+
     pub(in crate::node) fn new(
         relay: &PublicIdentity,
         recipient: &PublicIdentity,
@@ -271,6 +282,7 @@ impl OpaqueMailboxProgress {
             missing_parents: None,
             required_parent: None,
             processed_events: HashMap::new(),
+            assembled: Default::default(),
             wrapper_ids: HashMap::new(),
             wrappers: Mutex::new(WrapperCache::default()),
             incremental: incremental::Mode::default(),
@@ -1057,7 +1069,7 @@ impl Node {
                 super::work_observation::reason::OUTER,
                 Some((progress.mailbox.id(), outer.id)),
             );
-            match progress.mailbox.open(&outer) {
+            match progress.open_history(&outer) {
                 Ok(event) => inner.push((outer.id, event)),
                 Err(_) => {
                     self.observe_mailbox_work(super::work_observation::reason::OPEN_FAILED, None);

@@ -1079,6 +1079,66 @@ impl Node {
         Ok(())
     }
 
+    async fn resolve_segment<IO: AsyncRead + AsyncWrite + Unpin>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        cursor: &MailboxCursor,
+        head: &Event,
+    ) -> Result<bool, session::SessionError> {
+        if p.assembled.iter().any(|(id, _)| *id == head.id) {
+            return Ok(true);
+        }
+        let Some(tail_id) = p.mailbox.segment_tail_id(head) else {
+            return Ok(true);
+        };
+        if !self.incremental_receive_allowed(p) {
+            return Err(session::SessionError::UnexpectedMessage);
+        }
+        // A piece can be missing, or federation can deliver the head first.
+        // An exact GET outside this cursor's prefix ends the session. Leave
+        // the head pending until the ordinary drain observes a current prefix.
+        let tail_on_page = state(p)
+            .page
+            .as_ref()
+            .is_some_and(|page| page.cursor == *cursor && page.ids.contains(&tail_id));
+        let observed;
+        let prefix = if tail_on_page {
+            cursor
+        } else {
+            if !session::request_durable_have(channel, p.mailbox.id(), tail_id).await? {
+                return Ok(false);
+            }
+            observed = mailbox::delta(channel, p.mailbox.id(), Some(cursor)).await?;
+            if observed.reset
+                || (!observed.ids.contains(&tail_id)
+                    && (!observed.complete || cursor.window.is_some()))
+            {
+                return Ok(false);
+            }
+            &observed.cursor
+        };
+        if !self.incremental_receive_allowed(p) {
+            return Err(session::SessionError::UnexpectedMessage);
+        }
+        let tails = mailbox::get(channel, p.mailbox.id(), prefix, &[tail_id]).await?;
+        if !self.incremental_receive_allowed(p) {
+            return Err(session::SessionError::UnexpectedMessage);
+        }
+        let Some(tail) = tails.first() else {
+            return Ok(false);
+        };
+        let Ok(event) = p.mailbox.assemble_event(head, tail) else {
+            // Let normal envelope admission classify the invalid record.
+            return Ok(true);
+        };
+        if p.assembled.len() == 2 {
+            p.assembled.pop_back();
+        }
+        p.assembled.push_back((head.id, event));
+        Ok(true)
+    }
+
     async fn incremental_receive_one<IO: AsyncRead + AsyncWrite + Unpin>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
@@ -1095,6 +1155,7 @@ impl Node {
         }
         // Keep the durable pending ID, but do not fetch its body merely to
         // rediscover that the exact unchanged dependency repair was exhausted.
+        p.assembled.clear();
         if retry && self.quiet_pending_retry(p, id)? {
             return Ok(());
         }
@@ -1163,7 +1224,13 @@ impl Node {
                     .into());
                 }
                 let child = events.first().cloned();
-                self.accept_opaque_wrappers(p, events)?;
+                if let Some(head) = &child
+                    && !self.resolve_segment(channel, p, &cursor, head).await?
+                {
+                    p.defer_event(id)?;
+                } else {
+                    self.accept_opaque_wrappers(p, events)?;
+                }
                 if let Some((outer, missing)) = p.missing_parents.take()
                     && outer == id
                     && let Some(child) = child
@@ -1208,6 +1275,7 @@ impl Node {
             self.finish_mailbox_repair(p)?;
         }
         p.processed_events.clear();
+        p.assembled.clear();
         Ok(())
     }
     fn validate_mailbox_repair(&self, p: &OpaqueMailboxProgress) -> Result<(), LogError> {
@@ -1343,7 +1411,7 @@ impl Node {
         child: EventId,
     ) -> Result<(), session::SessionError> {
         self.validate_mailbox_repair(p)?;
-        let event = match p.mailbox.open(&wrapper) {
+        let event = match p.open_history(&wrapper) {
             Ok(event) => event,
             Err(_) => {
                 // An unrelated opaque wrapper has the same transport-only
@@ -1467,12 +1535,14 @@ impl Node {
                     )
                     .into());
                 }
-                let _step = self.acquire_profile_compaction_lease()?;
-                self.validate_mailbox_repair(p)?;
                 for wrapper in wrappers {
+                    if !self.resolve_segment(channel, p, cursor, &wrapper).await? {
+                        continue;
+                    }
+                    let _step = self.acquire_profile_compaction_lease()?;
+                    self.validate_mailbox_repair(p)?;
                     let event = p
-                        .mailbox
-                        .open(&wrapper)
+                        .open_history(&wrapper)
                         .map_err(|error| session::SessionError::Serialization(error.to_string()))?;
                     if event.id != inner {
                         return Err(session::SessionError::UnexpectedMessage);
@@ -1513,8 +1583,7 @@ impl Node {
         // One active child owns its captured page; a bitmap qualifies finite
         // failed attempts independently for every sorted durable pending ID.
         let conversation = p
-            .mailbox
-            .open(&child)
+            .open_history(&child)
             .map_err(|error| session::SessionError::Serialization(error.to_string()))?
             .conversation_id;
         let changed = state(p)
@@ -1787,10 +1856,15 @@ impl Node {
                     )
                     .into());
                 }
-                let _step = self.acquire_profile_compaction_lease()?;
-                self.validate_mailbox_repair(p)?;
                 for wrapper in wrappers {
-                    self.admit_recovery_wrapper(p, wrapper, &mut required, child.id)?;
+                    if self
+                        .resolve_segment(channel, p, &page.cursor, &wrapper)
+                        .await?
+                    {
+                        let _step = self.acquire_profile_compaction_lease()?;
+                        self.validate_mailbox_repair(p)?;
+                        self.admit_recovery_wrapper(p, wrapper, &mut required, child.id)?;
+                    }
                 }
                 if self.retry_recovery_child(p, &child, &mut required)? {
                     self.finish_mailbox_repair(p)?;
@@ -2385,7 +2459,9 @@ impl Node {
         }
         if let Some(inner) = state(p).history_ids.front().copied() {
             let known = self.known_upload_wrapper(p.mailbox.id(), inner);
-            let outer = if let Some(outer) = known {
+            let outer = if let Some(outer) = known
+                && !self.segmented_history(inner)?
+            {
                 self.validate_mailbox_history(p)?;
                 self.observe_history_custody_probe(
                     p.relay.ed25519_pub,
@@ -2436,6 +2512,16 @@ impl Node {
         }
         Ok(())
     }
+    fn segmented_history(&self, id: EventId) -> Result<bool, LogError> {
+        Ok(self
+            .log
+            .lock()
+            .expect("log lock")
+            .repository()?
+            .header(&id)?
+            .is_some_and(|header| header.encoded_bytes > MAX_INNER_BYTES))
+    }
+
     async fn upload_history_event<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
@@ -2450,7 +2536,7 @@ impl Node {
             match store.history_upload_event(
                 e.view.as_ref().expect("upload view"),
                 id,
-                MAX_INNER_BYTES,
+                crate::transport::MAX_PLAINTEXT,
             ) {
                 Ok(Some(event)) => event,
                 Ok(None) => return Err(LogError::StaleCursor.into()),
@@ -2458,6 +2544,35 @@ impl Node {
                 Err(error) => return Err(error.into()),
             }
         };
+        if crate::eventlog::sync::encoded_event_size(&event) > MAX_INNER_BYTES {
+            let parts = p
+                .mailbox
+                .segment_event(&event)
+                .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
+            let head = parts[1].id;
+            for part in parts {
+                self.validate_mailbox_history(p)?;
+                if !self.upload_permitted(p, current) {
+                    return Err(session::SessionError::UnexpectedMessage);
+                }
+                let held = session::request_durable_have(channel, p.mailbox.id(), part.id).await?;
+                if !held {
+                    self.validate_mailbox_history(p)?;
+                    if !self.upload_permitted(p, current) {
+                        return Err(session::SessionError::UnexpectedMessage);
+                    }
+                    if !mailbox::upload(channel, part).await? {
+                        return Err(session::SessionError::NoProgress);
+                    }
+                    state_mut(p).wrote = true;
+                }
+            }
+            self.validate_mailbox_history(p)?;
+            if !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+            return Ok(Some(head));
+        }
         self.upload_mailbox_event(channel, p, event, current, true)
             .await
             .map(Some)

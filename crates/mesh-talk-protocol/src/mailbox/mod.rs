@@ -11,6 +11,7 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroize;
 
+mod segments;
 const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";
 const FEDERATED_DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v3";
 const FEDERATED_ID_PREFIX: &[u8; 4] = b"MTF3";
@@ -156,15 +157,26 @@ impl RelayMailbox {
         self.id
     }
 
-    fn nonce_for(&self, id: &EventId) -> [u8; 12] {
+    fn nonce_for(&self, id: &EventId, segment: bool) -> [u8; 12] {
         let hk = Hkdf::<Sha256>::new(Some(&self.nonce_key), id.as_bytes());
         let mut nonce = [0; 12];
-        hk.expand(b"event-nonce", &mut nonce)
-            .expect("fixed HKDF output length");
+        hk.expand(
+            if segment {
+                b"segment-nonce-v1"
+            } else {
+                b"event-nonce"
+            },
+            &mut nonce,
+        )
+        .expect("fixed HKDF output length");
         nonce
     }
 
     pub fn wrap(&self, inner: &Event) -> Result<Event, MailboxError> {
+        self.wrap_record(inner, false)
+    }
+
+    fn wrap_record(&self, inner: &Event, segment: bool) -> Result<Event, MailboxError> {
         if !inner.is_canonical() || !inner.verify_integrity() || !inner.verify_signature() {
             return Err(MailboxError::InvalidEnvelope);
         }
@@ -183,7 +195,7 @@ impl RelayMailbox {
         plaintext[..4].copy_from_slice(&(serialized.len() as u32).to_le_bytes());
         plaintext[4..4 + serialized.len()].copy_from_slice(&serialized);
         serialized.zeroize();
-        let nonce = self.nonce_for(&inner.id);
+        let nonce = self.nonce_for(&inner.id, segment);
         let cipher = Aes256Gcm::new_from_slice(&self.key).expect("valid key length");
         let aead_nonce = Nonce::try_from(nonce.as_slice()).expect("valid nonce length");
         let encrypted = cipher.encrypt(
@@ -212,6 +224,10 @@ impl RelayMailbox {
     }
 
     pub fn open(&self, outer: &Event) -> Result<Event, MailboxError> {
+        self.open_record(outer, false)
+    }
+
+    fn open_record(&self, outer: &Event, segment: bool) -> Result<Event, MailboxError> {
         if outer.conversation_id != self.id
             || outer.author != Author::from_ed25519(self.signer.public().ed25519_pub)
             || outer.kind != EventKind::Message
@@ -263,7 +279,7 @@ impl RelayMailbox {
             .deserialize(&plaintext[4..4 + length]);
         plaintext.zeroize();
         let inner = result.map_err(|_| MailboxError::InvalidEnvelope)?;
-        if self.nonce_for(&inner.id) != nonce
+        if self.nonce_for(&inner.id, segment) != nonce
             || !inner.is_canonical()
             || !inner.verify_integrity()
             || !inner.verify_signature()

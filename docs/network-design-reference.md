@@ -571,11 +571,16 @@ that pull on its authenticated stream immediately after positive Have. An
 unavailable continuation falls back to the existing bounded control pull.
 Immediate best-effort flush retains payload-custody-before-control ordering,
 including file offers: a failed payload cannot start a receipt-control exchange.
-An opaque mailbox can carry a signed inner event of at most 61,436 encoded
-bytes. During history publication, an older record above that limit has no
-mailbox wrapper. Continue scanning subsequent ranks and withhold custody and
-contiguous dispatch evidence for the oversized record. Recipient ingestion
-still enforces the original event's ancestry.
+A single opaque envelope carries up to 61,436 encoded bytes. On an incremental
+mailbox, updated participants publish a larger direct-frame-sized signed event
+as two ordinary opaque records. Publish the tail first. The encrypted head
+references its exact tail; the tail binds the original event ID. Both records
+must pass durable custody checks. Reception holds at most the active child
+and one repair candidate, fetches the named tail from the same authenticated
+mailbox, verifies the reconstructed signature and ID, then applies normal
+ancestry and admission rules. A partial pair supplies no recipient receipt.
+Earlier participants require direct synchronization for these larger records.
+File chunking and ordinary single-envelope messages retain their wire format.
 
 Retained automatic recovery independently polls all receipt-eligible originals,
 including genuine manifest cards with unavailable bytes and pending consent.

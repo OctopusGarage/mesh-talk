@@ -111,6 +111,22 @@ generic quota and finite-window pagination mechanisms. Original chat envelopes, 
 recipient addressing and expiry scheduling remain application-owned. The SDK's
 new typed mailbox ports and optional MFOM2/spool adapters do not alter MTOM1 bytes.
 
+### Oversized signed events in historical mailboxes
+
+File attachments already use Foundation's indexed chunk encryption and blob
+verification. The alpha.7 mailbox ports page and fetch individual opaque
+records. Neither API defines how several historical pairwise envelopes bind
+one signed chat event. Keep that wire profile in `mesh-talk-protocol`; keep
+scope authorization, cursor-qualified retrieval, admission of missing ancestors
+and recipient receipts in the existing core owners. A blob checksum alone
+cannot establish the original event's authorship or delivery.
+
+Incubate the bounded pair here. Reassess a neutral mailbox operation when an
+independent consumer needs one logical object represented by several immutable
+records. Its conformance cases should cover missing or mismatched parts,
+out-of-order arrival and bounded reconstruction across a retry. The host must
+still own the wire profile, final validation and durable commit.
+
 ## Shared range core and application recovery
 
 The SDK owns `RangeIndex`, `RangeRead`, canonical summary construction and the
