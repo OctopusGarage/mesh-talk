@@ -1,0 +1,58 @@
+基于requirements-work分析，目前
+
+检查调查一下业界所有主流的项目，看看热门成熟的桌面项目，CI怎么做的，为什么我现在这个项目又慢又不稳定
+另外别人的项目是怎么平衡本地门禁和CI的，在哪里跑合适
+
+全面结合项目调研和分析清楚，research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze;
+
+---
+
+全面优化，修复，和验证，analyze；analyze；analyze；
+
+---
+
+直接在requirements-work修改和提交，直接使用https://github.com/OctopusGarage/mesh-talk/pull/391 来测试验证，continue；continue；continue；continue；continue；continue；continue；
+
+---
+
+Background command completed (exit 1): /bin/zsh -lc 'docker build --target consumer-tools --build-arg RUST_IMAGE=rust:1-bookworm -t mesh-talk-consumer-ci-391 - < scripts/pr-platform/Dockerfile > tmp/ci-391-container.log 2>&1'
+
+---
+
+你要验证整个PR的CI验证都通过，且尽量高效快速和稳定，continue；continue；continue；continue；continue；
+
+---
+
+Background command completed (exit 1): /bin/zsh -lc "cd tmp/ci-391-consumer-src && python3 -c 'from pathlib import Path; print(Path(\"../ci-391-consumer-check.sh\").read_text().replace(\"mesh-talk-consumer-ci-391\",\"mesh-talk-pr-platform:...
+
+---
+
+Background command completed (exit 1): /bin/zsh -lc "limactl shell --workdir /tmp/ci-391-consumer-src mesh-ci-391 -- bash -ec 'cloud-init status --wait >/dev/null || test "'$? -eq 2; docker build --target consumer-tools --build-arg RUST_IM...
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "limactl start --help | rg 'disk|mount|memory|cpus|tty|name'; limactl start --name mesh-ci-391 --tty=false --vm-type=vz --cpus=4 --memory=6 --disk=24 --mount-none template://docker > tmp/...
+
+Output tail:
+...us int            [limactl create] Number of CPUs
+      --disk float32        [limactl create] Disk size in GiB
+      --memory float32      [limactl create] Memory in GiB
+      --mount strings       [limactl create] Directories to mount, suffix ':w' for writable (Do not specify directories that overlap with the existing mounts)
+      --mount-inotify       [limactl create] Enable inotify for mounts
+      --mount-none          [limactl create] Remove all mounts
+      --mount-type string   [limactl create] Mount type (reverse-sshfs, 9p, virtiofs)
+      --mount-writable      [limactl create] Make all mounts writable
+      --name string         [limactl create] Override the instance name
+      --plain               [limactl create] Plain mode. Disables mounts, port forwarding, containerd, etc.
+      --tty                 Enable TUI interactions such as opening an editor. Defaults to true when stdout is a terminal. Set to false for automation.
+  -y, --yes                 Alias of --tty=false
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on d789b67:
+  - health / Source and supply-chain checks https://github.com/OctopusGarage/mesh-talk/actions/runs/47044136802/job/144039658075
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/391?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/391#issuecomment-7164839878
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
