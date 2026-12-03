@@ -9,7 +9,7 @@ Create an encrypted archive and keep its recovery key separately.
 3. On first use, save the recovery key separately, such as in a password manager,
    and confirm that you saved it. This is a one-time setup.
 4. Choose **Back up now**. For a local backup, choose a new `.mtbackup` file.
-   Wait for the success message.
+   Complete the identity verification prompt and wait for the success message.
 
 Later backups reuse the same key, protected in this local user's encrypted storage.
 You can view it again in the backup dialog. Keep a separate copy for recovery after
@@ -42,7 +42,7 @@ Restoring retains the account fingerprint but creates a new device fingerprint. 
 
 Backups include Favorites, their titles and notes, and retained Favorite attachments, even if the original chat history was cleared. Expired content stays unavailable. File cards without retained bytes remain visible; the preview reports missing Favorite files separately. Backups made before Favorites backup support contain no Favorites.
 
-Backups exclude machine settings, local UI customizations, pending deliveries, old device keys and files outside Mesh-Talk's managed stores. There is no vendor password-reset or recovery service. Losing both the backup and its key can make the old identity and encrypted history unrecoverable.
+Backups exclude machine settings, local UI customizations, pending deliveries, old device keys and files outside Mesh-Talk's managed stores. There is no vendor password-reset or recovery service. To restore from an archive, you need both the archive and its matching recovery key.
 
 ## Further reference
 

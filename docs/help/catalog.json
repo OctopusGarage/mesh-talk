@@ -419,7 +419,7 @@
     {
       "id": "updates",
       "title": "Check for and install updates",
-      "summary": "Check GitHub Releases on demand, then install the downloaded package yourself.",
+      "summary": "Check for updates on demand. Eligible installations can update and restart; a manual download is also available.",
       "category": "getting-started",
       "keywords": [
         "version",

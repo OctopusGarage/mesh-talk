@@ -203,20 +203,12 @@ bridges have different reachability requirements.
 
 **Solutions:**
 
-1. **Gatekeeper Bypass**
-   - Right-click the application and select "Open"
-   - Or disable Gatekeeper temporarily:
-     ```bash
-     sudo spctl --master-disable
-     ```
-
-2. **Network Permissions**
-   - Ensure the application has network access in System Preferences
-   - Go to Security & Privacy > Privacy > Network
-
-3. **Firewall Settings**
-   - Add Mesh-Talk to the firewall exceptions
-   - System Preferences > Security & Privacy > Firewall > Firewall Options
+1. **Verify the download.** Follow the exact release’s signature and attestation
+   instructions for the installer ZIP. If verification fails, stop and obtain a
+   fresh copy from the project release. See [download verification and installation](../docs/updates.md#download-verification-and-installation).
+2. **Check local network access.** Review Mesh-Talk’s local network permission
+   and inbound firewall rule for the installed app. Use the listener port shown
+   in Diagnostics when checking TCP reachability.
 
 ### Windows Issues
 
@@ -230,7 +222,7 @@ bridges have different reachability requirements.
 
 1. **WebView2 Installation**
    - Download and install WebView2 from Microsoft's website
-   - Or use the installer that includes WebView2
+   - The project installer downloads the WebView2 bootstrapper. If setup cannot reach it, install the WebView2 Runtime separately and retry.
 
 2. **Verify an installer flagged by SmartScreen**
    - Check the download source and follow the [release verification instructions](../docs/updates.md) before running the installer.
@@ -249,25 +241,14 @@ bridges have different reachability requirements.
 
 **Solutions:**
 
-1. **Install Dependencies**
-   - For Debian/Ubuntu:
-     ```bash
-     sudo apt install libwebkit2gtk-4.0-dev libayatana-appindicator3-dev
-     ```
-   - For Fedora:
-     ```bash
-     sudo dnf install webkit2gtk4.0-devel libappindicator-gtk3
-     ```
+1. **Check the missing dependency.** For source builds, use the [Tauri 2 build
+   prerequisites](deployment_guide.md#platform-specific-dependencies). For a packaged
+   installation, use the DEB or RPM matching the distribution and architecture so
+   the package manager can resolve runtime dependencies.
 
-2. **AppImage Permissions**
-   - Make the AppImage executable:
-     ```bash
-     chmod +x mesh-talk.AppImage
-     ```
-   - Install FUSE if needed:
-     ```bash
-     sudo apt install fuse
-     ```
+2. **Check AppImage permissions.** Mark the downloaded file executable and launch
+   it from a terminal to see the error. If the host lacks the required FUSE runtime,
+   use the distribution package from the same release.
 
 3. **Desktop Integration**
    - Install the application using the .deb package for better integration

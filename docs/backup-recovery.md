@@ -69,8 +69,8 @@ merges a backup into an existing local profile.
 
 If an old device may be in someone else's hands, restoring the backup does **not**
 revoke it. Choose **Start with a new identity** instead and ask contacts to verify
-the new fingerprint. If both the backup and its key are lost, the encrypted history
-and previous identity cannot be recovered by a password reset.
+the new fingerprint. Restoring from an archive requires both the archive and its matching key.
+A password reset cannot supply either one.
 
 ## Snapshot compatibility
 

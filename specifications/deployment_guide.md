@@ -15,7 +15,7 @@ This guide provides instructions for deploying Mesh-Talk on different platforms 
 
 ## Prerequisites
 
-Before deploying Mesh-Talk, ensure you have the following tools installed:
+To install a published build, follow the [release installation guide](../docs/updates.md#download-verification-and-installation). The tools below are required when building from source.
 
 ### Rust Toolchain
 
@@ -273,10 +273,6 @@ checksums and verification artifacts:
 
 ### macOS deployment
 
-#### Prerequisites
-
-- Xcode Command Line Tools
-
 #### Installing and verifying the macOS app
 
 1. Download the `.dmg` file or use the `.app` bundle
@@ -319,12 +315,9 @@ verified release workflow for distribution.
 
 #### Code Signing (for distribution)
 
-For distribution outside the App Store, you may need to code sign the application:
-
-```bash
-# This requires an Apple Developer account
-codesign --force --deep --sign "Developer ID Application: YOUR_NAME" /path/to/mesh-talk.app
-```
+Use the [release workflow and verification procedure](../docs/updates.md#download-verification-and-installation)
+for distribution. The release ZIP has its own signature and build attestation.
+A local ad-hoc package is for testing on the target Mac.
 
 ### Windows deployment
 
@@ -335,7 +328,7 @@ codesign --force --deep --sign "Developer ID Application: YOUR_NAME" /path/to/me
 
 #### Installation
 
-1. Download the `.msi` installer
+1. Choose the EXE installer for a standard installation or the MSI for a managed installation
 2. Run the installer and follow the installation wizard
 3. Launch from the Start menu
 
@@ -444,24 +437,9 @@ available.
 
 ### Platform-Specific Troubleshooting
 
-#### macOS
-
-- If Gatekeeper prevents the app from opening:
-  - Right-click the app and select "Open"
-  - See the first-run instructions in the root README for an unsigned build
-
-#### Windows
-
-- If WebView2 is missing:
-  - Download and install from https://developer.microsoft.com/en-us/microsoft-edge/webview2/
-- If SmartScreen blocks the installer:
-  - Click "More info" and then "Run anyway"
-
-#### Linux
-
-- If the AppImage won't run:
-  - Install FUSE: `sudo apt install fuse`
-  - Or run with: `./mesh-talk.AppImage --no-sandbox`
+Use the [platform troubleshooting guide](troubleshooting_guide.md#platform-specific-issues)
+for Gatekeeper or SmartScreen warnings, missing WebView2 and Linux runtime
+errors. Verify the downloaded release before replacing an installed app.
 
 ## Support
 

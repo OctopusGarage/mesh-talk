@@ -18,13 +18,10 @@ This document describes the platform-specific permissions and configurations imp
 
 ### Permissions and Configurations
 
-1. **Code Signing**: The Windows configuration includes settings for code signing with a certificate thumbprint. This is essential for distributing trusted applications on Windows.
-
-2. **Digest Algorithm**: SHA-256 is specified as the digest algorithm for code signing, which is the current industry standard.
-
-3. **Timestamp Server**: A timestamp URL can be configured to ensure the signature remains valid even after the certificate expires.
-
-4. **Webview Installation Mode**: The application is configured to download the WebView2 bootstrapper, which is the recommended approach for distributing Tauri applications on Windows.
+The Windows installer downloads the WebView2 bootstrapper. The checked-in
+Tauri configuration selects SHA-256 and leaves the signing certificate and
+timestamp server unset. For the published installer, follow the
+[release verification procedure](../docs/updates.md#download-verification-and-installation).
 
 ### Secure Storage
 
@@ -74,10 +71,12 @@ notifications).
    - Network server access (`com.apple.security.network.server`)
    - **Multicast networking** (`com.apple.developer.networking.multicast`) — required so
      the sandbox permits the UDP multicast discovery (group `224.0.0.167`)
+   - Camera and microphone access (`com.apple.security.device.camera` and
+     `com.apple.security.device.audio-input`)
    - File-system access for user-selected files
      (`com.apple.security.files.user-selected.read-write`) — used by file send/save
 
-2. **Code Signing**: Configuration for code signing with a developer ID and provider short name.
+2. **Code signing**: For local installation, follow the [ad-hoc macOS build instructions](deployment_guide.md#local-macos-source-package). For distributed packages, verify the release archive.
 
 3. **Minimum System Version**: Specifies the minimum macOS version required to run the application.
 

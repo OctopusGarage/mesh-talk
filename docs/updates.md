@@ -41,7 +41,7 @@ A published version is immutable: development after `0.4.3` must target a later 
 rather than changing the meaning of `0.4.3` or making its prereleases sort after it.
 
 Changing back to Stable changes future checks. It does not automatically downgrade an installed
-Nightly. If Stable has not caught up, use **Download stable release** to review its notes and
+Nightly. If Stable has not caught up, use **Download Stable manually** to review its notes and
 install manually. Version ordering is not proof of stored-data backwards compatibility: keep an
 encrypted backup and recovery key before trying Nightly or returning to an older application.
 There is one installation and one existing `~/.mesh-talk` data directory; the channels do not
