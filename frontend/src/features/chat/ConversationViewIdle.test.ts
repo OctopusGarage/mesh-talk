@@ -4,11 +4,13 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { chat } from "@/lib/api";
+import { useDrafts } from "@/store/drafts";
 import { useAuth } from "@/store/auth";
 import { useChat, type ChatMessage } from "@/store/chat";
 
 const observed = vi.hoisted(() => ({
   viewport: vi.fn(),
+  latest: vi.fn(),
   renderRows: false,
   jump: vi.fn((_id: string) => false),
 }));
@@ -34,7 +36,13 @@ vi.mock("./MessageBubble", () => ({
       onClick: () => props.onNavigateToParent("older"),
     }),
 }));
-vi.mock("./Composer", () => ({ Composer: () => null }));
+vi.mock("./Composer", () => ({
+  Composer: ({ onSend }: { onSend: (text: string) => unknown }) =>
+    createElement("button", {
+      onClick: () => onSend("hello"),
+      "data-testid": "send-text",
+    }),
+}));
 vi.mock("./ConversationHeaders", () => ({
   ChannelHeader: () => null,
   DmHeader: () => null,
@@ -59,7 +67,10 @@ vi.mock("./attachments/useAttachmentIntake", () => ({
 }));
 vi.mock("./useConversationViewport", async (original) => ({
   ...(await original<typeof import("./useConversationViewport")>()),
-  useConversationViewport: () => ({ jumpToMessage: observed.jump }),
+  useConversationViewport: () => ({
+    jumpToMessage: observed.jump,
+    jumpToLatest: observed.latest,
+  }),
 }));
 
 import { ConversationView } from "./ConversationView";
@@ -405,3 +416,78 @@ it("retires a held reply query when its view unmounts", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["accepted", "rejected", "switched"] as const)(
+  "handles a %s send from search history without scrolling another conversation",
+  async (outcome) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const before = useChat.getState();
+    const auth = useAuth.getState();
+    const drafts = useDrafts.getState();
+    const rootHost = document.createElement("div");
+    const root = createRoot(rootHost);
+    const frames: FrameRequestCallback[] = [];
+    const key = "account:bob";
+    const searchTarget = {
+      key,
+      request: 1,
+      reference: {
+        kind: "account" as const,
+        target: "bob",
+        message_id: "older",
+      },
+      context: [],
+    };
+    observed.latest.mockClear();
+    const admitText = vi.fn(() => outcome !== "rejected");
+    try {
+      useAuth.setState({
+        user: { id: "alice", username: "alice", display_name: "Alice" },
+        generation: 5,
+      });
+      useDrafts.setState({ owner: "alice", generation: 5, loaded: true });
+      useChat.setState({
+        active: { kind: "account", id: "bob", name: "Bob" },
+        searchTarget,
+        myAccountId: "alice",
+        ready: true,
+        admitText,
+      });
+      await act(async () => root.render(createElement(ConversationView)));
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) =>
+        frames.push(callback),
+      );
+      const send = rootHost.querySelector<HTMLButtonElement>(
+        '[data-testid="send-text"]',
+      )!;
+      await act(async () => send.click());
+      expect(admitText).toHaveBeenCalledOnce();
+      expect(useChat.getState().searchTarget).toEqual(
+        outcome === "rejected" ? searchTarget : null,
+      );
+      if (outcome === "switched")
+        await act(async () =>
+          useChat.setState({
+            active: { kind: "account", id: "carol", name: "Carol" },
+            activeRequest: before.activeRequest + 1,
+          }),
+        );
+      await act(async () => {
+        for (const callback of frames.splice(0)) callback(0);
+      });
+      expect(observed.latest).toHaveBeenCalledTimes(
+        outcome === "accepted" ? 1 : 0,
+      );
+      if (outcome === "accepted") {
+        await act(async () => send.click());
+        expect(observed.latest).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      await act(async () => root.unmount());
+      useChat.setState(before);
+      useAuth.setState(auth);
+      useDrafts.setState(drafts);
+      vi.unstubAllGlobals();
+    }
+  },
+);
