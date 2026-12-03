@@ -5,6 +5,18 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { loadHelp, repositoryRoot } from "./load.mjs";
 import { buildHelp } from "./build.mjs";
+import { escapeHtml, renderMarkdown } from "./render.mjs";
+
+test("authored help links remain clickable in the shared article renderer", async () => {
+  const { topics } = await loadHelp();
+  for (const { id, body } of topics) {
+    const html = renderMarkdown(body);
+    for (const [, href] of body.matchAll(/\[[^\]\n]+\]\(([^\s)]+)\)/g)) {
+      assert.ok(html.includes('href="' + escapeHtml(href) + '"'), id + ": " + href);
+    }
+  }
+});
+
 test("canonical corpus loads and every settings target exists in frontend source", async (t) => {
   const data = await loadHelp();
   assert.ok(data.topics.length >= 15);

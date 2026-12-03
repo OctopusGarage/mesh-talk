@@ -24,7 +24,7 @@ identity or trustworthiness. Legacy dates remain unknown.
 First-observed time and device-change history belong to this installation and
 remain private. Legacy records without an observation time remain unknown.
 Re-verifying a device preserves the original observation history. Profile updates
-never mark a contact verified. See [profiles and verification](../../peer-trust.md)
+never mark a contact verified. See [profiles and verification](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/peer-trust.md)
 for the distinction between presentation and your verification decision.
 
 ## Further reference

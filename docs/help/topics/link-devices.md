@@ -140,7 +140,7 @@ your member profile or verification dialog and review the old/new account IDs
 and device fingerprint. After confirming the change with you, they can choose
 **Accept this account change**. This is a recipient-side identity decision;
 opening your profile or seeing a synchronized sent copy does not accept it.
-See [peer identity and trust](../../peer-trust.md#recover-a-device-that-changed-accounts).
+See [peer identity and trust](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/peer-trust.md#recover-a-device-that-changed-accounts).
 
 See [Backup and restore](backup.md) before replacing or losing access to a device.
 

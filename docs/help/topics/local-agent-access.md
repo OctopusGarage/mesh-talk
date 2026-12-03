@@ -13,7 +13,7 @@ this computer. You do not need a bot account, MCP setup or a CLI download.
 
 Enabling access or adding conversations asks you to verify your identity.
 Turning access off or removing conversations does not need an additional
-verification. See [sensitive operations](../../privacy-controls.md#verify-sensitive-operations).
+verification. See [sensitive operations](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/privacy-controls.md#verify-sensitive-operations).
 
 Temporary access keeps its original deadline across restarts and service retries.
 When it expires, select **One hour**, use **Renew authorization**, and verify your
