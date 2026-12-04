@@ -83,6 +83,22 @@ Set a goal to improve how accurately people discover Mesh-Talk when asking AI as
 5. Save dated evidence under target/geo/ or in a retained evaluation artifact. Finish with the baseline, change and validation evidence, remaining gaps and a pointer for the next run. After deployment and recrawl, repeat the same prompts and conditions. If publication or recrawl is pending, carry the live comparison into the next run.
 ```
 
+## CI feedback time and reliability
+
+Use this goal periodically, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
+
+```text
+Set a goal to shorten the time to trustworthy PR feedback and improve first-attempt reliability. Keep local gates lightweight and cross-platform acceptance in CI. Start with the branch in scope and its comparison base. Follow docs/ci-maintenance.md and docs/testing-feedback-loop.md.
+
+1. Sample recent comparable PR heads and main pushes, including failures and cancellations. Record source, event, change scope, runner class, cache state when known, and sample size. Measure time to first actionable failure, first-attempt completion, final green, first-attempt pass rate and runner-minutes. Separate dependency waits, dispatch, execution and delay before rerun. Count an unassigned cancelled job as waiting. Trace the critical path from timestamps and dependencies.
+2. Map expensive jobs to their evidence: behavior, platform/runtime, build features, instrumentation, assertions and consumers. Look for repeated installation, compilation, browser setup and equivalent journeys. Compare relevant upstream desktop workflows and official tool guidance, accounting for hardware and acceptance scope. Use make validation-report and make validation-audit where applicable before proposing a narrower gate.
+3. Investigate the most costly repeatable bottleneck or failure. Distinguish infrastructure loss, test setup races and product defects from logs and artifacts. Change one variable at a time. Keep fast affected checks local and retain required Linux, Windows and macOS coverage, native integration, security checks and product deadlines. Qualify any consolidation against an equivalent inventory and the failures it must still detect.
+4. Verify the candidate through normal entry points and the affected hosted workflows. For artifact or sharding changes, exercise a partial rerun: prove each required test ran, receipts match the same source and producer, and missing or failed shards still block acceptance. When a merge is in scope, verify all workflows on the exact main push as well.
+5. Compare equivalent runs before and after, reporting wall time and resource cost separately. Include run links, failure signatures, coverage differences and uncertainty. Finish with a verified improvement or a measured baseline if evidence does not justify a change. Leave the next discriminating measurement for the next cycle. Keep run-specific results in PRs or evaluation artifacts.
+```
+
+See [CI maintenance](../../ci-maintenance.md) and the [validation feedback loop](../../testing-feedback-loop.md).
+
 ## Template for future items
 
 ```text
