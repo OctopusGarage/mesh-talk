@@ -103,6 +103,24 @@ export function ChatApp() {
   useEffect(() => {
     if (owner && ready) void usePrivacy.getState().load(owner);
   }, [owner, generation, ready]);
+  const privacyReadFailed = usePrivacy(
+    (s) => s.owner === owner && s.error === "load",
+  );
+  useEffect(() => {
+    if (!owner || !ready || !privacyReadFailed) return;
+    return startRecoveryRefresh(
+      () => {
+        const policy = usePrivacy.getState();
+        if (
+          policy.owner === owner &&
+          policy.error === "load" &&
+          !policy.loading
+        )
+          void policy.load(owner);
+      },
+      { background: false },
+    );
+  }, [owner, ready, generation, privacyReadFailed]);
   const startPresence = usePresence((s) => s.start);
   const loadSettings = useSettings((s) => s.load);
   const error = useChat((s) => s.error);

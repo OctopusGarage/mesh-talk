@@ -235,7 +235,9 @@ impl Args {
     }
 }
 
-use mesh_talk_core::postoffice::diagnostics::{HEALTH_TARGET, PHYSICAL_WORK_TARGET};
+use mesh_talk_core::postoffice::diagnostics::{
+    CHANNEL_FANOUT_TARGET, HEALTH_TARGET, PHYSICAL_WORK_TARGET,
+};
 use mesh_talk_core::storage::SQL_WORK_TARGET;
 
 struct NodeLogger {
@@ -249,9 +251,8 @@ impl log::Log for NodeLogger {
             (HEALTH_TARGET, log::Level::Info | log::Level::Warn | log::Level::Error) => {
                 self.managed
             }
-            (SQL_WORK_TARGET, log::Level::Info) | (PHYSICAL_WORK_TARGET, log::Level::Debug) => {
-                self.trace_work
-            }
+            (SQL_WORK_TARGET, log::Level::Info)
+            | (PHYSICAL_WORK_TARGET | CHANNEL_FANOUT_TARGET, log::Level::Debug) => self.trace_work,
             _ => false,
         }
     }

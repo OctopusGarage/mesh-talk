@@ -20,10 +20,12 @@ async function seedImages(
   page: import("@playwright/test").Page,
   count = 60,
   media = { width: 800, height: 600, video: false, invalid: false },
+  withDimensions = false,
+  interleaveText = false,
 ) {
   await enterChat(page);
   await page.evaluate(
-    ({ count, media }) => {
+    ({ count, media, withDimensions, interleaveText }) => {
       const win = window as unknown as ProbeWindow;
       win.__mediaScroll = { reads: {}, pending: [], released: false };
       const canvas = document.createElement("canvas");
@@ -55,22 +57,28 @@ async function seedImages(
             id: `scroll-message-${i}`,
             from_me: false,
             who: "device_bob_2222",
-            text: "",
+            text: interleaveText && i % 3 !== 1 ? `Reference row ${i}` : "",
             wall_clock: 1700000000000 + i * 1000,
             reply_to: null,
-            file: {
-              name: `image-${i}.${media.video ? "webm" : "png"}`,
-              size: png.byteLength,
-              mime: media.video ? "video/webm" : "image/png",
-              file_conv: `scroll-image-${i}`,
-              media: true,
-            },
+            file:
+              interleaveText && i % 3 !== 1
+                ? null
+                : {
+                    name: `image-${i}.${media.video ? "webm" : "png"}`,
+                    size: png.byteLength,
+                    mime: media.video ? "video/webm" : "image/png",
+                    image_dimensions: withDimensions
+                      ? [media.width, media.height]
+                      : undefined,
+                    file_conv: `scroll-image-${i}`,
+                    media: true,
+                  },
           }));
         }
         return original(cmd, args);
       };
     },
-    { count, media },
+    { count, media, withDimensions, interleaveText },
   );
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
 }
@@ -277,9 +285,22 @@ for (const [label, width, height] of [
     page,
   }) => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await seedImages(page, 1, { width, height, video: false, invalid: false });
+    await seedImages(
+      page,
+      1,
+      { width, height, video: false, invalid: false },
+      true,
+    );
     const row = page.locator('[data-message-id="scroll-message-0"]');
     await expect(row.getByRole("status")).toBeVisible();
+    const waitingFrame = row.locator("[data-media-frame]");
+    await expect
+      .poll(async () => {
+        const box = await waitingFrame.boundingBox();
+        return box && box.width / box.height;
+      })
+      .toBeCloseTo(width / height, 1);
+    const waitingHeight = (await row.boundingBox())!.height;
     await releaseImages(page);
     const image = row.getByTestId("file-image");
     await expect
@@ -324,8 +345,11 @@ for (const [label, width, height] of [
     const { image: box, frame } = measurement.current!;
     expect(box.width).toBeLessThanOrEqual(Math.min(width, 320));
     expect(box.height).toBeLessThanOrEqual(Math.min(height, 320));
-    expect(frame.width).toBeCloseTo(box.width, 0);
-    expect(frame.height).toBeCloseTo(box.height, 0);
+    expect(frame.width + 1).toBeGreaterThanOrEqual(box.width);
+    expect(frame.height + 1).toBeGreaterThanOrEqual(box.height);
+    expect(
+      Math.abs((await row.boundingBox())!.height - waitingHeight),
+    ).toBeLessThanOrEqual(1);
     await expect(image).toHaveCSS("object-fit", "contain");
     await page.screenshot({ path: test.info().outputPath(`${label}.png`) });
     expect(
@@ -362,3 +386,65 @@ for (const video of [false, true]) {
     await expect(row.getByTestId("media-fallback-save")).toBeEnabled();
   });
 }
+
+test("scrolling upward through cold mixed image rows keeps visible messages moving in the gesture direction", async ({
+  page,
+}) => {
+  await seedImages(
+    page,
+    60,
+    { width: 200, height: 900, video: false, invalid: false },
+    true,
+    true,
+  );
+  const log = page.getByRole("log");
+  await expect
+    .poll(() =>
+      log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+    )
+    .toBeLessThanOrEqual(1);
+  await expect(
+    log.locator('[data-message-id="scroll-message-59"]'),
+  ).toBeInViewport();
+  await log.hover();
+  const sample = () =>
+    log.evaluate((el) => {
+      const bounds = el.getBoundingClientRect();
+      const positions: Record<string, number> = {};
+      for (const row of el.querySelectorAll<HTMLElement>("[data-message-id]")) {
+        const r = row.getBoundingClientRect();
+        if (r.bottom > bounds.top && r.top < bounds.bottom)
+          positions[row.dataset.messageId!] = r.top;
+      }
+      return positions;
+    });
+  let previous = await sample();
+  let sharedSamples = 0,
+    greatestReversal = 0,
+    distance = 0;
+  for (let i = 0; i < 30; i++) {
+    await page.mouse.wheel(0, -60);
+    if (i === 6) await releaseImages(page);
+    await page.evaluate(
+      () =>
+        new Promise<void>((ok) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => ok())),
+        ),
+    );
+    const next = await sample();
+    for (const [id, top] of Object.entries(next)) {
+      if (previous[id] === undefined) continue;
+      const delta = top - previous[id];
+      greatestReversal = Math.max(greatestReversal, -delta);
+      distance = Math.max(distance, delta);
+      sharedSamples++;
+    }
+    previous = next;
+  }
+  expect(sharedSamples).toBeGreaterThan(20);
+  expect(distance).toBeGreaterThan(10);
+  expect(greatestReversal).toBeLessThanOrEqual(1);
+  await expect(
+    log.locator('[data-message-id="scroll-message-59"]'),
+  ).not.toBeInViewport();
+});

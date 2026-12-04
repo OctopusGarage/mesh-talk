@@ -286,10 +286,14 @@ export function SearchDialog() {
         )}
         <div
           ref={resultsScroll}
+          tabIndex={-1}
           className="min-h-0 max-h-80 flex-1 space-y-1 overflow-y-auto"
         >
           {searching && (
-            <p className="py-8 text-center text-sm text-muted-foreground">
+            <p
+              role="status"
+              className="py-8 text-center text-sm text-muted-foreground"
+            >
               {t("search.searching")}
             </p>
           )}
@@ -311,7 +315,7 @@ export function SearchDialog() {
           {!searching && !searchError && query.trim() && hits.length === 0 && (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <SearchX className="h-7 w-7 text-muted-foreground/60" />
-              <p className="text-sm text-muted-foreground">
+              <p role="status" className="text-sm text-muted-foreground">
                 {t("search.noMatches")}
               </p>
             </div>
@@ -324,7 +328,11 @@ export function SearchDialog() {
               </p>
             </div>
           )}
-          <div id="search-results" role="listbox">
+          <div
+            id="search-results"
+            role="listbox"
+            aria-label={t("search.title")}
+          >
             {!searching &&
               !searchError &&
               hits.map((h, i) => (
@@ -335,6 +343,7 @@ export function SearchDialog() {
                   }}
                   id={`search-result-${i}`}
                   role="option"
+                  tabIndex={-1}
                   data-testid="search-result"
                   disabled={opening}
                   onClick={() => void go(h)}
@@ -366,11 +375,13 @@ export function SearchDialog() {
                         {formatDay(h.wall_clock)}
                       </span>
                     </div>
-                    <div className="truncate text-sm text-muted-foreground">
-                      <span className="text-foreground/70">
+                    <div className="flex min-w-0 items-baseline gap-1 text-sm text-muted-foreground">
+                      <span className="max-w-[30%] shrink-0 truncate text-foreground/70">
                         {h.from_me ? t("common.you") : h.who}:
-                      </span>{" "}
-                      <HighlightedText text={h.text} term={query} />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        <HighlightedText text={h.text} term={query} preview />
+                      </span>
                     </div>
                   </div>
                 </button>

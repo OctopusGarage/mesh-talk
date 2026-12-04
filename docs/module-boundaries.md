@@ -138,7 +138,7 @@ opening a known Mesh Talk account conversation. A scanned account ID cannot
 create a contact or grant access. Protected image reveals do not use this path.
 Receiving, loading and unsupported states use a responsive provisional frame
 (up to 320 pixels wide, 4:3 for images and 16:9 for video). Unknown outgoing
-photo geometry uses a compact 192px-wide frame with a static glyph and accessible
+photo geometry uses a compact 192px-wide frame with the shared waiting artwork and accessible
 preparation label. Outgoing photo and sticker transport state belongs to the
 ordinary message footer, never a floating file-progress capsule over artwork.
 Conversation rows own attachment sending feedback; `PendingGroupControls` hides
@@ -149,22 +149,39 @@ Resource-backed stickers retain their original stable 128px unframed artwork
 stage across selected previews, version-skew fallbacks and canonical decode.
 Ordinary Unicode emoji remain text; sending feedback must not resize sticker art.
 This presentation choice does not change transport, consent, offer receipts,
-byte completion, retry authority or read-only/protected access. On image decode,
-the frame adopts the original aspect ratio within 320 by 320 pixels without
-upscaling or cropping. Images have no padded text bubble; quoted thumbnails
-fit their original ratio within 64 by 48 pixels. The lightbox retains full-size
-access. Decoded image geometry is cached by live Blob URL (at most 64 entries)
-so virtualized remounts can reserve the known size; initial decode may resize
-a row, with reader anchors and live-edge intent owned by the viewport. Transfer readiness
+byte completion, retry authority or read-only/protected access.
+
+For ordinary image sends, the sender samples the already staged first chunk
+for display dimensions, applies EXIF orientation and limits the hint to
+16 megapixels. A confirmed MFM5 recipient can reserve the appropriate aspect
+ratio before any chunk arrives. The signed encrypted manifest owns the hint
+through history and restart. The foreground capability check admits up to four
+known direct devices concurrently for 350 ms; 64 runtime entries retain
+positive responses for 60 seconds and other outcomes for 10 seconds. There is
+no startup or idle probe. Channels recheck the current member identities at
+commit. A changed audience may receive only the exact embedded legacy manifest
+with the same expiry, file key, checksums, and message intent. Protected media and
+unconfirmed destinations keep their existing manifest formats.
+The conversation virtualizer seeds its first size estimates from the same image
+frame geometry as the renderer. Retain normal row measurement for wrapping,
+receipts, and viewport changes. Cold scrolling through new rows must preserve
+the direction of motion of messages already visible on screen.
+For manifests without image dimensions, receipt, decode and virtualized remount
+use the same reserved frame. Center the image at its original ratio within that frame
+without upscaling or cropping. Quoted thumbnails fit within 64 by 48 pixels and
+the lightbox retains full-size access. A bounded set of 64 decoded Blob URLs
+lets remounted rows skip the preparation surface. Transfer readiness
 must not swap an ordinary preview from a compact file card to an image row.
 
 Image receipt uses an opaque theme surface and the image presentation of
-`ReceiveProgress.tsx`. Waiting is static; a known zero remains accessible without
-a visible percentage. Positive incomplete chunk counts drive a small radial
+`ReceiveProgress.tsx`. Waiting and decode preparation show a photo glyph and a
+low-contrast light sweep. An active app icon pack may supply a bounded 24-unit stroke path, color and duration for its variant. The image wait surface traces that artwork in place of the default sweep and renders it statically under reduced motion. Both surfaces leave progress and terminal states to the transfer owner. The sweep starts after 180 ms, runs twice and settles
+to a static surface. Reduced motion keeps that surface static. A known zero
+remains accessible without a visible percentage. Positive incomplete chunk counts drive a small radial
 indicator, with phase-only live announcements. Complete chunk counts, local reads
 and image loading retain a preparing state; file readiness alone does not reveal
 the image. A current-source load reveals it with a brief opacity transition,
-reduced with the user's motion preference. Cached geometry skips preparation on
+disabled with reduced motion. A cached decoded URL skips preparation on
 remount. Load/error callbacks require current source and session ownership, and
 preview failure belongs to its Blob URL so a replacement can recover. No receive
 speed, stall cause, cancel action or thumbnail is inferred from chunk counts.

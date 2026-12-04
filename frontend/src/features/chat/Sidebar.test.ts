@@ -91,8 +91,11 @@ vi.mock("@/store/auth", () => {
   };
 });
 vi.mock("@/store/settings", () => ({
-  useSettings: (selector: (state: unknown) => unknown) =>
-    selector({ callsEnabled: false, mutedGroups: [] }),
+  useSettings: Object.assign(
+    (selector: (state: unknown) => unknown) =>
+      selector({ callsEnabled: false, mutedGroups: [] }),
+    { subscribe: () => () => {} },
+  ),
 }));
 vi.mock("@/store/presence", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/store/presence")>()),

@@ -30,10 +30,17 @@ fn signed_bytes(domain: &[u8], value: &impl Serialize) -> Vec<u8> {
     bytes
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static ORIGIN_SIGNATURE_CHECKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn verify(public: &PublicIdentity, bytes: &[u8], signature: &[u8]) -> bool {
     let Ok(signature) = <&[u8; 64]>::try_from(signature) else {
         return false;
     };
+    #[cfg(test)]
+    ORIGIN_SIGNATURE_CHECKS.with(|checks| checks.set(checks.get() + 1));
     DeviceIdentity::verify(&public.ed25519_pub, bytes, signature)
 }
 
@@ -58,11 +65,14 @@ impl OriginConsent {
             &(&self.participant, &self.office, self.expires_at_secs),
         )
     }
+    fn live_at(&self, now: u64) -> bool {
+        self.expires_at_secs > now && self.expires_at_secs <= now.saturating_add(ORIGIN_LEASE_SECS)
+    }
+
     fn valid_for(&self, participant: &PublicIdentity, office: &PublicIdentity, now: u64) -> bool {
         self.participant == *participant
             && self.office == *office
-            && self.expires_at_secs > now
-            && self.expires_at_secs <= now.saturating_add(ORIGIN_LEASE_SECS)
+            && self.live_at(now)
             && verify(participant, &self.signing_bytes(), &self.signature)
     }
 }
@@ -77,7 +87,31 @@ pub struct RegistrationOrigin {
     signature: Vec<u8>,
 }
 
+/// Local evidence for one immutable, fully verified directory response entry.
+#[derive(Clone)]
+pub(crate) struct VerifiedRegistrationOrigin(RegistrationOrigin);
+
+impl VerifiedRegistrationOrigin {
+    pub(crate) fn current_for(
+        &self,
+        participant: &PublicIdentity,
+        now: u64,
+    ) -> Option<&RegistrationOrigin> {
+        (self.0.consent.participant == *participant && self.0.consent.live_at(now))
+            .then_some(&self.0)
+    }
+}
+
 impl RegistrationOrigin {
+    pub(crate) fn into_verified(
+        self,
+        participant: &PublicIdentity,
+        now: u64,
+    ) -> Option<VerifiedRegistrationOrigin> {
+        self.valid_for(participant, now)
+            .then_some(VerifiedRegistrationOrigin(self))
+    }
+
     pub fn new(office: &DeviceIdentity, name: &str, consent: OriginConsent) -> Option<Self> {
         if office.public() != consent.office || !valid_name(name) {
             return None;
@@ -140,9 +174,17 @@ mod tests {
         assert!(!origin.valid_for(&other.public(), 90));
         assert!(!origin.valid_for(&user.public(), 100));
         assert!(!origin.valid_for(&user.public(), 84));
+        let verified = origin.clone().into_verified(&user.public(), 90).unwrap();
+        assert_eq!(verified.current_for(&user.public(), 99), Some(&origin));
+        assert!(verified.current_for(&user.public(), 100).is_none());
+        assert!(verified.current_for(&user.public(), 84).is_none());
+        let mut rebound = user.public();
+        rebound.x25519_pub = other.public().x25519_pub;
+        assert!(verified.current_for(&rebound, 90).is_none());
         let mut tampered = origin.clone();
         tampered.office_name = "Another site".into();
         assert!(!tampered.valid_for(&user.public(), 90));
+        assert!(tampered.into_verified(&user.public(), 90).is_none());
         let mut tampered = origin;
         tampered.consent.expires_at_secs = 101;
         assert!(!tampered.valid_for(&user.public(), 90));

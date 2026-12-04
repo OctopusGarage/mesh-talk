@@ -488,6 +488,12 @@ for never-observed people. Lock/logout/replacement clears this history.
 
 ### Optional registration-origin disclosure
 
+A directory client verifies both origin signatures when decoding a response. It
+carries the immutable verified proof through that response's persistence barrier.
+Before publishing the route, it rechecks the exact participant and both lease
+bounds against the current clock. This evidence lives only in the response and
+does not change the wire format or authorize another registration.
+
 Registration origin is separate from the immediate directory introducer. A
 participant can opt in to sharing the identity and display name of the post
 office with which that device registered. The device-local setting defaults off,

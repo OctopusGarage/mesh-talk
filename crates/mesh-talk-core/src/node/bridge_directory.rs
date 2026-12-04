@@ -110,7 +110,7 @@ fn origin_request_at(
 pub(crate) struct PresenceDeadline {
     pub expires_at: Instant,
     pub origin_secs: u64,
-    pub origin: Option<RegistrationOrigin>,
+    pub origin: Option<super::discovery_origin::VerifiedRegistrationOrigin>,
     pub origin_hops: Option<u8>,
 }
 
@@ -1053,7 +1053,7 @@ impl DirectoryResponse {
                 // Optional origin cannot invalidate independently signed presence.
                 let origin = wrapped
                     .origin
-                    .filter(|origin| origin.valid_for(&entry.announce.public(), now));
+                    .and_then(|origin| origin.into_verified(&entry.announce.public(), now));
                 if !entry.announce.post_office
                     && entry.expires_at_secs > now
                     && entry.expires_at_secs <= now.saturating_add(MAX_WIRE_TTL.as_secs())

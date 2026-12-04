@@ -160,7 +160,7 @@
     "resuming": "Reanudando tu sesión…",
     "footer": "Tus claves nunca salen de este dispositivo. Los contactos se descubren en tu red local.",
     "signingIn": "Iniciando sesión…",
-    "creatingIdentity": "Creando identidad…",
+    "creatingIdentity": "Creando cuenta…",
     "newPasswordPlaceholder": "Elige una contraseña para tu cuenta",
     "passwordGuidance": "Usa al menos 8 caracteres. Comprueba la contraseña con el botón del ojo antes de continuar.",
     "signInGuidance": "Introduce la contraseña que elegiste para esta cuenta local.",
@@ -468,7 +468,7 @@
   },
   "composer": {
     "expireAfterSend": "Caducar tras enviar",
-    "keep": "Conservar",
+    "keep": "Sin caducidad",
     "oneMinute": "1 min",
     "fiveMinutes": "5 min",
     "oneHour": "1 hora",
@@ -1319,7 +1319,7 @@
     "appNotifications": "Aplicación y notificaciones",
     "messagesFiles": "Mensajes y archivos",
     "advanced": "Avanzado",
-    "identityStep": "Crea una identidad que permanece en este dispositivo.",
+    "identityStep": "Elige un nombre de usuario y una contraseña para iniciar sesión en este dispositivo.",
     "discoveryStep": "Entra en la app y encuentra personas en la misma red local."
   },
   "packs": {
@@ -1844,6 +1844,9 @@
     "capturing": "Capturando…"
   },
   "groupVoice": {
+    "noPeers": "No hay dispositivos de otros miembros accesibles. Inténtalo cuando otro miembro esté en línea y tenga conexión directa.",
+    "starting": "Iniciando la llamada de grupo…",
+    "waiting": "Esperando a que se unan los demás…",
     "title": "Voz de grupo",
     "join": "Unirse a la llamada de grupo",
     "start": "Iniciar llamada de grupo",

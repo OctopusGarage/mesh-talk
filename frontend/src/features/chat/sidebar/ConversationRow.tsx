@@ -1,3 +1,4 @@
+import { GroupVoiceInviteIndicator } from "../GroupVoiceControls";
 import { useSettings } from "@/store/settings";
 import { useState } from "react";
 import {
@@ -253,6 +254,7 @@ export function ConversationRow({
             >
               {conv.name}
             </span>
+            {channel && <GroupVoiceInviteIndicator group={conv.id} />}
             {lastTime && (
               <span className="sidebar-row-time shrink-0 text-[11px] tabular-nums text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0">
                 {lastTime}

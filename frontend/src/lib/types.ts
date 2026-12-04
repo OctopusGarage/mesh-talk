@@ -44,6 +44,7 @@ export interface PeerInfo {
 }
 
 export interface HistoryFileInfo {
+  image_dimensions?: [number, number];
   file_conv: string; // hex — pass to read_file/save_file
   name: string;
   size: number;
@@ -579,6 +580,7 @@ export interface IntegrationMessageAcceptedEvent {
 }
 
 export interface FileReceivedEvent extends ReceptionMetadata {
+  image_dimensions?: [number, number];
   protection?: MessageProtection | null;
   expires_at_ms?: number | null;
   conv: string;

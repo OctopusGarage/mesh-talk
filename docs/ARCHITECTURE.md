@@ -2962,6 +2962,11 @@ the observation as unknown. The counts describe retained records, and rotation c
 [Diagnostics authority](../src-tauri/src/diagnostics.rs) rechecks the initiating
 session and lock state before returning data or admitting a save.
 
+The CLI with `MESH_TALK_TRACE_WORK=1` reports initial channel fanout completion
+and counts selected peers and those that answered the range probe with a
+legacy fallback response during that fanout. This observation describes the local turn;
+recipient delivery requires separate evidence.
+
 With `MESH_TALK_TRACE_WORK=1`, the desktop also counts registered IPC dispatch
 attempts by command name, with at most 256 names per window and a drop counter.
 Handled requests drive emission after a five-second window. The observer

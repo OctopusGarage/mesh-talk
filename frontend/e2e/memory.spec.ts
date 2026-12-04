@@ -281,8 +281,14 @@ test.describe("Frontend memory-growth guardrails", () => {
 
   test("rapid conversation switching does not accumulate DOM bubbles", async ({
     page,
+    browserName,
   }) => {
-    test.setTimeout(90_000);
+    const repeatedHeapSample =
+      browserName === "chromium" &&
+      (process.env.MESH_HEAP_SOAK === "1" ||
+        process.env.GITHUB_EVENT_NAME === "schedule" ||
+        process.env.GITHUB_EVENT_NAME === "workflow_dispatch");
+    test.setTimeout(repeatedHeapSample ? 240_000 : 90_000);
     await enterChat(page);
 
     // Seed Bob's DM with a large history so a leak would be obvious.
@@ -318,12 +324,40 @@ test.describe("Frontend memory-growth guardrails", () => {
 
     // One browser journey avoids per-action protocol round trips. Activate the
     // real buttons and await each committed, visible destination before moving on.
-    const churn = await page.evaluate(runConversationChurn, {
-      bob: BOB.account,
-      channel: CHANNEL.id,
-      carol: CAROL.account,
-    });
-    expect(churn).toEqual({ rounds: 24, activations: 72 });
+    const session =
+      browserName === "chromium"
+        ? await page.context().newCDPSession(page)
+        : undefined;
+    const retainedBytes = async () => {
+      if (!session) return undefined;
+      await session.send("HeapProfiler.collectGarbage");
+      return (await session.send("Runtime.getHeapUsage")).usedSize;
+    };
+    try {
+      const initial = await retainedBytes();
+      const retained = initial === undefined ? [] : [initial];
+      const batches = repeatedHeapSample ? 3 : 1;
+      for (let batch = 0; batch < batches; batch++) {
+        const churn = await page.evaluate(runConversationChurn, {
+          bob: BOB.account,
+          channel: CHANNEL.id,
+          carol: CAROL.account,
+        });
+        expect(churn).toEqual({ rounds: 24, activations: 72 });
+        const bytes = await retainedBytes();
+        if (bytes !== undefined) retained.push(bytes);
+      }
+      if (retained.length) {
+        const sample = { activationsPerBatch: 72, retainedBytes: retained };
+        await test.info().attach("retained-js-heap-bytes", {
+          contentType: "application/json",
+          body: JSON.stringify(sample),
+        });
+        console.info("Retained JS heap after conversation switches", sample);
+      }
+    } finally {
+      await session?.detach();
+    }
 
     // End on Bob's large-history DM; the DOM still holds only a bounded window.
     await page.getByTestId(`conversation-row-${BOB.account}`).click();

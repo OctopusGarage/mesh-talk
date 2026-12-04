@@ -583,18 +583,18 @@ impl Roster {
         &mut self,
         id: &str,
         relay: SocketAddr,
-        origin: Option<crate::node::RegistrationOrigin>,
+        origin: Option<&crate::node::discovery_origin::VerifiedRegistrationOrigin>,
     ) {
         let mut changed = false;
         if let Some(peer) = self.peers.get_mut(id) {
             let now = crate::node::discovery_origin::unix_now();
-            let origin = origin.filter(|proof| proof.valid_for(&peer.public, now));
+            let origin = origin.and_then(|proof| proof.current_for(&peer.public, now));
             for route in &mut peer.routes {
                 if route.addr == relay
                     && route.source == RouteSource::PostOffice
-                    && route.registration_origin != origin
+                    && route.registration_origin.as_ref() != origin
                 {
-                    route.registration_origin = origin.clone();
+                    route.registration_origin = origin.cloned();
                     changed = true;
                 }
             }
@@ -1474,7 +1474,15 @@ mod routed_tests {
         let other_relay = "127.0.0.2:47479".parse().unwrap();
         roster.update_relayed(&proof, relay, "self");
         roster.update_relayed(&proof, other_relay, "self");
-        roster.set_registration_origin(&proof.user_id, relay, Some(origin.clone()));
+        let checks = &crate::node::discovery_origin::ORIGIN_SIGNATURE_CHECKS;
+        let before = checks.get();
+        let origin = origin.into_verified(&device.public(), now_secs).unwrap();
+        roster.set_registration_origin(&proof.user_id, relay, Some(&origin));
+        assert_eq!(
+            checks.get() - before,
+            2,
+            "verify each signature once across admission and roster publication"
+        );
         let peer = roster.get(&proof.user_id).unwrap();
         assert_eq!(
             peer.routes
@@ -1525,7 +1533,7 @@ mod routed_tests {
         let stranger = DeviceIdentity::generate();
         let other_proof = Announce::new_with_account(&stranger, &Account::generate(), "Other", 1);
         roster.update_relayed(&other_proof, relay, "self");
-        roster.set_registration_origin(&other_proof.user_id, relay, Some(origin));
+        roster.set_registration_origin(&other_proof.user_id, relay, Some(&origin));
         assert!(
             roster.get(&other_proof.user_id).unwrap().routes[0]
                 .registration_origin

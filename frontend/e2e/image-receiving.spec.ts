@@ -128,8 +128,20 @@ test("image receipt preserves its frame through chunks, local read and image loa
       "0",
     );
     await expect(
-      row.getByRole("paragraph").filter({ hasText: /^Waiting for image$/ }),
+      row.getByRole("status").filter({ hasText: /^Waiting for image$/ }),
     ).toBeVisible();
+    const waiting = row.locator(".image-wait-surface");
+    await expect(waiting).toBeVisible();
+    await expect(waiting).toHaveText("");
+    const motion = () =>
+      waiting.evaluate((el) => {
+        const style = getComputedStyle(el, "::before");
+        return [style.animationName, style.animationIterationCount];
+      });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect.poll(motion).toEqual(["image-wait-light", "2"]);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(motion).toEqual(["none", "1"]);
     await expect(row.getByText("0%", { exact: true })).toHaveCount(0);
     expect(
       await page.evaluate(
@@ -166,7 +178,7 @@ test("image receipt preserves its frame through chunks, local read and image loa
       });
     });
     await expect(
-      row.getByRole("paragraph").filter({ hasText: /^Preparing image$/ }),
+      row.getByRole("status").filter({ hasText: /^Preparing image$/ }),
     ).toBeVisible();
     await expect(row.getByRole("progressbar")).toHaveCount(0);
     await page.evaluate(async () => {
@@ -199,7 +211,7 @@ test("image receipt preserves its frame through chunks, local read and image loa
       row.getByRole("button", { name: "View full size" }),
     ).toBeDisabled();
     await expect(
-      row.getByRole("paragraph").filter({ hasText: /^Preparing image$/ }),
+      row.getByRole("status").filter({ hasText: /^Preparing image$/ }),
     ).toBeVisible();
     releaseImage();
     await expect
@@ -209,7 +221,7 @@ test("image receipt preserves its frame through chunks, local read and image loa
       .toBe(800);
     await expect(image).toHaveCSS("opacity", "1");
     await expect(
-      row.getByRole("paragraph").filter({ hasText: /^Preparing image$/ }),
+      row.getByRole("status").filter({ hasText: /^Preparing image$/ }),
     ).toHaveCount(0);
     await expect(
       row.getByRole("button", { name: "View full size" }),

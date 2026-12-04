@@ -1636,6 +1636,13 @@ mod tests {
         let server = tokio::spawn(async move {
             let mut channel = SecureChannel::accept(b, &bob).await.unwrap();
             let first = channel.recv().await.unwrap();
+            assert!(
+                matches!(
+                    decode(&first),
+                    Ok(SyncWire::FpRequestV2(request)) if request.conversation == conv()
+                ),
+                "the first frame must negotiate the replica-capable wire format"
+            );
             assert!(bincode::deserialize::<LegacyWire>(&first).is_err());
         });
         let mut channel = SecureChannel::connect(a, &alice, None).await.unwrap();
@@ -3504,8 +3511,21 @@ pub(crate) async fn request_sync_turn_paged<
     store: &Mutex<S>,
     conversation: ConversationId,
 ) -> Result<SyncTurnOutcome, SessionError> {
+    request_sync_turn_paged_observed(channel, store, conversation, &mut false).await
+}
+
+pub(crate) async fn request_sync_turn_paged_observed<
+    S: NetworkSyncStore,
+    IO: AsyncRead + AsyncWrite + Unpin + Send,
+>(
+    channel: &mut SecureChannel<IO>,
+    store: &Mutex<S>,
+    conversation: ConversationId,
+    legacy_reply: &mut bool,
+) -> Result<SyncTurnOutcome, SessionError> {
     match Box::pin(range_sync::request(channel, store, conversation)).await? {
         range_sync::Turn::Unsupported => {
+            *legacy_reply = true;
             Box::pin(request_legacy_turn_paged(channel, store, conversation))
                 .await
                 .map(|report| SyncTurnOutcome {

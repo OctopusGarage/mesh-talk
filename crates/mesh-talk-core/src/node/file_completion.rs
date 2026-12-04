@@ -867,6 +867,7 @@ mod replica_tests {
         for index in 1..=96u8 {
             let file = ConversationId::new([index; 32]);
             let manifest = AnyManifest::V3(FileManifestV3 {
+                image_dimensions: None,
                 kind: FileKind::File,
                 v2: FileManifestV2 {
                     name: "retained.bin".into(),

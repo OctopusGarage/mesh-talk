@@ -950,7 +950,7 @@
     },
     {
       "id": "desktop-app-icon",
-      "paths": ["src-tauri/src/app_icon.rs"],
+      "paths": ["src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json"],
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
       "escalation": ["Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]

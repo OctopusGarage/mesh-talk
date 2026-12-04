@@ -325,6 +325,52 @@ fn retains_exact_event_across_reopen_without_cross_domain_leak() {
     assert_eq!(reopened.append(&e).unwrap(), AppendOutcome::Duplicate);
 }
 #[test]
+fn replay_across_reopen_preserves_exactly_one_copy_per_event() {
+    let identities = [DeviceIdentity::generate(), DeviceIdentity::generate()];
+    let events = identities.map(|author| event(&author, 1, vec![], 1, EventKind::Message));
+    // Exhaust all three-delivery prefixes and both replay orders after restart.
+    for prefix in 0usize..8 {
+        for first in 0usize..2 {
+            let dir = tempfile::tempdir().unwrap();
+            let open = || EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+            let mut seen = [false; 2];
+            let mut log = open();
+            for index in 0..5 {
+                if index == 3 {
+                    drop(log);
+                    log = open();
+                }
+                let which = if index < 3 {
+                    (prefix >> index) & 1
+                } else {
+                    first ^ (index - 3)
+                };
+                let expected = if seen[which] {
+                    AppendOutcome::Duplicate
+                } else {
+                    AppendOutcome::Appended
+                };
+                assert_eq!(
+                    log.append(&events[which]).unwrap(),
+                    expected,
+                    "prefix={prefix} first={first} step={index}"
+                );
+                seen[which] = true;
+            }
+            drop(log);
+            let log = open();
+            assert_eq!(
+                log.count_and_last_id(&events[0].conversation_id).unwrap().0,
+                2
+            );
+            for item in &events {
+                assert_eq!(log.get(&item.id).unwrap().as_ref(), Some(item));
+            }
+        }
+    }
+}
+
+#[test]
 fn invalid_duplicate_and_missing_parent_do_not_mutate() {
     let dir = tempfile::tempdir().unwrap();
     let db = database(&dir);

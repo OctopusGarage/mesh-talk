@@ -359,7 +359,7 @@ export function FilesTray({
                 <div className="flex items-center gap-2">
                   {fileGlyph(f.name, f.mime)}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">
+                    <div className="text-sm font-medium [overflow-wrap:anywhere]">
                       {attachmentLabel(f.name, f.mime, f, t("message.sticker"))}
                     </div>
                     <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">

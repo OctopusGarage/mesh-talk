@@ -95,3 +95,19 @@ export function canPreviewStaticImage(
     dimensions.width * dimensions.height <= 16_777_216
   );
 }
+
+/** CSS pixels reserved by an ordinary image inside the 320px chat preview. */
+export function inlineImageFrame(dimensions?: [number, number]) {
+  if (!dimensions) return undefined;
+  const [width, height] = dimensions;
+  if (
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    width * height > 16_777_216
+  )
+    return undefined;
+  const scale = Math.min(1, 320 / Math.max(width, height));
+  return { width: width * scale, height: height * scale };
+}

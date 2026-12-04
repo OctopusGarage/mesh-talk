@@ -337,6 +337,16 @@ impl Node {
         on_progress: impl FnMut(FileProgress) + Send + 'static,
     ) -> Result<GroupFilePayload, NodeError> {
         self.ensure_group_operation_account(expected_account)?;
+        let announce_dimensions = kind == FileKind::Media
+            && protection.is_none()
+            && path
+                .file_name()
+                .and_then(|v| v.to_str())
+                .is_some_and(|name| {
+                    !crate::file::sticker::is_sticker_name(name)
+                        && crate::node::files::mime_from_name(name).starts_with("image/")
+                })
+            && self.confirm_channel_image_audience(group).await;
         let permit = self
             .runtime_work
             .admit()
@@ -499,7 +509,10 @@ impl Node {
                 node.validate_staged_protected_image(&manifest)?;
             }
             let encoded = crate::expiry::wrap(
-                &crate::node::files::protected_manifest_bytes(&manifest, protection),
+                &crate::file::manifest::encode_image_frame(
+                    crate::node::files::protected_manifest_bytes(&manifest, protection),
+                    manifest.image_dimensions.filter(|_| announce_dimensions),
+                ),
                 expires_at_ms,
             );
             if GroupFileLogical::from_manifest(&encoded).as_ref() != Some(&logical_payload.logical)
@@ -760,7 +773,10 @@ impl GroupFilePayload {
         let mut compact = original.clone();
         compact.v2.chunk_hashes.clear();
         let encoded = crate::expiry::wrap(
-            &crate::node::files::protected_manifest_bytes(&compact, self.logical.protection),
+            &crate::file::manifest::encode_image_frame(
+                crate::node::files::protected_manifest_bytes(&compact, self.logical.protection),
+                compact.image_dimensions,
+            ),
             self.logical.expires_at_ms,
         );
         if GroupFileLogical::from_manifest(&encoded).as_ref() != Some(&self.logical) {
@@ -902,6 +918,7 @@ mod tests {
         crate::node::test_support::settle_group_metadata(&node, group);
         let bytes = b"original prepared bytes";
         let manifest = FileManifestV3 {
+            image_dimensions: None,
             v2: FileManifestV2 {
                 name: "file.bin".into(),
                 size: bytes.len() as u64,

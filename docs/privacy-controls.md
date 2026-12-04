@@ -157,6 +157,11 @@ user on this device; it does not sync to other devices. Offline relay delivery
 requires a manually allowed trusted relay account. Invisible mode is not IP
 anonymity: old packets and a network port scan can still reveal the device.
 
+Once the local node is ready, the sidebar shows your presence dot only after it
+has read the current user's visibility setting. If that read fails, the app
+retries when the window regains focus or during its five-minute foreground
+recovery cycle. Successful reads retire the recovery subscription.
+
 The same **Network & delivery** page separates:
 
 - **Use post offices**: master switch for relay data and directory participation.

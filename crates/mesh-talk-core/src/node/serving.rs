@@ -980,6 +980,10 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        if first == super::files::IMAGE_FRAME_PROBE {
+            let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
+            return;
+        }
         if let Some(request) = super::channel_account_bootstrap::AccountGroupRequest::decode(&first)
         {
             self.serve_account_group_request(&mut channel, request)

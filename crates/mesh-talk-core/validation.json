@@ -2,6 +2,39 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-event-repository-replay",
+      "paths": [
+        "crates/mesh-talk-core/src/eventlog/repository/tests.rs",
+        "crates/mesh-talk-core/src/eventlog/repository.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/receiving.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["replay_across_reopen_preserves_exactly_one_copy_per_event"]
+        }
+      ]
+    },
+    {
+      "id": "core-channel-fanout-rehearsal",
+      "paths": [
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/tests/channel_mixed_version.rs",
+        "scripts/channel-compat-rehearsal.sh"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "group_recovery_reconnect_resets_idle_backoff_immediately",
+            "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
+          ]
+        }
+      ],
+      "escalation": ["Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."]
+    },
+    {
       "id": "core-account-message-actions",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",
@@ -2763,7 +2796,7 @@
         "guide": "docs/network-design-reference.md#optional-registration-origin-disclosure",
         "invariants": [
           {
-            "name": "Both signatures bind the exact participant and office; optional origin never establishes physical location or transport authority",
+            "name": "Both signatures bind the exact participant and office at decode. Roster publication rechecks the participant and original lease after persistence using the same immutable proof. Optional origin never establishes physical location or transport authority",
             "reference": "docs/network-design-reference.md#optional-registration-origin-disclosure"
           },
           {
@@ -3744,11 +3777,19 @@
     },
     {
       "id": "core-inline-media-preview",
-      "paths": ["crates/mesh-talk-core/src/node/files.rs"],
+      "paths": [
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/files/image_frame.rs",
+        "crates/mesh-talk-core/src/file/manifest.rs"
+      ],
       "rust": [
         {
           "package": "mesh-talk-core",
           "filters": [
+            "media_lands_in_durable_store_survives_prune_and_restart",
+            "two_nodes_transfer_a_file_in_a_channel",
+            "node::files::image_frame::tests::",
+            "file::manifest::tests::image_frame_",
             "node::files::bounded_preview_tests::",
             "node::files::indexed_file_payload_tests::bounded_preview_"
           ]

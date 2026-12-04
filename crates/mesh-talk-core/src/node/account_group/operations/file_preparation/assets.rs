@@ -166,10 +166,12 @@ impl Node {
             .is_some_and(|row| {
                 row.conversation == reference.group
                     && row.from == reference.executor.device.user_id()
-                    && payload
-                        .descriptor
-                        .as_ref()
-                        .is_some_and(|descriptor| row.plaintext == descriptor.manifest)
+                    && payload.descriptor.as_ref().is_some_and(|descriptor| {
+                        crate::file::manifest::matches_image_projection(
+                            &descriptor.manifest,
+                            &row.plaintext,
+                        )
+                    })
             });
         Ok(live
             && self

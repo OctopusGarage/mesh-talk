@@ -94,7 +94,7 @@ def appimage_executable(path):
     return subprocess.check_output(["unsquashfs", "-cat", "-no-wildcards", "-o", str(appimage_payload_offset(path)), str(path), "usr/bin/mesh-talk"], timeout=60)
 
 
-def elf_fingerprint(binary, platform=None):
+def elf_fingerprint(binary, platform=None, *, require_stripped=False):
     """Match executable code/constants across linuxdeploy's RPATH rewriting."""
     machine = b"\xb7\x00" if platform == "linux_aarch64" else b"\x3e\x00"
     require(len(binary) >= 64 and binary[:6] == b"\x7fELF\x02\x01" and binary[18:20] == machine, "embedded Linux application architecture")
@@ -111,6 +111,8 @@ def elf_fingerprint(binary, platform=None):
         name_offset = struct.unpack_from("<I", binary, section_offset + size * index)[0]
         require(name_offset < len(names), "ELF section name bounds")
         name = names[name_offset:].split(b"\0", 1)[0]
+        if require_stripped:
+            require(name not in (b".symtab", b".strtab"), "release executable retains ordinary ELF symbols")
         if name in (b".text", b".rodata"):
             require(name not in hashes and contents(index), "duplicate or empty executable section")
             section = contents(index)

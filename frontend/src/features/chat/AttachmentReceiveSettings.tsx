@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ShieldCheck } from "lucide-react";
+import { FileDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { chat } from "@/lib/api";
 import { errorMessage } from "@/lib/error";
@@ -174,10 +174,10 @@ export function AttachmentReceiveSettings({
           variant="ghost"
           size="icon"
           data-testid="contact-settings-trigger"
-          title={t("files.contactSettings")}
-          aria-label={t("files.contactSettings")}
+          title={t("files.contactReceiveMode")}
+          aria-label={t("files.contactReceiveMode")}
         >
-          <ShieldCheck className="h-4 w-4" />
+          <FileDown className="h-4 w-4" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 space-y-3">

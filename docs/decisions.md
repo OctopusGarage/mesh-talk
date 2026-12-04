@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reserve inline image geometry before decoding
+
+Ordinary image messages use orientation-correct dimensions from the authenticated
+manifest when the audience supports them. Legacy messages reserve a stable frame
+across loading, decode, and virtualized remounts. Seed cold virtual-list row
+heights from that geometry. Waiting artwork can animate briefly inside its frame
+while determinate progress continues to reflect verified chunks. [Inline media presentation](module-boundaries.md#inline-media-presentation)
+owns the bounds, compatibility rules and display contract.
+
 ## Qualify desktop startup and idle performance by workload
 
 Track the actionable list and the first visible retained message separately.
@@ -14,6 +23,13 @@ fixture to test scaling. An empty account also removes the
 sidebar contents and message view, so its footprint delta cannot set a universal
 desktop limit. The headless node keeps its separate private-commit budget.
 Measure recovery separately from quiet idle.
+
+## Preserve native installer compatibility when reducing downloads
+
+Use architecture-specific DMG compression and retain standard Deflate for
+headless ZIP consumers. Prefer the signed standalone Windows installer when
+the website knows the architecture. The [package size budgets](updates.md#manual-package-size-budgets)
+own format selection and verification.
 
 ## Find or record a decision
 
@@ -29,6 +45,14 @@ Measure recovery separately from quiet idle.
   old rationale still explains earlier work, mark it superseded and link to the
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
+
+## Distinguish group voice invitations from connected calls
+
+Group voice uses a quiet invitation in the conversation list and a visible join
+action in the group. Report waiting only after an announcement succeeds and
+show an active call once a peer connection is connected. Check both independent
+browser participants for advancing inbound audio samples when changing this
+flow. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
 
 ## Recover an accepted account DM when its mailbox becomes available
 
@@ -89,7 +113,10 @@ for maintaining secondary indexes across crashes. Field encryption over ordinary
 SQLite would require separate protection for searchable metadata. A database
 service adds deployment and recovery work to every installation. Legacy import
 exists to preserve earlier profiles and is independent of the engine choice.
-Revisit connection sharing if foreground work queues behind sync, and assess a
+Keep the vendored OpenSSL provider on macOS. In an Apple silicon comparison
+using 600,000 KDF iterations, CommonCrypto reopened the same database but took
+about 56% more median process CPU over ten opens per provider. Revisit connection sharing if foreground work
+queues behind sync, and assess a
 dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the
 [storage design](ARCHITECTURE.md#local-storage-design).
@@ -330,6 +357,9 @@ See [scheduled work and recovery](scheduled-work.md).
 Drive uses connection-scoped progress hints and native authorization changes for
 active transfers. Snapshots keep their existing restart ownership through
 retirement. Bridge directory renewals run only while registration is allowed.
+Within a directory response, carry verified origin signatures across persistence
+and recheck the participant and lease at publication. The [origin disclosure
+contract](network-design-reference.md#optional-registration-origin-disclosure) owns these checks.
 See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).
 
 ## Scope federation comparison to proven mailbox changes
@@ -339,6 +369,14 @@ can identify the complete set of affected federated mailboxes. Keep this proof
 in the endpoint lifetime and fall back to a full comparison on uncertain history
 or visibility. A local-only arrival can then avoid durable inventory staging.
 See [federation refreshes](post-office-federation.md#unchanged-federation-refreshes).
+
+## Require fresh-node idle evidence in full-scope Linux CI
+
+Reuse the already-built node and existing smoke budgets to catch gross idle
+regressions before merge. Enforce measurement and evidence outcomes in the final Linux collector so independent archive consumers still execute. Retain the measured values and fail on unavailable
+evidence. Syscall frequency helps investigate repeated work and includes IPC.
+The [benchmark contract](evals/README.md#linux-headless-idle-resource-benchmark)
+defines the workload and the separate native measurements.
 
 ## Measure post-office idle storage over a full hour
 
@@ -366,7 +404,9 @@ again before committing its outcome. See [desktop resource limits](performance-r
 
 Negotiate sequential reuse separately for directory queries and federation.
 Keep the authenticated identity, endpoint and policy bound to each retained
-connection. Preserve independent round deadlines and the original presence lease.
+connection. Under TCP capacity pressure, reclaim the oldest eligible idle outbound
+connection needed for a slot and preserve other reusable routes.
+Preserve independent round deadlines and the original presence lease.
 A participant reconciliation drains a pairwise relay mailbox once and updates
 both message and receipt projections from that exchange. See the
 [relay session contract](post-office-federation.md).

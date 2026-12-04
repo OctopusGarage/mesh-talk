@@ -548,7 +548,7 @@ impl Node {
                 roster.set_registration_origin(
                     id,
                     relay.addr,
-                    expiries.get(id).and_then(|expiry| expiry.origin.clone()),
+                    expiries.get(id).and_then(|expiry| expiry.origin.as_ref()),
                 );
             }
         }
@@ -645,20 +645,20 @@ impl Node {
             if !channel.io_admitted() || !self.bridge_directory_allowed() {
                 return Err(QueryFailure::Unavailable);
             }
-            let origin_office = {
+            let share_origin = self.origin_sharing_enabled() && {
                 let roster = self.roster.lock().expect("roster lock not poisoned");
                 let candidates = self.post_office_candidates(&roster);
                 candidates
                     .iter()
                     .find(|peer| peer.has_lan_route())
                     .or_else(|| candidates.first())
-                    .map(|peer| peer.public.clone())
+                    .is_some_and(|peer| peer.public == relay.public)
             };
             bridge_directory::registration_request(
                 request,
                 &self.identity,
                 &relay.public,
-                self.origin_sharing_enabled() && origin_office.as_ref() == Some(&relay.public),
+                share_origin,
             )
         } else {
             request.to_vec()
@@ -803,6 +803,15 @@ mod tests {
                 }
             }
         }
+        // Both registrations left a negotiated channel parked. One additional
+        // outbound request under pressure should reclaim only one of them.
+        let (_, _, available, parked) = node.sessions.test_capacity_snapshot();
+        assert_eq!(parked, Some(2));
+        let mut active = Vec::new();
+        for _ in 0..=available {
+            active.push(node.sessions.try_outbound().expect("outbound capacity"));
+        }
+        assert_eq!(node.sessions.test_capacity_snapshot().3, Some(1));
         for server in servers {
             server.abort();
         }

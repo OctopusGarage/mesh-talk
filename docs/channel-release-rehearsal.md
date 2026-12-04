@@ -31,9 +31,12 @@ larger cases take unseeded members offline immediately after sending.
 
 Run `./scripts/channel-compat-rehearsal.sh` to build commit `b1e6486`, the
 last pre-replica CLI, in an isolated temporary worktree and test it against the
-current CLI. A legacy message must arrive; after the current peer publishes a
-replica preference, the older binary must receive neither event kind 14 nor
-subsequent channel messages. Upgrade every group member before enabling the
+current CLI. The rehearsal waits for each initial message fanout to return
+with an authenticated legacy negotiation reply from its sole recipient. The
+legacy client must receive the first message and remain responsive after the
+replica preference changes. Once it exits, a third send must report zero
+legacy replies. Its durable log must contain the first message and exclude
+both event kind 14 and subsequent channel messages. Upgrade every group member before enabling the
 replica toggle. The safety behavior is an interrupted sync, not seamless
 mixed-version interoperability.
 

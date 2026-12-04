@@ -1014,7 +1014,12 @@ mod tests {
                     break;
                 }
             }
-            let origin = response.expiries[&user.user_id()].origin.as_ref();
+            let origin = response.expiries[&user.user_id()]
+                .origin
+                .as_ref()
+                .and_then(|proof| {
+                    proof.current_for(&user.public(), crate::node::discovery_origin::unix_now())
+                });
             // Forwarded copies expire at their original deadline. An unsigned
             // omission alone cannot revoke a different office's signed evidence.
             assert!(origin.is_some());

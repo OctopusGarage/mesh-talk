@@ -12,3 +12,7 @@ selects its files in [tauri.conf.json](../tauri.conf.json). The
 [macOS configuration](../tauri.macos.conf.json) also selects the separate
 [tray template](tray-template.png), whose artwork is in
 [tray-template.svg](tray-template.svg).
+
+The checked-in desktop PNG, ICO and ICNS use lossless PNG recompression.
+After regenerating them, compare every decoded size and RGBA pixel with the
+generated original. Preserve each container's icon entries and legacy masks.

@@ -708,15 +708,20 @@ impl SessionPool {
 
     fn prepare_capacity(&self, direction: &Arc<Semaphore>) {
         self.prune();
-        if direction.available_permits() == 0 || self.total.available_permits() == 0 {
-            // Idle connections must never prevent a new identity/route or an
-            // incoming peer from making progress. Active sessions are untouched.
-            self.idle.lock().unwrap().clear();
-            if self.total.available_permits() == 0
-                || Arc::ptr_eq(direction, &self.inbound) && direction.available_permits() == 0
+        let inbound = Arc::ptr_eq(direction, &self.inbound);
+        if (!inbound && direction.available_permits() == 0) || self.total.available_permits() == 0 {
+            // A new socket needs one slot. Keep other authenticated routes warm.
+            let mut idle = self.idle.lock().unwrap();
+            if let Some((index, _)) = idle
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.returned)
             {
-                self.retire_oldest_inbound_idle();
+                idle.swap_remove(index);
             }
+        }
+        if self.total.available_permits() == 0 || (inbound && direction.available_permits() == 0) {
+            self.retire_oldest_inbound_idle();
         }
     }
 

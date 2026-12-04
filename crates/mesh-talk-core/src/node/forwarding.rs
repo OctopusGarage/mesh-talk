@@ -782,7 +782,7 @@ impl Node {
             return Err(invalid("Invalid forwarding destination"));
         };
         let host = super::conversation::account_conversation_id(&self.account_id(), &account);
-        let (manifest, _) = self
+        let (mut manifest, _) = self
             .stage_file_for_host_blocking(
                 &path,
                 if media {
@@ -803,10 +803,11 @@ impl Node {
             message_id: crate::eventlog::EventId::new([0; 32]),
             accepted_at_ms: super::node::now_millis(),
         };
-        let peers = self
-            .account_fanout_targets(&account)
-            .into_iter()
+        let audience = self.account_fanout_targets(&account);
+        let peers = audience
+            .iter()
             .filter(|peer| peer.account_id.as_deref() != Some(self.account_id().as_str()))
+            .cloned()
             .collect::<Vec<_>>();
         if account != self.account_id()
             && !peers
@@ -815,6 +816,8 @@ impl Node {
         {
             return Err(invalid("Unknown forwarding account"));
         }
+        self.select_image_manifest(&mut manifest, &audience, None)
+            .await;
         let mut accepted = None;
         authorize(&mut || {
             accepted = Some(self.accept_staged_manifest_authorized(
