@@ -1,0 +1,40 @@
+[File: IMG_9525.MOV; ref=file_119c78f6-e4d6-4b43-b011-25f74500e20d] 你看下这聊天页面，一滑到图片的地方，显示总有种晃动感，不是很稳，在震荡的感觉，究竟是哪里有问题，感觉体验很差，很不优雅丝滑，定位排查很分析清楚，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+<t3_context version="1">
+<context kind="file" id="file_119c78f6-e4d6-4b43-b011-25f74500e20d">
+name: IMG_9525.MOV
+mimeType: video/quicktime
+sizeBytes: 20149694
+attachmentId: c20230cf-c7c7-40be-870a-acceaf8eacc9-0e8eb300-f673-4c9b-99c6-7596f0f83c55-mov
+</context>
+</t3_context>
+
+[Attached file "IMG_9525.MOV" is saved at: /Users/kingsonwu/.t3/userdata/attachments/c20230cf-c7c7-40be-870a-acceaf8eacc9-0e8eb300-f673-4c9b-99c6-7596f0f83c55-mov.mov]
+
+---
+
+所以究竟什么问题，可以怎么修复，排查清楚，可以调研一下业界成熟专业的方案，看看可以怎么优雅专业可靠的修复好这个问题，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+是啊，消息本身就确定好边框大小，作为消息的元数据，后续加载解码前就应该知道尺寸，不要乱晃动啊，复核确认后修复优化和验证，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那我提的究竟要不要做，仔细专业评估下，还有什么没做完的也做完，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+This thread's goal is already set. Do not call create_goal. Start working on it now: 那就继续完成所有以及验证完毕，continue；continue；continue；continue；continue；
+
+---
+
+叫你全部做完和验证完，真机也去验证完啊，草，continue；continue；continue；continue；continue；continue；
+
+---
+
+等待的过程中，能不能使用更加好看优雅丝滑的动画，而不是现在直接显示文字这么粗糙和朴素，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+验证完毕 就提交推送，analyze；analyze；analyze；analyze；

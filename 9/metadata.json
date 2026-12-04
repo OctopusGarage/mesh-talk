@@ -1,0 +1,63 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M90637Q4FKAJWC06SE2HZWGG",
+  "session_id": "01a23fda-8325-7a93-9f5f-1daabfc04d7f",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-04T09:28:28.319324Z",
+  "branch": "perf/idle-evidence",
+  "checkpoints_count": 6,
+  "save_step_count": 6,
+  "files_touched": [
+    "crates/mesh-talk-core/src/eventlog/repository/order/combined.rs",
+    "crates/mesh-talk-core/src/eventlog/repository/order/combined/incremental.rs",
+    "crates/mesh-talk-core/src/eventlog/repository/order/tests.rs",
+    "crates/mesh-talk-core/src/node/node_tests.rs",
+    "crates/mesh-talk-core/src/node/queries.rs",
+    "crates/mesh-talk-core/validation.json",
+    "docs/ai-coding-reliability.md",
+    "docs/decisions.md",
+    "docs/help/topics/backup.md",
+    "docs/help/topics/history.md",
+    "docs/help/topics/link-devices.md",
+    "docs/module-boundaries.md",
+    "docs/performance-requirements.md",
+    "frontend/src/components/identity/IdentityGlyph.tsx",
+    "frontend/src/components/ui/avatar.test.ts",
+    "frontend/src/store/chat.ts",
+    "frontend/src/store/conversationHistory.test.ts",
+    "frontend/src/store/conversationState.ts",
+    "frontend/validation.json",
+    "src-tauri/src/chat_commands/state.rs",
+    "src-tauri/src/lib.rs",
+    "src-tauri/validation.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "3b4bd539043e",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 469025,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 61508736,
+    "output_tokens": 107806,
+    "api_call_count": 471,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 6970,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 6970,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 6
+  }
+}
