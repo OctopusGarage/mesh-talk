@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8ZHJPY11V1D71547AAB0K9N",
+  "session_id": "01a23ecc-c902-7d53-85bd-2b35415d0b78",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-04T03:29:17.244538Z",
+  "branch": "feat/pwa-mvp",
+  "checkpoints_count": 7,
+  "save_step_count": 7,
+  "files_touched": [
+    "docs/help/topics/link-devices.md"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "8d01f6cb4226",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 215322,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 35841280,
+    "output_tokens": 52609,
+    "api_call_count": 247,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 8,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 6,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 7
+  }
+}
