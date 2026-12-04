@@ -13,7 +13,6 @@ peer-operated post offices.
 [![License: MIT](https://img.shields.io/badge/License-MIT-287260.svg)](LICENSE)
 [![platform: macOS | Windows | Linux](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-000000?logo=linux&logoColor=white)](#build-from-source)
 
-[中文介绍：去中心化局域网即时通讯](https://octopusgarage.github.io/mesh-talk/zh-hans.html) ·
 [Project site](https://octopusgarage.github.io/mesh-talk/) ·
 [Download](https://github.com/OctopusGarage/mesh-talk/releases) ·
 [User guide](docs/help/README.md) ·
