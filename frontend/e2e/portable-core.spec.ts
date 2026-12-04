@@ -427,7 +427,9 @@ for (const viewport of [
       await page
         .getByTestId("settings-language-select")
         .selectOption("zh-Hans");
-      await expect(page.getByText("私信", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("combobox", { name: "语言", exact: true }),
+      ).toBeVisible();
       await page.keyboard.press("Escape");
       await openBobDm(page);
       await boundedShell(page);
@@ -446,7 +448,7 @@ for (const viewport of [
       await selectSettingsCategory(page, "appearance");
       await page.getByTestId("settings-language-select").selectOption("en");
       await expect(
-        page.getByText("Direct messages", { exact: true }),
+        page.getByRole("combobox", { name: "Language", exact: true }),
       ).toBeVisible();
       await page.keyboard.press("Escape");
       await openBobDm(page);
@@ -522,7 +524,9 @@ if (process.env.EVAL_TIER === "extended")
       await page
         .getByTestId("settings-language-select")
         .selectOption("zh-Hans");
-      await expect(page.getByText("私信", { exact: true })).toBeVisible();
+      await expect(
+        page.getByRole("combobox", { name: "语言", exact: true }),
+      ).toBeVisible();
       await page.keyboard.press("Escape");
       await page.setViewportSize({ width: 760, height: 520 });
       await boundedShell(page);
