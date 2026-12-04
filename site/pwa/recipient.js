@@ -173,7 +173,9 @@ export async function submitEvent(row, peer, control = false) {
     join(unhex(peer.device, 16), id),
   );
   const receipt = await post(binding.gateway, "/v1/submit", {
-    author: await phoneAnnouncement(device, binding.certificate),
+    author:
+      binding.announcement ??
+      (await phoneAnnouncement(device, binding.certificate)),
     target: peer.device,
     event: hex(row.event),
     nonce,
@@ -205,7 +207,9 @@ export async function fetchReply(peer, sequence) {
     join(unhex(peer.device, 16), counter),
   );
   const event = await post(binding.gateway, "/v1/pull", {
-    author: await phoneAnnouncement(device, binding.certificate),
+    author:
+      binding.announcement ??
+      (await phoneAnnouncement(device, binding.certificate)),
     target: peer.device,
     sequence,
     nonce,

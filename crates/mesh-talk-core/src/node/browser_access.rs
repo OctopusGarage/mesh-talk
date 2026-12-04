@@ -338,7 +338,18 @@ impl Node {
             || author.account_cert.is_none()
             || author.account_id() != gateway.account_id()
             || !self.personal_peer_allowed(&gateway.public(), Some(gateway))
-            || self.historical_author(&phone.ed25519_pub).as_ref() != Some(&author)
+            || !self
+                .historical_author(&phone.ed25519_pub)
+                .is_some_and(|prior| {
+                    // Both records are authenticated. WebCrypto may randomize the signature
+                    // over otherwise identical announcement bytes.
+                    prior.public() == phone
+                        && prior.account_cert == author.account_cert
+                        && prior.user_id == author.user_id
+                        && prior.name == author.name
+                        && prior.tcp_port == author.tcp_port
+                        && prior.post_office == author.post_office
+                })
             || author.tcp_port != 0
             || !self.account_allowed(&phone, Some(&author))
             || !self.personal_peer_allowed(&phone, Some(&author))
