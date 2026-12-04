@@ -93,7 +93,7 @@ impl IndexedRelayEndpoint {
         let deadline = existing.as_ref().map_or(started + ROUND_TIMEOUT, |s| {
             (started + ROUND_TIMEOUT).min(s.created + MAX_AGE)
         });
-        tokio::time::timeout_at(deadline.into(), async {
+        let result = tokio::time::timeout_at(deadline.into(), async {
             if existing.is_none() && !self.reuse.probe(expected, started) {
                 return self.sync_versions(addr, identity, expected, started).await;
             }
@@ -143,7 +143,11 @@ impl IndexedRelayEndpoint {
             Ok(result)
         })
         .await
-        .map_err(|_| "federation exchange deadline exceeded".to_string())?
+        .map_err(|_| "federation exchange deadline exceeded".to_string())?;
+        if result.is_ok() {
+            self.note_call_route(expected, addr);
+        }
+        result
     }
 
     pub(super) async fn serve_reusing<IO: AsyncRead + AsyncWrite + Unpin + Send>(

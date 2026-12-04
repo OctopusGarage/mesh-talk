@@ -38,6 +38,136 @@ pub async fn send_dm(
     result
 }
 
+/// Site-managed WebRTC endpoints, read on demand for an authenticated call.
+#[tauri::command]
+pub async fn call_ice_servers(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    settings: tauri::State<'_, crate::settings::SettingsState>,
+    owner: String,
+) -> Result<Vec<CallIceServer>, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let revision = app.app_lock().authorization_revision()?;
+    let path = std::env::var_os("MESH_TALK_CALL_ICE_CONFIG");
+    let office = std::env::var_os("MESH_TALK_CALL_TURN_OFFICE");
+    if path.is_none() && office.is_none() {
+        return Ok(Vec::new());
+    }
+    let node = admission
+        .with_runtime(|runtime| {
+            let config = settings.get_for_owner(admission.lease().owner())?;
+            if !config.calls_enabled || config.physical_lan_only {
+                return Ok(None);
+            }
+            Ok(Some(runtime.handle()))
+        })
+        .await?;
+    let Some(node) = node else {
+        return Ok(Vec::new());
+    };
+    let servers = match (path, office) {
+        (Some(path), None) => {
+            // The renderer cannot select a path or request arbitrary files.
+            tauri::async_runtime::spawn_blocking(move || {
+                use std::io::Read;
+                let mut options = std::fs::OpenOptions::new();
+                options.read(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.custom_flags(libc::O_NONBLOCK);
+                }
+                let file = options.open(path).map_err(|_| invalid_ice_config())?;
+                if !file.metadata().map_err(|_| invalid_ice_config())?.is_file() {
+                    return Err(invalid_ice_config());
+                }
+                let mut raw = String::new();
+                file.take(8193)
+                    .read_to_string(&mut raw)
+                    .map_err(|_| invalid_ice_config())?;
+                parse_call_ice_servers(&raw)
+            })
+            .await
+            .map_err(|_| invalid_ice_config())??
+        }
+        (None, Some(office)) => {
+            let office = office.to_str().ok_or_else(invalid_ice_config)?;
+            if office.len() != 32
+                || !office
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            {
+                return Err(invalid_ice_config());
+            }
+            match node.call_turn_credentials(office).await {
+                Some(raw) => parse_call_ice_servers(&raw)?,
+                None => Vec::new(),
+            }
+        }
+        _ => return Err(invalid_ice_config()),
+    };
+    admission
+        .with_runtime(|runtime| {
+            let config = settings.get_for_owner(admission.lease().owner())?;
+            if !std::sync::Arc::ptr_eq(&node, &runtime.handle())
+                || !config.calls_enabled
+                || config.physical_lan_only
+            {
+                return Err(CommandError::Authorization(
+                    "Call configuration is unavailable".into(),
+                ));
+            }
+            app.app_lock()
+                .with_unchanged_revision(revision, || Ok(servers))
+        })
+        .await
+}
+
+#[derive(serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallIceServer {
+    urls: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential: Option<String>,
+}
+
+fn invalid_ice_config() -> CommandError {
+    CommandError::InvalidInput("Invalid site call ICE configuration".into())
+}
+
+fn parse_call_ice_servers(raw: &str) -> Result<Vec<CallIceServer>, CommandError> {
+    if raw.len() > 8192 {
+        return Err(invalid_ice_config());
+    }
+    let servers: Vec<CallIceServer> =
+        serde_json::from_str(raw).map_err(|_| invalid_ice_config())?;
+    if servers.len() > 4 {
+        return Err(invalid_ice_config());
+    }
+    for server in &servers {
+        if !(1..=4).contains(&server.urls.len()) {
+            return Err(invalid_ice_config());
+        }
+        for url in &server.urls {
+            let (scheme, address) = url.split_once(':').ok_or_else(invalid_ice_config)?;
+            if !matches!(scheme, "stun" | "turn" | "turns")
+                || address.is_empty()
+                || address.contains(['/', '@', '#'])
+                || address.chars().any(char::is_whitespace)
+                || (scheme != "stun"
+                    && [server.username.as_deref(), server.credential.as_deref()]
+                        .iter()
+                        .any(|value| value.is_none_or(str::is_empty)))
+            {
+                return Err(invalid_ice_config());
+            }
+        }
+    }
+    Ok(servers)
+}
+
 /// Send an opaque WebRTC call signal (SDP offer/answer / "bye") to a specific device
 /// `target` (a peer user_id). Ephemeral and device-addressed — never logged, never an
 /// account fan-out. Errors if the peer is offline/unknown (a live call needs both online).
@@ -405,4 +535,25 @@ pub async fn search<R: tauri::Runtime>(
                 .collect())
         })
         .await
+}
+
+#[cfg(test)]
+mod call_ice_tests {
+    use super::*;
+
+    #[test]
+    fn call_ice_config_scopes_credentials_and_rejects_bad_or_oversized_input() {
+        let valid = r#"[{"urls":["stun:localhost:3478"]},{"urls":["turns:office:5349?transport=tcp"],"username":"device","credential":"ephemeral"}]"#;
+        assert_eq!(parse_call_ice_servers(valid).unwrap().len(), 2);
+        for invalid in [
+            r#"[{"urls":["turn:office"]}]"#,
+            r#"[{"urls":["https://office"]}]"#,
+            r#"[{"urls":["turn:user@office"],"username":"a","credential":"b"}]"#,
+            r#"[{"urls":[]}]"#,
+            &" ".repeat(8193),
+        ] {
+            assert!(parse_call_ice_servers(invalid).is_err());
+        }
+        assert!(parse_call_ice_servers("[]").unwrap().is_empty());
+    }
 }

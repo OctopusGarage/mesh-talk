@@ -707,6 +707,7 @@ async fn apply_relay_settings(
                 (!settings.bridge_hub_id.is_empty()).then_some(settings.bridge_hub_id.as_str()),
             )
             .map_err(|error| CommandError::InvalidInput(error.into()))?;
+            node.set_relay_calls_enabled(settings.calls_enabled);
             node.set_bridge_discovery_enabled(settings.bridge_discovery_enabled);
             Ok(())
         })

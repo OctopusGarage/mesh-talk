@@ -391,3 +391,82 @@ relays, 130-member federation presence, legacy fallback, explicit trust rejectio
 three-relay forwarding, and encrypted file consent/completion. The network
 [reference](network-design-reference.md#implementation-and-evidence-tracker)
 records physical evidence and remaining acceptance gaps separately.
+
+## One-to-one call deployment
+
+Enable directory participation and post-office sending and receiving on both
+clients. An upgraded office holds device-addressed signaling briefly in memory.
+A trusted adjacent office must have a current direct registration for the
+recipient. For bidirectional calls, each office needs a recently successful
+outbound federation route to the other. An inbound-only edge is insufficient. A pending
+hint rides the existing five-second directory refresh. Each healthy receiving
+leg can therefore add up to one refresh period before network and scheduling
+delay. The office accepts up to 64 queued frames of 48 KiB with a limit of
+eight per source or destination and a 20-second lifetime. Keep
+clocks synchronized. Endpoints allow two seconds of clock skew and wait four
+seconds after startup or opting in before acquiring a new call receive lease. Restart drops pending calls. Normal mailbox custody and
+group voice retain their existing protocols.
+
+Media can use host routes, including a permitted site VPN. To provide a fallback,
+deploy coturn separately on the office host or another reachable site machine.
+Configure coturn for time-limited REST credentials (`use-auth-secret`,
+`static-auth-secret`, a site realm), an allocation port range, a user quota,
+total quotas and a bandwidth limit suited to the uplink. Restrict permitted
+peer addresses to the intended topology. Allow the client-facing listener from
+the local LAN and bidirectional UDP between the advertised relay addresses and
+allocation port ranges. For two sites, advertise each relay's transit/VPN
+address to the opposite relay. Keep media bandwidth available for federation.
+
+The dedicated post-office process accepts an optional
+`--turn-issuer-config /path/to/turn-issuer.json` argument. Provision a private file owned by the
+service account with this JSON shape. Supply the actual coturn secret (at
+least 32 bytes) and the exact 32-character lowercase device IDs at deployment.
+
+```json
+{
+  "urls": ["turn:office-e.example:3478?transport=udp"],
+  "shared_secret": "<site-managed coturn shared secret>",
+  "allowed_devices": ["0123456789abcdef0123456789abcdef"]
+}
+```
+
+Set `MESH_TALK_CALL_TURN_OFFICE` on each desktop process to its local office's
+verified device ID. At call setup the unlocked client requests credentials
+over a pinned Noise connection. The office issues a credential to an enrolled
+device with 30–60 minutes of validity. At most two grant usernames overlap per device. A configuration change takes
+effect on office restart. Revoking a device stops new grants after restart;
+already issued credentials expire under coturn policy. The HMAC signing
+secret belongs only on the office and coturn hosts. An unavailable issuer
+leaves host candidates available. Physical-LAN-only mode omits site ICE
+servers.
+
+Alternatively, set only `MESH_TALK_CALL_ICE_CONFIG` on the desktop to a
+private local JSON file provisioned by the site. The file contains an array
+of up to four WebRTC ICE servers, each with one to four URLs. A STUN-only
+example is `[{"urls":["stun:office-e.example:3478"]}]`. TURN entries also
+require a username and credential. Rotate credentials by atomically replacing
+the file. The desktop reads at most 8193 bytes per call and rejects files over
+8192 bytes. Neither configuration enables calling or grants contact permission.
+
+A useful acceptance topology has two clients each restricted to one local
+office, with only the offices sharing a transit network. Verify relay/relay
+ICE selection and advancing inbound audio samples and decoded video at both
+ends. Denying cross-relay media must prevent playback even when signaling
+succeeds. Check client and office CPU, bandwidth, mailbox latency under load,
+and return to idle before setting production capacity limits.
+
+Run the isolated two-site media acceptance from `frontend/` with
+`MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1`
+on a Docker host. Its default mode isolates browser media handling with
+synthetic capture, fixture credentials and substituted signaling. For a
+combined signaling and media run, build the core test executable at repo root:
+
+```sh
+cargo test --locked -p mesh-talk-core --features fast-test-kdf --lib --no-run
+```
+
+Set `MESH_TALK_TURN_SDK_HOST` to the absolute executable path printed by Cargo
+and rerun the same Playwright command. This mode requests actual office-issued
+credentials and exchanges call signals through two participant nodes and their
+two offices. The fixture drives directory refreshes explicitly. Its timings do
+not establish production registration latency or native microphone performance.

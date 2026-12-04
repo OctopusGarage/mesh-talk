@@ -1,18 +1,12 @@
-//! Real-time call signaling (voice/video). A non-persisted control message that carries
-//! opaque WebRTC signaling — an SDP offer/answer, or a "bye" — between two devices over the
-//! authenticated Noise channel. UNLIKE chat, it is NEVER appended to the event log: it is
-//! ephemeral and surfaced straight to the app, then forgotten.
-//!
-//! Security: the receiver binds a signal's sender to the cryptographically-AUTHENTICATED
-//! peer identity of the Noise channel ([`SecureChannel::peer_identity`]), NOT a self-asserted
-//! field in the payload. So a signal cannot be spoofed or replayed under another identity.
-//! This is what makes the media leg MITM-resistant: WebRTC's DTLS-SRTP only protects bytes
-//! in flight, so the DTLS fingerprint (carried inside the SDP here) is only meaningful if it
-//! arrives over an authenticated channel — which this binding guarantees.
-//!
-//! Modeled on the device-pairing wire ([`super::pairing`]): a magic-prefixed, bincode frame
-//! peeked off the first frame of a connection in `serve_connection`, distinct from a sync wire.
+//! Ephemeral device-addressed WebRTC signaling. Direct calls bind the sender to
+//! the pinned Noise channel. A directory-introduced route carries an endpoint-
+//! signed and sealed signal through an opted-in post office.
+mod relayed;
+use crate::discovery::Announce;
+use crate::identity::device::PublicIdentity;
+pub(in crate::node) use relayed::RelayCallClient;
 
+mod turn;
 use super::*;
 use crate::discovery::roster::UserId;
 use crate::eventlog::{ConversationId, LogError};
@@ -49,7 +43,7 @@ impl CallSignal {
 }
 
 /// A received call signal, surfaced live to the app. `from` is the AUTHENTICATED sender
-/// device (taken from the Noise channel), never a self-asserted wire field.
+/// device authenticated by the direct channel or endpoint signature.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceivedCallSignal {
     pub from: UserId,
@@ -108,12 +102,7 @@ impl Node {
         Ok((accepted(&own) && accepted(&proof)).then_some(account))
     }
 
-    /// Send an opaque call-signaling `payload` to a specific device `target_user_id`, right
-    /// now, over a fresh authenticated Noise channel. Ephemeral: nothing is appended to the
-    /// event log, and there is NO post-office fallback — a live call requires both devices
-    /// online, so this errors if the peer is unknown or unreachable.
-    ///
-    /// Always device-addressed (a call rings one device), never an account fan-out.
+    /// Send to one exact device via a direct channel or fresh post-office introduction.
     pub async fn send_call_signal(
         &self,
         target_user_id: &str,
@@ -131,6 +120,9 @@ impl Node {
         mut authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
         + Send,
     ) -> Result<(), NodeError> {
+        let directory = self
+            .bridge_generation
+            .load(std::sync::atomic::Ordering::Acquire);
         authorize(&mut || Ok(()))?;
         let peer = self
             .routing_peer(target_user_id)
@@ -147,27 +139,46 @@ impl Node {
                 crate::transport::TransportError::AdmissionDenied,
             )));
         }
+        let direct = peer.has_direct_route() || peer.routes.is_empty();
+        let relay = relayed::personal_call(payload) && self.has_relay_call_route(&peer);
+        if !direct {
+            return if relay {
+                self.send_relay_call(&peer, payload, directory, &mut authorize)
+                    .await
+            } else {
+                Err(NodeError::InvalidInput(
+                    "no live call signaling route".into(),
+                ))
+            };
+        }
+        let dial = self.privacy_dial_interactive(peer.addr, &peer.public);
+        let channel = if relay {
+            // A departed LAN route cannot consume the entire ringing window.
+            match tokio::time::timeout(std::time::Duration::from_secs(2), dial).await {
+                Err(_) => {
+                    return self
+                        .send_relay_call(&peer, payload, directory, &mut authorize)
+                        .await;
+                }
+                Ok(Err(crate::transport::TransportError::Io(error))) if unreachable(&error) => {
+                    return self
+                        .send_relay_call(&peer, payload, directory, &mut authorize)
+                        .await;
+                }
+                Ok(result) => result,
+            }
+        } else {
+            dial.await
+        };
+        let mut channel = channel
+            .map_err(SessionError::Transport)
+            .map_err(NodeError::Session)?;
         let frame = CallSignal {
             payload: payload.to_vec(),
         }
         .encode();
-        let mut channel = self
-            .privacy_dial_interactive(peer.addr, &peer.public)
-            .await
-            .map_err(SessionError::Transport)
-            .map_err(NodeError::Session)?;
         channel
-            .send_if(&frame, |commit| {
-                authorize(&mut || {
-                    commit()
-                        .map_err(SessionError::Transport)
-                        .map_err(NodeError::Session)
-                })
-                .map_err(|error| match error {
-                    NodeError::Session(SessionError::Transport(error)) => error,
-                    _ => crate::transport::TransportError::AdmissionDenied,
-                })
-            })
+            .send_if(&frame, |commit| authorized_write(&mut authorize, commit))
             .await
             .map_err(SessionError::Transport)
             .map_err(NodeError::Session)?;
@@ -179,10 +190,23 @@ impl Node {
         channel: &SecureChannel<TcpStream>,
         signal: &CallSignal,
     ) -> bool {
-        if self.personal_peer_allowed(channel.peer_identity(), channel.peer_announcement()) {
+        self.call_sender_allowed(
+            channel.peer_identity(),
+            channel.peer_announcement(),
+            &signal.payload,
+        )
+    }
+
+    fn call_sender_allowed(
+        &self,
+        sender: &PublicIdentity,
+        proof: Option<&Announce>,
+        payload: &[u8],
+    ) -> bool {
+        if self.personal_peer_allowed(sender, proof) {
             return true;
         }
-        let Ok(scope) = serde_json::from_slice::<CallScope<'_>>(&signal.payload) else {
+        let Ok(scope) = serde_json::from_slice::<CallScope<'_>>(payload) else {
             return false;
         };
         let mut id = [0; 32];
@@ -191,7 +215,7 @@ impl Node {
                 .group
                 .is_some_and(|group| hex::decode_to_slice(group, &mut id).is_ok())
             && self
-                .group_voice_member(ConversationId::new(id), &channel.peer_identity().user_id())
+                .group_voice_member(ConversationId::new(id), &sender.user_id())
                 .is_ok_and(|member| member.is_some())
     }
 
@@ -212,6 +236,32 @@ impl Node {
             })
             .map_err(|_| SessionError::Transport(crate::transport::TransportError::AdmissionDenied))
     }
+}
+
+fn unreachable(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::NetworkUnreachable
+            | std::io::ErrorKind::HostUnreachable
+            | std::io::ErrorKind::AddrNotAvailable
+    )
+}
+
+fn authorized_write(
+    authorize: &mut impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    commit: &mut dyn FnMut() -> Result<(), crate::transport::TransportError>,
+) -> Result<(), crate::transport::TransportError> {
+    authorize(&mut || {
+        commit()
+            .map_err(SessionError::Transport)
+            .map_err(NodeError::Session)
+    })
+    .map_err(|e| match e {
+        NodeError::Session(SessionError::Transport(e)) => e,
+        _ => crate::transport::TransportError::AdmissionDenied,
+    })
 }
 
 #[cfg(test)]

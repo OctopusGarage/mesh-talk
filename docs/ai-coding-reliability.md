@@ -489,6 +489,12 @@ and [memory controls](../frontend/e2e/memory.spec.ts) reject expired callers and
 samples that consume the remaining time; clock overrides stay in synthetic
 protocol controls, separate from application journeys.
 
+When a receiver checks a remote issue time against its local consent or restart
+time, define the allowed clock skew together with the replay boundary. Exercise
+both signs of skew and a pre-revocation packet delivered immediately after
+re-enrollment. The [relayed call tests](../crates/mesh-talk-core/src/node/call/relayed.rs)
+cover these cases before a device accepts an offer.
+
 **Evidence:** stall admission and a later network phase separately, use multiple
 candidate routes, and verify permits/socket owners are released. Check that an
 expired preflight has no partial durable mutation. Examples live in

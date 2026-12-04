@@ -2323,6 +2323,7 @@
     {
       "id": "frontend-call-media",
       "paths": [
+        "frontend/src/lib/api/calls.ts",
         "frontend/src/lib/ringtones.ts",
         "frontend/src/lib/ringtones.test.ts",
         "frontend/src/features/chat/settings/NotificationSettings.tsx",
@@ -2356,6 +2357,9 @@
         "frontend/e2e/helpers/call-media-harness.ts",
         "frontend/e2e/call-media.spec.ts",
         "frontend/e2e/call-readiness.spec.ts",
+        "frontend/e2e/call-media-turn.spec.ts",
+        "frontend/e2e/helpers/docker-chromium.sh",
+        "frontend/e2e/helpers/call-signaling-host.ts",
         "frontend/e2e/call-media-physical.spec.ts",
         "docs/help/topics/calls.md"
       ],
@@ -2408,13 +2412,14 @@
             "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
           },
           {
-            "name": "Calls with only explicitly unavailable direct routes explain the limitation before capture; legacy unknown and routed candidates remain attemptable, and session-bound retries resolve current routes. Cross-LAN calls still require live direct authenticated signaling and an independent host-candidate media route; mailboxes provide neither signaling fallback nor TURN.",
+            "name": "Calling requires a direct or negotiated live signaling route. Unknown legacy routes remain attemptable. A current call may gather trusted site ICE candidates, and both peers must negotiate a usable media path. Cancellation releases capture and discards credentials returned for a retired call.",
             "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
           }
         ]
       },
       "escalation": [
         "Run e2e/call-media.spec.ts for real browser voice/video/fallback playback and hangup cleanup. Synthetic capture and substituted signaling do not establish native permissions, speaker audibility or physical cross-LAN acceptance.",
+        "From frontend run MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 with Docker. Confirm relay/relay ICE, bidirectional decoded media and the blocked-transit negative. The default fixture substitutes signaling IPC and uses fixture credentials. Set MESH_TALK_TURN_SDK_HOST to the core libtest executable to exercise the two-office Rust signaling and credential issuer together.",
         "Use opt-in call-media-physical.spec.ts with prepared SDK fixtures and exact LAN addresses (MESH_TALK_MEDIA_TOPOLOGY=lan) for two-machine voice/video acceptance, or Tailscale addresses for routed media evidence; check physical microphone, camera, acoustic playback and hangup in each claimed native WebView separately."
       ]
     },

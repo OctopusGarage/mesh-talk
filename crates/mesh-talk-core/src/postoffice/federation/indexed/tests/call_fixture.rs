@@ -1,0 +1,282 @@
+//! Loopback signaling and per-office TURN issuance for isolated browser acceptance.
+use super::*;
+use crate::node::Node;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+#[derive(Deserialize)]
+pub(super) struct TurnSite {
+    url: String,
+    secret: String,
+}
+
+impl TurnSite {
+    fn install(
+        self,
+        endpoint: IndexedRelayEndpoint,
+        dir: &std::path::Path,
+        device: &DeviceIdentity,
+    ) -> IndexedRelayEndpoint {
+        let path = dir.join("issuer.json");
+        std::fs::write(&path, json!({"urls":[self.url], "shared_secret":self.secret, "allowed_devices":[device.user_id()]}).to_string()).unwrap();
+        endpoint.with_turn_issuer(&path).unwrap()
+    }
+}
+
+use crate::discovery::Announce;
+use crate::identity::account::Account;
+
+async fn listen(
+    endpoint: IndexedRelayEndpoint,
+    identity: Arc<DeviceIdentity>,
+) -> (SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let task = tokio::spawn(async move {
+        let mut sessions = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                incoming = listener.accept() => {
+                    let socket = incoming.unwrap().0;
+                    let endpoint = endpoint.clone();
+                    let identity = identity.clone();
+                    sessions.spawn(async move {
+                        let channel = SecureChannel::accept(socket,&identity).await.unwrap();
+                        endpoint.serve_connection_checked(channel,Some(&identity)).await.unwrap();
+                    });
+                }
+                Some(done) = sessions.join_next() => done.unwrap(),
+            }
+        }
+    });
+    (addr, task)
+}
+fn participant(
+    path: &std::path::Path,
+    id: DeviceIdentity,
+    office: &DeviceIdentity,
+    addr: SocketAddr,
+) -> (Arc<Node>, Arc<Mutex<crate::discovery::Roster>>, Announce) {
+    let account = Account::generate();
+    let own = Announce::new_with_account(&id, &account, "participant", 1);
+    let roster = Arc::new(Mutex::new(crate::discovery::Roster::default()));
+    let office_proof =
+        Announce::new_post_office_with_account(office, &Account::generate(), "office", addr.port());
+    roster
+        .lock()
+        .unwrap()
+        .update(&office_proof, addr.ip(), &id.user_id());
+    let node = crate::node::Node::open_with_account(
+        id,
+        account,
+        roster.clone(),
+        tokio::sync::mpsc::unbounded_channel().0,
+        tokio::sync::mpsc::unbounded_channel().0,
+        tokio::sync::mpsc::unbounded_channel().0,
+        &path.join("events.log"),
+        &path.join("sent.log"),
+        "pw",
+    )
+    .unwrap();
+    node.configure_privacy(
+        path,
+        "pw",
+        &own,
+        Arc::new(crate::discovery::DiscoveryVisibility::default()),
+    )
+    .unwrap();
+    node.set_bridge_discovery_enabled(true);
+    node.set_relay_calls_enabled(true);
+    (node, roster, office_proof)
+}
+
+pub(super) async fn with_sites(
+    network_mode: bool,
+    turn: Option<[TurnSite; 2]>,
+    run: impl AsyncFnOnce([Arc<Node>; 2], [String; 2]),
+) {
+    let west = Arc::new(DeviceIdentity::generate());
+    let east = Arc::new(DeviceIdentity::generate());
+    let (west_root, wstore) = office(DeviceIdentity::generate());
+    let (east_root, estore) = office(DeviceIdentity::generate());
+    prepare(&wstore);
+    prepare(&estore);
+    let authority = DeviceIdentity::generate();
+    let make = |store, own: &DeviceIdentity, peer: &DeviceIdentity| {
+        use crate::postoffice::network::{NetworkMembership, NetworkPolicy, RelayNetwork};
+        let trust = if network_mode {
+            let now = unix_now();
+            let policy = NetworkPolicy::new(authority.public().ed25519_pub);
+            let member = NetworkMembership::issue(
+                &authority,
+                &own.user_id(),
+                now,
+                Duration::from_secs(86400),
+            )
+            .unwrap();
+            IndexedRelayTrust::Network(
+                RelayNetwork::new(policy, member, &own.public(), now).unwrap(),
+            )
+        } else {
+            IndexedRelayTrust::Pinned(Arc::new(HashSet::from([peer.user_id()])))
+        };
+        IndexedRelayEndpoint::new(store, Some(FederationDirectory::new()), Some(trust))
+    };
+    let west_device = DeviceIdentity::generate();
+    let east_device = DeviceIdentity::generate();
+    let mut west_endpoint = make(wstore, &west, &east);
+    let mut east_endpoint = make(estore, &east, &west);
+    let browser = turn.is_some();
+    if let Some([a, b]) = turn {
+        west_endpoint = a.install(west_endpoint, west_root.path(), &west_device);
+        east_endpoint = b.install(east_endpoint, east_root.path(), &east_device);
+    }
+    let (waddr, wserver) = listen(west_endpoint.clone(), west.clone()).await;
+    let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone()).await;
+    let client_a = tempfile::tempdir().unwrap();
+    let client_b = tempfile::tempdir().unwrap();
+    let (caller, west_roster, west_proof) = participant(client_a.path(), west_device, &west, waddr);
+    let (callee, east_roster, east_proof) = participant(client_b.path(), east_device, &east, eaddr);
+    if browser {
+        // Let both real consent epochs age beyond the clock-skew guard.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    } else {
+        caller.settle_relay_call_clock_for_test();
+        callee.settle_relay_call_clock_for_test();
+    }
+    let refresh = async || {
+        for (roster, proof, addr, local) in [
+            (&west_roster, &west_proof, waddr, &caller),
+            (&east_roster, &east_proof, eaddr, &callee),
+        ] {
+            roster
+                .lock()
+                .unwrap()
+                .update(proof, addr.ip(), &local.user_id());
+        }
+        caller.refresh_bridge_directory().await;
+        callee.refresh_bridge_directory().await;
+        west_endpoint
+            .sync_with_relay_checked(eaddr, &west, &east.public())
+            .await
+            .unwrap();
+        east_endpoint
+            .sync_with_relay_checked(waddr, &east, &west.public())
+            .await
+            .unwrap();
+        caller.refresh_bridge_directory().await;
+        callee.refresh_bridge_directory().await;
+    };
+    refresh().await;
+    for (roster, peer, local) in [
+        (&west_roster, &callee, &caller),
+        (&east_roster, &caller, &callee),
+    ] {
+        let introduced = roster.lock().unwrap().get(&peer.user_id()).unwrap().clone();
+        assert!(!introduced.has_direct_route());
+        assert!(local.has_relay_call_route(&introduced));
+    }
+    let work = run(
+        [caller.clone(), callee.clone()],
+        [west.user_id(), east.user_id()],
+    );
+    tokio::pin!(work);
+    if browser {
+        // Browser startup, negotiation and a blocked call can outlast a registration.
+        // Refresh signed local-office observations and both directory directions
+        // throughout the run with the normal SDK admission and expiry rules.
+        let interval = crate::discovery::roster::PUBLIC_PRESENCE_TTL / 3;
+        let upkeep = async {
+            loop {
+                tokio::time::sleep(interval).await;
+                refresh().await;
+            }
+        };
+        tokio::select! {
+            () = &mut work => {},
+            () = upkeep => unreachable!(),
+        }
+    } else {
+        work.await;
+    }
+    wserver.abort();
+    eserver.abort();
+    assert!(wserver.await.unwrap_err().is_cancelled());
+    assert!(eserver.await.unwrap_err().is_cancelled());
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Request {
+    Ice {
+        site: usize,
+    },
+    Signal {
+        site: usize,
+        target: String,
+        payload: String,
+    },
+}
+
+fn reply(result: Value) {
+    use std::io::Write;
+    println!("\nmesh-call {result}");
+    std::io::stdout().flush().unwrap();
+}
+
+#[tokio::test]
+#[ignore = "stdio host for the opt-in dual TURN browser acceptance scenario"]
+async fn browser_turn_signaling_host() {
+    let Ok(config) = std::env::var("MESH_TEST_TURN_SITES") else {
+        return;
+    };
+    with_sites(
+        false,
+        Some(serde_json::from_str(&config).unwrap()),
+        serve_browser,
+    )
+    .await;
+}
+
+async fn serve_browser(nodes: [Arc<Node>; 2], offices: [String; 2]) {
+    let mut inboxes = nodes
+        .each_ref()
+        .map(|n| n.take_call_signal_receiver().unwrap());
+    reply(json!(nodes.each_ref().map(|n| n.user_id())));
+    let mut input = BufReader::new(tokio::io::stdin()).lines();
+    while let Some(line) = input.next_line().await.unwrap() {
+        match serde_json::from_str::<Request>(&line).unwrap() {
+            Request::Ice { site } => {
+                let servers = nodes[site]
+                    .call_turn_credentials(&offices[site])
+                    .await
+                    .expect("pinned office grants a credential");
+                reply(serde_json::from_str(&servers).unwrap());
+            }
+            Request::Signal {
+                site,
+                target,
+                payload,
+            } => {
+                let receiver = 1 - site;
+                assert_eq!(target, nodes[receiver].user_id());
+                nodes[site]
+                    .send_call_signal(&target, payload.as_bytes())
+                    .await
+                    .unwrap();
+                // Trigger the recipient's normal directory refresh explicitly. The
+                // browser fixture owns when this SDK scheduling boundary runs.
+                nodes[receiver].refresh_bridge_directory().await;
+                let signal = inboxes[receiver]
+                    .try_recv()
+                    .expect("authenticated relay signal");
+                assert_eq!(signal.from, nodes[site].user_id());
+                assert_eq!(signal.payload, payload.as_bytes());
+                reply(
+                    json!({"from":signal.from,"payload":String::from_utf8(signal.payload).unwrap()}),
+                );
+            }
+        }
+    }
+}

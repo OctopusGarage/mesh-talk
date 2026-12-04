@@ -101,12 +101,18 @@ it("explains relay-only connectivity before starting capture or signaling", asyn
   );
 });
 
-for (const direct of [true, undefined]) {
-  it(`allows ${direct ? "routed direct" : "legacy unknown"} candidates without assuming same-LAN is required`, async () => {
+for (const direct of [true, undefined, false]) {
+  it(`allows ${direct === false ? "live relay" : direct ? "routed direct" : "legacy unknown"} candidates without assuming same-LAN is required`, async () => {
     const startCall = vi.fn();
     useCalls.setState({ phase: "idle", startCall });
     useChat.setState({
-      peers: [peer("candidate", direct), peer("relay-device", false)],
+      peers: [
+        {
+          ...peer("candidate", direct),
+          relay_call_available: direct === false,
+        },
+        peer("relay-device", false),
+      ],
     });
     await act(async () =>
       root.render(

@@ -71,6 +71,7 @@ pub(crate) mod dm_ratchet;
 pub(crate) mod expiry_policy;
 pub(crate) mod favorites;
 mod forwarding;
+pub(crate) mod relay_call;
 pub use forwarding::{
     ForwardBatch, ForwardInspection, ForwardItem, ForwardRequest, ForwardResult, ForwardTarget,
 };

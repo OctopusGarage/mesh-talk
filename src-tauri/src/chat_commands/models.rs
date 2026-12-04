@@ -14,9 +14,23 @@ pub struct PeerInfo {
     /// A known direct application route, including routed/Tailscale discovery.
     /// Actual connectivity and pinned identity are rechecked during transport.
     pub directly_reachable: bool,
+    pub relay_call_available: bool,
     /// The account this device belongs to (devices sharing it are one user's). The
     /// UI keys conversations by this so a multi-device contact is one conversation.
     pub account_id: Option<String>,
+}
+
+impl PeerInfo {
+    pub(crate) fn for_node(
+        node: &mesh_talk_core::node::Node,
+        peer: mesh_talk_core::discovery::PeerRecord,
+    ) -> Self {
+        let relay_call_available = node.has_relay_call_route(&peer);
+        Self {
+            relay_call_available,
+            ..Self::from(peer)
+        }
+    }
 }
 
 impl From<mesh_talk_core::discovery::PeerRecord> for PeerInfo {
@@ -25,6 +39,7 @@ impl From<mesh_talk_core::discovery::PeerRecord> for PeerInfo {
             online: super::presence::peer_is_online(&peer, std::time::Instant::now()),
             discovered_on_lan: peer.has_lan_route(),
             directly_reachable: peer.has_direct_route(),
+            relay_call_available: false,
             user_id: peer.public.user_id(),
             name: peer.name,
             addr: peer.addr.to_string(),

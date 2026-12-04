@@ -2,6 +2,7 @@ import { expect, type Page } from "@playwright/test";
 
 export type Harness = {
   phase: () => string;
+  everConnected: () => boolean;
   waitForConnection: () => Promise<void>;
   connectionWaiters: () => number;
   signal: (from: string, payload: string) => void;
@@ -25,6 +26,7 @@ export async function prepareCallMedia(
   tailscaleOnly = false,
   cameraUnavailable = false,
   candidateAddresses?: readonly string[],
+  iceServers: RTCIceServer[] = [],
 ) {
   await page.route("**/__call-media", (route) =>
     route.fulfill({
@@ -65,6 +67,7 @@ export async function prepareCallMedia(
         }
       };
       window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+        if (command === 'call_ice_servers') return window.__getCallIceServers ? window.__getCallIceServers() : ${JSON.stringify(iceServers)};
         if (command === 'send_call_signal') return window.__deliverCallSignal(args);
         if (command === 'initiate_privacy_contact') return null;
         throw new Error('Unexpected IPC: ' + command);
@@ -73,7 +76,9 @@ export async function prepareCallMedia(
       useSettings.setState({ callsEnabled: true });
       useChat.setState({ ready: true, myAccountId: ${JSON.stringify(id)} });
       mountCallDialog();
+      let everConnected = false;
       useCalls.subscribe(state => {
+        if (state.phase === 'connected') everConnected = true;
         for (const track of state.localStream?.getTracks() ?? []) {
           if (!tracks.includes(track)) tracks.push(track);
         }
@@ -98,16 +103,19 @@ export async function prepareCallMedia(
         }),
         connectionWaiters: () => connectionWaiters,
         phase: () => useCalls.getState().phase,
+        everConnected: () => everConnected,
         signal: (from, payload) => useCalls.getState().onSignal({ from, payload }),
         start: (target, video = true) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: [target] }, video),
         accept: () => useCalls.getState().accept(),
         hangup: () => useCalls.getState().hangup(),
         stats: async () => {
-          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, localAddress: '', remoteAddress: '' };
+          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, localAddress: '', remoteAddress: '', localType: '', remoteType: '' };
           const all = await connections[0].getStats();
           for (const report of all.values()) {
             if (report.type === 'transport' && report.selectedCandidatePairId) {
               const pair = all.get(report.selectedCandidatePairId);
+              result.localType = all.get(pair.localCandidateId)?.candidateType ?? '';
+              result.remoteType = all.get(pair.remoteCandidateId)?.candidateType ?? '';
               result.localAddress = all.get(pair.localCandidateId)?.address ?? '';
               result.remoteAddress = all.get(pair.remoteCandidateId)?.address ?? '';
             }

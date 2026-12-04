@@ -381,3 +381,11 @@ the watch token. The indexed post office adapts its storage to the existing
 mailbox service port. Participant sessions own request policy and response
 validation. Preserve connection-scoped negotiation, resource admission and
 legacy fallback when changing either side.
+
+### Device calls across post-office sites
+
+Keep one-to-one signaling transient and addressed to authenticated devices.
+Use negotiated post-office directory support for one live federation hop.
+Keep media in WebRTC with optional site-managed TURN credentials and no
+per-call changes to host routing tables. Group meetings retain their LAN
+contract. See [call deployment](post-office-federation.md#one-to-one-call-deployment).

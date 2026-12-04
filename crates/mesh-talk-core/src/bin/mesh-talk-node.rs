@@ -85,6 +85,9 @@ struct Args {
     /// the post-office role (no DM REPL — it only relays).
     #[arg(long)]
     post_office: bool,
+    /// Private JSON path for issuing site TURN credentials to enrolled devices.
+    #[arg(long, requires = "post_office")]
+    turn_issuer_config: Option<std::path::PathBuf>,
     /// Private directory for bounded service output (provisioned by the installer).
     #[arg(long, requires = "post_office")]
     service_log_dir: Option<std::path::PathBuf>,
@@ -770,6 +773,10 @@ async fn run_post_office(
         })
     });
     let endpoint = IndexedRelayEndpoint::new(store.clone(), directory.clone(), trust);
+    let endpoint = match args.turn_issuer_config.as_deref() {
+        Some(path) => endpoint.with_turn_issuer(path)?,
+        None => endpoint,
+    };
     let outgoing_endpoint = endpoint.clone();
     let outgoing_store = store.clone();
     let seeds = if network.is_some() {

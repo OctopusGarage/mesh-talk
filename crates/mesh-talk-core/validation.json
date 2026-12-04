@@ -2,6 +2,41 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-live-relay-calls",
+      "paths": [
+        "crates/mesh-talk-core/src/node/call/relayed.rs",
+        "crates/mesh-talk-core/src/node/call/turn.rs",
+        "crates/mesh-talk-core/src/node/relay_call.rs",
+        "crates/mesh-talk-core/src/postoffice/turn.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture.rs",
+        "crates/mesh-talk-core/src/node/call.rs",
+        "crates/mesh-talk-core/src/node/bridge_client.rs",
+        "crates/mesh-talk-core/src/node/bridge_directory.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "relay_call",
+            "node::call::relayed::",
+            "directory_only_devices_exchange_ephemeral_calls",
+            "turn_issuer"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver bounded transient signals to eligible devices and issue site TURN credentials.",
+        "guide": "docs/post-office-federation.md#one-to-one-call-deployment",
+        "invariants": [
+          {
+            "name": "Only an authenticated device can redeem its own invitation or provisioned media credential.",
+            "reference": "docs/network-design-reference.md"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-account-message-actions",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",

@@ -40,6 +40,7 @@ export interface PeerInfo {
   discovered_on_lan?: boolean;
   /** Known direct application route; transport rechecks connectivity and identity. */
   directly_reachable?: boolean;
+  relay_call_available?: boolean;
   account_id: string | null;
 }
 

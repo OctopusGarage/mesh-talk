@@ -48,13 +48,13 @@ Permission, device availability and timeout failures include retry guidance.
 
 ## Availability and retry
 
-If every known device is reachable only through a post office, clicking a call
-control explains that no direct connection is available before requesting camera
-or microphone access. **Check connection** opens the connection troubleshooting
-view. A routed VPN connection can still be attempted; being on different LANs
-does not by itself make a call unavailable. Older hosts with unknown route
-information also remain attemptable. A known route is not a guarantee that media
-will connect.
+A one-to-one call can ring over a direct device route or a call-capable post
+office directory. Both participants need experimental calling enabled. Relayed
+signaling requires current directory participation and permission to send and
+receive through the offices. A mailbox-only or legacy route cannot ring a
+device. **Check connection** opens the connection troubleshooting view. The
+caller sees **Ringing** after a supporting destination device acknowledges the
+invitation. Media connectivity is checked separately.
 
 Capture, connection and unanswered/connection-timeout failures remain visible
 until dismissed. **Retry** is offered for an outgoing call in the same signed-in
@@ -94,12 +94,16 @@ discarding the sketch, locking the app or signing out.
 
 ## Connection limits
 
-Calling is experimental. A working message or post-office route does not guarantee a usable media path. Post offices are not a general media relay, and a cross-site introduction does not make the peers directly reachable.
+WebRTC checks candidate paths independently of signaling. By default it uses
+local host candidates, including reachable VPN interfaces. A site administrator
+can provision STUN or TURN for one-to-one calls. TURN forwards encrypted media
+packets while both endpoints remain online. An office carrying ordinary mail
+may have no call route or media service.
 
-Across LANs, both devices need a live direct signaling route and independently
-reachable WebRTC host candidates, such as through a permitted routed VPN.
-Calling currently configures no STUN/TURN servers and has no mailbox signaling
-fallback, so ordinary NAT-separated networks are not guaranteed to work.
+For two isolated LANs, each client can use its local TURN service when the two
+services can reach each other's advertised relay addresses and UDP allocation
+ports. A link that allows only the federation TCP port cannot carry this media.
+See [site call configuration](../../post-office-federation.md#one-to-one-call-deployment).
 
 If a call fails, use the microphone/camera check and **More → Connection**. See [Connect across networks](routed-networks.md) for topology limits.
 

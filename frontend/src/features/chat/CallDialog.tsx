@@ -28,11 +28,14 @@ import { CallWhiteboard, CallWhiteboardEntry } from "./CallWhiteboard";
 import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { CallConnectionNotice } from "./CallConnectionNotice";
 
-/** Explicit false means mailbox-only; older hosts without this field remain attemptable. */
+/** An upgraded relay may offer live device signaling alongside mailbox delivery. */
 function callDeviceIds(accountId: string) {
   return rosterProjection(useChat.getState().peers)
     .contactDevicesForAccount(accountId)
-    .filter((peer) => peer.directly_reachable !== false)
+    .filter(
+      (peer) =>
+        peer.directly_reachable !== false || peer.relay_call_available === true,
+    )
     .map((peer) => peer.user_id);
 }
 
@@ -172,6 +175,7 @@ export function CallDialog() {
   const { t } = useTranslation();
   const motionOK = useMotionOK();
   const phase = useCalls((s) => s.phase);
+  const remoteRinging = useCalls((s) => s.remoteRinging);
   const peerName = useCalls((s) => s.peerName);
   const peerId = useCalls((s) => s.peerId);
   // Prefer the name from our own roster (keyed by the AUTHENTICATED device id) over the
@@ -349,7 +353,12 @@ export function CallDialog() {
                       </p>
                     )}
                     <p className="text-sm text-white/70">
-                      {t(STATUS_KEY[phase])} · {kindLabel}
+                      {t(
+                        phase === "outgoing" && remoteRinging
+                          ? "call.ringing"
+                          : STATUS_KEY[phase],
+                      )}{" "}
+                      · {kindLabel}
                     </p>
                     {phase === "connected" && !hasVideo && (
                       <p className="text-xs text-white/50">

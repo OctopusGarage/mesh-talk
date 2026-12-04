@@ -130,7 +130,7 @@ where
                 },
                 peers: peers
                     .into_iter()
-                    .map(crate::chat_commands::PeerInfo::from)
+                    .map(|peer| crate::chat_commands::PeerInfo::for_node(&handle, peer))
                     .collect(),
                 people,
             })
@@ -1332,6 +1332,7 @@ mod tests {
                     crate::chat_commands::send_channel_message,
                     crate::chat_commands::react_channel,
                     crate::chat_commands::send_dm,
+                    crate::chat_commands::call_ice_servers,
                     crate::chat_commands::send_call_signal,
                     crate::chat_commands::react_dm,
                     crate::chat_commands::react_account,
@@ -1820,6 +1821,20 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn registered_call_ice_config_requires_an_unlocked_session() {
+        use tauri::Manager;
+        let fixture = Fixture::new();
+        let handle = fixture.webview.app_handle();
+        crate::app_lock::lock_app(handle.state(), handle.state()).unwrap();
+        assert_eq!(
+            fixture
+                .invoke("call_ice_servers", serde_json::json!({"owner":"alice"}))
+                .unwrap_err()["kind"],
+            "authorization"
+        );
     }
 
     #[test]

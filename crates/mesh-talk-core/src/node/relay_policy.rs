@@ -40,6 +40,10 @@ impl Node {
             .swap(receive, Ordering::AcqRel)
             != receive;
         if send_changed || receive_changed {
+            if self.relay_calls_enabled.load(Ordering::Acquire) {
+                self.reset_call_reception_epoch();
+                self.bridge_notify.notify_one();
+            }
             self.privacy
                 .generation
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);

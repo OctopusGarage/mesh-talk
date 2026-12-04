@@ -81,7 +81,97 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("uses the site ICE configuration for the actual peer connection", async () => {
+  const servers = [
+    {
+      urls: ["turn:office:3478"],
+      username: "test-device",
+      credential: "test-grant",
+    },
+  ];
+  invoke.mockImplementation(async (command) =>
+    command === "call_ice_servers" ? servers : undefined,
+  );
+  const options: RTCConfiguration[] = [];
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class extends FakePc {
+      constructor(config: RTCConfiguration) {
+        super();
+        options.push(config);
+      }
+    },
+  );
+  await useCalls
+    .getState()
+    .startCall({ accountId: "bob", name: "Bob", deviceIds: ["bob"] }, false);
+  expect(options).toEqual([{ iceServers: servers }]);
+});
+
+it("cancelling while site credentials are pending releases capture and suppresses the offer", async () => {
+  let resolve!: (servers: RTCIceServer[]) => void;
+  invoke.mockImplementation((command) =>
+    command === "call_ice_servers"
+      ? new Promise<RTCIceServer[]>((done) => {
+          resolve = done;
+        })
+      : Promise.resolve(),
+  );
+  const stop = vi.fn();
+  getUserMedia.mockResolvedValue({
+    getTracks: () => [{ stop }],
+    getVideoTracks: () => [],
+  });
+  const starting = useCalls
+    .getState()
+    .startCall({ accountId: "bob", name: "Bob", deviceIds: ["bob"] }, false);
+  await flush();
+  useCalls.getState().hangup();
+  resolve([]);
+  await starting;
+  expect(stop).toHaveBeenCalledOnce();
+  expect(useCalls.getState().phase).toBe("idle");
+  expect(
+    invoke.mock.calls.some(([command]) => command === "send_call_signal"),
+  ).toBe(false);
+});
+
 describe("onSignal — incoming offer", () => {
+  it("ignores a repeated offer and a late offer after cancellation", () => {
+    const incoming = offer("bob", "reordered");
+    useCalls.getState().onSignal(incoming);
+    useCalls.getState().onSignal(incoming);
+    expect(invoke).not.toHaveBeenCalledWith(
+      "send_call_signal",
+      expect.anything(),
+    );
+    const cancel = (id: string) => ({
+      from: "bob",
+      payload: JSON.stringify({ callId: id, kind: "bye", reason: "hangup" }),
+    });
+    useCalls.getState().onSignal(cancel("reordered"));
+    useCalls.getState().onSignal(incoming);
+    expect(useCalls.getState().phase).toBe("idle");
+    useCalls.getState().onSignal(cancel("cancel-first"));
+    useCalls.getState().onSignal(offer("bob", "cancel-first"));
+    expect(useCalls.getState().phase).toBe("idle");
+    useCalls.getState().onSignal(offer("carol", "cancel-first"));
+    expect(useCalls.getState().peerId).toBe("carol");
+  });
+
+  it("acknowledges ringing only for an admitted offer requesting it", () => {
+    const incoming = offer("bob", "ring");
+    incoming.payload = JSON.stringify({
+      ...JSON.parse(incoming.payload),
+      acknowledgeRing: true,
+    });
+    useCalls.getState().onSignal(incoming);
+    expect(invoke).toHaveBeenCalledWith("send_call_signal", {
+      target: "bob",
+      payload: JSON.stringify({ callId: "ring", kind: "ringing" }),
+    });
+  });
+
   it("keeps group-protocol payloads out of the personal call receiver", () => {
     useCalls.getState().onSignal({
       from: "bob",
@@ -1024,6 +1114,28 @@ describe("non-trickle ICE preparation ownership", () => {
 describe("call deadlines cancel remote ringing", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+  it("gives an acknowledged ring its own deadline without extending it on duplicates", async () => {
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: ["d1", "d2"] },
+        false,
+      );
+    const callId = useCalls.getState().callId;
+    const ring = (from: string) =>
+      useCalls.getState().onSignal({
+        from,
+        payload: JSON.stringify({ callId, kind: "ringing" }),
+      });
+    await vi.advanceTimersByTimeAsync(10_000);
+    ring("d1");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(useCalls.getState().phase).toBe("outgoing");
+    ring("d1");
+    ring("d2");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(useCalls.getState().phase).toBe("idle");
+  });
   it("outgoing timeout cancels every still-ringing device", async () => {
     await useCalls
       .getState()

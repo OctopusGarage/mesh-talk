@@ -11,8 +11,7 @@ import type { CallSignalEvent, PeerInfo } from "@/lib/types";
 /**
  * 1:1 voice/video calling over WebRTC, signaled across the mesh (see lib/api `calls`).
  *
- * Topology: LAN, peers know each other's IPs, so the RTCPeerConnection uses ONLY host
- * candidates (`iceServers: []`) — no STUN/TURN. ICE is NON-trickle: we wait for native
+ * Site-managed ICE servers are optional. ICE is NON-trickle: we wait for native
  * gathering to finish and bundle all candidates into the one offer/answer, so each
  * call is just a couple of signaling sends rather than a Noise dial per candidate.
  *
@@ -26,7 +25,15 @@ import type { CallSignalEvent, PeerInfo } from "@/lib/types";
 type ByeReason = "hangup" | "decline" | "busy" | "failed";
 
 type Signal =
-  | { callId: string; kind: "offer"; sdp: string; name: string; video: boolean }
+  | {
+      callId: string;
+      kind: "offer";
+      sdp: string;
+      name: string;
+      video: boolean;
+      acknowledgeRing?: boolean;
+    }
+  | { callId: string; kind: "ringing" }
   | { callId: string; kind: "answer"; sdp: string }
   | { callId: string; kind: "bye"; reason: ByeReason };
 
@@ -39,7 +46,12 @@ function parseSignal(payload: string): Signal | null {
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const msg = value as Record<string, unknown>;
-  if ("protocol" in msg || typeof msg.callId !== "string" || !msg.callId)
+  if (
+    "protocol" in msg ||
+    typeof msg.callId !== "string" ||
+    !msg.callId ||
+    msg.callId.length > 128
+  )
     return null;
   if (msg.kind === "offer") {
     return typeof msg.sdp === "string" &&
@@ -48,6 +60,7 @@ function parseSignal(payload: string): Signal | null {
       ? (msg as unknown as Signal)
       : null;
   }
+  if (msg.kind === "ringing") return { kind: "ringing", callId: msg.callId };
   if (msg.kind === "answer")
     return typeof msg.sdp === "string" ? (msg as unknown as Signal) : null;
   if (msg.kind === "bye")
@@ -76,6 +89,7 @@ export type CallFailureKind = "capture" | "connection" | "timeout";
 
 interface CallState {
   phase: CallPhase;
+  remoteRinging: boolean;
   peerId: string | null;
   peerName: string;
   callId: string | null;
@@ -251,8 +265,11 @@ export const useCalls = create<CallState>((set, get) => {
   }
 
   /** Build a peer connection wired to surface the remote stream + connection state. */
-  function newPc(): { conn: RTCPeerConnection; signal: AbortSignal } {
-    const conn = new RTCPeerConnection({ iceServers: [] });
+  function newPc(iceServers: RTCIceServer[]): {
+    conn: RTCPeerConnection;
+    signal: AbortSignal;
+  } {
+    const conn = new RTCPeerConnection({ iceServers });
     const preparation = new AbortController();
     pcPreparation = preparation;
     const callId = get().callId;
@@ -319,7 +336,19 @@ export const useCalls = create<CallState>((set, get) => {
     }
   }
 
+  // Reordered offers can arrive through a different route after cancellation.
+  // Retain only recent authenticated device/call pairs, without an idle timer.
+  const retired = new Map<string, number>();
+  const acknowledged = new Set<string>();
+  function retire(device: string, id: string) {
+    const key = JSON.stringify([device, id]);
+    retired.delete(key);
+    retired.set(key, performance.now() + 3 * CONNECT_TIMEOUT_MS);
+    if (retired.size > 256) retired.delete(retired.keys().next().value!);
+  }
+
   function cleanup() {
+    acknowledged.clear();
     callWhiteboard.close(true);
     if (callWhiteboard.store.getState().phase !== "ended") {
       boardPeer = null;
@@ -352,6 +381,7 @@ export const useCalls = create<CallState>((set, get) => {
     failureKind: CallFailureKind = "connection",
   ) {
     const { callId, peerId, phase } = get();
+    if (peerId && callId) retire(peerId, callId);
     if (signalReason && callId) {
       const targets = ringingPeers.length
         ? ringingPeers
@@ -364,6 +394,7 @@ export const useCalls = create<CallState>((set, get) => {
     cleanup();
     set({
       phase: "idle",
+      remoteRinging: false,
       peerId: null,
       peerName: "",
       callId: null,
@@ -396,6 +427,7 @@ export const useCalls = create<CallState>((set, get) => {
 
   return {
     phase: "idle",
+    remoteRinging: false,
     peerId: null,
     peerName: "",
     callId: null,
@@ -458,7 +490,9 @@ export const useCalls = create<CallState>((set, get) => {
         armConnectTimeout();
         // Use a local handle for negotiation so a concurrent cleanup() (which nulls the
         // module `pc`) can't turn these awaits into a null deref.
-        const { conn, signal } = newPc();
+        const iceServers = await calls.iceServers(owner);
+        if (get().callId !== callId || get().localStream !== stream) return;
+        const { conn, signal } = newPc(iceServers);
         preparation = signal;
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
@@ -483,6 +517,7 @@ export const useCalls = create<CallState>((set, get) => {
         const payload = JSON.stringify({
           callId,
           kind: "offer",
+          acknowledgeRing: true,
           sdp,
           name: myName,
           video,
@@ -516,8 +551,11 @@ export const useCalls = create<CallState>((set, get) => {
 
     accept: async () => {
       const { phase, peerId, callId } = get();
-      if (phase !== "incoming" || !pendingOffer || !peerId || !callId) return;
+      const owner = useAuth.getState().user?.id;
+      if (!owner || phase !== "incoming" || !pendingOffer || !peerId || !callId)
+        return;
       beginWhiteboardOwner();
+      armConnectTimeout();
       const offer = pendingOffer;
       boardPeer = offer.peer;
       pendingOffer = null;
@@ -540,7 +578,9 @@ export const useCalls = create<CallState>((set, get) => {
           camOn: hasVideo,
           phase: "connecting",
         });
-        const { conn, signal } = newPc();
+        const iceServers = await calls.iceServers(owner);
+        if (get().callId !== callId || get().localStream !== stream) return;
+        const { conn, signal } = newPc(iceServers);
         preparation = signal;
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
@@ -679,7 +719,14 @@ export const useCalls = create<CallState>((set, get) => {
       if (!msg) return;
       const { phase, callId, peerId } = get();
 
+      if (msg.kind === "bye") retire(e.from, msg.callId);
       if (msg.kind === "offer") {
+        if (
+          (retired.get(JSON.stringify([e.from, msg.callId])) ?? 0) >
+          performance.now()
+        )
+          return;
+        if (msg.callId === callId && peerId === e.from) return;
         // Opt-out: if the experimental calls feature is disabled, don't ring at all —
         // decline so the caller gets immediate feedback instead of a 20s timeout.
         if (!useSettings.getState().callsEnabled) {
@@ -715,6 +762,9 @@ export const useCalls = create<CallState>((set, get) => {
           failureKind: null,
           retryTarget: null,
         });
+        if (msg.acknowledgeRing === true) {
+          void send(e.from, { callId: msg.callId, kind: "ringing" });
+        }
         armConnectTimeout();
         return;
       }
@@ -722,6 +772,14 @@ export const useCalls = create<CallState>((set, get) => {
       // answer / bye only apply to OUR current call id.
       if (msg.callId !== callId) return;
 
+      if (msg.kind === "ringing") {
+        if (phase === "outgoing" && ringingPeers.includes(e.from)) {
+          if (acknowledged.size === 0) armConnectTimeout();
+          acknowledged.add(e.from);
+          set({ remoteRinging: true });
+        }
+        return;
+      }
       if (msg.kind === "answer") {
         if (phase !== "outgoing" || !pc) return;
         // First device to answer wins. Accept an answer only from a device we're ringing
@@ -731,6 +789,7 @@ export const useCalls = create<CallState>((set, get) => {
         if (!ringingPeers.includes(e.from)) return;
         const losers = ringingPeers.filter((d) => d !== e.from);
         ringingPeers = [];
+        armConnectTimeout();
         set({ peerId: e.from, phase: "connecting" }); // lock before asynchronous SDP work
         for (const d of losers)
           void send(d, { callId, kind: "bye", reason: "hangup" });
@@ -751,6 +810,9 @@ export const useCalls = create<CallState>((set, get) => {
         if (phase === "outgoing") {
           if (!ringingPeers.includes(e.from)) return;
           ringingPeers = ringingPeers.filter((d) => d !== e.from);
+          set({
+            remoteRinging: ringingPeers.some((id) => acknowledged.has(id)),
+          });
           if (ringingPeers.length === 0) end(note);
           return;
         }
@@ -770,6 +832,7 @@ export const useCalls = create<CallState>((set, get) => {
 
     teardown: () => {
       end(null, "hangup");
+      retired.clear();
       forgetWhiteboard();
     },
   };

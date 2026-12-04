@@ -1,0 +1,525 @@
+//! Endpoint protection and admission for ephemeral post-office signaling.
+use super::*;
+use crate::discovery::roster::{PeerRecord, RouteSource};
+use crate::identity::device::{DeviceIdentity, PublicIdentity};
+use crate::node::relay_call;
+use crate::transport::TransportError;
+use std::collections::HashMap;
+use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+const BODY_MAGIC: &[u8] = b"mesh-talk-relayed-call-v1";
+const LIFETIME_MS: u64 = 30_000;
+const CLOCK_SKEW_MS: u64 = 2_000;
+
+// An old sender could have been this far ahead of the receiver at revocation.
+// Wait two skew intervals before leasing so a slow, legitimate caller can
+// immediately satisfy the same cutoff as a fast caller.
+fn clock_ready(since: u64, now: u64) -> bool {
+    now > since.saturating_add(2 * CLOCK_SKEW_MS)
+}
+const MAX_REPLAY_IDS: usize = 1024;
+const MAX_OFFICES: usize = 256;
+
+#[derive(Serialize, Deserialize)]
+struct Body {
+    sender: PublicIdentity,
+    target: PublicIdentity,
+    issued_ms: u64,
+    nonce: [u8; 16],
+    payload: Vec<u8>,
+}
+
+fn seal(
+    sender: &DeviceIdentity,
+    target: &PublicIdentity,
+    issued_ms: u64,
+    payload: &[u8],
+) -> Result<Vec<u8>, NodeError> {
+    if payload.len() > relay_call::MAX_SEALED {
+        return Err(NodeError::InvalidInput(
+            "call signal exceeds relay frame limit".into(),
+        ));
+    }
+    let body = frame(
+        BODY_MAGIC,
+        &Body {
+            sender: sender.public(),
+            target: target.clone(),
+            issued_ms,
+            nonce: *uuid::Uuid::new_v4().as_bytes(),
+            payload: payload.to_vec(),
+        },
+    );
+    let mut signed = sender.sign(&body).to_vec();
+    signed.extend_from_slice(&body);
+    let sealed = crate::dm::seal(sender, &target.x25519_pub, &signed).map_err(NodeError::Seal)?;
+    if sealed.len() > relay_call::MAX_SEALED {
+        return Err(NodeError::InvalidInput(
+            "call signal exceeds relay frame limit".into(),
+        ));
+    }
+    Ok(sealed)
+}
+
+fn open(
+    target: &DeviceIdentity,
+    sender: &PublicIdentity,
+    sealed: &[u8],
+    start: u64,
+    now: u64,
+) -> Option<Body> {
+    // Validate the strict sealed-box vector length before handing it to bincode.
+    if sealed.len() > relay_call::MAX_SEALED
+        || u64::from_le_bytes(sealed.get(32..40)?.try_into().ok()?) != (sealed.len() - 40) as u64
+    {
+        return None;
+    }
+    let plain = crate::dm::open(target, &sender.x25519_pub, sealed).ok()?;
+    let (sig, bytes) = plain.split_at_checked(64)?;
+    if !DeviceIdentity::verify(&sender.ed25519_pub, bytes, sig.try_into().ok()?) {
+        return None;
+    }
+    let body: Body = unframe(BODY_MAGIC, bytes)?;
+    (body.sender == *sender
+        && body.target == target.public()
+        && clock_ready(start, now)
+        && body.issued_ms > start.saturating_add(CLOCK_SKEW_MS)
+        && body.issued_ms <= now.saturating_add(CLOCK_SKEW_MS)
+        && now.saturating_sub(body.issued_ms) < LIFETIME_MS + CLOCK_SKEW_MS)
+        .then_some(body)
+}
+
+#[derive(Default)]
+pub(in crate::node) struct RelayCallClient {
+    offices: HashMap<SocketAddr, (PublicIdentity, Instant, u64)>,
+    receive_since_ms: u64,
+    seen: HashMap<([u8; 32], [u8; 16]), u64>,
+}
+
+pub(super) fn personal_call(payload: &[u8]) -> bool {
+    serde_json::from_slice::<CallScope<'_>>(payload).is_ok_and(|scope| {
+        scope.protocol.is_none()
+            && scope.group.is_none()
+            && matches!(scope.kind, "offer" | "answer" | "bye" | "ringing")
+    })
+}
+
+impl Node {
+    /// Enable device-addressed post-office signaling for one-to-one calls.
+    /// Re-negotiate the existing directory lease when local consent changes.
+    pub fn set_relay_calls_enabled(&self, enabled: bool) {
+        {
+            let mut state = self.relay_calls.lock().expect("relay calls lock");
+            if self.relay_calls_enabled.swap(enabled, Ordering::AcqRel) == enabled {
+                return;
+            }
+            state.offices.clear();
+            state.receive_since_ms = self.expiry_now();
+
+            self.bridge_generation.fetch_add(1, Ordering::AcqRel);
+        }
+        self.sessions.clear_directory();
+        self.bridge_notify.notify_one();
+        self.roster
+            .lock()
+            .expect("roster lock")
+            .publish_observation();
+    }
+
+    pub(in crate::node) fn relay_call_participation(&self) -> bool {
+        self.relay_calls_enabled.load(Ordering::Acquire)
+            && self.post_office_send_enabled.load(Ordering::Acquire)
+            && self.post_office_receive_enabled.load(Ordering::Acquire)
+            && clock_ready(
+                self.relay_calls
+                    .lock()
+                    .expect("relay calls lock")
+                    .receive_since_ms,
+                self.expiry_now(),
+            )
+    }
+
+    pub(in crate::node) fn reset_call_reception_epoch(&self) {
+        let mut state = self.relay_calls.lock().expect("relay calls lock");
+        state.receive_since_ms = self.expiry_now();
+        state.offices.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn settle_relay_call_clock_for_test(&self) {
+        self.relay_calls.lock().unwrap().receive_since_ms =
+            self.expiry_now().saturating_sub(2 * CLOCK_SKEW_MS + 2);
+    }
+
+    pub(in crate::node) fn record_call_office(
+        &self,
+        relay: &PeerRecord,
+        current: bool,
+        seen: Instant,
+        directory: u64,
+    ) {
+        let mut state = self.relay_calls.lock().expect("relay calls lock");
+        let before = state
+            .offices
+            .get(&relay.addr)
+            .is_some_and(|(id, last, generation)| {
+                id == &relay.public
+                    && *generation == directory
+                    && last.elapsed() < crate::discovery::roster::PUBLIC_PRESENCE_TTL
+            });
+        if current {
+            if state.offices.len() >= MAX_OFFICES && !state.offices.contains_key(&relay.addr) {
+                state.offices.retain(|_, (_, last, _)| {
+                    last.elapsed() < crate::discovery::roster::PUBLIC_PRESENCE_TTL
+                });
+            }
+            if state.offices.len() < MAX_OFFICES || state.offices.contains_key(&relay.addr) {
+                state
+                    .offices
+                    .insert(relay.addr, (relay.public.clone(), seen, directory));
+            }
+        } else {
+            state.offices.remove(&relay.addr);
+        }
+        let changed = before != state.offices.contains_key(&relay.addr);
+        drop(state);
+        if changed {
+            self.roster
+                .lock()
+                .expect("roster lock")
+                .publish_observation();
+        }
+    }
+
+    /// A fresh introduction through a call-capable office. Live target admission
+    /// is decided by the destination office when the caller submits the signal.
+    pub fn has_relay_call_route(&self, peer: &PeerRecord) -> bool {
+        self.call_office_for(peer, None)
+    }
+
+    fn call_office_for(&self, peer: &PeerRecord, office: Option<&PeerRecord>) -> bool {
+        if !self.relay_call_participation() || !self.bridge_directory_allowed() || peer.post_office
+        {
+            return false;
+        }
+        let state = self.relay_calls.lock().expect("relay calls lock");
+        peer.presence_routes(Instant::now()).any(|(route, _, _)| {
+            route.source == RouteSource::PostOffice
+                && state
+                    .offices
+                    .get(&route.addr)
+                    .is_some_and(|(public, seen, directory)| {
+                        office.is_none_or(|office| {
+                            office.addr == route.addr && office.public == *public
+                        }) && seen.elapsed() < crate::discovery::roster::PUBLIC_PRESENCE_TTL
+                            && self.bridge_generation.load(Ordering::Acquire) == *directory
+                    })
+        })
+    }
+
+    pub(super) async fn send_relay_call(
+        &self,
+        target: &PeerRecord,
+        payload: &[u8],
+        directory: u64,
+        authorize: &mut (
+                 impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send
+             ),
+    ) -> Result<(), NodeError> {
+        if !personal_call(payload) {
+            return Err(NodeError::InvalidInput(
+                "relay signaling requires a one-to-one call".into(),
+            ));
+        }
+        let (offices, proof) = {
+            let roster = self.roster.lock().expect("roster lock");
+            (
+                self.post_office_candidates_for(&roster, &target.public),
+                roster.announcement(&target.public).cloned(),
+            )
+        };
+        let privacy = self.privacy.generation.load(Ordering::Acquire);
+        let sealed = seal(&self.identity, &target.public, self.expiry_now(), payload)?;
+        let request = relay_call::submit(&target.public, &sealed);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+        for relay in offices
+            .into_iter()
+            .filter(|r| self.call_office_for(target, Some(r)))
+            .take(4)
+        {
+            let exchange = self.adaptive_control_timeout(&relay.public, async {
+                let mut channel = self
+                    .privacy_dial_interactive(relay.addr, &relay.public)
+                    .await?;
+                channel
+                    .send_if(&request, |commit| {
+                        if self.privacy.generation.load(Ordering::Acquire) != privacy
+                            || self.bridge_generation.load(Ordering::Acquire) != directory
+                            || !self.call_office_for(target, Some(&relay))
+                            || !self.personal_peer_allowed(&target.public, proof.as_ref())
+                            || !self.known_account_allowed(&target.public)
+                        {
+                            return Err(crate::transport::TransportError::AdmissionDenied);
+                        }
+                        authorized_write(authorize, &mut || {
+                            let _consent = self.relay_calls.lock().expect("relay calls lock");
+                            if !self.relay_calls_enabled.load(Ordering::Acquire)
+                                || !self.post_office_send_enabled.load(Ordering::Acquire)
+                                || !self.post_office_receive_enabled.load(Ordering::Acquire)
+                                || self.privacy.generation.load(Ordering::Acquire) != privacy
+                                || self.bridge_generation.load(Ordering::Acquire) != directory
+                            {
+                                return Err(crate::transport::TransportError::AdmissionDenied);
+                            }
+                            commit()
+                        })
+                    })
+                    .await?;
+                let ack = channel.recv().await?;
+                if relay_call::accepted(&ack) {
+                    Ok(true)
+                } else if ack == relay_call::acknowledgement(false) {
+                    Ok(false)
+                } else {
+                    Err(TransportError::Serialization(
+                        "invalid live call relay response".into(),
+                    ))
+                }
+            });
+            let office_deadline =
+                deadline.min(tokio::time::Instant::now() + std::time::Duration::from_secs(3));
+            let outcome = tokio::time::timeout_at(office_deadline, exchange)
+                .await
+                .unwrap_or(None);
+            match outcome {
+                Some(Ok(true)) => return Ok(()),
+                None | Some(Ok(false)) => {}
+                Some(Err(TransportError::Io(error))) if super::unreachable(&error) => {}
+                Some(Err(error)) => return Err(NodeError::Session(SessionError::Transport(error))),
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            authorize(&mut || Ok(()))?;
+        }
+        Err(NodeError::InvalidInput(
+            "no live call signaling relay accepted the signal".into(),
+        ))
+    }
+
+    pub(in crate::node) async fn drain_relay_calls(
+        &self,
+        relay: &PeerRecord,
+        directory: u64,
+        privacy: u64,
+    ) {
+        let current = || {
+            self.relay_call_participation()
+                && self.bridge_directory_allowed()
+                && self.relay_receive_allowed(&relay.public)
+                && self.bridge_generation.load(Ordering::Acquire) == directory
+                && self.privacy.generation.load(Ordering::Acquire) == privacy
+        };
+        let _ = self
+            .adaptive_control_timeout(&relay.public, async {
+                for _ in 0..8 {
+                    if !current() {
+                        return;
+                    }
+                    let Ok(mut channel) = self
+                        .privacy_dial_interactive(relay.addr, &relay.public)
+                        .await
+                    else {
+                        return;
+                    };
+                    if channel
+                        .send_if(&relay_call::receive(), |commit| {
+                            if current() {
+                                commit()
+                            } else {
+                                Err(crate::transport::TransportError::AdmissionDenied)
+                            }
+                        })
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
+                    let Ok(response) = channel.recv().await else {
+                        return;
+                    };
+                    let Some(rows) = relay_call::received(&response) else {
+                        return;
+                    };
+                    if rows.is_empty() {
+                        return;
+                    }
+                    for (sender, sealed) in rows {
+                        let _guard = self.privacy.gate.read().await;
+                        if !channel.io_admitted() || !current() {
+                            return;
+                        }
+                        self.accept_relay_call(&sender, &sealed, directory);
+                    }
+                }
+            })
+            .await;
+    }
+
+    fn accept_relay_call(&self, sender: &PublicIdentity, sealed: &[u8], directory: u64) {
+        let proof = self
+            .roster
+            .lock()
+            .expect("roster lock")
+            .announcement(sender)
+            .cloned();
+        let Some(proof) = proof.filter(|p| !p.post_office && p.public() == *sender && p.verify())
+        else {
+            return;
+        };
+        if !self.account_allowed(sender, Some(&proof)) {
+            return;
+        }
+        let now = self.expiry_now();
+        let since = self
+            .relay_calls
+            .lock()
+            .expect("relay calls lock")
+            .receive_since_ms;
+        let Some(body) = open(&self.identity, sender, sealed, since, now) else {
+            return;
+        };
+        if !personal_call(&body.payload) || !self.personal_peer_allowed(sender, Some(&proof)) {
+            return;
+        }
+        let mut state = self.relay_calls.lock().expect("relay calls lock");
+        if !self.relay_calls_enabled.load(Ordering::Acquire)
+            || self.bridge_generation.load(Ordering::Acquire) != directory
+        {
+            return;
+        }
+        state.seen.retain(|_, until| *until > now);
+        let key = (sender.ed25519_pub, body.nonce);
+        if since != state.receive_since_ms
+            || !self.post_office_send_enabled.load(Ordering::Acquire)
+            || !self.post_office_receive_enabled.load(Ordering::Acquire)
+            || state.seen.len() >= MAX_REPLAY_IDS
+            || state.seen.contains_key(&key)
+        {
+            return;
+        }
+        if self
+            .call_signal_incoming
+            .send(ReceivedCallSignal {
+                from: sender.user_id(),
+                payload: body.payload,
+            })
+            .is_ok()
+        {
+            state.seen.insert(
+                key,
+                body.issued_ms.saturating_add(LIFETIME_MS + CLOCK_SKEW_MS),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::account::Account;
+
+    #[test]
+    fn sealed_call_binds_both_device_keys_scope_and_lifetime() {
+        let a = DeviceIdentity::generate();
+        let b = DeviceIdentity::generate();
+        let other = DeviceIdentity::generate();
+        let issued = 100_000;
+        let mut sealed = seal(&a, &b.public(), issued, b"private SDP fingerprint").unwrap();
+        assert!(!sealed.windows(7).any(|w| w == b"private"));
+        for now in [issued - CLOCK_SKEW_MS, issued + CLOCK_SKEW_MS] {
+            assert_eq!(
+                open(&b, &a.public(), &sealed, 1, now).unwrap().payload,
+                b"private SDP fingerprint"
+            );
+        }
+        assert!(open(&other, &a.public(), &sealed, 1, issued).is_none());
+        let spoofed = PublicIdentity {
+            ed25519_pub: other.public().ed25519_pub,
+            ..a.public()
+        };
+        assert!(open(&b, &spoofed, &sealed, 1, issued).is_none());
+        assert!(open(&b, &a.public(), &sealed, 1, issued - CLOCK_SKEW_MS - 1).is_none());
+        assert!(
+            open(
+                &b,
+                &a.public(),
+                &sealed,
+                1,
+                issued + LIFETIME_MS + CLOCK_SKEW_MS
+            )
+            .is_none()
+        );
+        let reenabled = issued - CLOCK_SKEW_MS;
+        assert!(
+            open(
+                &b,
+                &a.public(),
+                &sealed,
+                reenabled,
+                reenabled + 2 * CLOCK_SKEW_MS + 1
+            )
+            .is_none(),
+            "future-dated signal made under prior consent"
+        );
+        *sealed.last_mut().unwrap() ^= 1;
+        assert!(open(&b, &a.public(), &sealed, 1, issued).is_none());
+    }
+
+    #[tokio::test]
+    async fn duplicate_call_surfaces_once_and_unknown_sender_cannot_ring() {
+        let temp = tempfile::tempdir().unwrap();
+        let a = DeviceIdentity::generate();
+        let outsider = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&a, &Account::generate(), "sender", 1);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            temp.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.set_relay_calls_enabled(true);
+        let generation = node.bridge_generation.load(Ordering::Acquire);
+        let mut inbox = node.take_call_signal_receiver().unwrap();
+        node.settle_relay_call_clock_for_test();
+        for id in [&outsider, &a] {
+            let sealed = seal(
+                id,
+                &node.identity.public(),
+                node.expiry_now(),
+                br#"{"kind":"offer"}"#,
+            )
+            .unwrap();
+            node.accept_relay_call(&id.public(), &sealed, generation);
+            node.accept_relay_call(&id.public(), &sealed, generation);
+        }
+        assert_eq!(inbox.try_recv().unwrap().from, a.user_id());
+        assert!(inbox.try_recv().is_err());
+        let pending = seal(
+            &a,
+            &node.identity.public(),
+            node.expiry_now(),
+            br#"{"kind":"offer"}"#,
+        )
+        .unwrap();
+        node.clear_bridge_introductions();
+        let next = node.bridge_generation.load(Ordering::Acquire);
+        node.accept_relay_call(&a.public(), &pending, next);
+        assert!(
+            inbox.try_recv().is_err(),
+            "old offers must not survive withdrawal of directory consent"
+        );
+    }
+}

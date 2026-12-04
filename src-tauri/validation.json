@@ -2,6 +2,23 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-site-call-configuration",
+      "paths": [
+        "src-tauri/src/chat_commands/messaging.rs",
+        "src-tauri/src/chat_commands/models.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "call_ice_config_scopes_credentials",
+            "registered_call_ice_config_requires_an_unlocked_session",
+            "chat_commands::models::tests::"
+          ]
+        }
+      ]
+    },
+    {
       "id": "desktop-whiteboard-export",
       "paths": [
         "src-tauri/src/chat_commands/whiteboard.rs",
