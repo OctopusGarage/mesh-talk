@@ -151,6 +151,10 @@ export async function verifyNativeOffice({
       await page.waitForFunction(
         () => !document.getElementById("pull-mail").disabled,
       );
+      assert.equal(
+        await page.locator("#office-status").innerText(),
+        "Post-office check complete.",
+      );
       if (
         await page
           .getByText("Reply through native post office", { exact: true })

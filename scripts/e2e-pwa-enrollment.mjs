@@ -10,7 +10,10 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { chromium } from "../frontend/node_modules/playwright/index.mjs";
+import {
+  chromium,
+  webkit,
+} from "../frontend/node_modules/playwright/index.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
 
 const dir = await mkdtemp(join(tmpdir(), "mesh-talk-browser-enrollment-"));
@@ -81,13 +84,19 @@ try {
     type: "spki",
     format: "der",
   });
-  browser = await chromium.launch({
-    channel: process.env.PWA_TEST_BROWSER_CHANNEL || undefined,
-    args: [
-      "--ignore-certificate-errors-spki-list=" +
-        createHash("sha256").update(spki).digest("base64"),
-    ],
-  });
+  const useWebKit = process.env.PWA_TEST_BROWSER_CHANNEL === "webkit";
+  // WebKit has no Chromium SPKI flag. Allow this fixture's ephemeral TLS
+  // endpoints only inside the disposable test contexts.
+  const contextOptions = { ignoreHTTPSErrors: useWebKit };
+  browser = useWebKit
+    ? await webkit.launch()
+    : await chromium.launch({
+        channel: process.env.PWA_TEST_BROWSER_CHANNEL || undefined,
+        args: [
+          "--ignore-certificate-errors-spki-list=" +
+            createHash("sha256").update(spki).digest("base64"),
+        ],
+      });
 
   const origin = await listen(
     createServer(tls, async (req, res) => {
@@ -114,7 +123,7 @@ try {
     }),
   );
   for (const blocked of ["IndexedDB", "Web Locks"]) {
-    const restricted = await browser.newContext();
+    const restricted = await browser.newContext(contextOptions);
     try {
       await restricted.addInitScript((name) => {
         const [owner, key] =
@@ -135,7 +144,7 @@ try {
       await restricted.close();
     }
   }
-  const damaged = await browser.newContext();
+  const damaged = await browser.newContext(contextOptions);
   try {
     const page = await damaged.newPage();
     await page.goto(origin + "/mesh-talk/pwa/");
@@ -167,9 +176,15 @@ try {
     await damaged.close();
   }
   let upstreamPort;
+  let httpUnavailable = false;
+  const alteredReplies = new Map();
   let loseNextConfirmation = true;
   const gateway = await listen(
     createServer(tls, (req, res) => {
+      if (httpUnavailable) {
+        req.socket.destroy();
+        return;
+      }
       const upstream = request(
         {
           hostname: "127.0.0.1",
@@ -178,7 +193,7 @@ try {
           method: req.method,
           headers: req.headers,
         },
-        (reply) => {
+        async (reply) => {
           if (
             loseNextConfirmation &&
             req.method === "POST" &&
@@ -189,6 +204,21 @@ try {
             res.writeHead(503, { "Access-Control-Allow-Origin": origin }).end();
             return;
           }
+          const alter = alteredReplies.get(req.url);
+          if (alter && req.method !== "OPTIONS" && reply.statusCode === 200) {
+            const chunks = [];
+            for await (const chunk of reply) chunks.push(chunk);
+            const body = JSON.stringify(
+              alter(JSON.parse(Buffer.concat(chunks))),
+            );
+            res
+              .writeHead(200, {
+                ...reply.headers,
+                "content-length": Buffer.byteLength(body),
+              })
+              .end(body);
+            return;
+          }
           res.writeHead(reply.statusCode, reply.headers);
           reply.pipe(res);
         },
@@ -197,40 +227,43 @@ try {
       req.pipe(upstream);
     }),
   );
-  child = spawn(
-    resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
-    [
-      "--name",
-      "Browser test",
-      "--keystore",
-      join(dir, "profile/device"),
-      "--password",
-      "test-only",
-      "--discovery-port",
-      "0",
-      "--pwa-port",
-      "0",
-      "--pwa-url",
-      gateway,
-      "--pwa-origin",
-      origin,
-    ],
-    { stdio: ["pipe", "pipe", "inherit"] },
-  );
-  exited = once(child, "exit");
-  const lines = createInterface({ input: child.stdout })[
-    Symbol.asyncIterator
-  ]();
+  let lines;
   const nextMatch = (pattern) => readMatch(lines, pattern);
-  upstreamPort = Number(
-    await nextMatch(/browser gateway listening on 127\.0\.0\.1:(\d+)/),
-  );
+  async function startGateway() {
+    child = spawn(
+      resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
+      [
+        "--name",
+        "Browser test",
+        "--keystore",
+        join(dir, "profile/device"),
+        "--password",
+        "test-only",
+        "--discovery-port",
+        "0",
+        "--pwa-port",
+        "0",
+        "--pwa-url",
+        gateway,
+        "--pwa-origin",
+        origin,
+      ],
+      { stdio: ["pipe", "pipe", "inherit"] },
+    );
+    exited = once(child, "exit");
+    lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    upstreamPort = Number(
+      await nextMatch(/browser gateway listening on 127\.0\.0\.1:(\d+)/),
+    );
+  }
+  await startGateway();
   async function invite() {
     child.stdin.write("/pwa-invite\n");
     return nextMatch(/^(\{.*\})$/);
   }
   const invitation = await invite();
   const context = await browser.newContext({
+    ...contextOptions,
     viewport: { width: 390, height: 844 },
     isMobile: true,
     hasTouch: true,
@@ -296,22 +329,14 @@ try {
     clearInterval(poll);
   }
   const recipientUrl = gateway + "/v1/recipient";
-  const challengeUrl = gateway + "/v1/challenge";
   async function lookup(id) {
     await page.locator("#recipient-id").fill(id);
     await page.getByRole("button", { name: "Find recipient" }).click();
   }
-  await page.route(challengeUrl, async (route) => {
-    const response = await route.fetch({
-      url:
-        "http://127.0.0.1:" +
-        upstreamPort +
-        new URL(route.request().url()).pathname,
-    });
-    const result = await response.json();
-    result.signature = "00".repeat(64);
-    await route.fulfill({ response, json: result });
-  });
+  alteredReplies.set("/v1/challenge", (result) => ({
+    ...result,
+    signature: "00".repeat(64),
+  }));
   let recipientRequests = 0;
   page.on("request", (request) => {
     if (request.url() === recipientUrl) recipientRequests++;
@@ -319,27 +344,20 @@ try {
   await lookup(recipientId);
   await page.getByText("Gateway identity changed", { exact: true }).waitFor();
   assert.equal(recipientRequests, 0);
-  await page.unroute(challengeUrl);
+  alteredReplies.delete("/v1/challenge");
   await lookup("0".repeat(32));
   await page
     .getByText("Device unavailable through this gateway", { exact: true })
     .waitFor();
-  await page.route(recipientUrl, async (route) => {
-    const response = await route.fetch({
-      url:
-        "http://127.0.0.1:" +
-        upstreamPort +
-        new URL(route.request().url()).pathname,
-    });
-    const result = await response.json();
+  alteredReplies.set("/v1/recipient", (result) => {
     result.x25519_pub[0] ^= 1;
-    await route.fulfill({ response, json: result });
+    return result;
   });
   await lookup(recipientId);
   await page
     .getByText("Recipient signature verification failed", { exact: true })
     .waitFor();
-  await page.unroute(recipientUrl);
+  alteredReplies.delete("/v1/recipient");
   const proof = page.waitForRequest(
     (r) => r.url() === recipientUrl && r.method() === "POST",
   );
@@ -357,10 +375,10 @@ try {
     { url: recipientUrl, body: (await proof).postData() },
   );
   assert.equal(replay, 403);
-  async function queue(text) {
-    await page.locator("#message-text").fill(text);
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await page.getByText("Queued on this device for Recipient.").waitFor();
+  async function queue(text, tab = page) {
+    await tab.locator("#message-text").fill(text);
+    await tab.getByRole("button", { name: "Queue message" }).click();
+    await tab.getByText("Queued on this device for Recipient.").waitFor();
   }
   async function pending() {
     return page.evaluate(async () => {
@@ -388,9 +406,19 @@ try {
   await linked.waitFor();
   await lookup(recipientId);
   await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
-  await queue("Second signed message");
+  const otherTab = await context.newPage();
+  try {
+    await otherTab.goto(origin + "/mesh-talk/pwa/");
+    await otherTab.locator("#compose:visible").waitFor();
+    await Promise.all([
+      queue("Second signed message"),
+      queue("Message queued in another tab", otherTab),
+    ]);
+  } finally {
+    await otherTab.close();
+  }
   const second = await pending();
-  assert.equal(second.length, 2);
+  assert.equal(second.length, 3);
   assert.ok(second.includes(first[0]));
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await context.setOffline(true);
@@ -398,21 +426,14 @@ try {
   await linked.waitFor();
   assert.deepEqual(await pending(), second);
   await context.setOffline(false);
-  const submitUrl = gateway + "/v1/submit";
-  await page.route(submitUrl, async (route) => {
-    const response = await route.fetch({
-      url: "http://127.0.0.1:" + upstreamPort + "/v1/submit",
-    });
-    assert.equal(response.status(), 200, await response.text());
-    await route.fulfill({ response, json: "00".repeat(64) });
-  });
+  alteredReplies.set("/v1/submit", () => "00".repeat(64));
   await page.getByRole("button", { name: "Send pending messages" }).click();
   await page.getByText(/Invalid recipient delivery receipt/).waitFor();
   assert.deepEqual(await pending(), second);
-  await page.unroute(submitUrl);
+  alteredReplies.delete("/v1/submit");
   await page.getByRole("button", { name: "Send pending messages" }).click();
   await page
-    .getByText("Recipient confirmed delivery of 2 message(s).")
+    .getByText("Recipient confirmed delivery of 3 message(s).")
     .waitFor();
   assert.deepEqual(await pending(), []);
   assert.equal(
@@ -437,21 +458,13 @@ try {
   ).then((line) => assert.equal(line, "account message sent"));
   await lookup(recipientId);
   await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
-  const pullUrl = gateway + "/v1/pull";
-  await page.route(pullUrl, async (route) => {
-    const response = await route.fetch({
-      url: "http://127.0.0.1:" + upstreamPort + "/v1/pull",
-    });
-    const wire = await response.json();
+  alteredReplies.set("/v1/pull", (wire) => {
     assert.ok(wire.length > 128);
-    await route.fulfill({
-      response,
-      json: wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00"),
-    });
+    return wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00");
   });
   await page.getByRole("button", { name: "Check replies" }).click();
   await page.getByText("Invalid reply signature", { exact: true }).waitFor();
-  await page.unroute(pullUrl);
+  alteredReplies.delete("/v1/pull");
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
   );
@@ -480,15 +493,24 @@ try {
   if (process.env.PWA_TEST_OFFICE === "1") {
     const { verifyOffice } =
       await import("./validation/pwa-office-fixture.mjs");
-    await verifyOffice(page, origin, tls, listen, gateway, {
+    const httpOnly = process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";
+    if (httpOnly) {
+      httpUnavailable = true;
+    } else {
+      child.stdin.end("/quit\n");
+      assert.deepEqual(await exited, [0, null]);
+    }
+    await verifyOffice(page, origin, tls, listen, {
       peer,
       peerLines,
       readMatch,
       account,
       cert,
     });
+    if (httpOnly) httpUnavailable = false;
+    else await startGateway();
     console.log(
-      "Passed browser deposit and incremental retrieval across Worker restart with the desktop gateway offline.",
+      "Passed browser deposit and incremental retrieval across Worker restart while the desktop HTTP gateway was unreachable.",
     );
   }
   const revoked = await page.locator("#device-id").innerText();

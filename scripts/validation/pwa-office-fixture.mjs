@@ -12,7 +12,7 @@ const require = createRequire(
 );
 const { Miniflare } = require("miniflare");
 
-export async function verifyOffice(page, origin, tls, listen, gateway, native) {
+export async function verifyOffice(page, origin, tls, listen, native) {
   await page.locator("#office-settings summary").click();
   await page.getByText("Show mailbox grant details", { exact: true }).click();
   await page.waitForFunction(()=>document.getElementById("grant-data").value.length>0);
@@ -87,49 +87,44 @@ export async function verifyOffice(page, origin, tls, listen, gateway, native) {
     await page
       .getByText("Verified post office at " + office, { exact: true })
       .waitFor();
-    await page.route(gateway + "/**", (r) => r.abort());
-    try {
-      await page
-        .locator("#message-text")
-        .fill("Offline custody via public office");
-      await page.getByRole("button", { name: "Queue message" }).click();
-      await page.getByText("Queued on this device for Recipient.").waitFor();
-      await page.getByText("Deposit pending messages", { exact: true }).click();
-      await page
-        .getByText("Post office confirmed custody of 1 message(s).")
-        .waitFor();
-      await worker.dispose();
-      worker = start();
-      await page.reload();
-      await page.locator("#office-settings summary").click();
-      await page
-        .getByText("Check post-office replies", { exact: true })
-        .click();
-      await page.getByText("Post-office check complete.").waitFor();
-      await page.getByText("Deposit pending messages", { exact: true }).click();
-      await page
-        .getByText("Post office confirmed custody of 1 message(s).")
-        .waitFor();
-      if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
-        const { verifyNativeOffice } =
-          await import("./pwa-native-office-fixture.mjs");
-        await verifyNativeOffice({
-          page,
-          origin,
-          tls,
-          listen,
-          grant,
-          dir,
-          root,
-          office,
-          key,
-          worker,
-          admin,
-          ...native,
-        });
-      }
-    } finally {
-      await page.unroute(gateway + "/**");
+    await page
+      .locator("#message-text")
+      .fill("Offline custody via public office");
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await page.getByText("Queued on this device for Recipient.").waitFor();
+    await page.getByText("Deposit pending messages", { exact: true }).click();
+    await page
+      .getByText("Post office confirmed custody of 1 message(s).")
+      .waitFor();
+    await worker.dispose();
+    worker = start();
+    await page.reload();
+    await page.locator("#office-settings summary").click();
+    await page
+      .getByText("Check post-office replies", { exact: true })
+      .click();
+    await page.getByText("Post-office check complete.").waitFor();
+    await page.getByText("Deposit pending messages", { exact: true }).click();
+    await page
+      .getByText("Post office confirmed custody of 1 message(s).")
+      .waitFor();
+    if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
+      const { verifyNativeOffice } =
+        await import("./pwa-native-office-fixture.mjs");
+      await verifyNativeOffice({
+        page,
+        origin,
+        tls,
+        listen,
+        grant,
+        dir,
+        root,
+        office,
+        key,
+        worker,
+        admin,
+        ...native,
+      });
     }
   } finally {
     await worker.dispose();

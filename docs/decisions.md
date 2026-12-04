@@ -31,6 +31,14 @@ Complete browser, device and messaging acceptance before opening the
 integration PR. After review and merge, the existing main-branch Pages
 workflow publishes the production PWA. Device enrollment is origin-specific.
 
+Run the [browser enrollment and messaging scenario](../scripts/e2e-pwa-enrollment.mjs)
+with `PWA_TEST_BROWSER_CHANNEL=webkit` for WebKit engine coverage. Set
+`PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1` to include both post offices. The fixture stops the desktop node for this stage.
+Use `PWA_TEST_GATEWAY_OUTAGE=http-only` to keep its native transport online
+while disconnecting the browser gateway.
+Verify the installed Safari app in its default configuration before release.
+Keep Lockdown Mode enabled on devices testing the restricted-session behavior.
+
 ## Browser enrollment certifies a device without exporting the account secret
 
 The browser holds its own signing and exchange keys. A browser-scoped invitation
