@@ -3,7 +3,7 @@
   "checkpoint_id": "01M90EGQ9DPGE8T5QJ1BXR65H8",
   "session_id": "01a23ecf-ab1a-7e90-8c7d-74486df329ea",
   "strategy": "manual-commit",
-  "created_at": "2026-12-04T11:55:01.078348Z",
+  "created_at": "2026-12-04T11:55:12.365378Z",
   "branch": "optimization/main-followups",
   "checkpoints_count": 2,
   "save_step_count": 6,
@@ -16,17 +16,9 @@
   "agent": "Codex",
   "model": "gpt-6.2-astra",
   "turn_id": "1db9b6b56d90",
-  "checkpoint_transcript_start": 699,
-  "transcript_lines_at_start": 699,
-  "compact_transcript_start": 119,
-  "token_usage": {
-    "input_tokens": 120564,
-    "cache_creation_tokens": 0,
-    "cache_read_tokens": 584192,
-    "output_tokens": 938,
-    "api_call_count": 6,
-    "subagent_tokens_complete": true
-  },
+  "checkpoint_transcript_start": 751,
+  "transcript_lines_at_start": 751,
+  "compact_transcript_start": 127,
   "redaction": {
     "replacements": 10,
     "layers": {
