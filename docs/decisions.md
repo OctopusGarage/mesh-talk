@@ -328,6 +328,14 @@ in the endpoint lifetime and fall back to a full comparison on uncertain history
 or visibility. A local-only arrival can then avoid durable inventory staging.
 See [federation refreshes](post-office-federation.md#unchanged-federation-refreshes).
 
+## Require fresh-node idle evidence in full-scope Linux CI
+
+Reuse the already-built node and existing smoke budgets to catch gross idle
+regressions before merge. Enforce measurement and evidence outcomes in the final Linux collector so independent archive consumers still execute. Retain the measured values and fail on unavailable
+evidence. Syscall frequency helps investigate repeated work and includes IPC.
+The [benchmark contract](evals/README.md#linux-headless-idle-resource-benchmark)
+defines the workload and the separate native measurements.
+
 ## Measure post-office idle storage over a full hour
 
 Use separate process disk read and write budgets for a populated, converged

@@ -1,6 +1,8 @@
 // Runtime assertions against the owned native webview, real CLI, and read-only
 // production observations. This module does not replace any application IPC.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -599,6 +601,36 @@ export async function groupReceiptScenario(c) {
   await passed("group-message", { channelId: group.channel_id, rendered: true, persisted: true, outgoingCopy: { ...copy, backendObservedMs: Math.round(custodyObservedAt - groupSentAt), iconObservedMs: Math.round(performance.now() - groupSentAt) } });
 }
 
+// Observe only the owned Linux host. WebKit helpers and the CLI peer have
+// separate lifetimes. Do not poll the app or invoke IPC during this window.
+export async function observeSettledLinuxHost(pid, windowMs = 5000) {
+  const ticksPerSecond = Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }).trim());
+  assert.ok(ticksPerSecond > 0);
+  async function sample() {
+    const [stat, status, io] = await Promise.all(["stat", "status", "io"].map(name =>
+      readFile(`/proc/${pid}/${name}`, "utf8")));
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(/\s+/u);
+    const counter = (text, expression) => {
+      const match = expression.exec(text);
+      assert.ok(match, "missing Linux host counter");
+      return Number(match[1]);
+    };
+    return { start: fields[19], ticks: Number(fields[11]) + Number(fields[12]),
+      rssKiB: counter(status, /^VmRSS:\s+(\d+) kB$/mu),
+      read: counter(io, /^read_bytes: (\d+)$/mu), write: counter(io, /^write_bytes: (\d+)$/mu) };
+  }
+  const before = await sample();
+  const started = performance.now();
+  await delay(windowMs);
+  const after = await sample();
+  const elapsedMs = performance.now() - started;
+  assert.equal(after.start, before.start);
+  assert.ok(after.ticks >= before.ticks && after.read >= before.read && after.write >= before.write);
+  return { elapsedMs, cpuPercent: (after.ticks - before.ticks) * 100000 / ticksPerSecond / elapsedMs,
+    startRssKiB: before.rssKiB, endRssKiB: after.rssKiB,
+    readBytes: after.read - before.read, writeBytes: after.write - before.write };
+}
+
 export async function coreScenarios(c) {
   const { execute, observe, until, passed, fill, click, peer, account, userId,
     fixture, history, row, privacySettings, key, signOut, userName } = c;
@@ -635,10 +667,13 @@ export async function coreScenarios(c) {
   await until("real CLI receives outbound text", () => peer.output.includes(outbound));
   await until("outbound persisted", async () => (await history()).some(h => h.text === outbound && h.from_me));
   const inbound = `core-inbound-${c.nonce}`;
+  const linuxHostAfterOutbound = process.platform === "linux" ? await observeSettledLinuxHost(c.hostPid) : undefined;
+  const inboundStarted = performance.now();
   await writeChildCommand(peer, `/account-msg ${ownAccount} ${inbound}\n`);
   await rendered(inbound);
+  const inboundDomObservedMs = performance.now() - inboundStarted;
   await until("inbound persisted", async () => (await history()).some(h => h.text === inbound && !h.from_me));
-  await passed("direct-messages", { uiToCliRendered: true, uiToCliPersisted: true, cliToUiRendered: true, cliToUiPersisted: true });
+  await passed("direct-messages", { inboundDomObservedMs, linuxHostAfterOutbound, uiToCliRendered: true, uiToCliPersisted: true, cliToUiRendered: true, cliToUiPersisted: true });
   const contents = nativeMessageContents(c.nonce);
   assert.equal(contents[1].split("\n").length, 3, "real multiline textarea fixture");
   let multilineLayout;

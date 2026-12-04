@@ -665,8 +665,11 @@ Record startup timings at their actual milestone. The desktop log records
 `desktop_host_ready_ms` once when Tauri signals readiness after setup. Measure
 first usable UI, authentication and account hydration separately.
 For routine Linux feedback, use the [headless idle benchmark](evals/README.md#linux-headless-idle-resource-benchmark).
-Its short window and fresh profile are diagnostic. Compare the same runner and
+Full-scope Linux CI enforces the short-window fresh-profile smoke budgets. Inspect syscall rates alongside storage bytes when investigating frequent small operations. Compare the same runner and
 build profile before tightening budgets or using results for release acceptance.
+Use the [performance eval workloads](evals/README.md#linux-headless-idle-resource-benchmark)
+to distinguish absolute Linux smoke limits, comparable base deltas, native
+post-send observations and the weekly retained-relay storage and recovery check.
 
 For macOS desktop attribution, confirm process membership from the launch
 cohort and app-scoped WebKit evidence. Record host and helper counters over the
