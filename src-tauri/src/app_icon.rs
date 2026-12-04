@@ -170,11 +170,15 @@ mod desktop {
         if let Some(brand) = &theme.brand {
             use sha2::{Digest, Sha256};
             let key = hex::encode(Sha256::digest(brand.as_bytes()));
-            let mut known: std::collections::HashMap<String, [super::ImageWaitArtwork; 2]> =
+            let mut known: std::collections::HashMap<String, Vec<super::ImageWaitArtwork>> =
                 serde_json::from_str(include_str!("legacy_icon_wait.json"))
                     .expect("bundled legacy icon artwork");
-            if let Some([old, current]) = known.remove(&key)
-                && theme.image_wait.as_ref().is_none_or(|saved| saved == &old)
+            if let Some(mut previous) = known.remove(&key)
+                && let Some(current) = previous.pop()
+                && theme
+                    .image_wait
+                    .as_ref()
+                    .is_none_or(|saved| previous.contains(saved))
             {
                 theme.image_wait = Some(current);
             }
