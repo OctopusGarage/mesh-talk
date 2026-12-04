@@ -14,6 +14,15 @@ Link to those owners instead of copying their changing contracts here. When code
 and a contract disagree, resolve the intended behavior rather than documenting
 the regression as the new rule.
 
+## Validate the data that authorizes a durable cursor
+
+A native receipt checkpoint accepts the complete bounded ledger before publishing
+its cursor. Perform validation and staging off the runtime executor. Recheck
+session, cursor range and commit authority at publication. Exercise a valid
+in-range cursor paired with an invalid ledger through the registered IPC, then
+reopen the previous checkpoint. The regression lives in
+`native_profile_commits_markers_and_receipt_ledger_across_runtime_reinstallation`.
+
 ## Use on every change
 
 1. **Locate the owner and consumers.** Read the owning implementation, callers,
@@ -1515,6 +1524,19 @@ under the owning commit guard. Preserve operation IDs, ordering, atomic replacem
 and existing compatibility rules. Multi-store changes are not automatically one
 transaction; define recovery or compensation for every partial commit boundary.
 Use established error types and distinguish absent, unavailable and corrupt data.
+The [desktop settings owner](../src-tauri/src/settings.rs) exercises first use,
+truncated or unreadable files and repair in
+`unreadable_account_settings_retire_login_and_preserve_recoverable_file`.
+The same [JSON reader](../src-tauri/src/config_store.rs) protects favorites,
+trust, and login transitions. A failed read must precede nickname publication,
+credential application or marker replacement. Optional notification display
+can omit an unavailable alias. The `corrupt_favorites_survive_local_and_linked_edits_with_notification_fallback`
+and `corrupt_login_markers_prevent_credential_and_sync_policy_application` tests
+exercise these boundaries.
+During a storage migration, an existing destination takes precedence on retry.
+Finish attributable source cleanup even when publication succeeded before a
+lost reply. The [message concealment tests](../frontend/src/store/messageConcealment.test.ts)
+cover interrupted cleanup, owner retirement and a later removal at the destination.
 
 Retire successfully handled controls from derived receive work, including controls
 encoded as ordinary Message events. Define recovery across effect and scheduling

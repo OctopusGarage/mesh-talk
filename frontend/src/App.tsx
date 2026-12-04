@@ -1,3 +1,4 @@
+import { nativeAppearance } from "@/lib/appearancePersistence";
 import { initializeAppBrand } from "@/lib/appIconTheme";
 import { startNativeWindowVisibility } from "@/lib/nativeWindowVisibility";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -52,6 +53,7 @@ export default function App() {
   const selectedTheme = usePacks((s) => s.selectedTheme);
   const preparedThemeId = usePacks((s) => s.preparedThemeId);
   const packs = usePacks((s) => s.packs);
+  const restoredScope = useTheme((s) => s.restoredScope);
   const theme = useTheme((s) => s.theme);
   const wallpaperEnabled = useTheme((s) => s.wallpaperEnabled);
   const wallpaperSelections = useTheme((s) => s.packWallpaperIds);
@@ -65,6 +67,7 @@ export default function App() {
     accountId &&
     packScope?.owner === owner &&
     packScope.account === accountId &&
+    (!nativeAppearance() || restoredScope === packScope) &&
     packScope.session === `${generation}:${runtimeRun}`,
   );
 
@@ -85,6 +88,8 @@ export default function App() {
         (!user ||
           locked ||
           (usePacks.getState().scope === packScope &&
+            (!nativeAppearance() ||
+              useTheme.getState().restoredScope === packScope) &&
             (usePacks.getState().preparedThemeId === theme ||
               ALL_THEMES.includes(theme)) &&
             usePacks.getState().packs === packs &&

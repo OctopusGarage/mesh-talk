@@ -267,12 +267,9 @@ pub async fn login<R: tauri::Runtime>(
     let mut result = outcome.result;
 
     if result.success {
-        app_state
-            .session()
-            .matching(&outcome.lease, |_| {
-                settings_state.activate(outcome.lease.owner())
-            })
-            .map_err(CommandError::Authorization)?;
+        settings_state
+            .activate_session(&app_state, &outcome.lease)
+            .await?;
         let (node_password, login_password) = app_state
             .session()
             .matching(&outcome.lease, |info| {
@@ -407,12 +404,9 @@ pub async fn auto_login<R: tauri::Runtime>(
     .await
     {
         Ok(outcome) if outcome.result.success => {
-            app_state
-                .session()
-                .matching(&outcome.lease, |_| {
-                    settings_state.activate(outcome.lease.owner())
-                })
-                .map_err(CommandError::Authorization)?;
+            settings_state
+                .activate_session(&app_state, &outcome.lease)
+                .await?;
             let node_password = app_state
                 .session()
                 .matching(&outcome.lease, |info| info.node_storage_password.clone())
@@ -1770,7 +1764,7 @@ mod tests {
             .unwrap()
             .owner()
             .to_owned();
-        fixture.settings.activate(&owner);
+        fixture.settings.activate(&owner).unwrap();
         let settings = fixture.settings.get();
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -1825,7 +1819,7 @@ mod tests {
             .unwrap()
             .owner()
             .to_owned();
-        fixture.settings.activate(&owner);
+        fixture.settings.activate(&owner).unwrap();
         let settings = fixture.settings.get();
         let (account, node) = {
             let runtime = fixture.node.0.blocking_read();

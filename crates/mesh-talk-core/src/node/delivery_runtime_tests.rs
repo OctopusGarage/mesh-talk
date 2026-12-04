@@ -7698,6 +7698,86 @@ async fn completed_file_fixture(
 }
 
 #[tokio::test]
+async fn automatic_export_replays_published_v2_after_real_reclamation_and_lost_reply() {
+    let sender_dir = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let exports = tempfile::tempdir().unwrap();
+    let (_, receiver, sender_proof, _, _, file, final_chunk, bytes) = completed_file_fixture(
+        sender_dir.path(),
+        profile.path(),
+        crate::file::FileKind::File,
+    )
+    .await;
+    receiver.set_attachment_global_auto(true).unwrap();
+    let (ed, x) = receiver.identity.secret_bytes();
+    let account = receiver.account.secret_bytes();
+    assert!(
+        !receiver
+            .log
+            .lock()
+            .unwrap()
+            .events(&file)
+            .unwrap()
+            .is_empty()
+    );
+    let expected = exports
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("completion.bin");
+
+    // Stop at the journal write after the receiver commits completion and removes chunks.
+    let result = receiver.save_automatic_download_if("bob", file, exports.path(), |commit| {
+        if receiver
+            .log
+            .lock()
+            .unwrap()
+            .events(&file)
+            .unwrap()
+            .is_empty()
+        {
+            return Err(NodeError::File("interrupted after real reclamation".into()));
+        }
+        commit()
+    });
+    assert!(
+        matches!(result, Err(NodeError::File(reason)) if reason == "interrupted after real reclamation")
+    );
+    assert_eq!(std::fs::read(&expected).unwrap(), bytes);
+    assert!(
+        receiver
+            .historical_file_completion(file, final_chunk, &sender_proof.public())
+            .unwrap()
+    );
+    drop(receiver);
+
+    // Discard the first successful reply, then reopen once more and repeat the request.
+    for _ in 0..2 {
+        let (receiver, _) = node(
+            profile.path(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            Account::from_secret_bytes(account),
+            &sender_proof,
+        );
+        assert!(
+            receiver
+                .log
+                .lock()
+                .unwrap()
+                .events(&file)
+                .unwrap()
+                .is_empty()
+        );
+        let path = receiver
+            .save_automatic_download_if("bob", file, exports.path(), |commit| commit())
+            .unwrap();
+        assert_eq!(path, expected);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(exports.path()).unwrap().count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn generic_save_completion_prunes_and_retires_without_second_transfer_but_keeps_source_fanout()
  {
     let ad = tempfile::tempdir().unwrap();

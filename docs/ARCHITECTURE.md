@@ -988,6 +988,29 @@ with collision-safe mapping, and renames the completed folder into the chosen
 download directory. Nested and empty directories are preserved. Chunk reclamation
 waits until the extracted folder is durable so failed extraction remains retryable.
 
+#### Device-local attachment exports
+
+The desktop automatic download worker persists accepted pending work and saved
+locations under its local user, cryptographic account and device before updating
+the tray. The native projection allows 500 saved paths, 4,096 queued offers and
+4 MiB of JSON. Opening a profile imports its owner-scoped browser values once.
+Pending work changes drive persistence and watching. Idle workers add no timer.
+Recovery selects only journal IDs present in the restored queue.
+
+Each automatic export uses the file conversation as its stable operation ID
+within that same scope. Before writing plaintext, the encrypted participant
+journal records the selected destination, private staging directory, expected
+size and checksum. Publication uses an exclusive same-filesystem rename.
+Interrupted writes restart from retained inputs. A prepared export verifies its
+staged contents or the published target before resuming. A recorded publication
+precedes transfer completion and chunk reclamation. A missing or edited target
+raises an error on replay. The journal retains up to 4,096 unacknowledged operations
+and the newest 500 acknowledged receipts per scope. Manual Save As, folder exports
+and favorite exports also commit their selected path to the encrypted participant
+database before replying. They update one receipt and retain at most 500 paths
+per local user, account and device. The renderer refreshes that native collection
+after success. An intentional second export requires another user action.
+
 Incoming file, folder and video manifests are offers. The node stores a manual-by-default
 receive policy in an encrypted, account-local sidecar; an explicit file decision overrides
 the global policy and the sender-account override. Raster images sent as media are
@@ -1365,7 +1388,7 @@ retain their existing references so a poll does not redraw conversation rows.
 retaining devices, source and expiry independently of routes and connection state.
 The isolated `store/presence.ts` ages those lifetimes during silence or IPC errors,
 protects owner/runtime generations and response ordering, and retains bounded
-device-local last-seen timestamps scoped to the login and mesh account. Online/Offline are client-relative observations;
+device-local last-seen timestamps scoped to the login and mesh account. The desktop host loads the previous device observations on demand and commits changed timestamps in bounded checkpoints. Each journal retains up to 1,024 contacts; retirement clears the renderer projection. Online/Offline are client-relative observations;
 recent history remains secondary to Offline. A global notice reports failed
 presence refresh or terminated discovery producers without asserting an Internet
 or LAN outage. Public device observations have a 15-second presence lease, separate

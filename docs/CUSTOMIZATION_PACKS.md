@@ -1,6 +1,6 @@
 # Customization packs
 
-Mesh-Talk includes basic light, dark, and OLED themes and starts without optional packs. Avatar libraries, personal themes, and sticker libraries can be installed from the marketplace or a local ZIP file. Installed packs are stored per device in IndexedDB and remain available offline, including packs installed by earlier releases. Removing an avatar library does not change avatars already selected for a profile or channel, because selected avatars are copied into the existing avatar store. Removing the active theme switches the app to dark. Removing a sticker pack removes its collection from the picker. New sticker messages retain their own encrypted media independently; older ID-only messages display their fallback text when their pack is absent. Previously sent cat stickers use their original IDs and resolve to Cat Stickers artwork when that pack is installed. Previously sent unprefixed Noto stickers resolve through Google Noto (or a still-installed Noto Favorites pack); removing both leaves their emoji fallback. Existing Noto Favorites installations remain until the user removes them.
+Mesh-Talk includes basic light, dark, and OLED themes and starts without optional packs. Avatar libraries, personal themes, and sticker libraries can be installed from the marketplace or a local ZIP file. The desktop saves private packs in the native profile for the signed-in local user and verified account. They remain available offline and when appearance sync is disabled. Removing an avatar library does not change avatars already selected for a profile or channel, because selected avatars are copied into the existing avatar store. Removing the active theme switches the app to dark. Removing a sticker pack removes its collection from the picker. New sticker messages retain their own encrypted media independently; older ID-only messages display their fallback text when their pack is absent. Previously sent cat stickers use their original IDs and resolve to Cat Stickers artwork when that pack is installed. Previously sent unprefixed Noto stickers resolve through Google Noto (or a still-installed Noto Favorites pack); removing both leaves their emoji fallback. Existing Noto Favorites installations remain until the user removes them.
 
 ## Desktop builds
 
@@ -15,9 +15,19 @@ sticker retains its selected artwork rather than the entire library. Closing or
 replacing the view releases its payload; transient read failures offer retry and
 must not persist a replacement theme.
 
-The local IndexedDB version-three catalog is stored beside unchanged pack and
-archive rows. Upgrade backfill uses a cursor; catalog, payload and pending-index
-updates commit together. Private tombstones continue to hide bundled entries.
+Private archives, image-free catalog entries, marketplace origins, local edit
+sequences, pending flags and linked versions commit in a single SQLite transaction.
+A local deletion stores a tombstone with its sequence and releases the archive.
+SQLite can reuse freed pages on subsequent installs. Each read or edit opens its
+connection on demand and closes it on completion. Private tombstones hide bundled
+entries. Bundled assets retain their public IndexedDB catalog.
+
+On upgrade, the desktop copies scoped IndexedDB rows one archive at a time.
+Each import inserts only an absent ID. An interrupted import resumes on the next
+load, preserving existing native edits and tombstones. A completion marker retires
+the scoped browser source after all rows are durable. The point lookup for the
+selected theme can import its own row before catalog migration completes.
+Unscoped legacy libraries retain the explicit keep-source attribution policy.
 Scope, content revision and request lifetime qualify completed payload reads;
 identical reads share work and at most two full rows are admitted concurrently.
 Queued distinct reads and shared-flight observers each have a limit of 64; excess
@@ -25,7 +35,7 @@ admission fails retryably. A retired queued reader starts no disk work unless
 another current reader needs the same payload. Admitted work retains its slot
 until actual settlement. Pending publication selects metadata first and reads one
 archive at a time, so an offline backlog does not retain every pending payload.
-Only the active account and public library retain IndexedDB connections. Scope
+During migration and in browser builds, only the active account and public library retain IndexedDB connections. Scope
 replacement/logout, browser version changes and unexpected closure retire those
 connections; already-admitted operations release their retired connection after
 the last lease settles. Legacy reads stay ephemeral and failed opens remain
@@ -291,10 +301,22 @@ sending remains unavailable for stickers.
 
 ## Account-scoped startup appearance
 
-Installed private packs are cached under both the local user and the verified
-cryptographic account. Startup restores the selected theme from that cache without
+Installed private packs belong to both the local user and the verified
+cryptographic account. Startup restores the selected theme from that profile without
 hydrating unrelated gallery assets. This does not require a network download or
 completion of account synchronization.
+
+One bounded local snapshot loads at startup for installation appearance and one
+for the verified device profile. Each holds at most four preference keys, each
+value fits the 4 KiB account-preference limit, and each file read stops at 32 KiB.
+Edits and linked changes write those snapshots. Idle recovery reuses the
+existing linked preference refresh and skips an already restored snapshot.
+The installation saves explicit language, base theme and wallpaper visibility.
+The WebView can cache those public choices for first paint. Each verified device
+profile saves its selected private theme and wallpaper IDs. Local edits remain
+pending across restarts while appearance sync is disabled. An acknowledged
+linked write clears its matching pending value. The keep-source linking action
+can attribute legacy browser selections for themes in the verified library.
 
 The desktop can expose public account/device IDs after its existing keystore
 unlock, while durable stores are still opening. That observation is bound to the
@@ -348,6 +370,12 @@ standard TLS. The desktop downloader rejects redirects, private addresses,
 nonstandard ports and credential-bearing links. A catalog is limited to
 128 KiB and 500 entries. Archives retain the existing 12 MiB limit. Catalog
 refresh loads metadata on demand and never installs or updates packs.
+
+The native desktop profile stores the signed-in user's custom catalog URLs.
+Changing a link uses the list the user previewed and refuses a concurrent
+replacement. Opening the marketplace imports the previous per-user list only
+when the native registry is absent. Clearing WebView data after import can
+discard fetched catalogs; the registry can fetch them again.
 
 Pack IDs are unique within a catalog. Different sources can list the same
 ID, and the app shows each listing separately. The installed library retains

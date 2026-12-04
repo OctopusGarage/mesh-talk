@@ -2,6 +2,37 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-automatic-file-export",
+      "paths": [
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/files/export.rs",
+        "crates/mesh-talk-core/src/node/files/receipts.rs",
+        "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs",
+        "crates/mesh-talk-core/src/node/node.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "automatic_export_"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
+        "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
+        "invariants": [
+          {
+            "name": "An interrupted export keeps its destination and verified source until durable publication. Owner and device changes isolate queued work and filesystem receipts.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage."
+      ]
+    },
+    {
       "id": "core-account-message-actions",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",

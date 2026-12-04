@@ -17,6 +17,7 @@
 pub mod account_documents;
 pub mod account_profile;
 mod account_security;
+mod announcement_reminders;
 mod app_icon;
 pub mod app_lock;
 pub mod avatars;
@@ -26,8 +27,10 @@ pub mod chat_commands;
 pub mod commands;
 pub mod config_store;
 pub mod contact_policy;
+mod customization_packs;
 mod desktop_session;
 mod device_enrollment;
+mod device_profile;
 pub mod diagnostics;
 mod drafts;
 mod easytier_discovery;
@@ -236,7 +239,7 @@ pub fn run_tauri_configured(
             crate::diagnostics::log_linux_graphics_configuration();
             crate::config_store::quarantine_legacy(&app.handle().clone());
             // Seed the managed settings from disk before any window/notification logic runs.
-            crate::settings::load_into_state(&app.handle().clone(), &app.state::<SettingsState>());
+            crate::settings::load_into_state(&app.handle().clone(), &app.state::<SettingsState>())?;
             {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -361,6 +364,7 @@ pub fn run_tauri_configured(
         .invoke_handler({
             let handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
                 marketplace::download_marketplace_resource,
+                marketplace::sources::marketplace_sources,
                 app_icon::get_app_icon_theme,
                 app_icon::set_app_icon_theme,
                 app_icon::create_app_icon_shortcut,
@@ -375,6 +379,8 @@ pub fn run_tauri_configured(
                 message_visibility::load_hidden_messages,
                 message_visibility::set_message_hidden,
                 owner_commands::owner_startup_identity,
+                customization_packs::local_pack_storage,
+                announcement_reminders::local_announcement_reminders,
                 owner_commands::owner_create_channel,
                 owner_commands::owner_personal_conversation_states,
                 owner_commands::owner_delete_left_channel,
@@ -508,6 +514,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::set_attachment_contact_auto,
                 crate::chat_commands::decide_attachment,
                 crate::chat_commands::save_file_to_dir,
+                crate::chat_commands::downloads::download_projection,
                 crate::chat_commands::default_download_dir,
                 crate::chat_commands::open_download_dir,
                 crate::chat_commands::safety_number,
@@ -542,6 +549,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::diag_get_peers,
                 crate::chat_commands::diag_network_info,
                 crate::chat_commands::get_presence,
+                contact_policy::observations::contact_observations,
                 crate::chat_commands::rescan_peers,
                 crate::chat_commands::probe_peer_endpoint,
                 crate::chat_commands::register_sticker_source,
@@ -575,6 +583,8 @@ pub fn run_tauri_configured(
                 crate::integrations::local_access::get_local_agent_access,
                 crate::integrations::local_access::set_local_agent_access,
                 crate::settings::get_app_settings,
+                crate::settings::update_channel_preference,
+                crate::settings::appearance::local_appearance,
                 crate::history_storage::history_storage_usage,
                 crate::settings::reconcile_account_settings,
                 crate::drafts::load_conversation_drafts,

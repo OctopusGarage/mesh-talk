@@ -13,6 +13,7 @@ import { UpdatePanel } from "./UpdatePanel";
 
 const mocks = vi.hoisted(() => ({
   check: vi.fn(),
+  channelPreference: vi.fn(),
   download: vi.fn(),
   cancel: vi.fn(),
   prepare: vi.fn(),
@@ -62,10 +63,14 @@ async function choose(value: string) {
 beforeEach(async () => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
+  mocks.channelPreference.mockImplementation(
+    async (channel, legacy) => channel ?? legacy ?? "stable",
+  );
   localStorage.clear();
   await i18n.changeLanguage("en");
   useUpdates.setState({
     phase: "idle",
+    channelLoaded: false,
     channel: "stable",
     currentVersion: null,
     release: null,
@@ -91,7 +96,7 @@ it("offers an accessible opt-in channel, persists choice and clears an obsolete 
     "Switching channels never automatically downgrades",
   );
   await choose("nightly");
-  expect(localStorage.getItem("mesh-talk-update-channel")).toBe("nightly");
+  expect(mocks.channelPreference).toHaveBeenLastCalledWith("nightly", null);
   expect(host.textContent).toContain("Experimental builds may contain bugs");
   expect(mocks.check).not.toHaveBeenCalled();
   expect(mocks.download).not.toHaveBeenCalled();

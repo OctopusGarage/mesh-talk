@@ -395,13 +395,12 @@ pub async fn save_file<R: tauri::Runtime>(
     let id = parse_channel_id(&file_conv)?;
     let mut prog = crate::events::ProgressThrottle::new(app, file_conv, "save");
     admission
-        .blocking(move |runtime, _| {
-            runtime
-                .handle()
-                .save_file_progress(id, std::path::Path::new(&dest), |p| {
-                    prog.emit(p.done, p.total)
-                })
-                .map_err(CommandError::from)
+        .blocking(move |runtime, admission| {
+            let node = runtime.handle();
+            let path = std::path::Path::new(&dest);
+            node.save_file_progress(id, path, |p| prog.emit(p.done, p.total))?;
+            super::downloads::record_saved_path(&node, admission.lease().owner(), id, path)?;
+            Ok(())
         })
         .await
 }
@@ -513,8 +512,14 @@ pub async fn save_file_to_dir(
     file_conv: String,
     dir: String,
     expected_owner: Option<String>,
+    automatic_scope: Option<String>,
 ) -> Result<String, CommandError> {
     let id = parse_channel_id(&file_conv)?;
+    if automatic_scope.is_some() && expected_owner.is_none() {
+        return Err(CommandError::Authorization(
+            "automatic download owner required".into(),
+        ));
+    }
     if let Some(owner) = expected_owner {
         return save_file_to_dir_for_owner(
             session.inner().clone(),
@@ -522,17 +527,17 @@ pub async fn save_file_to_dir(
             &owner,
             id,
             dir,
+            automatic_scope,
         )
         .await;
     }
     let admission = RuntimeAdmission::capture_current(&session, &state)?;
     admission
-        .blocking(move |runtime, _| {
-            runtime
-                .handle()
-                .save_file_into_dir(id, std::path::Path::new(&dir))
-                .map(|path| path.to_string_lossy().into_owned())
-                .map_err(CommandError::from)
+        .blocking(move |runtime, admission| {
+            let node = runtime.handle();
+            let path = node.save_file_into_dir(id, std::path::Path::new(&dir))?;
+            super::downloads::record_saved_path(&node, admission.lease().owner(), id, &path)?;
+            Ok(path.to_string_lossy().into_owned())
         })
         .await
 }
@@ -543,19 +548,50 @@ async fn save_file_to_dir_for_owner(
     owner: &str,
     id: mesh_talk_core::eventlog::ConversationId,
     dir: String,
+    automatic_scope: Option<String>,
 ) -> Result<String, CommandError> {
     // Capture before waiting, then retain runtime and session authority through
     // the actual disk write. A frontend lease check cannot protect native I/O.
     let admission = RuntimeAdmission::capture(&app, &state, owner)?;
+    let revision = app.app_lock().authorization_revision()?;
     let guard = state.0.clone().read_owned().await;
     let path = tokio::task::spawn_blocking(move || {
         let runtime = guard.as_ref().ok_or_else(CommandError::not_started)?;
-        admission.checked(runtime, || {
-            runtime
-                .handle()
-                .save_file_into_dir(id, std::path::Path::new(&dir))
-                .map_err(CommandError::from)
-        })
+        if let Some(scope) = automatic_scope {
+            let node = admission.checked(runtime, || {
+                if scope != super::downloads::scope(runtime) {
+                    return Err(CommandError::Authorization(
+                        "download profile changed".into(),
+                    ));
+                }
+                Ok(runtime.handle())
+            })?;
+            let path = node
+                .save_automatic_download_if(
+                    admission.lease().owner(),
+                    id,
+                    std::path::Path::new(&dir),
+                    |commit| {
+                        admission
+                            .checked_at_lock_revision(runtime, revision, || Ok(commit()))
+                            .map_err(|error| {
+                                mesh_talk_core::node::NodeError::Authorization(error.to_string())
+                            })?
+                    },
+                )
+                .map_err(CommandError::from)?;
+            admission.checked_at_lock_revision(runtime, revision, || {
+                super::downloads::record_saved_path(&node, admission.lease().owner(), id, &path)?;
+                Ok(path)
+            })
+        } else {
+            admission.checked(runtime, || {
+                let node = runtime.handle();
+                let path = node.save_file_into_dir(id, std::path::Path::new(&dir))?;
+                super::downloads::record_saved_path(&node, admission.lease().owner(), id, &path)?;
+                Ok(path)
+            })
+        }
     })
     .await
     .map_err(|e| format!("join error: {e}"))??;
@@ -900,6 +936,7 @@ mod tests {
             "alice",
             mesh_talk_core::eventlog::ConversationId::new([1; 32]),
             root.path().join("downloads").to_string_lossy().into_owned(),
+            Some("other-device".into()),
         )
         .await
         .unwrap_err();

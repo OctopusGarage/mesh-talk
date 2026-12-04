@@ -432,7 +432,44 @@ fn native_profile_commits_markers_and_receipt_ledger_across_runtime_reinstallati
     assert_eq!(read().unwrap(), Value::Null);
     let page = fixture.pull(Value::Null, true).unwrap();
     let snapshot=json!({"cursor":page["next"], "ledger":{}, "unread":{"channel:team":1},"reception":{},"pendingUnknownUnread":{},"historyFullBaselines":[],"overflowUnread":{}}).to_string();
+    // A well-formed cursor alone cannot authorize an acknowledgement.
+    let valid: Value = serde_json::from_str(&snapshot).unwrap();
+    assert!(save(&json!({"cursor":page["next"]}).to_string()).is_err());
+    assert!(
+        fixture
+            .view
+            .state::<ReceptionHostState>()
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .saved_cursor
+            .is_none()
+    );
     save(&snapshot).unwrap();
+    for (field, value) in [
+        ("unread", json!({"peer":-1})),
+        ("overflowUnread", json!({"":1})),
+        (
+            "pendingUnknownUnread",
+            json!({"peer":9_007_199_254_740_992_u64}),
+        ),
+        ("historyFullBaselines", json!(["😀".repeat(101)])),
+        ("reception", json!({"peer":{"phase":"done","received":1}})),
+        (
+            "ledger",
+            json!({"peer":{"event":{"seen":true,"late":false,"messageAliases":null}}}),
+        ),
+    ] {
+        let mut broken = valid.clone();
+        broken[field] = value;
+        assert!(
+            save(&broken.to_string()).is_err(),
+            "accepted malformed {field}"
+        );
+    }
+    assert_eq!(read().unwrap(), json!(snapshot));
     fixture.ack(&page).unwrap();
     fixture
         .view

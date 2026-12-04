@@ -1,3 +1,4 @@
+import { rememberPublicChoice } from "./appearancePersistence";
 import i18n, { type BackendModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 import en from "@/locales/en.json";
@@ -143,6 +144,7 @@ export function applyAccountLanguage(value: string | null): boolean {
   } catch {
     // A denied preference write must not prevent an in-session switch.
   }
+  rememberPublicChoice("language", lng);
   void i18n.changeLanguage(lng);
   return true;
 }

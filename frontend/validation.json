@@ -2,6 +2,34 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-download-projection",
+      "paths": [
+        "frontend/src/lib/downloadProjection.ts",
+        "frontend/src/lib/automaticDownloads.ts",
+        "frontend/src/lib/automaticDownloads.test.ts",
+        "frontend/src/lib/attachmentSave.ts",
+        "frontend/src/lib/savedDownloads.ts"
+      ],
+      "frontend": [
+        "src/lib/automaticDownloads.test.ts",
+        "src/lib/attachmentSave.test.ts",
+        "src/lib/savedDownloads.test.ts"
+      ],
+      "capability": {
+        "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
+        "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
+        "invariants": [
+          {
+            "name": "An interrupted export keeps its destination and verified source until durable publication. Owner and device changes isolate queued work and filesystem receipts.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage."
+      ]
+    },
+    {
       "id": "frontend-code-blocks",
       "paths": [
         "frontend/src/lib/codeBlock.ts",
@@ -381,6 +409,8 @@
         "frontend/src/lib/linkedCustomizationPacks.test.ts",
         "frontend/src/lib/packArchive.ts",
         "frontend/src/lib/packArchive.test.ts",
+        "frontend/src/store/nativePackStorage.ts",
+        "frontend/src/store/nativePackStorage.test.ts",
         "frontend/src/store/packs.test.ts",
         "frontend/src/components/identity/AvatarEditMenu.tsx",
         "frontend/src/components/identity/AvatarEditMenu.test.ts",
@@ -396,6 +426,7 @@
         "src/lib/linkedReadReceipts.test.ts",
         "src/lib/linkedCustomizationPacks.test.ts",
         "src/lib/packArchive.test.ts",
+        "src/store/nativePackStorage.test.ts",
         "src/store/packs.test.ts",
         "src/store/avatars.test.ts",
         "src/lib/theme-linked.test.ts",
@@ -438,6 +469,9 @@
         "frontend/src/store/packs.ts",
         "frontend/src/store/packs.test.ts",
         "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/appearancePersistence.ts",
+        "frontend/src/main.test.ts",
+        "frontend/src/lib/appearancePersistence.test.ts",
         "frontend/src/lib/linkedAppearance.test.ts",
         "frontend/src/lib/linkedCustomizationPacks.ts",
         "frontend/src/lib/linkedCustomizationPacks.test.ts",
@@ -461,6 +495,8 @@
       "frontend": [
         "src/store/packs.test.ts",
         "src/lib/linkedAppearance.test.ts",
+        "src/lib/appearancePersistence.test.ts",
+        "src/main.test.ts",
         "src/lib/linkedCustomizationPacks.test.ts",
         "src/lib/theme-linked.test.ts",
         "src/store/chat.test.ts",
@@ -474,7 +510,7 @@
         "guide": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
         "invariants": [
           {
-            "name": "Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
+            "name": "Native installation appearance contains explicit public choices. Private selections and unacknowledged edits survive restart in the verified device profile when sync is disabled. Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance"
           },
           {
@@ -1077,9 +1113,15 @@
         "frontend/src/components/usePackMarketplaces.ts",
         "frontend/src/lib/marketplace.ts",
         "frontend/src/lib/marketplace.test.ts",
-        "frontend/src/lib/marketplaceSources.ts"
+        "frontend/src/lib/marketplaceSources.ts",
+        "frontend/src/lib/marketplaceSources.test.ts"
       ],
-      "frontend": ["src/components/PackManager.test.ts", "src/lib/marketplace.test.ts", "src/store/packs.test.ts"],
+      "frontend": [
+        "src/components/PackManager.test.ts",
+        "src/lib/marketplaceSources.test.ts",
+        "src/lib/marketplace.test.ts",
+        "src/store/packs.test.ts"
+      ],
       "escalation": [
         "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
       ]
@@ -1448,7 +1490,7 @@
         "guide": "docs/updates.md",
         "invariants": [
           {
-            "name": "Only host-eligible signed updates install automatically; cancellation prevents installation, pending drafts are flushed, active work defers restart, and native failures retain a retryable prepared update with manual fallback.",
+            "name": "About restores the installation channel before checking, imports a legacy choice only when absent, and acknowledges channel changes after native save. Only host-eligible signed updates install automatically; cancellation prevents installation, pending drafts are flushed, active work defers restart, and native failures retain a retryable prepared update with manual fallback.",
             "reference": "docs/updates.md#one-click-installation"
           },
           {
@@ -1680,7 +1722,7 @@
         "guide": "docs/privacy-controls.md#protected-messages",
         "invariants": [
           {
-            "name": "Device-local concealment suppresses shared desktop previews across message types and preserves sender-required verification",
+            "name": "Device-local concealment suppresses previews until native load, resumes owner-only legacy cleanup without resurrecting removals, and preserves sender-required verification",
             "reference": "docs/privacy-controls.md#hide-a-message-on-this-device"
           },
           {

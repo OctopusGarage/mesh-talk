@@ -6,6 +6,7 @@ import { PackManager } from "./PackManager";
 
 const state = vi.hoisted(() => ({
   generation: 0,
+  sources: new Map<string, unknown[]>(),
   install: vi.fn(async () => {}),
   refresh: vi.fn(),
   packs: [],
@@ -14,6 +15,24 @@ const state = vi.hoisted(() => ({
   load: vi.fn(),
   contentToken: vi.fn(() => "empty"),
   marketplaceOrigin: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: async (
+    name: string,
+    {
+      owner,
+      operation,
+    }: { owner: string; operation: { kind: string; sources: unknown[] } },
+  ) => {
+    if (name !== "marketplace_sources") throw new Error("Unexpected command");
+    if (
+      operation.kind === "replace" ||
+      (operation.kind === "import" && !state.sources.has(owner))
+    )
+      state.sources.set(owner, operation.sources);
+    return state.sources.get(owner) ?? null;
+  },
 }));
 vi.mock("@/store/ownership", () => ({
   captureRuntimeOwner: () => {
@@ -274,6 +293,12 @@ it("adds two independent markets, keeps same-ID listings visible, and removes on
     ).toHaveLength(3);
     await click("packs.marketRemoveSource");
     expect(select.options).toHaveLength(3);
+    expect(
+      localStorage.getItem("mesh-talk:marketplaces:market-test"),
+    ).toBeNull();
+    expect(state.sources.get("market-test")).toMatchObject([
+      { url: "https://second.example/catalog.json" },
+    ]);
     expect(
       host.querySelectorAll('div[aria-label="packs.marketplace"] strong'),
     ).toHaveLength(2);

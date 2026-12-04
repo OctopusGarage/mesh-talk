@@ -201,7 +201,7 @@ pub async fn owner_save_favorite_file(
         .blocking(move |runtime, _| {
             let node = runtime.handle();
             let path = std::path::Path::new(&dest);
-            if to_directory {
+            let output = if to_directory {
                 node.save_favorite_file_into_dir(id, path)
                     .map(|path| path.to_string_lossy().into_owned())
                     .map_err(CommandError::from)
@@ -209,7 +209,14 @@ pub async fn owner_save_favorite_file(
                 node.save_favorite_file(id, path)
                     .map(|()| dest)
                     .map_err(CommandError::from)
-            }
+            }?;
+            crate::chat_commands::downloads::record_saved_path(
+                &node,
+                &owner,
+                id,
+                std::path::Path::new(&output),
+            )?;
+            Ok(output)
         })
         .await
 }

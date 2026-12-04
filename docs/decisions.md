@@ -18,6 +18,18 @@ verification when they affect future work.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Keep recoverable desktop business state in its native profile
+
+Desktop receipts, pending file exports, private reminder and visibility markers,
+and user-installed libraries must survive clearing the WebView. Their native
+owner validates the complete record before acknowledging a mutation. Account
+synchronization has a separate scope and may be disabled. Browsers may cache
+refetchable catalogs, bundled artwork and layout hints. During migration the
+native record wins, including an empty list or tombstone. Import the matching
+legacy scope once and retire its copy only after successful native commit.
+[Customization packs](CUSTOMIZATION_PACKS.md) and [privacy controls](privacy-controls.md)
+describe the feature-specific recovery behavior.
+
 ## Recover an accepted account DM when its mailbox becomes available
 
 A recipient can stay online throughout a post-office outage. The sender retains

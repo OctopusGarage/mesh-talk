@@ -39,9 +39,14 @@ afterEach(() => {
   invoke.mockReset();
 });
 it("uses backend state even when the legacy WebView copy is stale", async () => {
+  const removeItem = vi.fn();
+  vi.stubGlobal("localStorage", { removeItem });
   invoke.mockResolvedValue(JSON.stringify(state));
   expect(await restoreReceptionSnapshot(scope)).toEqual(state);
   expect(invoke).toHaveBeenCalledWith("load_reception_snapshot", { scope });
+  expect(removeItem).toHaveBeenCalledWith(
+    "mesh-talk-reception-commit-v1:local:account:device",
+  );
 });
 it("migrates the exact owner snapshot only after a successful disk commit", async () => {
   const removeItem = vi.fn();
@@ -79,4 +84,50 @@ it("distinguishes missing, oversized and corrupted snapshots", async () => {
   ).toThrow();
   invoke.mockResolvedValueOnce("{}");
   await expect(restoreReceptionSnapshot(scope)).rejects.toThrow("invalid");
+});
+
+it.each([
+  { suppressed: "true" },
+  { expiresAtMs: null },
+  { receivedVia: null },
+  { receivedVia: "other" },
+  { receivedVia: "member", arrivalKind: ["live"] },
+  { messageAliases: null },
+  { mentioned: 1 },
+  { receivedAt: "1" },
+])("rejects invalid ledger metadata before calling native save", (fields) => {
+  const encoded = {
+    ...state,
+    ledger: { peer: { row: { seen: true, late: false, ...fields } } },
+  };
+  expect(() =>
+    saveReceptionSnapshot(scope, encoded as ReceptionSnapshot),
+  ).toThrow("invalid");
+  expect(invoke).not.toHaveBeenCalled();
+});
+it("restores complete ledger metadata when the browser cleanup is unavailable", async () => {
+  const value = {
+    ...state,
+    ledger: {
+      peer: {
+        row: {
+          seen: true,
+          late: false,
+          suppressed: true,
+          expiresAtMs: 5000,
+          receivedAt: 10,
+          receivedVia: "linked_device",
+          arrivalKind: "history_sync",
+          messageAliases: ["other"],
+        },
+      },
+    },
+  };
+  invoke.mockResolvedValue(JSON.stringify(value));
+  vi.stubGlobal("localStorage", {
+    removeItem() {
+      throw new Error("disabled");
+    },
+  });
+  expect(await restoreReceptionSnapshot(scope)).toEqual(value);
 });

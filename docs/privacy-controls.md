@@ -87,6 +87,8 @@ software with permission to modify application files or inspect the device.
 
 ## Hide a message on this device
 
+At sign-in, message previews stay concealed until the native marker set loads. Legacy browser markers migrate once for their local user. Cleanup resumes after interruption, and the native set remains authoritative after removing a marker.
+
 Right-click a retained message in a conversation and choose **Hide on this device**.
 Its place, author and time remain visible. Click the placeholder to view its contents
 for up to 30 seconds. Switching conversations, leaving the window or locking the app

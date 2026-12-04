@@ -115,6 +115,10 @@ export const obs = {
 };
 
 export const updates = {
+  channelPreference: (
+    channel: UpdateChannel | null,
+    legacy: UpdateChannel | null,
+  ) => invoke<UpdateChannel>("update_channel_preference", { channel, legacy }),
   check: (updateChannel: UpdateChannel = "stable") =>
     invoke<UpdateCheck>("check_for_update", { updateChannel }),
   download: (

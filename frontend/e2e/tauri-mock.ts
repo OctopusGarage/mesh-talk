@@ -1137,6 +1137,16 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           throw new Error("Runtime changed");
         return scope;
       };
+      const recordDownload = (file: unknown, path: string) => {
+        const key = `mock-downloads:${contactOwner}:${SELF.account}-${SELF.device}`;
+        const projection = JSON.parse(
+          localStorage.getItem(key) ?? '{"paths":{},"queue":[]}',
+        );
+        projection.paths[String(file)] = path;
+        localStorage.setItem(key, JSON.stringify(projection));
+        return path;
+      };
+      Object.assign(window, { __mockRecordDownload: recordDownload });
       const responses: Record<string, (a: Record<string, unknown>) => unknown> =
         {
           owner_node_identity: (a) => ({
@@ -1146,6 +1156,28 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             supports_bounded_delivery: true,
             runtime_id: `mock-runtime:${SELF.account}`,
           }),
+          download_projection: (args) => {
+            const scope = `${SELF.account}-${SELF.device}`;
+            const key = `mock-downloads:${args.owner}:${scope}`;
+            const change = args.change as {
+              kind: string;
+              scope?: string;
+              legacy?: { paths: object; queue: unknown[] };
+              paths?: object;
+              queue?: unknown[];
+            };
+            const stored = localStorage.getItem(key);
+            const value = stored ? JSON.parse(stored) : change.legacy;
+            if (!value) return { scope, missing: true };
+            if (change.kind !== "open" && change.scope !== scope)
+              throw new Error("download profile changed");
+            if (change.kind === "receipts") return value.paths;
+            if (change.queue) value.queue = change.queue;
+            localStorage.setItem(key, JSON.stringify(value));
+            return change.kind === "open"
+              ? { ...value, scope, resumable: [] }
+              : null;
+          },
           load_reception_snapshot: (args) => {
             const s = args.scope as {
               owner: string;
@@ -1828,8 +1860,12 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             attachmentDecisions[String(a.fileConv)] = Boolean(a.accept);
             return null;
           },
-          save_file: ok,
-          save_file_to_dir: () => "/home/tester/Downloads/file.bin",
+          save_file: (a) => {
+            recordDownload(a.fileConv, String(a.dest));
+            return null;
+          },
+          save_file_to_dir: (a) =>
+            recordDownload(a.fileConv, "/home/tester/Downloads/file.bin"),
           read_file: () => new ArrayBuffer(0),
           // The durable chat-media store accessor. The mock has no store, so reject like the
           // real "no stored media" path → the preview hook falls back to read_file.
@@ -2220,7 +2256,7 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               path,
               bytes: [...favoriteAttachment!.bytes],
             });
-            return path;
+            return recordDownload(a.fileConv, path);
           },
           owner_list_message_favorites: (a) => {
             const q = String(a.query ?? "")
@@ -2501,6 +2537,20 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           wake_screenshot_window: () => null,
           history_storage_usage: () => ({ bytes: 0, complete: true }),
           reconcile_account_settings: () => appSettings,
+          marketplace_sources: (a) => {
+            const key = "mock-marketplace-registry:" + a.owner;
+            const op = a.operation as {
+              kind: string;
+              expected?: unknown[];
+              sources?: unknown[];
+            };
+            const old = localStorage.getItem(key);
+            if (op.kind === "replace" && old !== JSON.stringify(op.expected))
+              throw new Error("Marketplace changed");
+            if (op.kind === "replace" || (op.kind === "import" && old === null))
+              localStorage.setItem(key, JSON.stringify(op.sources));
+            return JSON.parse(localStorage.getItem(key) ?? "null");
+          },
           load_hidden_messages: (a) => {
             const key = "mock-hidden:" + a.owner;
             if (localStorage.getItem(key) === null && a.legacy !== null)
@@ -2667,6 +2717,16 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
                 writeDocument(a, key, "", null),
             );
           },
+          update_channel_preference: (a) => {
+            const saved = sessionStorage.getItem("mock-native-update-channel");
+            const selected = a.channel ?? saved ?? a.legacy;
+            if (selected)
+              sessionStorage.setItem(
+                "mock-native-update-channel",
+                String(selected),
+              );
+            return selected ?? "stable";
+          },
           set_app_settings: (a) => {
             Object.assign(appSettings, (a.settings as object) ?? {});
             if (appSettings.privacy_level === "balanced") {
@@ -2764,6 +2824,24 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
               ),
               groups_revision: "a".repeat(64),
             };
+          },
+          contact_observations: (a) => {
+            const key =
+              "mock-observations:" + JSON.stringify([a.owner, a.account]);
+            const op = a.operation as {
+              kind: string;
+              id: string;
+              rows: [string, number][];
+            };
+            const old = JSON.parse(localStorage.getItem(key) ?? "null") as
+              [string, number][] | null;
+            if (op.kind === "load" || (op.kind === "import" && old)) return old;
+            const rows =
+              op.kind === "forget"
+                ? (old ?? []).filter(([id]) => id !== op.id)
+                : [...new Map([...(old ?? []), ...op.rows])];
+            localStorage.setItem(key, JSON.stringify(rows));
+            return op.kind === "import" ? rows : null;
           },
           get_presence: presenceSnapshot,
 

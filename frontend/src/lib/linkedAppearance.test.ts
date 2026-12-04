@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
   };
   return {
     listeners,
+    chatError: vi.fn(),
     values,
     packListeners: new Set<(state: { packs: unknown[] }) => void>(),
     packValues: [] as unknown[],
@@ -55,7 +56,10 @@ vi.mock("@/store/packs", () => ({
   },
 }));
 vi.mock("@/store/chat", () => ({
-  useChat: { getState: () => ({ myAccountId: scope.account }) },
+  useChat: {
+    setState: mocks.chatError,
+    getState: () => ({ myAccountId: scope.account }),
+  },
 }));
 vi.mock("@/lib/api/chat", () => ({
   chat: {
@@ -71,13 +75,19 @@ vi.mock("@/lib/api/settings", async (importOriginal) => ({
 }));
 vi.mock("@/lib/theme", () => ({
   appearanceValues: () => ({ ...mocks.values }),
+  legacyPackChoices: (packs: Set<string>) =>
+    packs.has("selected.pack") ? { theme: "selected.pack" } : {},
   savedAppearanceValues: () =>
     Object.fromEntries(
       Object.entries(mocks.values).filter(([key]) => mocks.saved.has(key)),
     ),
   applyLinkedAppearance: mocks.apply,
   useTheme: {
-    getState: () => ({ refresh: mocks.refreshTheme }),
+    setState: vi.fn(),
+    getState: () => ({
+      theme: mocks.values.theme,
+      refresh: mocks.refreshTheme,
+    }),
     subscribe: (listener: () => void) => {
       mocks.listeners.add(listener);
       return () => mocks.listeners.delete(listener);
@@ -349,9 +359,12 @@ it("does not attribute legacy assets after the account changes during native sou
 });
 
 it("refreshes late imported theme assets without publishing a new scalar preference", async () => {
+  mocks.getPreferences.mockResolvedValue([
+    { key: "theme", value: "custom.theme", revision: 10, device_id: "sibling" },
+  ]);
   const stop = startLinkedAppearance("owner");
   await vi.waitFor(() =>
-    expect(mocks.apply).toHaveBeenCalledWith("theme", "light"),
+    expect(mocks.apply).toHaveBeenCalledWith("theme", "custom.theme"),
   );
   mocks.packValues = [{ id: "imported-theme" }];
   for (const listener of mocks.packListeners)
@@ -576,5 +589,220 @@ it("does not query appearance preferences for qualified sync-status invalidation
     }
   } finally {
     stop();
+  }
+});
+
+it("recovers an offline private edit after restart and publishes it when sync returns", async () => {
+  vi.stubGlobal("isTauri", true);
+  const snapshot: { values: Record<string, string>; pending: string[] } = {
+    values: {},
+    pending: [],
+  };
+  const native = vi.fn(async (_cmd: string, args: unknown) => {
+    const request = args as {
+      owner: string;
+      account: string;
+      operation: { kind: string; key: string; value: string };
+    };
+    expect(request.owner).toBe("owner");
+    expect(request.account).toBe(scope.account);
+    const op = request.operation;
+    if (op.kind === "edit") {
+      snapshot.values[op.key] = op.value;
+      snapshot.pending = [op.key];
+    } else if (op.kind === "acknowledge") {
+      if (snapshot.values[op.key] === op.value) snapshot.pending = [];
+    }
+    return structuredClone(snapshot);
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: native });
+  try {
+    mocks.getPolicy.mockResolvedValue({ appearance: false });
+    const stop = startLinkedAppearance("owner");
+    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    mocks.values.theme = "offline.private";
+    for (const listener of mocks.listeners) listener();
+    await vi.waitFor(() => expect(snapshot.pending).toEqual(["theme"]));
+    expect(mocks.setPreference).not.toHaveBeenCalled();
+    stop();
+    mocks.values.theme = "dark";
+    mocks.getPolicy.mockResolvedValue({ appearance: true });
+    const restart = startLinkedAppearance("owner");
+    await vi.waitFor(() => expect(snapshot.pending).toEqual([]));
+    expect(mocks.values.theme).toBe("offline.private");
+    expect(mocks.setPreference).toHaveBeenCalledExactlyOnceWith(
+      "appearance",
+      "theme",
+      "offline.private",
+      "owner",
+      scope.account,
+    );
+    restart();
+  } finally {
+    native.mockReset();
+  }
+});
+
+it("keeps an edit made during private native hydration ahead of the stale snapshot", async () => {
+  vi.stubGlobal("isTauri", true);
+  let finish!: () => void;
+  const native = vi.fn(async (_cmd: string, args: unknown) => {
+    const op = (args as { operation: { kind: string } }).operation;
+    if (op.kind === "read")
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    return { values: { theme: "old.private" }, pending: [] };
+  });
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: native });
+  try {
+    mocks.getPolicy.mockResolvedValue({ appearance: false });
+    const stop = startLinkedAppearance("owner");
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    mocks.values.theme = "oled";
+    for (const listener of mocks.listeners) listener();
+    finish();
+    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    expect(mocks.values.theme).toBe("oled");
+    expect(mocks.prepareTheme).not.toHaveBeenCalledWith("old.private");
+    stop();
+  } finally {
+    native.mockReset();
+  }
+});
+
+it("seeds only the verified source library and local profile choices during native keep-source linking", async () => {
+  vi.stubGlobal("isTauri", true);
+  mocks.saved.add("wallpaper_enabled");
+  mocks.packValues = [
+    { id: "selected.pack", kind: "theme" },
+    { id: "stickers", kind: "sticker" },
+  ];
+  mocks.getPreferences.mockResolvedValue([]);
+  const native = vi.fn(async () => ({
+    values: { theme: "selected.pack" },
+    pending: [],
+  }));
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: native });
+  await publishAppearanceBeforeLink("owner");
+  expect(native).toHaveBeenCalledWith(
+    "local_appearance",
+    {
+      owner: "owner",
+      account: scope.account,
+      operation: { kind: "import", values: { theme: "selected.pack" } },
+    },
+    undefined,
+  );
+  expect(mocks.seedPreference).toHaveBeenCalledWith(
+    "appearance",
+    "theme",
+    "selected.pack",
+    "owner",
+    scope.account,
+  );
+});
+
+it("retries a failed native edit and saves linked theme and language projections without echoing them", async () => {
+  vi.stubGlobal("isTauri", true);
+  let denied = true;
+  const native = vi.fn(
+    async (
+      _cmd: string,
+      args: { operation: { kind: string; key: string } },
+    ) => {
+      if (args.operation.kind === "edit" && denied) {
+        denied = false;
+        throw new Error("disk full");
+      }
+      return { values: { language: "ja" }, pending: [] };
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: native });
+  mocks.getPreferences.mockResolvedValue([
+    { key: "theme", value: "light", revision: 1, device_id: "sibling" },
+    { key: "language", value: null, revision: 1, device_id: "sibling" },
+  ]);
+  const stop = startLinkedAppearance("owner");
+  try {
+    await vi.waitFor(() =>
+      expect(native).toHaveBeenCalledWith(
+        "local_appearance",
+        expect.objectContaining({
+          operation: { kind: "project", key: "language", value: "en" },
+        }),
+        undefined,
+      ),
+    );
+    expect(mocks.setPreference).not.toHaveBeenCalled();
+    mocks.values.theme = "oled";
+    for (const listener of mocks.listeners) listener();
+    await vi.waitFor(() =>
+      expect(mocks.chatError).toHaveBeenCalledWith({ error: "disk full" }),
+    );
+    await vi.advanceTimersByTimeAsync(RECOVERY_REFRESH_MS);
+    await vi.waitFor(() =>
+      expect(native).toHaveBeenCalledWith(
+        "local_appearance",
+        expect.objectContaining({
+          operation: { kind: "acknowledge", key: "theme", value: "oled" },
+        }),
+        undefined,
+      ),
+    );
+  } finally {
+    stop();
+  }
+});
+
+it("revokes the previous private theme and ignores values superseded during native pack preparation", async () => {
+  vi.stubGlobal("isTauri", true);
+  mocks.values.theme = "retired.private";
+  const native = vi.fn(async () => ({
+    values: { theme: "new.private", language: "unsupported" },
+    pending: [],
+  }));
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: native });
+  mocks.getPolicy.mockResolvedValue({ appearance: false });
+  mocks.prepareTheme.mockResolvedValue(false);
+  const stop = startLinkedAppearance("owner");
+  try {
+    expect(mocks.values.theme).toBe("dark");
+    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    expect(mocks.prepareTheme).toHaveBeenCalledWith("new.private");
+    expect(mocks.values.theme).toBe("dark");
+    expect(mocks.setPreference).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+});
+
+it("rejects private snapshot read and asset replies that complete after sign-out", async () => {
+  vi.stubGlobal("isTauri", true);
+  for (const stage of ["installation", "profile", "theme"] as const) {
+    let finish!: () => void;
+    const native = vi.fn(async () => {
+      if (stage === "profile")
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      return { values: { theme: "abandoned.private" }, pending: [] };
+    });
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke: native });
+    if (stage === "theme")
+      mocks.prepareTheme.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        return true;
+      });
+    const stop = startLinkedAppearance("owner");
+    if (stage !== "installation")
+      await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    stop();
+    finish?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.apply).not.toHaveBeenCalledWith("theme", "abandoned.private");
+    expect(mocks.getPolicy).not.toHaveBeenCalled();
   }
 });

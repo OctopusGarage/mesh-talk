@@ -3598,6 +3598,13 @@ mod tests {
                 .is_err()
         );
         assert!(!export_path.exists());
+        let handle = tauri::async_runtime::block_on(fixture.node.node_handle()).unwrap();
+        assert!(
+            handle
+                .download_receipts("alice", &Default::default())
+                .unwrap()
+                .is_empty()
+        );
 
         let favorite = fixture.invoke("owner_save_message_favorite", serde_json::json!({"owner":"alice","source":{"kind":"account","target":target,"message_ids":[file["id"]]},"metadata":{"title":"Attachment","description":"","notes":{}}})).unwrap();
         std::fs::remove_file(&source_path).unwrap();
@@ -3647,6 +3654,22 @@ mod tests {
         assert_ne!(saved, existing);
         assert_eq!(std::fs::read(&saved).unwrap(), bytes);
         assert_eq!(std::fs::read(&existing).unwrap(), b"keep existing download");
+        // No renderer callback runs in this IPC fixture. The native reply already
+        // has its selected destination recorded under the authenticated owner.
+        let receipts = handle
+            .download_receipts("alice", &Default::default())
+            .unwrap();
+        assert_eq!(
+            receipts[file_conv.as_str().unwrap()],
+            saved.to_str().unwrap()
+        );
+        assert!(
+            handle
+                .download_receipts("bob", &Default::default())
+                .unwrap()
+                .is_empty()
+        );
+        drop(handle);
 
         // Queue commands with real retained plaintext behind the runtime gate.
         // A replacement owner or app lock must prevent both disclosure and writes.
@@ -6222,6 +6245,66 @@ mod tests {
             .invoke("owner_node_identity", serde_json::json!({"owner":"bob"}))
             .unwrap();
         assert_eq!(identity["owner"], "bob");
+    }
+
+    #[test]
+    fn device_profile_commit_requires_original_unlocked_startup_account() {
+        use crate::{chat_commands::RuntimeAuthority, device_profile::DeviceProfile};
+        use tauri::Manager;
+        let fixture = Fixture::new();
+        let account = "a".repeat(32);
+        let capture =
+            || DeviceProfile::capture(&fixture.app_state, &fixture.node, "alice", account.clone());
+        let lease = fixture.app_state.session().capture().unwrap();
+        let start = || {
+            RuntimeAuthority::request(
+                fixture.app_state.session().clone(),
+                lease.clone(),
+                fixture.node.clone(),
+            )
+            .unwrap()
+        };
+        let identify = |authority: &RuntimeAuthority| {
+            authority
+                .observe_identity(mesh_talk_core::node::RuntimeIdentity {
+                    account_id: account.clone(),
+                    device_id: "device".into(),
+                })
+                .unwrap()
+        };
+        let first = start();
+        assert!(capture().is_err());
+        identify(&first);
+        assert!(
+            DeviceProfile::capture(&fixture.app_state, &fixture.node, "alice", "b".repeat(32))
+                .is_err()
+        );
+        let before_lock = capture().unwrap();
+        let handle = fixture.webview.app_handle();
+        crate::app_lock::lock_app(handle.state(), handle.state()).unwrap();
+        assert!(capture().is_err());
+        fixture.app_state.app_lock().clear();
+        assert!(
+            before_lock
+                .with_current::<()>(|| panic!("retired lock admitted commit"))
+                .is_err()
+        );
+        let before_restart = capture().unwrap();
+        let second = start();
+        identify(&second);
+        assert!(
+            before_restart
+                .with_current::<()>(|| panic!("retired startup admitted commit"))
+                .is_err()
+        );
+        let current = capture().unwrap();
+        current.with_current(|| Ok(())).unwrap();
+        fixture.app_state.session().clear();
+        assert!(
+            current
+                .with_current::<()>(|| panic!("signed out session admitted commit"))
+                .is_err()
+        );
     }
 
     #[test]

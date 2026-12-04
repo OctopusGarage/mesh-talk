@@ -8,6 +8,8 @@ shows saving and successful completion; failures appear with the affected
 category. If a write succeeds but reloading its canonical value fails, reload
 settings to confirm the value before editing it again.
 
+Installation startup and account sign-in load their respective native settings files. A missing file uses defaults. Unreadable or invalid settings stop that activation and preserve the original file for recovery. Older documents retain their values and receive defaults for omitted fields.
+
 ## Categories
 
 Categories follow three navigation groups. Narrow windows retain the same order in

@@ -17,13 +17,15 @@ fn valid(marker: &Marker) -> bool {
 }
 
 fn read(path: &Path) -> Result<Option<Markers>, CommandError> {
-    match std::fs::File::open(path) {
-        Ok(file) => serde_json::from_reader(std::io::BufReader::new(file))
-            .map(Some)
-            .map_err(|e| CommandError::Io(e.to_string())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(CommandError::Io(e.to_string())),
+    // Each of the two 200-byte IDs may expand sixfold when JSON-escaped.
+    let markers: Option<Markers> =
+        config_store::read_optional_json(path, (LIMIT * 2440 + 2) as u64)?;
+    if let Some(markers) = &markers
+        && (markers.len() > LIMIT || !markers.iter().all(valid))
+    {
+        return Err(CommandError::Io("Invalid stored message markers".into()));
     }
+    Ok(markers)
 }
 
 async fn access<T: Send + 'static>(
@@ -116,4 +118,20 @@ pub(crate) async fn set_message_hidden(
         Ok(((), changed.then_some(existing)))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_existing_markers_cannot_authorize_reveal_or_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(FILE);
+        assert!(read(&path).unwrap().is_none());
+        let invalid = br#"[["channel:team","kept"],["unknown","bad"]]"#;
+        std::fs::write(&path, invalid).unwrap();
+        assert!(matches!(read(&path), Err(CommandError::Io(_))));
+        assert_eq!(std::fs::read(&path).unwrap(), invalid);
+    }
 }

@@ -7,6 +7,8 @@
 mod channel_receive;
 pub(in crate::node) use channel_receive::ChannelFileTurn;
 mod chunks;
+mod export;
+mod receipts;
 mod reception;
 pub(in crate::node) use chunks::ChunkChain;
 
@@ -2122,6 +2124,25 @@ mod indexed_file_payload_tests {
         size: u64,
         retained: u32,
     ) -> (std::sync::Arc<Node>, ConversationId) {
+        let data = vec![7; CHUNK_SIZE * retained as usize];
+        retained_content(
+            directory,
+            count,
+            size,
+            &data,
+            "retained.bin",
+            "application/octet-stream",
+        )
+    }
+
+    fn retained_content(
+        directory: &Path,
+        count: u32,
+        size: u64,
+        data: &[u8],
+        name: &str,
+        mime: &str,
+    ) -> (std::sync::Arc<Node>, ConversationId) {
         let source = DeviceIdentity::generate();
         let proof = Announce::new_with_account(&source, &Account::generate(), "source", 4000);
         let (node, _, _) = super::super::test_support::node_with_files(
@@ -2135,12 +2156,11 @@ mod indexed_file_payload_tests {
             &node.identity.public(),
         );
         let file = ConversationId::new([41; 32]);
-        let data = vec![7; CHUNK_SIZE * retained as usize];
         let manifest = crate::file::FileManifest {
-            name: "retained.bin".into(),
+            name: name.into(),
             size,
-            mime: "application/octet-stream".into(),
-            checksum: crate::file::file_checksum(&data),
+            mime: mime.into(),
+            checksum: crate::file::file_checksum(data),
             file_key: [3; 32],
             file_conv: file,
             chunk_count: count,
@@ -2406,6 +2426,234 @@ mod indexed_file_payload_tests {
                 .unwrap()
                 .body_read_counts(),
             before
+        );
+    }
+
+    #[test]
+    fn automatic_export_native_receipts_merge_each_file_and_import_legacy_once() {
+        let profile = tempfile::tempdir().unwrap();
+        let (node, first) = retained_file(profile.path(), 1);
+        let second = ConversationId::new([42; 32]);
+        let dest = profile.path().join("actual.bin");
+        let other = profile.path().join("other.bin");
+        std::thread::scope(|s| {
+            s.spawn(|| node.record_download_receipt("alice", first, &dest).unwrap());
+            s.spawn(|| {
+                node.record_download_receipt("alice", second, &other)
+                    .unwrap()
+            });
+        });
+        let first_id = hex::encode(first.as_bytes());
+        let second_id = hex::encode(second.as_bytes());
+        let mut legacy =
+            std::collections::BTreeMap::from([(first_id.clone(), "old-destination".into())]);
+        for i in 0..499 {
+            legacy.insert(format!("legacy-{i}"), format!("/old/{i}"));
+        }
+        let saved = node.download_receipts("alice", &legacy).unwrap();
+        assert_eq!(saved.len(), 500);
+        assert_eq!(saved[&first_id], dest.to_str().unwrap());
+        assert_eq!(saved[&second_id], other.to_str().unwrap());
+        legacy.remove("legacy-0");
+        legacy.insert("stale-browser-row".into(), "/wrong".into());
+        assert_eq!(node.download_receipts("alice", &legacy).unwrap(), saved);
+        assert!(
+            node.download_receipts("bob", &Default::default())
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            node.record_download_receipt("alice", first, std::path::Path::new(""))
+                .is_err()
+        );
+        assert_eq!(
+            node.download_receipts("alice", &Default::default())
+                .unwrap(),
+            saved
+        );
+    }
+
+    #[test]
+    fn automatic_export_folder_recovery_validates_the_published_tree_and_keeps_failed_archives() {
+        let source = tempfile::tempdir().unwrap();
+        std::fs::write(source.path().join("report"), b"original").unwrap();
+        std::fs::create_dir(source.path().join("empty")).unwrap();
+        let archive = crate::file::directory::pack(source.path()).unwrap();
+        let bytes = std::fs::read(archive.path()).unwrap();
+        for valid in [true, false] {
+            let data = if valid {
+                bytes.as_slice()
+            } else {
+                b"invalid directory archive"
+            };
+            let profile = tempfile::tempdir().unwrap();
+            let downloads = tempfile::tempdir().unwrap();
+            let (node, file) = retained_content(
+                profile.path(),
+                data.len().div_ceil(CHUNK_SIZE) as u32,
+                data.len() as u64,
+                data,
+                "folder.tar",
+                crate::file::directory::MIME,
+            );
+            node.set_attachment_global_auto(true).unwrap();
+            if valid {
+                export::INTERRUPT.set(Some("renamed"));
+            }
+            assert!(
+                node.save_automatic_download("alice", file, downloads.path())
+                    .is_err()
+            );
+            let target = downloads.path().join("folder");
+            if valid {
+                assert_eq!(
+                    node.save_automatic_download("alice", file, downloads.path())
+                        .unwrap(),
+                    target.canonicalize().unwrap()
+                );
+                assert!(target.join("empty").is_dir());
+                std::fs::write(target.join("report"), b"modified").unwrap();
+                assert!(
+                    node.save_automatic_download("alice", file, downloads.path())
+                        .is_err()
+                );
+                assert_eq!(std::fs::read(target.join("report")).unwrap(), b"modified");
+            } else {
+                assert!(!target.exists());
+                assert_eq!(node.read_file(file).unwrap(), data);
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_export_preserves_tampered_staging_and_denied_publication() {
+        let profile = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let (node, file) = retained_file(profile.path(), 1);
+        node.set_attachment_global_auto(true).unwrap();
+        export::INTERRUPT.set(Some("prepared"));
+        assert!(
+            node.save_automatic_download("alice", file, downloads.path())
+                .is_err()
+        );
+        let staging = std::fs::read_dir(downloads.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let staged = staging.join("content");
+        let original = std::fs::read(&staged).unwrap();
+        std::fs::write(&staged, b"user edit").unwrap();
+        assert!(
+            node.save_automatic_download("alice", file, downloads.path())
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&staged).unwrap(), b"user edit");
+        std::fs::write(&staged, original).unwrap();
+        let checks = std::cell::Cell::new(0);
+        let result = node.save_automatic_download_if("alice", file, downloads.path(), |commit| {
+            checks.set(checks.get() + 1);
+            if checks.get() == 2 {
+                return Err(NodeError::Authorization("retired".into()));
+            }
+            commit()
+        });
+        assert!(matches!(result, Err(NodeError::Authorization(_))));
+        assert!(!downloads.path().join("retained.bin").exists());
+        assert!(staged.is_file());
+    }
+
+    #[test]
+    fn automatic_export_recovers_each_durable_boundary_after_reopening() {
+        for phase in ["planned", "prepared", "renamed", "published", "reclaimed"] {
+            let profile = tempfile::tempdir().unwrap();
+            let downloads = tempfile::tempdir().unwrap();
+            let (node, file) = retained_file(profile.path(), 1);
+            node.set_attachment_global_auto(true).unwrap();
+            let (ed, x) = node.identity.secret_bytes();
+            let account = node.account.secret_bytes();
+            let proof = Announce::new_with_account(
+                &DeviceIdentity::generate(),
+                &Account::generate(),
+                "source",
+                4000,
+            );
+            export::INTERRUPT.set(Some(phase));
+            assert!(
+                node.save_automatic_download("alice", file, downloads.path())
+                    .unwrap_err()
+                    .to_string()
+                    .contains("interrupted export")
+            );
+            let expected = downloads
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join("retained.bin");
+            drop(node);
+            for _ in 0..2 {
+                let (node, _, _) = super::super::test_support::node_with_files(
+                    profile.path(),
+                    DeviceIdentity::from_secret_bytes(ed, x),
+                    Account::from_secret_bytes(account),
+                    &proof,
+                );
+                assert_eq!(
+                    node.save_automatic_download("alice", file, downloads.path())
+                        .unwrap(),
+                    expected,
+                    "{phase}"
+                );
+                assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 1);
+                assert_eq!(std::fs::read(&expected).unwrap(), vec![7; CHUNK_SIZE]);
+            }
+        }
+    }
+
+    #[test]
+    fn automatic_export_rejects_racing_destination_and_changed_publication() {
+        for phase in ["prepared", "renamed", "published"] {
+            let profile = tempfile::tempdir().unwrap();
+            let downloads = tempfile::tempdir().unwrap();
+            let (node, file) = retained_file(profile.path(), 1);
+            node.set_attachment_global_auto(true).unwrap();
+            export::INTERRUPT.set(Some(phase));
+            assert!(
+                node.save_automatic_download("alice", file, downloads.path())
+                    .is_err()
+            );
+            let target = downloads.path().join("retained.bin");
+            std::fs::write(&target, b"user content").unwrap();
+            assert!(
+                node.save_automatic_download("alice", file, downloads.path())
+                    .is_err()
+            );
+            assert_eq!(std::fs::read(target).unwrap(), b"user content");
+            assert_eq!(node.read_file(file).unwrap(), vec![7; CHUNK_SIZE]);
+        }
+    }
+
+    #[test]
+    fn automatic_export_replays_receipt_without_new_destination() {
+        let profile = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let (node, file) = retained_file(profile.path(), 1);
+        node.set_attachment_global_auto(true).unwrap();
+        std::fs::write(downloads.path().join("retained.bin"), b"earlier").unwrap();
+        let path = node
+            .save_automatic_download("alice", file, downloads.path())
+            .unwrap();
+        assert_eq!(path.file_name().unwrap(), "retained (1).bin");
+        assert_eq!(
+            node.save_automatic_download("alice", file, downloads.path())
+                .unwrap(),
+            path
+        );
+        assert_eq!(std::fs::read_dir(downloads.path()).unwrap().count(), 2);
+        assert_eq!(
+            std::fs::read(downloads.path().join("retained.bin")).unwrap(),
+            b"earlier"
         );
     }
 

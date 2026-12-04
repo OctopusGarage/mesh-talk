@@ -1,3 +1,4 @@
+import { nativePackStorage } from "./nativePackStorage";
 import { create } from "zustand";
 import { parsePack, type PackBase, type CustomizationPack } from "@/lib/pack";
 import { digest } from "@/lib/marketplace";
@@ -998,7 +999,11 @@ export function createPacksStore(
   });
 }
 export const usePacks = createPacksStore(
-  indexedPackStorage,
+  typeof window !== "undefined" &&
+    "isTauri" in window &&
+    window.isTauri === true
+    ? nativePackStorage(indexedPackStorage, catalogRow)
+    : indexedPackStorage,
   () => captureRuntimeOwner().current,
 );
 export function installedTheme(id: string) {
