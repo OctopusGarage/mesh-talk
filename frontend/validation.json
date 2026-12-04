@@ -688,6 +688,7 @@
     {
       "id": "frontend-search",
       "paths": [
+        "frontend/e2e/break-ui.spec.ts",
         "frontend/src/features/chat/SearchDialog.tsx",
         "frontend/src/features/chat/SearchDialog.test.ts",
         "frontend/src/features/chat/ConversationView.tsx",
@@ -3205,6 +3206,7 @@
     {
       "id": "frontend-exact-search-acceptance",
       "paths": [
+        "frontend/e2e/break-ui.spec.ts",
         "frontend/src/features/chat/SearchDialog.tsx",
         "frontend/src/features/chat/useConversationViewport.ts",
         "frontend/src/store/conversationHistory.ts",
@@ -3214,7 +3216,7 @@
         "crates/mesh-talk-core/src/node/search.rs",
         "crates/mesh-talk-core/src/node/queries.rs"
       ],
-      "browser": ["e2e/chat.spec.ts", "e2e/hidden-contacts.spec.ts"]
+      "browser": ["e2e/chat.spec.ts", "e2e/hidden-contacts.spec.ts", "e2e/break-ui.spec.ts"]
     },
     {
       "id": "frontend-delivery-details-acceptance",
