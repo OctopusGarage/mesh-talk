@@ -1,0 +1,35 @@
+看下roadmap，有什么需求待实现的，都列一下，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+去中心论坛帖子，我们一起讨论，先做一个初版，第一版先不用支持评论之类，就简单的可以发布帖子，网络互通的人能看到帖子就好了，能支持缓存，更新之类的，就行了，我只是提几个点，不一定对，也可能遗漏，你先充分仔细思考，然后一起讨论一下第一版怎么设计，底层通道应该复用现有的，使用群组通道？？相同网络互通的（跟发现在线人人一样）就应该可以看到帖子？底层应该继续使用mesh-foundation sdk提供的API？？
+
+research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ; research and analyze ;
+
+---
+
+你专业评估一下，按最优雅最专业最可靠的方式实现第一版就行了，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+和mesh forum是两个独立的项目，不要乱混在一起，只是可以参考实现而已，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+你理解错了，就看看要不要重新仔细思考清楚，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+可以，继续，continue；continue；continue；continue；
+
+---
+
+继续做完吧，continue；continue；continue；continue；continue；continue；
+
+---
+
+新开worktree做这个功能，不要影响其他工作区，continue；continue；continue；continue；continue；continue；continue；continue；
+
+---
+
+先提交推送一版，然后进行全面测试和验证，continue；continue；continue；continue；continue；continue；
