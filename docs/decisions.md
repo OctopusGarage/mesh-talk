@@ -24,6 +24,13 @@ sidebar contents and message view, so its footprint delta cannot set a universal
 desktop limit. The headless node keeps its separate private-commit budget.
 Measure recovery separately from quiet idle.
 
+## Preserve native installer compatibility when reducing downloads
+
+Use architecture-specific DMG compression and retain standard Deflate for
+headless ZIP consumers. Prefer the signed standalone Windows installer when
+the website knows the architecture. The [package size budgets](updates.md#manual-package-size-budgets)
+own format selection and verification.
+
 ## Find or record a decision
 
 - Before reopening a question, scan the topic headings or search this file for
@@ -121,6 +128,9 @@ for maintaining secondary indexes across crashes. Field encryption over ordinary
 SQLite would require separate protection for searchable metadata. A database
 service adds deployment and recovery work to every installation. Legacy import
 exists to preserve earlier profiles and is independent of the engine choice.
+Keep the vendored OpenSSL provider on macOS. In an Apple silicon comparison
+using 600,000 KDF iterations, CommonCrypto reopened the same database but took
+about 56% more median process CPU over ten opens per provider.
 Revisit connection sharing if foreground work queues behind sync, and assess a
 dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the

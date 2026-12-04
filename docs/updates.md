@@ -210,15 +210,32 @@ target and tag in its own `release/` directory before checksumming and signing.
 The macOS ARM64 collector converts the manual DMG to ULMO (LZMA) before
 checksumming and signing the ZIP. It verifies the converted image and keeps
 it only when smaller. The ARM64 installer requires Apple silicon, which
-supports this disk-image format. Intel macOS keeps the original DMG format
-for older macOS installations. The updater payload is collected separately;
+supports this disk-image format. Intel macOS uses UDBZ (bzip2) for older macOS installations, with the same
+verification and smaller-image selection. The updater payload is collected separately;
 the release verifier still checks that its executable matches the manual DMG.
+
+Linux release links discard ordinary ELF symbols before building the native
+installers. The producer checks the executable inside the AppImage. Preserve
+dynamic symbols and the existing DEB/AppImage code and constant comparison.
+
+Retain the desktop HTTP client's hybrid TLS key exchange capability when
+considering crypto-provider consolidation.
+SQLCipher keeps its existing provider on every target. Check full-strength
+database opening cost as well as cross-provider compatibility before changing it.
+
+Windows MSI uses high cabinet compression in the Tauri WiX template. When
+updating the Tauri CLI, compare `src-tauri/wix/main.wxs` with that version's
+upstream template and retain the cabinet setting, installation and upgrade IDs.
+
+Headless post-office ZIPs use maximum Deflate compression to retain compatibility
+with native extractors and the container build.
 
 Linux release builds use XZ for DEB and RPM payloads. The AppImage filesystem
 uses Zstandard with larger blocks when recompression reduces the download and
 the full filesystem content and metadata match. The conversion precedes both
 installer collection and updater signing. The Windows download page offers the
-standalone NSIS executable when its detached update signature is published.
+standalone NSIS executable as the primary download for a known architecture
+when its detached update signature is published.
 Linux download pages can link directly to DEB, RPM and AppImage for the
 selected architecture. The standalone files carry exact-source provenance
 and must match their installer checksums in the signed platform ZIP.

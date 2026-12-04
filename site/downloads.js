@@ -118,8 +118,9 @@
     const key = `${selectedPlatform}_${selectedArch}`;
     const asset = packages.get(key);
     if (asset && !(asset.os === "linux" && asset.individual.length)) {
-      primary.href = asset.url;
-      primary.dataset.package = key;
+      const installer = asset.individual.find((item) => item.format === "EXE");
+      primary.href = installer?.browser_download_url ?? asset.url;
+      if (!installer) primary.dataset.package = key;
       putAttribute(primary, "aria-label", "Download for {platform}", {
         platform: platforms[selectedPlatform].name,
       });
@@ -237,7 +238,7 @@
     const detail = document.createElement("span");
     put(detail, standalone ? "{format} · {size} MB" : "ZIP · {size} MB", {
       format: standalone?.format,
-      size: ((standalone?.size ?? asset.size) / 1024 / 1024).toFixed(1),
+      size: ((standalone?.size ?? asset.size) / 1_000_000).toFixed(1),
     });
     link.append(label, detail);
     return link;
@@ -350,7 +351,7 @@
         version: releaseTag.slice(1),
         platform: platforms[os].name,
         label: asset.label,
-        size: (asset.size / 1024 / 1024).toFixed(1),
+        size: (asset.size / 1_000_000).toFixed(1),
       });
     const again = dialog.querySelector("[data-download-again]");
     again.hidden = !asset;
@@ -394,7 +395,7 @@
   });
   primary.addEventListener("click", (event) => {
     if (
-      primary.hasAttribute("data-package") ||
+      primary.getAttribute("href") !== "#download" ||
       !selectedPlatform ||
       !canShowDialog ||
       event.button !== 0 ||
@@ -405,9 +406,8 @@
     )
       return;
     if (
-      selectedPlatform === "linux" &&
       [...packages.values()].some(
-        (asset) => asset.os === "linux" && asset.individual.length,
+        (asset) => asset.os === selectedPlatform && asset.individual.length,
       )
     )
       return; // The normal anchor leads to the individual format choices.

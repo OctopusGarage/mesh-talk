@@ -1,10 +1,16 @@
 # Recurring optimization goals
 
-When engineering time or tokens are available, choose one item and paste its goal into a new session. Add a branch, deployment scope or time budget when the run calls for one.
+Choose the outcome you want to review and paste its goal into a new session. Specify the branch, available targets and any time budget. For a repeat run, include the previous evidence and the checks still outstanding.
+
+| Review focus | When to run |
+| --- | --- |
+| [Post-office performance](#post-office-performance) | Relay changes, idle-budget overruns or a fleet check |
+| [Desktop app performance](#desktop-app-performance) | Desktop or SDK changes, battery drain or slow interactions |
+| [Installer download size](#installer-download-size) | Monthly, after a size increase, or after a dependency or packaging change |
+| [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
+| [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
 
 ## Post-office performance
-
-Use this goal after a relay change, when a node exceeds its idle budget, or for a periodic check on the deployed fleet.
 
 ```text
 Set a goal to verify and, where measurements justify it, improve Mesh Talk post-office performance on requirements-work. Start with the deployed Mac 2015, Mac mini and Windows nodes. Record each running revision and use docs/performance-requirements.md as the acceptance standard.
@@ -18,8 +24,6 @@ Set a goal to verify and, where measurements justify it, improve Mesh Talk post-
 The [headless performance checklist](../../performance-requirements.md#headless-post-office-nodes) also defines the tighter controlled-idle target. The [relay resource contract](../../post-office-federation.md#indexed-relay-runtime-and-resource-bounds) defines the behavior each optimization must preserve.
 
 ## Desktop app performance
-
-Use this goal after a desktop or SDK change, when a user reports battery drain, disk activity or sluggish interaction, or for a periodic check on installed builds.
 
 ```text
 Set a goal to keep the installed Mesh Talk desktop app responsive during use and inexpensive at idle on requirements-work. Use the deployed macOS, Windows and Ubuntu desktops in scope. Follow docs/performance-requirements.md for the controlled reference fixture, resource budgets and desktop acceptance policy.
@@ -49,9 +53,21 @@ Set a goal to make Mesh Talk’s everyday tasks easier to discover, complete and
 ```
 
 
-## Mesh Foundation SDK and application boundaries
+## Installer download size
 
-Use this goal after an SDK upgrade, when a communication path changes, or during a periodic architecture review. Supply the previous review's revisions when available.
+The [package size budgets](../../updates.md#manual-package-size-budgets) define the comparison units, format limits and release checks.
+
+```text
+Set a goal to reduce the bytes users download and install for Mesh Talk while preserving native installation, updates and runtime behavior. Follow docs/updates.md#manual-package-size-budgets.
+
+1. Start with the latest published Nightly. Record its tag, source commit and artifact hashes. Cover macOS, Windows and Linux on ARM64 and x86_64. Compare each artifact with the previous verified release of the same platform, architecture, format and role. List manual archives, native installers, updater payloads and headless post-office packages separately. Use the release asset list to identify which formats ship for each target. Record the first verified baseline when a comparable earlier artifact is unavailable.
+2. Measure download bytes and installed bytes separately. Unpack each format and rank the largest contributors: executable code and embedded frontend, libraries and runtimes, icons and other resources, symbols, and nested or repeated payloads. Identify the path and build step responsible. For a suspected unused dependency, trace its enabled features and production callers, then confirm the effect in the linked binary. Label estimates where compression or static linking prevents exact attribution.
+3. Test the largest credible saving first. Build the baseline and candidate from the same source and toolchain with only the proposed change, or repack identical inputs for a compression-only experiment. Compare bytes and percentage saved. Time installation or startup when compression changes. For dependency changes, exercise the capability that used the old dependency, such as opening an existing encrypted database or negotiating a supported TLS key exchange.
+4. Validate through the affected native entry points. Mount the DMG, install the macOS app and launch it, exercise Windows install, upgrade, MSI repair and uninstall, and install DEB/RPM or launch AppImage as applicable. Verify signed checksums, updater acceptance and rejection of a damaged payload through the existing release checks. For each check, record the OS, CPU architecture, command and result. Label evidence from cross-builds, extraction and native execution separately.
+5. Finish with one row per target and artifact showing baseline and candidate bytes, installed footprint, cause of the delta and verification result. Keep a change when the saving is reproducible and the affected checks pass. A verified baseline is a valid outcome when no worthwhile change survives testing. Record unavailable native checks, rejected candidates and the next measurement in the run artifact so the next review can resume.
+```
+
+## Mesh Foundation SDK and application boundaries
 
 ```text
 Review how Mesh Talk on requirements-work uses Mesh Foundation. Use docs/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/sdk-business-boundary.md and docs/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
@@ -88,8 +104,6 @@ Finish when the selected gap has been rechecked, the budget is reached, or the e
 ```
 
 ## Documentation accuracy and usability
-
-Use this goal for a repository-wide review or after changes to product behavior, CLI commands or contributor workflows. Supply the previous review revision and any open coverage gaps when available.
 
 ```text
 Set a goal to bring Mesh Talk's documentation and implementation into agreement on requirements-work and make each maintained guide easier to use. Follow docs/DOCUMENTATION_GUIDELINES.md for audience and ownership.

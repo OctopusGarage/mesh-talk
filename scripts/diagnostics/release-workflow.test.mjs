@@ -344,10 +344,27 @@ test("Stable mutation commands cannot run after a newly unsuccessful source chec
 });
 
 
-test("macOS release linking discards local symbols before native packaging", () => {
+test("the MSI template changes only cabinet compression for the locked Tauri CLI", () => {
+  const config = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url)));
+  const lock = JSON.parse(readFileSync(new URL("../../frontend/package-lock.json", import.meta.url)));
+  const version = lock.packages["node_modules/@tauri-apps/cli"].version;
+  const template = readFileSync(new URL(`../../src-tauri/${config.bundle.windows.wix.template}`, import.meta.url), "utf8");
+  assert.ok(template.startsWith(`<!-- Tauri CLI ${version} upstream main.wxs`));
+  const body = template.slice(template.indexOf("-->\n") + 4);
+  const media = '<Media Id="1" Cabinet="app.cab" EmbedCab="yes" CompressionLevel="high" />';
+  assert.ok(body.includes(media));
+  const upstream = body.replace(media, '<Media Id="1" Cabinet="app.cab" EmbedCab="yes" />');
+  // SHA-256 of crates/tauri-bundler/src/bundle/windows/msi/main.wxs at the upstream CLI tag.
+  assert.equal(createHash("sha256").update(upstream).digest("hex"), "e371a01628a06730828f9bd24111feacb8bec53c250ccec4b46df756fe0a0198");
+});
+
+test("macOS and Linux discard ordinary symbols before native packaging", () => {
   const producer = workflow.split("  build-release:")[1].split("  verify-release:")[0];
   for (const target of ["AARCH64_APPLE_DARWIN", "X86_64_APPLE_DARWIN"]) {
     assert.ok(producer.includes(`CARGO_TARGET_${target}_RUSTFLAGS: "-C link-arg=-Wl,-x"`));
+  }
+  for (const target of ["AARCH64_UNKNOWN_LINUX_GNU", "X86_64_UNKNOWN_LINUX_GNU"]) {
+    assert.ok(producer.includes(`CARGO_TARGET_${target}_RUSTFLAGS: "-C link-arg=-Wl,-s"`));
   }
   assert.doesNotMatch(producer, /CARGO_TARGET_.*(?:WINDOWS|LINUX).*link-arg=-Wl,-x/);
 });
