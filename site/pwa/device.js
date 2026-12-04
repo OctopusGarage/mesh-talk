@@ -1,4 +1,8 @@
-import { fingerprint } from "./wire.js";
+import {
+  fingerprint,
+  createExchangePair,
+  restoreExchangePair,
+} from "./wire.js";
 
 // CryptoKeys are structured-cloned by IndexedDB. Private keys stay non-extractable.
 const databaseName = "mesh-talk-pwa-devices";
@@ -40,20 +44,23 @@ async function createDevice() {
     "sign",
     "verify",
   ]);
-  const exchange = await crypto.subtle.generateKey({ name: "X25519" }, false, [
-    "deriveBits",
-  ]);
-  return { signing, exchange };
+  const exchange = await createExchangePair();
+  return { signing, exchange: exchange.storage };
 }
 
 export async function loadDevice() {
   const db = await openDatabase();
   try {
     const existing = await readDevice(db);
-    if (existing) return existing;
+    if (existing === null) throw Error("Stored device key is unreadable");
+    if (existing)
+      return {
+        signing: existing.signing,
+        exchange: await restoreExchangePair(existing.exchange),
+      };
     const candidate = await createDevice();
     // Serialize concurrent first launches. Return the winning keys only after commit.
-    return await new Promise((resolve, reject) => {
+    const saved = await new Promise((resolve, reject) => {
       const transaction = db.transaction(storeName, "readwrite");
       const store = transaction.objectStore(storeName);
       const request = store.get(localDevice);
@@ -66,6 +73,10 @@ export async function loadDevice() {
       transaction.onabort = () =>
         reject(transaction.error ?? new Error("Device storage aborted"));
     });
+    return {
+      signing: saved.signing,
+      exchange: await restoreExchangePair(saved.exchange),
+    };
   } finally {
     db.close();
   }

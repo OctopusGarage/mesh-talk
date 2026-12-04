@@ -1,3 +1,4 @@
+import { restoreExchangePair } from "./wire.js";
 // The ciphertext queued for retry and the advanced ratchet checkpoint commit together.
 import { loadDevice, openDatabase, savedBinding } from "./device.js";
 import { makeReceipt, openReceipt } from "./receipt.js";
@@ -68,7 +69,7 @@ async function checkpoint(key, scope, state, next, inbox) {
     next,
     inbox,
   });
-  return { local, ...sealed };
+  return { local: local.storage ?? local, ...sealed };
 }
 async function restore(key, scope, record) {
   const { root, outgoing, incoming, skipped, next, inbox, ...counters } =
@@ -76,7 +77,7 @@ async function restore(key, scope, record) {
   return {
     state: {
       ...counters,
-      local: record.local,
+      local: await restoreExchangePair(record.local),
       root: unhex(root, 32),
       outgoing: outgoing && unhex(outgoing, 32),
       incoming: incoming && unhex(incoming, 32),

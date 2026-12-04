@@ -9,16 +9,23 @@ import {
 } from "../../site/pwa/mailbox.js";
 import { prepareText } from "../../site/pwa/message.js";
 import { startRatchet, openRatchet } from "../../site/pwa/ratchet.js";
-import { hex, unhex } from "../../site/pwa/wire.js";
+import {
+  createExchangePair,
+  restoreExchangePair,
+  hex,
+  unhex,
+} from "../../site/pwa/wire.js";
 
 const config = JSON.parse(process.argv[2]);
 const signing = await crypto.subtle.generateKey("Ed25519", false, [
   "sign",
   "verify",
 ]);
-const exchange = await crypto.subtle.generateKey("X25519", false, [
-  "deriveBits",
-]);
+const generated = await createExchangePair();
+const exchange = await restoreExchangePair(structuredClone(generated.storage));
+assert.equal(exchange.privateKey.extractable, false);
+assert.equal(generated.storage.wrappingKey.extractable, false);
+assert.equal(generated.storage.privateKey, undefined);
 const pub = async (key) => [
   ...new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)),
 ];

@@ -1,3 +1,4 @@
+import { createExchangePair } from "./wire.js";
 // Browser adapter for the deployed Mesh Foundation Double Ratchet profile.
 // Static and current ratchet private keys stay in non-extractable CryptoKeys.
 import { hex, join, utf8 } from "./wire.js";
@@ -75,9 +76,7 @@ async function crypt(operation, messageKey, data, header) {
     material.fill(0);
   }
 }
-async function generate() {
-  return crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]);
-}
+
 export async function startRatchet(exchange, peer, sending) {
   const staticShared = await dh(exchange.privateKey, peer);
   let root;
@@ -98,7 +97,7 @@ export async function startRatchet(exchange, peer, sending) {
     skipped: new Map(),
   };
   if (sending) {
-    state.local = await generate();
+    state.local = await createExchangePair();
     state.remote = hex(peer);
     [state.root, state.outgoing] = await rootStep(
       root,
@@ -180,7 +179,7 @@ export async function openRatchet(current, wire) {
       state.local.privateKey,
       remote,
     );
-    state.local = await generate();
+    state.local = await createExchangePair();
     [state.root, state.outgoing] = await rootStep(
       state.root,
       state.local.privateKey,
