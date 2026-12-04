@@ -393,5 +393,9 @@ coverage. The [platform validation guide](platform-validation.md#run-routine-che
 
 Desktop users can mark individual messages for temporary, explicit viewing on
 their current device. The local display marker applies across content types and
-leaves sender protection and synchronized message history intact. See
+leaves sender protection and synchronized message history intact. The Rust desktop
+host commits these markers in the local user's profile. The renderer holds an
+in-memory projection and imports old WebView markers only when the host has no
+record. Delivery also commits its scoped ledger and cursor in the host before
+acknowledging a new prefix. See
 [Hide a message on this device](privacy-controls.md#hide-a-message-on-this-device).

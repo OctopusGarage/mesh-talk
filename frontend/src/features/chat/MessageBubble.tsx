@@ -670,7 +670,7 @@ export function MessageBubble({
 
         <div className="flex min-w-0 items-center gap-1">
           {/* hover actions (left of bubble for own messages) */}
-          {mine && (
+          {mine && !masked && (
             <Actions
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
@@ -867,9 +867,9 @@ export function MessageBubble({
               )}
               {key && !m.recalled && (
                 <ContextMenuItem
-                  onSelect={() => {
+                  onSelect={async () => {
                     try {
-                      setConcealed(key, !hidden);
+                      await setConcealed(key, !hidden);
                       window.dispatchEvent(
                         new Event("protected-message-reveal"),
                       );
@@ -912,7 +912,7 @@ export function MessageBubble({
             </ContextMenuContent>
           </ContextMenu>
 
-          {!mine && (
+          {!mine && !masked && (
             <Actions
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}

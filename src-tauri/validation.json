@@ -1524,6 +1524,7 @@
       "paths": [
         "src-tauri/src/chat_commands/account.rs",
         "src-tauri/src/reception_host.rs",
+        "src-tauri/src/message_visibility.rs",
         "src-tauri/src/reception_host/",
         "src-tauri/src/events.rs",
         "src-tauri/src/events/",

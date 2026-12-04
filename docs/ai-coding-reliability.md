@@ -69,6 +69,12 @@ These are starting points, not permission to ignore another reachable boundary.
 Do not add a global lock, retry loop, timeout or shared abstraction solely to make
 the local symptom disappear.
 
+For device-local privacy decisions and receipt acknowledgements, the Rust desktop
+host owns durable state. Publish successful privacy changes after durable commit.
+Persist the ledger and its cursor before retiring receipt work. On migration,
+remove legacy data only after the host confirms the write. Verify interrupted
+writes, restart, stale sessions and storage errors at the owning IPC boundary.
+
 A frozen UI may result from a lock cycle, blocked event thread, starvation, lost
 wakeup, unbounded work or stale loading state. Identify the mechanism and the
 missing progress condition before selecting a fix; these need different evidence.

@@ -1146,6 +1146,27 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             supports_bounded_delivery: true,
             runtime_id: `mock-runtime:${SELF.account}`,
           }),
+          load_reception_snapshot: (args) => {
+            const s = args.scope as {
+              owner: string;
+              account_id: string;
+              device_id: string;
+            };
+            return localStorage.getItem(
+              `mock-reception:${s.owner}:${s.account_id}:${s.device_id}`,
+            );
+          },
+          save_reception_snapshot: (args) => {
+            const s = args.scope as {
+              owner: string;
+              account_id: string;
+              device_id: string;
+            };
+            localStorage.setItem(
+              `mock-reception:${s.owner}:${s.account_id}:${s.device_id}`,
+              String(args.encoded),
+            );
+          },
           owner_reception_page: (args) => {
             const scope = receptionScope(args);
             if (args.reset) {
@@ -2480,6 +2501,21 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           wake_screenshot_window: () => null,
           history_storage_usage: () => ({ bytes: 0, complete: true }),
           reconcile_account_settings: () => appSettings,
+          load_hidden_messages: (a) => {
+            const key = "mock-hidden:" + a.owner;
+            if (localStorage.getItem(key) === null && a.legacy !== null)
+              localStorage.setItem(key, JSON.stringify(a.legacy));
+            return JSON.parse(localStorage.getItem(key)!);
+          },
+          set_message_hidden: (a) => {
+            const key = "mock-hidden:" + a.owner;
+            const markers = (
+              JSON.parse(localStorage.getItem(key)!) as string[][]
+            ).filter(([c, id]) => c !== a.conversation || id !== a.message);
+            if (a.hidden)
+              markers.push([String(a.conversation), String(a.message)]);
+            localStorage.setItem(key, JSON.stringify(markers));
+          },
           load_conversation_drafts: snapshotDrafts,
           save_conversation_drafts: (a) => {
             if (a.session !== `mock-drafts-session:${documentScope(a)}`)

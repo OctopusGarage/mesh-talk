@@ -2100,9 +2100,12 @@ reception state and cursor before ACK. CLI autosave must retain durable save wor
 before ACK, and a bounded in-memory queue does not satisfy that requirement.
 The frontend demand pump uses a single in-flight page and a dirty wake bit. The
 existing reception owner still decides unread, mention, own-device, history-sync
-and batch-terminal behavior. A single local-storage replacement commits its
+and batch-terminal behavior. A durable Rust profile-file replacement commits its
 bounded ledger, unread counts, undiscovered senders, overflow, history coverage,
-batch state and exact decimal-string cursor.
+batch state and exact decimal-string cursor. The renderer reads the legacy WebView
+snapshot only when the native record is absent and removes it after successful
+migration. A native runtime records the saved prefix before allowing a forward
+ACK. A crash between the profile write and ACK resumes from the saved prefix.
 UI-only recovery phase and check-time observations do not dirty this commit;
 actual batch progress still does. An empty page at the successfully committed
 epoch and sequence may ACK without another storage replacement only when no

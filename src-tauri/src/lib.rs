@@ -44,6 +44,7 @@ pub mod logger;
 mod marketplace;
 pub mod message_favorites;
 pub mod message_forwarding;
+mod message_visibility;
 mod network_cost;
 mod notifications;
 pub mod owner_commands;
@@ -369,6 +370,10 @@ pub fn run_tauri_configured(
                 owner_commands::owner_presence_if_groups_changed,
                 reception_host::owner_reception_page,
                 reception_host::owner_reception_ack,
+                reception_host::snapshot::load_reception_snapshot,
+                reception_host::snapshot::save_reception_snapshot,
+                message_visibility::load_hidden_messages,
+                message_visibility::set_message_hidden,
                 owner_commands::owner_startup_identity,
                 owner_commands::owner_create_channel,
                 owner_commands::owner_personal_conversation_states,

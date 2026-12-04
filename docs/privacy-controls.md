@@ -97,11 +97,9 @@ This preference covers text, replies, code, stickers and attachments, including
 videos, folders and forwarded records. Viewing the card and opening its attachment
 are separate actions. The sidebar and reply previews stay concealed during a reveal.
 Hidden messages are omitted from desktop search and the history browser.
-The desktop WebView retains only a marker scoped to the signed-in local user,
-conversation and message ID. These markers survive a normal app restart. On
-Windows, forcibly terminating the app and its WebView processes can lose a
-recent marker, allowing the message to appear again at next launch. Clearing
-WebView site data also removes these preferences.
+The desktop backend stores a marker under the signed-in local user’s profile,
+scoped to the conversation and message ID. It commits the change before the UI
+confirms it. Messages stay masked while these preferences are loading.
 Other devices and independent copies such as previously forwarded messages keep
 their own presentation.
 

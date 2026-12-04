@@ -1627,6 +1627,8 @@
       "id": "frontend-protected-messages",
       "paths": [
         "frontend/src/store/messageConcealment.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/MessageBubble.visibility.test.ts",
         "frontend/src/store/messageConcealment.test.ts",
         "frontend/src/features/chat/ProtectedMessage.tsx",
         "frontend/src/features/chat/protectedReveal.ts",
@@ -1660,6 +1662,7 @@
       ],
       "frontend": [
         "src/store/messageConcealment.test.ts",
+        "src/features/chat/MessageBubble.visibility.test.ts",
         "src/features/chat/protectedReveal.test.ts",
         "src/store/protectedMessages.test.ts",
         "src/features/chat/ComposerAdmission.test.ts",

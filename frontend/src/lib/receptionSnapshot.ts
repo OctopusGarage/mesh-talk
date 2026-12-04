@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { ReceptionLedger, ConversationReception } from "@/store/reception";
 import type { ReceptionCursor, ReceptionScope } from "./types";
 
@@ -105,27 +106,36 @@ function valid(value: unknown): value is ReceptionSnapshot {
   );
 }
 
-/** A single storage replacement commits the existing read owner and its receipt prefix. */
-export function saveReceptionSnapshot(
-  scope: ReceptionScope,
-  snapshot: ReceptionSnapshot,
-): void {
-  if (!valid(snapshot))
-    throw new Error("Reception snapshot exceeds its bounds or is invalid");
-  const encoded = JSON.stringify(snapshot);
-  if (encoded.length > MAX_SNAPSHOT_CHARS)
-    throw new Error("Reception snapshot exceeds storage budget");
-  // Quota/security failures must reach the pump: an uncommitted cursor cannot be ACKed.
-  localStorage.setItem(key(scope), encoded);
-}
-export function loadReceptionSnapshot(
-  scope: ReceptionScope,
-): ReceptionSnapshot | null {
-  const encoded = localStorage.getItem(key(scope));
-  if (encoded === null) return null;
+function decode(encoded: string): ReceptionSnapshot {
   if (encoded.length > MAX_SNAPSHOT_CHARS)
     throw new Error("Stored reception snapshot exceeds budget");
   const parsed: unknown = JSON.parse(encoded);
   if (!valid(parsed)) throw new Error("Stored reception snapshot is invalid");
   return parsed;
+}
+
+// The native profile owns this record. Read WebView storage only for migration.
+export async function restoreReceptionSnapshot(scope: ReceptionScope) {
+  const stored = await invoke<string | null>("load_reception_snapshot", {
+    scope,
+  });
+  if (stored !== null) return decode(stored);
+  const legacy = localStorage.getItem(key(scope));
+  if (legacy === null) return null;
+  const snapshot = decode(legacy);
+  await saveReceptionSnapshot(scope, snapshot);
+  localStorage.removeItem(key(scope));
+  return snapshot;
+}
+
+export function saveReceptionSnapshot(
+  scope: ReceptionScope,
+  snapshot: ReceptionSnapshot,
+) {
+  if (!valid(snapshot))
+    throw new Error("Reception snapshot exceeds its bounds or is invalid");
+  const encoded = JSON.stringify(snapshot);
+  if (encoded.length > MAX_SNAPSHOT_CHARS)
+    throw new Error("Reception snapshot exceeds storage budget");
+  return invoke<void>("save_reception_snapshot", { scope, encoded });
 }

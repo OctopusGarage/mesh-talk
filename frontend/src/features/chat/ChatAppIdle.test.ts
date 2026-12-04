@@ -191,3 +191,22 @@ it("publishes language changes without requiring a conversation change", async (
     activeChannel: "channel-a",
   });
 });
+
+it("surfaces a native visibility read failure for the signed-in user", async () => {
+  mocks.invoke.mockImplementation(async (command) => {
+    if (command === "load_hidden_messages")
+      throw new Error("Unreadable visibility profile");
+    return [];
+  });
+  useAuth.setState({
+    user: { id: "alice" } as NonNullable<
+      ReturnType<typeof useAuth.getState>["user"]
+    >,
+  });
+  await mount();
+  expect(useChat.getState().error).toBe("Unreadable visibility profile");
+  expect(mocks.invoke).toHaveBeenCalledWith("load_hidden_messages", {
+    owner: "alice",
+    legacy: null,
+  });
+});

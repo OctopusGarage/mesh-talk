@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  loadReceptionSnapshot,
+  restoreReceptionSnapshot,
   saveReceptionSnapshot,
   type ReceptionSnapshot,
 } from "./receptionSnapshot";
@@ -32,57 +32,51 @@ const state: ReceptionSnapshot = {
     },
   },
 };
-afterEach(() => vi.unstubAllGlobals());
-function storage() {
-  const values = new Map<string, string>();
-  const setItem = vi.fn((key: string, value: string) => {
-    values.set(key, value);
-  });
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem,
-  });
-  return { values, setItem };
-}
-it("commits reception state and an exact cursor with one atomic storage operation", () => {
-  const { setItem } = storage();
-  saveReceptionSnapshot(scope, state);
-  expect(setItem).toHaveBeenCalledTimes(1);
-  expect(loadReceptionSnapshot(scope)).toEqual(state);
-  expect(
-    loadReceptionSnapshot({ ...scope, runtime_id: "new-session" }),
-  ).toEqual(state);
-  for (const key of ["owner", "account_id", "device_id"] as const)
-    expect(loadReceptionSnapshot({ ...scope, [key]: "different" })).toBeNull();
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+afterEach(() => {
+  vi.unstubAllGlobals();
+  invoke.mockReset();
 });
-it("surfaces quota failure and preserves the previous committed cursor and unread state", () => {
-  const { setItem } = storage();
-  saveReceptionSnapshot(scope, state);
-  setItem.mockImplementationOnce(() => {
-    throw new DOMException("full", "QuotaExceededError");
+it("uses backend state even when the legacy WebView copy is stale", async () => {
+  invoke.mockResolvedValue(JSON.stringify(state));
+  expect(await restoreReceptionSnapshot(scope)).toEqual(state);
+  expect(invoke).toHaveBeenCalledWith("load_reception_snapshot", { scope });
+});
+it("migrates the exact owner snapshot only after a successful disk commit", async () => {
+  const removeItem = vi.fn();
+  const encoded = JSON.stringify(state);
+  vi.stubGlobal("localStorage", { getItem: () => encoded, removeItem });
+  invoke
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(new Error("disk full"));
+  await expect(restoreReceptionSnapshot(scope)).rejects.toThrow("disk full");
+  expect(removeItem).not.toHaveBeenCalled();
+  invoke.mockResolvedValueOnce(null).mockResolvedValueOnce(undefined);
+  expect(await restoreReceptionSnapshot(scope)).toEqual(state);
+  expect(invoke).toHaveBeenLastCalledWith("save_reception_snapshot", {
+    scope,
+    encoded,
   });
+  expect(removeItem).toHaveBeenCalledWith(
+    "mesh-talk-reception-commit-v1:local:account:device",
+  );
+});
+it("distinguishes missing, oversized and corrupted snapshots", async () => {
+  invoke
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("{broken")
+    .mockResolvedValueOnce("x".repeat(8_000_001));
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  expect(await restoreReceptionSnapshot(scope)).toBeNull();
+  await expect(restoreReceptionSnapshot(scope)).rejects.toThrow();
+  await expect(restoreReceptionSnapshot(scope)).rejects.toThrow("budget");
   expect(() =>
     saveReceptionSnapshot(scope, {
       ...state,
-      cursor: { ...state.cursor, sequence: "1" },
-      unread: {},
-    }),
-  ).toThrow("full");
-  expect(loadReceptionSnapshot(scope)).toEqual(state);
-});
-it("does not silently fall back past unread work when the committed snapshot is corrupt", () => {
-  const { values } = storage();
-  saveReceptionSnapshot(scope, state);
-  values.set([...values.keys()][0], "{broken");
-  expect(() => loadReceptionSnapshot(scope)).toThrow();
-});
-it("rejects an oversized reception snapshot before committing its cursor", () => {
-  const { setItem } = storage();
-  expect(() =>
-    saveReceptionSnapshot(scope, {
-      ...state,
-      pendingUnknownUnread: { ["x".repeat(8_000_001)]: 1 },
+      pendingUnknownUnread: { ["x".repeat(201)]: 1 },
     }),
   ).toThrow();
-  expect(setItem).not.toHaveBeenCalled();
+  invoke.mockResolvedValueOnce("{}");
+  await expect(restoreReceptionSnapshot(scope)).rejects.toThrow("invalid");
 });

@@ -140,7 +140,10 @@ behavior. For real WebView IPC sampling, pass `--hidden` after the three
 fixture arguments to `native-contact-eval`. This selects the app's existing
 hidden-start path. On macOS this mode leaves out the evaluation keyboard
 plugin, whose Focus event activates the app. Use direct WebDriver DOM or IPC
-calls for assertions that can run in a hidden WebView.
+calls for assertions that can run in a hidden WebView. Give each concurrent
+fixture a distinct parent directory, for example `sender-UUID/app` and
+`receiver-UUID/app`. The example derives its single-instance identifier from
+that parent. A collision can restore the first window even during hidden launch.
 
 For native accessibility smoke checks, use [agent-desktop](https://github.com/vercel-labs/agent-desktop)
 in its default headless mode against an already running test fixture. Check

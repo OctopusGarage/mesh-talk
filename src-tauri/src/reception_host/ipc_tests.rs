@@ -20,6 +20,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_owner("owner")
+    }
+    fn with_owner(owner: &str) -> Self {
         let root = tempfile::tempdir().unwrap();
         let app = AppState::new(AuthService::new(Arc::new(IdentityManager::new(
             FileManager::new(root.path().to_owned()),
@@ -27,7 +30,7 @@ impl Fixture {
         app.session().set(
             "session".into(),
             User {
-                user_id: "owner".into(),
+                user_id: owner.into(),
                 account_login_name: None,
                 name: "Owner".into(),
                 display_name: "Owner".into(),
@@ -51,7 +54,7 @@ impl Fixture {
             let runtime = NodeRuntime::start_owned(
                 RuntimeStartup::bounded(RuntimeConfig {
                     base_dir: root.path(),
-                    account_id: "owner",
+                    account_id: owner,
                     display_name: "Owner",
                     password: "pw",
                     discovery_port: 0,
@@ -68,7 +71,7 @@ impl Fixture {
             .unwrap();
             assert!(runtime.handle().bounded_delivery());
             let scope = Scope {
-                owner: "owner".into(),
+                owner: owner.into(),
                 account_id: runtime.account_id().into(),
                 device_id: runtime.user_id().into(),
                 runtime_id: authority.runtime_id().unwrap(),
@@ -85,6 +88,10 @@ impl Fixture {
             .invoke_handler(tauri::generate_handler![
                 owner_reception_page,
                 owner_reception_ack,
+                super::snapshot::load_reception_snapshot,
+                super::snapshot::save_reception_snapshot,
+                crate::message_visibility::load_hidden_messages,
+                crate::message_visibility::set_message_hidden,
                 crate::chat_commands::peer_profile_avatar,
                 crate::app_lock::lock_app
             ])
@@ -374,4 +381,72 @@ fn renderer_reload_replays_current_profiles_and_replaces_only_its_scoped_page() 
             .is_err()
     );
     fixture.ack(&reloaded).unwrap();
+}
+
+#[test]
+fn native_profile_commits_markers_and_receipt_ledger_across_runtime_reinstallation() {
+    let accounts = crate::data_dir().join("accounts");
+    std::fs::create_dir_all(&accounts).unwrap();
+    let dir = tempfile::Builder::new()
+        .prefix("view-state-test-")
+        .tempdir_in(accounts)
+        .unwrap();
+    let owner = dir.path().file_name().unwrap().to_str().unwrap();
+    let fixture = Fixture::with_owner(owner);
+    let load = |legacy: Value| {
+        fixture.invoke(
+            "load_hidden_messages",
+            json!({"owner":owner,"legacy":legacy}),
+        )
+    };
+    let edit = |id: &str, hidden| {
+        fixture.invoke(
+            "set_message_hidden",
+            json!({"owner":owner,"conversation":"channel:team","message":id,"hidden":hidden}),
+        )
+    };
+    assert_eq!(load(Value::Null).unwrap(), Value::Null);
+    assert!(edit("first", true).is_err());
+    let old = json!([["channel:team", "legacy"]]);
+    assert_eq!(load(old.clone()).unwrap(), old);
+    edit("first", true).unwrap();
+    edit("first", true).unwrap();
+    edit("legacy", false).unwrap();
+    assert_eq!(load(old).unwrap(), json!([["channel:team", "first"]]));
+    assert!(edit("", true).is_err());
+    assert!(
+        fixture
+            .invoke(
+                "load_hidden_messages",
+                json!({"owner":"other","legacy":null})
+            )
+            .is_err()
+    );
+    let read = || fixture.invoke("load_reception_snapshot", json!({"scope":fixture.scope}));
+    let save = |s: &str| {
+        fixture.invoke(
+            "save_reception_snapshot",
+            json!({"scope":fixture.scope,"encoded":s}),
+        )
+    };
+    assert_eq!(read().unwrap(), Value::Null);
+    let page = fixture.pull(Value::Null, true).unwrap();
+    let snapshot=json!({"cursor":page["next"], "ledger":{}, "unread":{"channel:team":1},"reception":{},"pendingUnknownUnread":{},"historyFullBaselines":[],"overflowUnread":{}}).to_string();
+    save(&snapshot).unwrap();
+    fixture.ack(&page).unwrap();
+    fixture
+        .view
+        .state::<ReceptionHostState>()
+        .install(fixture.scope.clone());
+    assert_eq!(read().unwrap(), json!(snapshot));
+    assert!(save("{}").is_err());
+    assert!(
+        save(&json!({"cursor":{"epoch":"00".repeat(16),"sequence":"99"}}).to_string()).is_err()
+    );
+    assert_eq!(read().unwrap(), json!(snapshot));
+    fixture.invoke("lock_app", json!({})).unwrap();
+    assert!(edit("first", false).is_err());
+    assert!(load(Value::Null).is_err());
+    assert!(save(&snapshot).is_err());
+    assert!(read().is_err());
 }
