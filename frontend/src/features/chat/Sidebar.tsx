@@ -277,11 +277,13 @@ export function Sidebar() {
           <SidebarBrandText />
         </div>
         <SearchDialog />
-        <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
-        <NearbyDialog
-          key={`nearby:${owner}:${generation}:${favoritesScope}`}
-          ready={ready && !!owner}
-        />
+        <div className="flex items-end gap-1">
+          <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
+          <NearbyDialog
+            key={`nearby:${owner}:${generation}:${favoritesScope}`}
+            ready={ready && !!owner}
+          />
+        </div>
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
 

@@ -31,10 +31,12 @@ export function NearbyDialog({ ready }: { ready: boolean }) {
         <Button
           variant="ghost"
           disabled={!ready}
-          className="w-full justify-start gap-2 text-[13px]"
+          size="icon"
+          className="shrink-0"
+          title={t("nearby.title")}
         >
           <Radio className="h-4 w-4" aria-hidden="true" />
-          {t("nearby.title")}
+          <span className="sr-only">{t("nearby.title")}</span>
         </Button>
       </DialogTrigger>
       {open && ready && (
