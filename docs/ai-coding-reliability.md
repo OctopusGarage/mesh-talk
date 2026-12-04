@@ -88,11 +88,8 @@ These are starting points, not permission to ignore another reachable boundary.
 Do not add a global lock, retry loop, timeout or shared abstraction solely to make
 the local symptom disappear.
 
-For device-local privacy decisions and receipt acknowledgements, the Rust desktop
-host owns durable state. Publish successful privacy changes after durable commit.
-Persist the ledger and its cursor before retiring receipt work. On migration,
-remove legacy data only after the host confirms the write. Verify interrupted
-writes, restart, stale sessions and storage errors at the owning IPC boundary.
+For changes to frontend stores, caches or native persistence, first
+[choose the storage owner](#choose-the-storage-owner).
 
 A frozen UI may result from a lock cycle, blocked event thread, starvation, lost
 wakeup, unbounded work or stale loading state. Identify the mechanism and the
@@ -1477,6 +1474,43 @@ no overlapping mutation and correct late settlement. See
 [coordinated state owners](module-boundaries.md#coordinated-state-owners).
 
 ## R08: Durable state and failure semantics
+
+### Choose the storage owner
+
+During design and review, trace one write from the user action to its
+acknowledgement and one read from a fresh WebView. Ask what the user would lose,
+what private content could become visible, or what work would repeat if the
+renderer disappeared immediately after reporting success.
+
+| What the value represents | Where it belongs | Review question |
+| --- | --- | --- |
+| A user decision, user-created content, installed asset, or progress needed to resume work | The existing Rust domain owner or native profile store, accessed through scoped IPC | Can the native owner restore the action and its dependent data with browser storage empty and account sync disabled? |
+| A disposable copy, such as a refetchable catalog or thumbnail | A bounded renderer cache when caching has a concrete benefit | Which source rebuilds it, how is a stale copy invalidated, and is eviction safe for privacy and correctness? |
+| A temporary interaction, such as an open menu, selection, or current hover | Component or session memory by default | At what point should it reset? If the user expects it back after restart, reassess its lifetime and owner. |
+
+Choose the scope separately from durability. A “hide on this device” decision
+survives restart in the matching native profile and stays on that device. Use
+the existing account sync path only when other devices should receive the
+change. Credentials and cryptographic keys follow their existing protected
+storage contract. Apply the same classification to a persisted field inside a
+larger store and to bytes referenced by a record, such as an installed pack's
+archive. A durable catalog entry alone cannot restore missing bytes.
+
+Keep one authoritative writer. The native owner validates the scope and full
+record and commits it before the UI reports success. Persist a receipt ledger
+and its cursor before retiring acknowledged work. When moving legacy browser
+data, import only the matching scope. A committed empty value or deletion takes
+precedence. Clear the old copy only after the native commit succeeds.
+
+Exercise the relevant failure through the feature's normal entry point. For
+durable state, reopen the same profile with empty WebView storage and check the
+user-visible result. For a cache, evict it and verify reconstruction. When
+changing scope or migrating data, also cover an owner switch and an interrupted
+write or retry. Record the owner and recovery evidence in the existing feature
+contract when its behavior changes. See the
+[desktop storage decision](decisions.md#keep-recoverable-desktop-business-state-in-its-native-profile).
+
+### Stored data compatibility and recovery
 
 Before replacing an installed application, fetch and compare the intended source
 base with the current integration branch and inspect persisted schema compatibility.

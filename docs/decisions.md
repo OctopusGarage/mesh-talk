@@ -36,6 +36,8 @@ synchronization has a separate scope and may be disabled. Browsers may cache
 refetchable catalogs, bundled artwork and layout hints. During migration the
 native record wins, including an empty list or tombstone. Import the matching
 legacy scope once and retire its copy only after successful native commit.
+Use the [storage ownership rule](ai-coding-reliability.md#choose-the-storage-owner)
+when adding a field, cache or native store.
 [Customization packs](CUSTOMIZATION_PACKS.md) and [privacy controls](privacy-controls.md)
 describe the feature-specific recovery behavior.
 

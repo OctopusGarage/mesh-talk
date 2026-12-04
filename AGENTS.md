@@ -9,6 +9,11 @@ future work.
 
 ## Reliability before implementation
 
+- Before adding or changing persisted data, including a frontend store or cache,
+  apply [Choose the storage owner](docs/ai-coding-reliability.md#choose-the-storage-owner).
+  Identify the authoritative writer, whose data it is, and what must survive
+  clearing the WebView. Use those answers when selecting implementation and tests.
+
 - For new events, subscriptions, timers and polling changes, consult the
   [event-driven design guide](docs/event-driven-design.md) and
   [scheduled work guide](docs/scheduled-work.md) before editing.
