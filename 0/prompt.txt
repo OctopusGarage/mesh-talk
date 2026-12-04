@@ -1,0 +1,22 @@
+基于最新的origin/main 分析，现在的群语音会议好像有bug，一个发起后好像另一个人根本无法加入，你仔细复核一下是否有问题，另外语音会议的整个交互的UI，很丑，可以适当评估后优化一下，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+全面复核修复和验证吧，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+另外调研业界这类IM的处理和交互方式，成熟的祖法都是怎么做的，参考优化一下提示交互体验，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+都修复和验证完了是吧，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你快点验证完吧，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+原生测试已复现：Mac 上两端都成功加入，但 WebRTC 只提供了虚拟网卡 utun1024 的地址，随后音频超时。是否允许在跨机测试也失败时，临时关闭本机代理的 TUN 模式做一次对照，再恢复原设置？这会短暂影响本机其他应用的网络。
+你直接在windows和本机之间继续测试吧，另外使用https://github.com/vercel-labs/agent-desktop ，不要老是弹出来影响我其他操作，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
