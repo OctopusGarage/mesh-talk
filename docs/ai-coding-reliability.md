@@ -768,6 +768,10 @@ cannot quiet a peer's other queued destinations. The
 [delivery runtime](../crates/mesh-talk-core/src/node/delivery_runtime.rs) owns
 peer failure pacing separately from bounded exact-destination quiet hints;
 its real relay-replacement regression keeps both prequeued events eligible.
+Apply the same scope to failures. In group recovery, a failed member keeps its
+own retry eligible while a quiet member waits for fresh work or full repair.
+The [mixed-member regression](../crates/mesh-talk-core/src/node/channels.rs)
+counts actual exchanges and fetches a fresh signed update after reconnect.
 
 Local admission pressure is a deferral, not remote failure or successful
 progress. Preserve learned failures while releasing only the exact reservation;

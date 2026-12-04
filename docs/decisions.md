@@ -186,6 +186,11 @@ admission; oversized old-peer responses are rejected before apply. Interrupted
 legacy exchanges retire their channel and do not establish convergence. No
 seven-day retention or control/key-event filter is introduced.
 
+The recovery owner retains failed member identities for early retries within a
+group. A quiet member that just completed a clean exchange is eligible again on
+a fresh group wake, route change or periodic full repair. The
+[scheduled work guide](scheduled-work.md) owns the retry bounds.
+
 ### Negotiate indexed group turns instead of truncating Have
 
 New group peers negotiate a domain-separated fingerprint capability probe before

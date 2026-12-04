@@ -31,6 +31,9 @@ network or permission invalidation still use their existing immediate paths.
 Group recovery runs its local reception pass before the peer exchange and
 skips a second pass after a clean peer turn with no applied events. A targeted
 group wake does not reset the failure backoff of the broad repair sweep.
+Between full repairs, retry the admitted members whose exchanges failed. Recheck
+membership and routes at admission. A local repair failure retains group-wide
+work; a route change or five-minute full repair can select healthy members again.
 
 ## Choose an existing owner
 

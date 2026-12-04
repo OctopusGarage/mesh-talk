@@ -28,6 +28,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "group_recovery_reconnect_resets_idle_backoff_immediately",
+            "early_retry_only_contacts_the_failed_member_of_a_mixed_group",
             "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
           ]
         }
