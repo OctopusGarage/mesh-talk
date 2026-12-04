@@ -5,11 +5,16 @@
     {
       "id": "about-mesh-talk",
       "title": "About Mesh-Talk",
-      "summary": "Encrypted desktop messaging across local and connected networks, with local accounts and optional peer-operated post offices.",
+      "summary": "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Reachable peers use local accounts to chat and share files without internet access or a central server.",
       "category": "getting-started",
       "keywords": [
         "overview",
         "what is Mesh-Talk",
+        "peer-to-peer instant messaging",
+        "去中心化即时通讯",
+        "去中心化局域网通信",
+        "局域网聊天",
+        "内网 IM",
         "local account",
         "cloud account",
         "internet",
