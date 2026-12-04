@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
+import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { request } from "node:http";
@@ -17,6 +18,28 @@ const servers = [];
 let browser;
 let child;
 let exited;
+let peer;
+let peerExit;
+
+async function readMatch(lines, pattern) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(Error("Timed out waiting for node output")),
+      120000,
+    );
+  });
+  try {
+    for (;;) {
+      const { value, done } = await Promise.race([lines.next(), timeout]);
+      assert.ok(!done, "Node exited before expected output");
+      const match = pattern.exec(value);
+      if (match) return match[1];
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function listen(server) {
   servers.push(server);
@@ -139,25 +162,7 @@ try {
   const lines = createInterface({ input: child.stdout })[
     Symbol.asyncIterator
   ]();
-  async function nextMatch(pattern) {
-    let timer;
-    const timeout = new Promise((_, reject) => {
-      timer = setTimeout(
-        () => reject(Error("Timed out waiting for node output")),
-        120000,
-      );
-    });
-    try {
-      for (;;) {
-        const { value, done } = await Promise.race([lines.next(), timeout]);
-        assert.ok(!done, "Node exited before expected output");
-        const match = pattern.exec(value);
-        if (match) return match[1];
-      }
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  const nextMatch = (pattern) => readMatch(lines, pattern);
   upstreamPort = Number(
     await nextMatch(/browser gateway listening on 127\.0\.0\.1:(\d+)/),
   );
@@ -192,18 +197,123 @@ try {
   await linked.waitFor();
   await submit(replacement);
   await page.getByText(/Pairing failed.*declined/).waitFor();
+  const socket = createSocket("udp4");
+  socket.bind(0, "127.0.0.1");
+  await once(socket, "listening");
+  const port = socket.address().port;
+  await new Promise((done) => socket.close(done));
+  peer = spawn(
+    resolve(process.env.MESH_TALK_NODE || "target/debug/mesh-talk-node"),
+    [
+      "--name",
+      "Recipient",
+      "--keystore",
+      join(dir, "recipient/device"),
+      "--password",
+      "test-only",
+      "--discovery-port",
+      String(port),
+    ],
+    { stdio: ["pipe", "pipe", "inherit"] },
+  );
+  peerExit = once(peer, "exit");
+  const peerLines = createInterface({ input: peer.stdout })[
+    Symbol.asyncIterator
+  ]();
+  const recipientId = await readMatch(
+    peerLines,
+    /node ([0-9a-f]{32}) listening/,
+  );
+  child.stdin.write("/probe 127.0.0.1:" + port + "\n");
+  const poll = setInterval(() => child.stdin.write("/peers\n"), 250);
+  try {
+    await nextMatch(new RegExp("peer (" + recipientId + ") Recipient"));
+  } finally {
+    clearInterval(poll);
+  }
+  const recipientUrl = gateway + "/v1/recipient";
+  const challengeUrl = gateway + "/v1/challenge";
+  async function lookup(id) {
+    await page.locator("#recipient-id").fill(id);
+    await page.getByRole("button", { name: "Find recipient" }).click();
+  }
+  await page.route(challengeUrl, async (route) => {
+    const response = await route.fetch({
+      url:
+        "http://127.0.0.1:" +
+        upstreamPort +
+        new URL(route.request().url()).pathname,
+    });
+    const result = await response.json();
+    result.signature = "00".repeat(64);
+    await route.fulfill({ response, json: result });
+  });
+  let recipientRequests = 0;
+  page.on("request", (request) => {
+    if (request.url() === recipientUrl) recipientRequests++;
+  });
+  await lookup(recipientId);
+  await page.getByText("Gateway identity changed", { exact: true }).waitFor();
+  assert.equal(recipientRequests, 0);
+  await page.unroute(challengeUrl);
+  await lookup("0".repeat(32));
+  await page
+    .getByText("Device unavailable through this gateway", { exact: true })
+    .waitFor();
+  await page.route(recipientUrl, async (route) => {
+    const response = await route.fetch({
+      url:
+        "http://127.0.0.1:" +
+        upstreamPort +
+        new URL(route.request().url()).pathname,
+    });
+    const result = await response.json();
+    result.x25519_pub[0] ^= 1;
+    await route.fulfill({ response, json: result });
+  });
+  await lookup(recipientId);
+  await page
+    .getByText("Recipient signature verification failed", { exact: true })
+    .waitFor();
+  await page.unroute(recipientUrl);
+  const proof = page.waitForRequest(
+    (r) => r.url() === recipientUrl && r.method() === "POST",
+  );
+  await lookup(recipientId);
+  await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
+  const replay = await page.evaluate(
+    async ({ url, body }) =>
+      (
+        await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        })
+      ).status,
+    { url: recipientUrl, body: (await proof).postData() },
+  );
+  assert.equal(replay, 403);
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await context.setOffline(true);
   await page.reload();
   await linked.waitFor();
   console.log(
-    "Passed cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, and offline reload.",
+    "Passed cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, and offline reload.",
   );
 } finally {
   await browser?.close();
   for (const server of servers) {
     server.closeAllConnections();
     server.close();
+  }
+  if (peer && peer.exitCode === null && peer.signalCode === null && peer.pid) {
+    peer.stdin.end("/quit\n");
+    const watchdog = setTimeout(() => peer.kill(), 8000);
+    try {
+      await peerExit;
+    } finally {
+      clearTimeout(watchdog);
+    }
   }
   if (
     child &&

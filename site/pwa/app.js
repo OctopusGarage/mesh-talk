@@ -1,3 +1,4 @@
+import { findRecipient } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
 
@@ -36,6 +37,7 @@ const pair = document.getElementById("pair");
 const message = document.getElementById("pair-status");
 async function showBinding() {
   const binding = await savedBinding();
+  document.getElementById("recipient").hidden = !binding;
   if (binding) message.textContent = "Linked via " + binding.gateway;
 }
 showBinding().catch(() => {
@@ -60,3 +62,21 @@ pair.addEventListener("submit", async (event) => {
 });
 
 pair.querySelector("button").disabled = false;
+
+const recipientForm = document.getElementById("recipient");
+recipientForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const result = document.getElementById("recipient-status");
+  const input = document.getElementById("recipient-id");
+  const button = recipientForm.querySelector("button");
+  input.readOnly = button.disabled = true;
+  result.textContent = "Checking device and account signatures…";
+  try {
+    const peer = await findRecipient(input.value.trim().toLowerCase());
+    result.textContent = peer.name + " · Account " + peer.account;
+  } catch (error) {
+    result.textContent = error.message;
+  } finally {
+    input.readOnly = button.disabled = false;
+  }
+});

@@ -5,6 +5,7 @@
       "id": "browser-device-enrollment",
       "paths": [
         "site/pwa/",
+        "crates/mesh-talk-core/src/node/browser_access.rs",
         "scripts/e2e-pwa-enrollment.mjs",
         "crates/mesh-talk-core/src/bin/mesh-talk-node/browser_gateway.rs"
       ],
@@ -25,7 +26,7 @@
           }
         ]
       },
-      "escalation": ["Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload."]
+      "escalation": ["Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup and one-time authorization."]
     },
     {
       "id": "core-account-message-actions",

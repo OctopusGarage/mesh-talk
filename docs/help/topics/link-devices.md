@@ -147,3 +147,10 @@ Use the account and node that should authorize the new device.
 
 Browser pairing returns the account's signature on the phone's device key.
 The account signing key and desktop login credentials stay on the native node.
+
+Once linked, enter the other person's full 32-character device ID in
+**Recipient device ID** and choose **Find recipient**. The gateway checks its
+existing peer records and visibility policy. The phone verifies the gateway
+and the recipient's signed exchange key and account binding before displaying
+the name and account ID. The result identifies a device and makes no delivery
+or current availability claim.

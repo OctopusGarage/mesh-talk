@@ -1,28 +1,6 @@
 import { loadDevice, saveBinding, savedBinding } from "./device.js";
 
-function bytes(value, size) {
-  if (
-    !Array.isArray(value) ||
-    value.length !== size ||
-    !value.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
-  ) {
-    throw new Error("Invalid pairing key");
-  }
-  return Uint8Array.from(value);
-}
-
-const utf8 = (text) => new TextEncoder().encode(text);
-function join(...parts) {
-  const combined = new Uint8Array(
-    parts.reduce((n, part) => n + part.length, 0),
-  );
-  let offset = 0;
-  for (const part of parts) {
-    combined.set(part, offset);
-    offset += part.length;
-  }
-  return combined;
-}
+import { bytes, utf8, join } from "./wire.js";
 
 export async function enroll(text) {
   const invitation = JSON.parse(text);

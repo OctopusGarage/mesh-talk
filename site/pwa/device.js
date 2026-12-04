@@ -1,3 +1,5 @@
+import { fingerprint } from "./wire.js";
+
 // CryptoKeys are structured-cloned by IndexedDB. Private keys stay non-extractable.
 const databaseName = "mesh-talk-pwa-devices";
 const storeName = "identity";
@@ -63,14 +65,7 @@ export async function deviceId(device) {
   const key = new Uint8Array(
     await crypto.subtle.exportKey("raw", device.signing.publicKey),
   );
-  const domain = new TextEncoder().encode("mesh-talk-id-v1");
-  const input = new Uint8Array(domain.length + key.length);
-  input.set(domain);
-  input.set(key, domain.length);
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", input));
-  return Array.from(hash.slice(0, 16), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  return fingerprint("mesh-talk-id-v1", key);
 }
 
 export async function savedBinding() {

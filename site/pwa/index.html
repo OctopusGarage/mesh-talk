@@ -55,6 +55,19 @@
         <button disabled>Link this phone</button>
       </form>
       <p id="pair-status" role="status"></p>
+      <form id="recipient" hidden>
+        <label for="recipient-id">Recipient device ID</label>
+        <input
+          id="recipient-id"
+          required
+          maxlength="32"
+          pattern="[a-fA-F0-9]{32}"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button>Find recipient</button>
+        <p id="recipient-status" role="status"></p>
+      </form>
       <output aria-live="polite" id="offline-status"></output>
     </main>
   </body>

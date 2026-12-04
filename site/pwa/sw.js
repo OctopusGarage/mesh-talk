@@ -7,6 +7,8 @@ const files = [
   "app.js",
   "device.js",
   "enroll.js",
+  "recipient.js",
+  "wire.js",
   "manifest.webmanifest",
   "icon-192.png",
   "icon-512.png",
