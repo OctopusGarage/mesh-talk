@@ -135,6 +135,37 @@ try {
       await restricted.close();
     }
   }
+  const damaged = await browser.newContext();
+  try {
+    const page = await damaged.newPage();
+    await page.goto(origin + "/mesh-talk/pwa/");
+    await page.getByText("Ready to open offline.", { exact: true }).waitFor();
+    await page.evaluate(async () => {
+      const { openDatabase } = await import("./device.js");
+      const db = await openDatabase();
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction("identity", "readwrite");
+          const store = tx.objectStore("identity");
+          const read = store.get("local");
+          read.onsuccess = () => {
+            read.result.signing.privateKey = null;
+            store.put(read.result, "local");
+          };
+          tx.oncomplete = resolve;
+          tx.onabort = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    });
+    await page.reload();
+    await page.getByText(/Device keys unavailable/).waitFor();
+    assert.equal(await page.locator("#pair").isVisible(), false);
+    assert.equal(await page.locator("#device-id").innerText(), "Unavailable");
+  } finally {
+    await damaged.close();
+  }
   let upstreamPort;
   let loseNextConfirmation = true;
   const gateway = await listen(

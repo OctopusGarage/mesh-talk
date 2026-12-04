@@ -51,32 +51,34 @@ async function createDevice() {
 export async function loadDevice() {
   const db = await openDatabase();
   try {
-    const existing = await readDevice(db);
-    if (existing === null) throw Error("Stored device key is unreadable");
-    if (existing)
-      return {
-        signing: existing.signing,
-        exchange: await restoreExchangePair(existing.exchange),
-      };
-    const candidate = await createDevice();
-    // Serialize concurrent first launches. Return the winning keys only after commit.
-    const saved = await new Promise((resolve, reject) => {
-      const transaction = db.transaction(storeName, "readwrite");
-      const store = transaction.objectStore(storeName);
-      const request = store.get(localDevice);
-      let device;
-      request.onsuccess = () => {
-        device = request.result ?? candidate;
-        if (!request.result) store.add(device, localDevice);
-      };
-      transaction.oncomplete = () => resolve(device);
-      transaction.onabort = () =>
-        reject(transaction.error ?? new Error("Device storage aborted"));
-    });
-    return {
-      signing: saved.signing,
-      exchange: await restoreExchangePair(saved.exchange),
-    };
+    let saved = await readDevice(db);
+    if (saved === undefined) {
+      const candidate = await createDevice();
+      // Concurrent launches share the first committed identity. Verify the copy
+      // IndexedDB returns, including on the launch that created it.
+      await new Promise((resolve, reject) => {
+        const transaction = db.transaction(storeName, "readwrite");
+        const store = transaction.objectStore(storeName);
+        const request = store.get(localDevice);
+        request.onsuccess = () => {
+          if (request.result === undefined) store.add(candidate, localDevice);
+        };
+        transaction.oncomplete = resolve;
+        transaction.onabort = () =>
+          reject(transaction.error ?? new Error("Device storage aborted"));
+      });
+      saved = await readDevice(db);
+    }
+    const signing = saved?.signing;
+    const exchange = await restoreExchangePair(saved?.exchange);
+    if (
+      !signing?.privateKey?.usages.includes("sign") ||
+      !signing.publicKey?.usages.includes("verify") ||
+      !exchange?.privateKey?.usages.includes("deriveBits") ||
+      exchange.publicKey?.algorithm.name !== "X25519"
+    )
+      throw Error("Stored device key is unreadable");
+    return { signing, exchange };
   } finally {
     db.close();
   }

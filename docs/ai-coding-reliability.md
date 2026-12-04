@@ -1380,6 +1380,11 @@ remain unknown; reconcile or retry according to the owning idempotency contract.
 Process a late definite refusal without fabricating a protocol terminal state.
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
+For browser device enrollment, read the committed identity back through the
+same path used after restart before enabling pairing. A readable public key
+alone cannot establish that its signing and exchange keys survived storage.
+The [enrollment regression](../scripts/e2e-pwa-enrollment.mjs) reloads a device
+with a missing private key and verifies that pairing stays unavailable.
 Claim local submission ownership synchronously before starting asynchronous
 work. A React state update can render the busy indicator after a second input
 has already arrived. The [composer screenshot regression](../frontend/src/features/chat/ComposerScreenshot.test.ts)
