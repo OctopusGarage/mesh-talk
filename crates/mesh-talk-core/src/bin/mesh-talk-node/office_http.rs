@@ -53,6 +53,22 @@ fn field<'a>(b: &'a Value, k: &str) -> Result<&'a str, Error> {
         .and_then(Value::as_str)
         .ok_or(StatusCode::BAD_REQUEST)
 }
+fn request_scope(body: &Value) -> Result<Scope, Error> {
+    let account = field(body, "account")?;
+    let device = field(body, "device")?;
+    let mailbox = field(body, "mailbox")?;
+    decode::<32>(account)?;
+    decode::<32>(device)?;
+    if !decode::<32>(mailbox)?.starts_with(b"MTF3") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(Scope {
+        account: account.to_owned(),
+        device: device.to_owned(),
+        mailbox: mailbox.to_owned(),
+    })
+}
+
 pub(super) fn router(
     store: IndexedPostOffice,
     identity: DeviceIdentity,
@@ -127,7 +143,7 @@ async fn handler(
             json!({"signature":hex::encode(sig), "publicKey":hex::encode(office.identity.public().ed25519_pub)}),
         ));
     }
-    let scope: Scope = serde_json::from_value(body.clone()).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let scope = request_scope(&body)?;
     if !office.grants.contains(&scope) {
         return Err(StatusCode::FORBIDDEN);
     }
@@ -240,6 +256,32 @@ impl Office {
                 );
             }
             Ok(Json(json!({"items":items})))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_scope_requires_fixed_size_keys_and_a_federated_mailbox() {
+        let key = "ab".repeat(32);
+        let mailbox = format!("4d544633{}", "00".repeat(28));
+        let valid = json!({"account": key, "device": key, "mailbox": mailbox, "after": 0});
+        assert_eq!(request_scope(&valid).unwrap().mailbox, mailbox);
+        for (field, value) in [
+            ("account", json!(["nested"])),
+            ("device", json!("ab".repeat(31))),
+            ("account", json!("zz".repeat(32))),
+            ("mailbox", json!(key)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[field] = value;
+            assert!(matches!(
+                request_scope(&invalid),
+                Err(StatusCode::BAD_REQUEST)
+            ));
         }
     }
 }
