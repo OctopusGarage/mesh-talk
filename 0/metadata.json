@@ -1,0 +1,63 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8ZH8MWZK8CM83ANSZ5Z4Z8J",
+  "session_id": "01a23ee0-aec3-7693-90b3-318bc0706d33",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-04T03:23:48.712492Z",
+  "branch": "fix/group-voice-join",
+  "checkpoints_count": 5,
+  "save_step_count": 8,
+  "files_touched": [
+    "docs/decisions.md",
+    "docs/help/topics/calls.md",
+    "frontend/e2e/call-dialog-harness.tsx",
+    "frontend/e2e/call-media.spec.ts",
+    "frontend/src/features/chat/GroupVoiceControls.test.ts",
+    "frontend/src/features/chat/GroupVoiceControls.tsx",
+    "frontend/src/features/chat/sidebar/ConversationRow.test.ts",
+    "frontend/src/features/chat/sidebar/ConversationRow.tsx",
+    "frontend/src/locales/en.json",
+    "frontend/src/locales/es.json",
+    "frontend/src/locales/ja.json",
+    "frontend/src/locales/ko.json",
+    "frontend/src/locales/pt-BR.json",
+    "frontend/src/locales/yue.json",
+    "frontend/src/locales/zh-Hans.json",
+    "frontend/src/locales/zh-Hant.json",
+    "frontend/src/store/groupVoice.lifecycle.test.ts",
+    "frontend/src/store/groupVoice.test.ts",
+    "frontend/src/store/groupVoice.ts",
+    "frontend/validation.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "77af94e22340",
+  "checkpoint_transcript_start": 925,
+  "transcript_lines_at_start": 925,
+  "compact_transcript_start": 148,
+  "token_usage": {
+    "input_tokens": 33737,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12579840,
+    "output_tokens": 16205,
+    "api_call_count": 75,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 9,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 9,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 8
+  }
+}
