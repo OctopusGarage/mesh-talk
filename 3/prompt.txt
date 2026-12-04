@@ -1,0 +1,113 @@
+就要最新的origin/main 分析，
+
+目前项目有没有高性能IM，空闲低消耗等的指导AI文档
+还有对应的测试脚本和CI防止后续再把app性能变差
+磁盘读写频率，占用的内存，CPU之类的等指标和约束
+
+建立性能相关的evals
+CI跑确保性能 等等
+
+确保项目在后续迭代过程中能反馈AI，能测试时，合并前等发现性能问题并优化，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你全面复核后实现和优化完善一下，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+全面客观分析一下，还有什么需要优化的没，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你全面复核后实现和优化完善一下，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+提交推送合并和验证，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/404?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/404#issuecomment-7400665187
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- Checks failed on 1e340e3:
+  - Build ASan test archive https://github.com/OctopusGarage/mesh-talk/actions/runs/47253675722/job/144780178645
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- Checks failed on 1e340e3:
+  - ASan + LeakSanitizer (core) https://github.com/OctopusGarage/mesh-talk/actions/runs/47253675722/job/144819363774
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- All 29 required checks passed on 1e340e3.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- Checks failed on 1e340e3:
+  - macOS remaining tests (2/2) https://github.com/OctopusGarage/mesh-talk/actions/runs/47253675848/job/144816375530
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- All 29 required checks passed on 1e340e3.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- All 30 required checks passed on 1e340e3.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- All 31 required checks passed on 1e340e3.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- All 33 required checks passed on 1e340e3.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- Checks failed on 0dde08e:
+  - Linux default tests (1/2) / execute https://github.com/OctopusGarage/mesh-talk/actions/runs/47300226256/job/144966104486
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #404 (https://github.com/OctopusGarage/mesh-talk/pull/404), which T3 Code is watching for you:
+- Checks failed on 0dde08e:
+  - checks (ubuntu-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/47300226256/job/144982681739
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+赶紧做完，continue；continue；
