@@ -4,7 +4,7 @@ This directory contains maintained evaluation inputs, not generated reports or
 historical implementation reviews. Keep output under ignored `target/ai-eval/`
 or `tmp/`; put current guidance in its owning document.
 
-Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, or audit documentation accuracy and usability.
+Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, audit documentation accuracy and usability, or review [test strategy and coverage](prompts/recurring-optimization-goals.md#test-strategy-and-coverage).
 
 The [public discovery review prompt](prompts/public-discovery-review.md) defines
 live GEO discovery, branded-search and direct-retrieval checks. It records actual

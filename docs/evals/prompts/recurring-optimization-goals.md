@@ -50,6 +50,27 @@ Trace each selected path from its production entry point through the application
 Report findings in priority order with source locations, the ownership decision and the evidence for it. For a proposed transfer, name the affected compatibility and failure cases and the consumer test selector that reaches the operation. Follow the cross-repository acceptance procedure in the owning guide when validating a candidate. Distinguish executed checks from proposed checks. If the evidence supports the current division, record why and finish. Keep run-specific findings in the session or ignored evaluation output.
 ```
 
+## Test strategy and coverage
+
+Run monthly, after an escaped regression, or when a capability or validation gate changes.
+
+```text
+Set a goal to assess how well Mesh Talk's verification methods detect failures that matter to users and operators. Follow docs/testing-feedback-loop.md for test selection and evidence reuse, docs/ci-maintenance.md for CI cost, and docs/evals/README.md for agent evaluations. Record the revision, working-tree state, available platforms and review budget. On the first run, map the methods below to the capabilities they protect. On repeat runs, reuse applicable evidence and revisit changed capabilities, escaped defects, skipped checks and the next unreviewed area.
+
+For each capability under review, identify the failure, verification method, scope (unit, integration or end to end), purpose and quality target. For example, a mixed-version delivery test should establish that the old peer participated in the exchange before checking its durable history. Use this inventory to assess applicability:
+
+- Static verification: syntax, type and semantic checks; lint and static analysis of data flow, control flow and complexity; static application security testing (SAST); and formal verification through model checking, abstract interpretation or proofs for suitable invariants.
+- Dynamic correctness: unit, integration, end-to-end and contract tests; property-based testing of invariants and operation sequences; fuzzing of input boundaries; mutation testing of assertion strength; and runtime assertions, preconditions, postconditions and monitoring.
+- Operational behavior: authorized dynamic application security testing (DAST) on disposable fixtures; benchmarks and load, stress, spike, soak and capacity tests; memory and concurrency checks for leaks, undefined behavior, races and deadlocks; fault injection, degraded operation, recovery and controlled chaos experiments.
+- Cross-cutting quality: statement, function, branch, condition and path coverage, including modified condition/decision coverage (MC/DC) where justified; maintainability through review, complexity and duplication checks; dependency and supply-chain analysis (SCA), secret scanning, and applicable license, coding-standard and data-protection obligations.
+- AI/ML and agents, where applicable: data quality, fairness, robustness and model regressions; prompt and output-format contracts, tool selection and arguments, multi-turn completion, factuality and hallucinations, authorization boundaries, retrieval quality and citation accuracy, and end-to-end task evaluations. Record whether the evidence used a deterministic fixture or a real model.
+- Lifecycle objectives: smoke, regression, acceptance and exploratory testing; compatibility across supported platforms and versions; install, upgrade and rollback; recovery after interruption; and resilience under injected faults.
+
+For each applicable method, cite its owner, selector or CI job, trigger, actual assertion and latest relevant result. Distinguish verified behavior, configured checks lacking execution evidence, genuine gaps and methods outside the capability's scope. Explain exclusions briefly. Rank gaps by failure impact, likelihood and existing detection. Prefer one focused improvement in the highest-risk boundary that fits the run budget. Demonstrate that the check catches the failure and passes on the intended behavior. Record its runtime and any added CI cost before promoting it to a recurring gate.
+
+Finish when the selected gap has been rechecked, the budget is reached, or the evidence supports keeping the current tests. Summarize verified coverage, remaining uncertainty and the specific regression, change or missing measurement that would justify another run. Keep run-specific evidence in the session or ignored evaluation output. A review with no code changes is a valid result.
+```
+
 ## Documentation accuracy and usability
 
 Use this goal for a repository-wide review or after changes to product behavior, CLI commands or contributor workflows. Supply the previous review revision and any open coverage gaps when available.
