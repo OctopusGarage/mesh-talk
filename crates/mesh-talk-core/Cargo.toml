@@ -28,6 +28,9 @@ name = "mesh-talk-node"
 path = "src/bin/mesh-talk-node.rs"
 
 [dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+tower-http = { version = "0.6", features = ["cors"] }
+url = "2"
 mesh-identity = { version = "=0.1.0-alpha.7", package = "mesh-foundation-identity", features = ["ratchet-responder"] }
 mesh-talk-protocol = { path = "../mesh-talk-protocol" }
 mesh-replication = { version = "=0.1.0-alpha.7", package = "mesh-foundation-replication" }

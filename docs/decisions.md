@@ -18,6 +18,14 @@ verification when they affect future work.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Browser enrollment certifies a device without exporting the account secret
+
+The browser holds its own signing and exchange keys. A browser-scoped invitation
+authorizes the existing linked-device registry to certify the proven key pair.
+Only the public device certificate crosses the HTTPS enrollment endpoint.
+Native account migration requires a separate invitation. See
+[phone pairing](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
+
 ## Recover an accepted account DM when its mailbox becomes available
 
 A recipient can stay online throughout a post-office outage. The sender retains

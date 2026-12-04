@@ -28,6 +28,8 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
+#[path = "mesh-talk-node/browser_gateway.rs"]
+mod browser_gateway;
 #[path = "mesh-talk-node/federation_config.rs"]
 mod federation_config;
 #[path = "mesh-talk-node/federation_runtime.rs"]
@@ -51,6 +53,15 @@ use federation_runtime::run_federation_loop;
     about = "Mesh-Talk node (serverless E2E LAN DM)"
 )]
 struct Args {
+    /// Loopback browser API port. Publish with a trusted HTTPS reverse proxy.
+    #[arg(long, requires = "pwa_url", conflicts_with = "post_office")]
+    pwa_port: Option<u16>,
+    /// Public HTTPS origin forwarding to the loopback browser API.
+    #[arg(long, requires = "pwa_port", value_parser = browser_gateway::https_origin)]
+    pwa_url: Option<url::Url>,
+    /// Exact PWA site origin allowed to read browser API responses.
+    #[arg(long, default_value = "https://octopusgarage.github.io", value_parser = browser_gateway::https_origin)]
+    pwa_origin: url::Url,
     /// Path to the encrypted identity keystore (created if absent).
     #[arg(long)]
     keystore: String,
@@ -435,6 +446,33 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?
     .launch(&args.name);
 
+    if let Some(port) = args.pwa_port {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let router = browser_gateway::router(
+            node.clone(),
+            args.pwa_origin.origin().ascii_serialization().parse()?,
+        );
+        emit(&format!(
+            "browser gateway listening on {}",
+            listener.local_addr()?
+        ));
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        participant.register_graceful_host_task(
+            shutdown,
+            tokio::spawn(async move {
+                if axum::serve(listener, router)
+                    .with_graceful_shutdown(async {
+                        let _ = stopped.await;
+                    })
+                    .await
+                    .is_err()
+                {
+                    emit("browser gateway stopped after a listener error");
+                }
+            }),
+        );
+    }
+
     // Enroll both fixed consumers before either can retire a shared prefix.
     let output_cursor =
         node.reception_resume(mesh_talk_core::node::ReceptionConsumer::CliOutput)?;
@@ -470,6 +508,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let line = line.trim();
         if line == "/quit" {
             break Ok(());
+        } else if line == "/pwa-invite" {
+            if let Some(url) = args.pwa_url.as_ref().filter(|_| !service_output::managed()) {
+                let invitation = serde_json::json!({
+                    "version": 1,
+                    "gateway": url.origin().ascii_serialization(),
+                    "source": announce.public(),
+                    "account": announce.account_cert.as_ref().expect("own signed account").account_ed25519_pub,
+                    "code": node.start_browser_linking(),
+                });
+                emit(&invitation.to_string());
+            } else {
+                emit("browser pairing requires an interactive gateway");
+            }
         } else if line == "/peers" {
             let peers = match node.cached_peer_snapshot_async().await {
                 Ok(peers) => peers,

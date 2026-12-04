@@ -1,0 +1,145 @@
+import { loadDevice, saveBinding, savedBinding } from "./device.js";
+
+function bytes(value, size) {
+  if (
+    !Array.isArray(value) ||
+    value.length !== size ||
+    !value.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
+  ) {
+    throw new Error("Invalid pairing key");
+  }
+  return Uint8Array.from(value);
+}
+
+const utf8 = (text) => new TextEncoder().encode(text);
+function join(...parts) {
+  const combined = new Uint8Array(
+    parts.reduce((n, part) => n + part.length, 0),
+  );
+  let offset = 0;
+  for (const part of parts) {
+    combined.set(part, offset);
+    offset += part.length;
+  }
+  return combined;
+}
+
+export async function enroll(text) {
+  const invitation = JSON.parse(text);
+  const gateway = new URL(invitation.gateway);
+  if (
+    invitation.version !== 1 ||
+    gateway.protocol !== "https:" ||
+    gateway.origin !== invitation.gateway ||
+    !/^[a-f0-9]{32}$/.test(invitation.code)
+  ) {
+    throw new Error("Invalid desktop invitation");
+  }
+  const account = bytes(invitation.account, 32);
+  const prior = await savedBinding();
+  if (
+    prior &&
+    !prior.certificate.account_ed25519_pub.every((v, i) => v === account[i])
+  ) {
+    throw new Error("This phone is already linked to another account");
+  }
+  const sourceEd = bytes(invitation.source.ed25519_pub, 32);
+  const sourceX = bytes(invitation.source.x25519_pub, 32);
+  const code = Uint8Array.from(invitation.code.match(/../g), (b) =>
+    parseInt(b, 16),
+  );
+  const device = await loadDevice();
+  const ed = new Uint8Array(
+    await crypto.subtle.exportKey("raw", device.signing.publicKey),
+  );
+  const x = new Uint8Array(
+    await crypto.subtle.exportKey("raw", device.exchange.publicKey),
+  );
+  const peer = await crypto.subtle.importKey(
+    "raw",
+    sourceX,
+    "X25519",
+    false,
+    [],
+  );
+  const shared = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "X25519", public: peer },
+      device.exchange.privateKey,
+      256,
+    ),
+  );
+  const hkdf = await crypto.subtle.importKey("raw", shared, "HKDF", false, [
+    "deriveBits",
+  ]);
+  shared.fill(0);
+  const info = join(
+    utf8("mesh-talk-browser-enroll-v1"),
+    account,
+    sourceEd,
+    sourceX,
+    ed,
+    x,
+  );
+  const challenge = await crypto.subtle.deriveBits(
+    { name: "HKDF", hash: "SHA-256", salt: code, info },
+    hkdf,
+    256,
+  );
+  const signature = new Uint8Array(
+    await crypto.subtle.sign("Ed25519", device.signing.privateKey, challenge),
+  );
+  const response = await fetch(new URL("/v1/enroll", gateway), {
+    method: "POST",
+    redirect: "error",
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    signal: AbortSignal.timeout(15000),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      device: { ed25519_pub: [...ed], x25519_pub: [...x] },
+      signature: Array.from(signature, (b) =>
+        b.toString(16).padStart(2, "0"),
+      ).join(""),
+    }),
+  });
+  if (response.status >= 500) {
+    throw new Error(
+      "Gateway confirmation unavailable. Request a fresh invitation and retry.",
+    );
+  }
+  if (!response.ok)
+    throw new Error("Desktop declined pairing. Request a fresh invitation.");
+  const cert = await response.json();
+  if (
+    !bytes(cert.account_ed25519_pub, 32).every((v, i) => v === account[i]) ||
+    !bytes(cert.device_ed25519_pub, 32).every((v, i) => v === ed[i])
+  ) {
+    throw new Error(
+      "Desktop returned a certificate for a different account or device",
+    );
+  }
+  const issuer = await crypto.subtle.importKey(
+    "raw",
+    account,
+    "Ed25519",
+    false,
+    ["verify"],
+  );
+  if (
+    !(await crypto.subtle.verify(
+      "Ed25519",
+      issuer,
+      bytes(cert.signature, 64),
+      join(utf8("mesh-talk-device-cert-v1"), account, ed),
+    ))
+  ) {
+    throw new Error("Account signature verification failed");
+  }
+  await saveBinding({
+    gateway: gateway.origin,
+    source: invitation.source,
+    certificate: cert,
+  });
+}

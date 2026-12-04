@@ -2,6 +2,32 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "browser-device-enrollment",
+      "paths": [
+        "site/pwa/",
+        "scripts/e2e-pwa-enrollment.mjs",
+        "crates/mesh-talk-core/src/bin/mesh-talk-node/browser_gateway.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["node::linking::pairing_selection_tests::"]
+        }
+      ],
+      "consumers": [],
+      "capability": {
+        "summary": "Enroll a mobile browser with its own signing and exchange keys through an authorized native node.",
+        "guide": "docs/help/topics/link-devices.md",
+        "invariants": [
+          {
+            "name": "A one-time browser invitation certifies the proven identity without exporting account signing or login secrets.",
+            "reference": "docs/help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview"
+          }
+        ]
+      },
+      "escalation": ["Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload."]
+    },
+    {
       "id": "core-account-message-actions",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",

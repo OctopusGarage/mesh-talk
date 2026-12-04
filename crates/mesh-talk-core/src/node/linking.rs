@@ -77,11 +77,21 @@ impl Node {
     /// Enter "link a device" mode: generate a one-time code to display. The next valid
     /// pairing request from a device proving this code is served the account secret.
     pub fn start_linking(&self) -> String {
+        self.start_linking_for(false)
+    }
+
+    /// Authorize certificate-only enrollment. Native account export requires its own code.
+    pub fn start_browser_linking(&self) -> String {
+        self.start_linking_for(true)
+    }
+
+    fn start_linking_for(&self, browser_only: bool) -> String {
         let mut guard = self.pending_link.lock().expect("pending_link mutex");
         // Idempotent: if an unexpired code is already pending (e.g. the UI double-fired
         // the button), return it rather than invalidating the code the user may already
         // be reading aloud. A fresh code requires stop_linking (or letting it expire).
         if let Some(pl) = guard.as_ref()
+            && pl.browser_only == browser_only
             && now_millis().saturating_sub(pl.created_at_ms) <= PAIRING_TTL_MS
         {
             return pl.code.as_hex();
@@ -89,6 +99,7 @@ impl Node {
         let code = PairingCode::generate();
         let hex = code.as_hex();
         *guard = Some(PendingLink {
+            browser_only,
             code,
             created_at_ms: now_millis(),
             attempts: 0,
@@ -340,6 +351,93 @@ impl Node {
         Ok((channel, response.0, response.1, response.2, response.3))
     }
 
+    /// Called under the privacy transition write gate and the pending invitation lock.
+    fn register_linked_device(
+        &self,
+        public: &PublicIdentity,
+    ) -> Result<(crate::identity::account::DeviceCertificate, u64), NodeError> {
+        let certificate = self.account.certify(&public.ed25519_pub);
+        let device = super::AccountDevice {
+            public: public.clone(),
+            certificate: certificate.clone(),
+        };
+        self.account_devices
+            .lock()
+            .expect("account devices")
+            .insert(device.clone())?;
+        // Persist first so privacy initialization can recover the binding after restart.
+        if let Some(state) = self.privacy.state.write().expect("privacy state").as_mut() {
+            state
+                .proofs
+                .authorize_linked_device(device, &self.account_id())
+                .map_err(|e| NodeError::Log(crate::eventlog::LogError::Io(e)))?;
+        }
+        self.roster
+            .lock()
+            .expect("roster")
+            .authorize_linked_account(public, &certificate);
+        let generation = self
+            .privacy
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .wrapping_add(1);
+        self.sessions.clear();
+        Ok((certificate, generation))
+    }
+
+    /// Accept a browser proof against the user's currently displayed invitation.
+    /// The returned public certificate conveys no account signing or login secret.
+    pub async fn approve_browser_device(
+        &self,
+        joiner: PublicIdentity,
+        signature: [u8; 64],
+    ) -> Result<crate::identity::account::DeviceCertificate, NodeError> {
+        let denied = || NodeError::Authorization("invalid or expired device invitation".into());
+        let _transition = self.privacy.gate.write().await;
+        let mut pending = self.pending_link.lock().expect("pending link");
+        let invite = pending
+            .as_mut()
+            .filter(|p| p.browser_only)
+            .ok_or_else(denied)?;
+        if now_millis().saturating_sub(invite.created_at_ms) > PAIRING_TTL_MS {
+            *pending = None;
+            return Err(denied());
+        }
+        let source = self.identity.public();
+        let mut info = b"mesh-talk-browser-enroll-v1".to_vec();
+        info.extend(self.account.public().ed25519_pub);
+        info.extend(source.ed25519_pub);
+        info.extend(source.x25519_pub);
+        info.extend(joiner.ed25519_pub);
+        info.extend(joiner.x25519_pub);
+        let mut challenge = zeroize::Zeroizing::new([0; 32]);
+        let valid = self
+            .identity
+            .foundation_identity()
+            .derive_peer_key(
+                &joiner.x25519_pub,
+                Some(invite.code.bytes()),
+                &info,
+                &mut challenge[..],
+            )
+            .is_ok()
+            && crate::identity::device::DeviceIdentity::verify(
+                &joiner.ed25519_pub,
+                &challenge[..],
+                &signature,
+            );
+        if !valid {
+            invite.attempts += 1;
+            if invite.attempts >= MAX_PAIRING_ATTEMPTS {
+                *pending = None;
+            }
+            return Err(denied());
+        }
+        let (cert, _) = self.register_linked_device(&joiner)?;
+        *pending = None;
+        Ok(cert)
+    }
+
     /// Recovery after a joiner disconnects before saving its adopted secret.
     /// This permits only an inbound, pairing-only handshake; a valid current
     /// one-time code is still required before any account data is released.
@@ -349,10 +447,9 @@ impl Node {
         announce: Option<&crate::discovery::Announce>,
     ) -> bool {
         let pending = self.pending_link.lock().expect("pending_link mutex");
-        if pending
-            .as_ref()
-            .is_none_or(|pl| now_millis().saturating_sub(pl.created_at_ms) > PAIRING_TTL_MS)
-        {
+        if pending.as_ref().is_none_or(|pl| {
+            pl.browser_only || now_millis().saturating_sub(pl.created_at_ms) > PAIRING_TTL_MS
+        }) {
             return false;
         }
         if announce.is_none() {
@@ -447,7 +544,7 @@ impl Node {
                 return;
             }
             let mut guard = self.pending_link.lock().expect("pending_link mutex");
-            let Some(pl) = guard.as_mut() else {
+            let Some(pl) = guard.as_mut().filter(|p| !p.browser_only) else {
                 return;
             };
             if now_millis().saturating_sub(pl.created_at_ms) > PAIRING_TTL_MS {
@@ -482,62 +579,15 @@ impl Node {
         let cert = {
             let mut pending = self.pending_link.lock().expect("pending_link mutex");
             if pending.as_ref().is_none_or(|pl| {
-                now_millis().saturating_sub(pl.created_at_ms) > PAIRING_TTL_MS
+                pl.browser_only
+                    || now_millis().saturating_sub(pl.created_at_ms) > PAIRING_TTL_MS
                     || !verifies(&pl.code)
             }) {
                 return;
             }
-            let cert = self.account.certify(&req.joiner.ed25519_pub);
-            if self
-                .account_devices
-                .lock()
-                .expect("account_devices mutex not poisoned")
-                .insert(super::account_devices::AccountDevice {
-                    public: req.joiner.clone(),
-                    certificate: cert.clone(),
-                })
-                .is_err()
-            {
+            let Ok((cert, generation)) = self.register_linked_device(&req.joiner) else {
                 return;
-            }
-            // Enrollment is durable first: after a crash, privacy initialization
-            // reconstructs this exact permitted transition from AccountDevices.
-            {
-                let mut state = self
-                    .privacy
-                    .state
-                    .write()
-                    .expect("privacy lock not poisoned");
-                if let Some(state) = state.as_mut()
-                    && state
-                        .proofs
-                        .authorize_linked_device(
-                            super::account_devices::AccountDevice {
-                                public: req.joiner.clone(),
-                                certificate: cert.clone(),
-                            },
-                            &self.account_id(),
-                        )
-                        .is_err()
-                {
-                    return;
-                }
-            }
-            // Old public presence belongs to the retired account. A fresh signed
-            // own-account announce must establish the adopted device's new endpoint.
-            self.roster
-                .lock()
-                .expect("roster lock not poisoned")
-                .authorize_linked_account(&req.joiner, &cert);
-            // Retire every pre-enrollment I/O guard, including inbound connections
-            // retained by the other device. Only this one-shot pairing exchange may
-            // finish under the new generation; ordinary retries require new auth.
-            let generation = self
-                .privacy
-                .generation
-                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                .wrapping_add(1);
-            self.sessions.clear();
+            };
             self.guard_channel(channel, generation);
             *pending = None; // atomically consume this exact authorized code
             cert

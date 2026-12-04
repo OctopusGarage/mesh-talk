@@ -1,27 +1,60 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#183c38">
-    <link rel="manifest" href="./manifest.webmanifest">
-    <link rel="apple-touch-icon" href="./icon-192.png">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#183c38" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
     <title>Mesh Talk</title>
     <style>
-      :root { font: 100%/1.6 system-ui, sans-serif; color: #173833; background: #f4f7f5; }
-      main { max-width: 28rem; margin: 12vh auto; padding: 1.5rem; }
-      img { border-radius: 1rem; }
-      h1 { line-height: 1.2; }
-      output { display: block; border-top: 1px solid #b7cac2; padding-top: 1rem; }
+      :root {
+        font:
+          100%/1.6 system-ui,
+          sans-serif;
+        color: #173833;
+        background: #f4f7f5;
+      }
+      main {
+        max-width: 28rem;
+        margin: 12vh auto;
+        padding: 1.5rem;
+      }
+      img {
+        border-radius: 1rem;
+      }
+      h1 {
+        line-height: 1.2;
+      }
+      output {
+        display: block;
+        border-top: 1px solid #b7cac2;
+        padding-top: 1rem;
+      }
     </style>
     <script type="module" src="./app.js"></script>
   </head>
   <body>
     <main>
-      <img src="./icon-192.png" alt="" width="72" height="72">
+      <img src="./icon-192.png" alt="" width="72" height="72" />
       <h1>Mesh Talk</h1>
-      <p>This mobile preview supports offline launch. Device pairing and messaging are in development.</p>
-      <p>Device ID<br><code id="device-id">Loading…</code></p>
+      <p>
+        Link this phone using a two-minute invitation from your Mesh Talk node.
+      </p>
+      <p>Device ID<br /><code id="device-id">Loading…</code></p>
+      <form id="pair">
+        <label for="invitation">Desktop invitation</label><br />
+        <textarea
+          id="invitation"
+          rows="3"
+          maxlength="2048"
+          required
+          autocomplete="off"
+          spellcheck="false"
+        ></textarea>
+        <button disabled>Link this phone</button>
+      </form>
+      <p id="pair-status" role="status"></p>
       <output aria-live="polite" id="offline-status"></output>
     </main>
   </body>
