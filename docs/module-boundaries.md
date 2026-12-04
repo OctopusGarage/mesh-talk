@@ -163,8 +163,9 @@ commit. A changed audience may receive only the exact embedded legacy manifest
 with the same expiry, file key, checksums, and message intent. Protected media and
 unconfirmed destinations keep their existing manifest formats.
 The conversation virtualizer seeds its first size estimates from the same image
-frame geometry as the renderer. Retain normal row measurement for wrapping,
-receipts, and viewport changes. Cold scrolling through new rows must preserve
+frame geometry as the renderer. Locally concealed and protected messages use
+the placeholder estimate even when the underlying media has known dimensions.
+Retain normal row measurement for wrapping, receipts, and viewport changes. Cold scrolling through new rows must preserve
 the direction of motion of messages already visible on screen.
 For manifests without image dimensions, receipt, decode and virtualized remount
 use the same reserved frame. Center the image at its original ratio within that frame

@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MAX_CUSTOM_MARKETS } from "./marketplace";
 import { useMarketplaceSources } from "./marketplaceSources";
 
 const invoke = vi.hoisted(() => vi.fn());
@@ -101,4 +102,53 @@ it("leaves legacy rows untouched if the account retires while the import is pend
   await act(async () => imported.resolve([source]));
   expect(localStorage.getItem(key)).not.toBeNull();
   expect(registry.find(source.url)).toBeUndefined();
+});
+
+it("keeps a source edit from another surface when its earlier native load finishes", async () => {
+  const read = pendingSources();
+  invoke.mockReturnValueOnce(read.promise);
+  await render("alice");
+  const publish = (owner: string) =>
+    act(async () => {
+      window.dispatchEvent(
+        new CustomEvent("mesh-talk-marketplace-sources", {
+          detail: { owner, rows: [source] },
+        }),
+      );
+    });
+
+  await publish("bob");
+  expect(registry.find(source.url)).toBeUndefined();
+  await publish("alice");
+  await act(async () => read.resolve([]));
+  expect(registry.current(source)).toBe(true);
+  expect(registry.find(source.url)).toEqual(source);
+});
+
+it("keeps the legacy list for retry when the native import does not confirm a result", async () => {
+  const legacy = JSON.stringify([source]);
+  localStorage.setItem(key, legacy);
+  invoke.mockResolvedValue(null);
+  await render("alice");
+  expect(registry.error).toBe("Marketplace sources could not be imported");
+  expect(localStorage.getItem(key)).toBe(legacy);
+  expect(registry.current(source)).toBe(false);
+});
+
+it("rejects duplicate URLs and enforces the limit without blocking replacement at capacity", async () => {
+  const sources = Array.from({ length: MAX_CUSTOM_MARKETS }, (_, index) => ({
+    id: String(index),
+    url: `https://team${index}.example/catalog.json`,
+  }));
+  invoke.mockResolvedValueOnce([source]).mockResolvedValueOnce(sources);
+  await render("alice");
+  await expect(registry.save(source)).rejects.toThrow("already added");
+  await render("bob");
+  await expect(registry.save(source)).rejects.toThrow("limit reached");
+  expect(invoke).toHaveBeenCalledTimes(2);
+  const replacement = { ...sources[0], url: source.url };
+  invoke.mockResolvedValueOnce([replacement, ...sources.slice(1)]);
+  await act(async () => registry.save(replacement, sources[0]));
+  expect(registry.find(sources[0].url)).toBeUndefined();
+  expect(registry.find(replacement.url)).toEqual(replacement);
 });

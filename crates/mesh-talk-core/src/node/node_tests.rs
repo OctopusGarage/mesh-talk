@@ -4,7 +4,10 @@ use crate::discovery::announce::Announce;
 use crate::node::conversation::dm_conversation_id;
 use crate::node::message::MessageBody;
 use crate::node::postbox::run_relay_accept_loop;
-use crate::node::{MessageDestination, OutgoingMessageRequest, SyncCategory, SyncPhase};
+use crate::node::{
+    ManualExportDestination, ManualExportSource, MessageDestination, OutgoingMessageRequest,
+    SyncCategory, SyncPhase,
+};
 use crate::postoffice::PostOffice;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -7786,6 +7789,25 @@ async fn media_lands_in_durable_store_survives_prune_and_restart() {
             .iter()
             .filter_map(|row| row.file.as_ref())
             .any(|file| file.file_conv == file_conv && file.image_dimensions == Some([1600, 200]))
+    );
+    let destination = dir.path().join("saved-shot.png");
+    let saved = bob_node2
+        .save_manual_export_if(
+            "bob",
+            ManualExportSource::Attachment(file_conv),
+            ManualExportDestination::SelectedFile(&destination),
+            |_| {},
+            |commit| commit(),
+        )
+        .unwrap();
+    assert_eq!(saved, destination);
+    assert_eq!(std::fs::read(&saved).unwrap(), payload);
+    let receipts = bob_node2
+        .download_receipts("bob", &Default::default())
+        .unwrap();
+    assert_eq!(
+        receipts[&hex::encode(file_conv.as_bytes())],
+        saved.to_str().unwrap()
     );
     alice_node.runtime_work.close();
     alice_node.clear_delivery_observations();

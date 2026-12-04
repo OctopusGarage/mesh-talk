@@ -6,7 +6,10 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 import type { Conversation } from "./conversationModel";
 import { useAuth } from "./auth";
-import { withConversationCacheBudget } from "./conversationState";
+import {
+  INACTIVE_CONVERSATION_BYTES,
+  withConversationCacheBudget,
+} from "./conversationState";
 import {
   emptyConversationHistory,
   type ConversationHistoryContext,
@@ -316,6 +319,40 @@ it("reclaims an oversized active page on close before observers see the inactive
   expect(snapshots).toEqual([false]);
   expect(store.getState().ledger).toBe(reception);
   expect(store.getState().cacheOrder).toEqual([]);
+});
+
+it("reuses the charge of an unchanged reaction page and evicts a larger replacement", () => {
+  const store = session();
+  const readEmoji = vi.fn(() => "👍");
+  const reaction = {
+    target: "message",
+    count: 1,
+    from_me: false,
+    get emoji() {
+      return readEmoji();
+    },
+  };
+  const activeKey = "account:other";
+  store.setState({
+    active: { ...conversation, id: "other" },
+    cacheOrder: [key, activeKey],
+    reactions: { [key]: [reaction] },
+  });
+  expect(readEmoji).toHaveBeenCalledOnce();
+  store.setState({ active: null });
+  expect(readEmoji).toHaveBeenCalledOnce();
+  expect(store.getState().reactions[key]).toHaveLength(1);
+
+  store.setState((state) => ({
+    reactions: {
+      ...state.reactions,
+      [key]: [
+        { ...reaction, emoji: "x".repeat(INACTIVE_CONVERSATION_BYTES / 2) },
+      ],
+    },
+  }));
+  expect(store.getState().reactions[key]).toBeUndefined();
+  expect(store.getState().cacheOrder).toEqual([activeKey]);
 });
 
 it("retires a superseded roster scan without leaving future scans busy", async () => {

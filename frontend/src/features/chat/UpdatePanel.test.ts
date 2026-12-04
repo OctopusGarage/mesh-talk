@@ -261,3 +261,26 @@ it("keeps native install failures recoverable with retry and a manual release li
   await click("Download manually");
   expect(mocks.openUrl).toHaveBeenLastCalledWith(candidate.release_url);
 });
+
+it("keeps update actions disabled until the native channel save settles and allows a retry", async () => {
+  let fail!: (error: Error) => void;
+  mocks.channelPreference.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await choose("nightly");
+  expect(select().disabled).toBe(true);
+  expect(button("Check for updates").disabled).toBe(true);
+  await click("Check for updates");
+  expect(mocks.check).not.toHaveBeenCalled();
+
+  await act(async () => fail(new Error("Preferences unavailable")));
+  expect(select().value).toBe("stable");
+  expect(select().disabled).toBe(false);
+  expect(host.textContent).toContain("Preferences unavailable");
+  await choose("nightly");
+  expect(select().value).toBe("nightly");
+  expect(button("Check for updates").disabled).toBe(false);
+  expect(host.textContent).not.toContain("Preferences unavailable");
+});

@@ -8,6 +8,48 @@ import {
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { ChatMessage, SearchTarget } from "@/store/chat";
 import { jumpToLatest } from "./jumpToLatest";
+import { decodeStickerMedia } from "@/lib/stickerMedia";
+import { inlineImageFrame } from "@/lib/imageDimensions";
+import { isImage, isVideo } from "@/lib/mediaTypes";
+import { withinInlineCap } from "./mediaFile";
+
+/** Seed the virtual list with the footprint of the presentation the viewer can see. */
+export function estimateMessageRowHeights(
+  messages: readonly ChatMessage[],
+  isConcealed: (message: ChatMessage) => boolean,
+) {
+  if (!messages.some((message) => message.file?.media)) return undefined;
+  return messages.map((message, index) => {
+    const previous = messages[index - 1];
+    const grouped =
+      previous &&
+      previous.who === message.who &&
+      previous.fromMe === message.fromMe &&
+      !message.recalled &&
+      !previous.recalled &&
+      Math.abs(message.wallClock - previous.wallClock) < 300_000;
+    const insets = grouped ? 36 : 44;
+    const singleLine = insets + (message.fromMe ? 41 : 43);
+    const file = message.file;
+    if (
+      !(file?.media || message.sticker) ||
+      message.recalled ||
+      message.protection ||
+      isConcealed(message)
+    )
+      return singleLine;
+    if (message.sticker || (file && decodeStickerMedia(file)))
+      return insets + 128;
+    if (!file || !withinInlineCap(file.name, file.size)) return singleLine;
+    if (isImage(file.name)) {
+      const height =
+        inlineImageFrame(file.imageDimensions)?.height ??
+        (message.fromMe ? 144 : 240);
+      return insets + Math.round(height);
+    }
+    return isVideo(file.name) ? insets + 180 : singleLine;
+  });
+}
 
 export const messageRowKey = (message: ChatMessage, index: number) =>
   message.clientId ?? message.id ?? `pending-${index}`;
