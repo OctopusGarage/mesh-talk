@@ -3,7 +3,7 @@ const scope = self.registration.scope;
 const prefix = "mesh-talk-pwa:" + scope + ":";
 const cacheName = prefix + "__SHELL_REVISION__";
 const files = [
-  "index.html",
+  "./",
   "app.js",
   "device.js",
   "enroll.js",
@@ -47,7 +47,7 @@ self.addEventListener("fetch", (event) => {
   const { request } = event;
   if (request.method !== "GET") return;
   const url =
-    request.mode === "navigate" && request.url === scope
+    request.mode === "navigate" && request.url === new URL("index.html", scope).href
       ? urls[0]
       : request.url;
   if (!urls.includes(url)) return;

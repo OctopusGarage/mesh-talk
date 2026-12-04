@@ -93,6 +93,9 @@ try {
     createServer(tls, async (req, res) => {
       const match = /^\/mesh-talk\/pwa\/([a-z0-9.-]*)$/i.exec(req.url);
       if (!match || match[1].startsWith(".")) return res.writeHead(404).end();
+      if (match[1] === "index.html") {
+        return res.writeHead(307, { Location: "/mesh-talk/pwa/" }).end();
+      }
       const name = match[1] || "index.html";
       const types = {
         js: "application/javascript",
