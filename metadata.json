@@ -3,14 +3,30 @@
   "checkpoint_id": "01M90637Q4FKAJWC06SE2HZWGG",
   "strategy": "manual-commit",
   "branch": "perf/idle-evidence",
-  "checkpoints_count": 4,
+  "checkpoints_count": 10,
   "files_touched": [
+    "crates/mesh-talk-core/src/eventlog/repository/order/combined.rs",
+    "crates/mesh-talk-core/src/eventlog/repository/order/combined/incremental.rs",
+    "crates/mesh-talk-core/src/eventlog/repository/order/tests.rs",
+    "crates/mesh-talk-core/src/node/node_tests.rs",
+    "crates/mesh-talk-core/src/node/queries.rs",
+    "crates/mesh-talk-core/validation.json",
+    "docs/ai-coding-reliability.md",
     "docs/decisions.md",
     "docs/help/topics/backup.md",
     "docs/help/topics/history.md",
     "docs/help/topics/link-devices.md",
+    "docs/module-boundaries.md",
     "docs/performance-requirements.md",
-    "frontend/validation.json"
+    "frontend/src/components/identity/IdentityGlyph.tsx",
+    "frontend/src/components/ui/avatar.test.ts",
+    "frontend/src/store/chat.ts",
+    "frontend/src/store/conversationHistory.test.ts",
+    "frontend/src/store/conversationState.ts",
+    "frontend/validation.json",
+    "src-tauri/src/chat_commands/state.rs",
+    "src-tauri/src/lib.rs",
+    "src-tauri/validation.json"
   ],
   "sessions": [
     {
@@ -19,25 +35,32 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 374271,
+    "input_tokens": 577858,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 44940288,
-    "output_tokens": 115570,
-    "api_call_count": 319,
+    "cache_read_tokens": 48607616,
+    "output_tokens": 120933,
+    "api_call_count": 340,
     "subagent_tokens_complete": true
   },
   "redaction": {
-    "replacements": 29,
+    "replacements": 206,
     "layers": {
-      "betterleaks": 7,
+      "betterleaks": 13,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 6,
       "credentialed_uri": 2,
-      "entropy": 23,
+      "entropy": 201,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
