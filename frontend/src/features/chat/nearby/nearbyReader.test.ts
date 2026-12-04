@@ -1,0 +1,44 @@
+import { expect, it, vi } from "vitest";
+import { createNearbyReader } from "./nearbyReader";
+
+it("shows the local snapshot before requesting summaries and coalesces discovery", async () => {
+  const order: string[] = [];
+  const snapshot = vi.fn(async () => {
+    order.push("local");
+    return ["a", "a", "b"];
+  });
+  const refresh = vi.fn(async (peer: string) => {
+    order.push(peer);
+  });
+  const reader = createNearbyReader(snapshot, refresh, () => true, vi.fn());
+  await Promise.all([reader.run(true), reader.run(false), reader.run(false)]);
+  expect(order[0]).toBe("local");
+  expect(refresh.mock.calls.flat()).toEqual(["a", "b"]);
+  snapshot.mockResolvedValue(["b", "c"]);
+  await reader.run(false);
+  expect(refresh.mock.calls.flat()).toEqual(["a", "b", "c"]);
+  await reader.run(true);
+  expect(refresh.mock.calls.flat()).toEqual(["a", "b", "c", "b", "c"]);
+});
+
+it("stops dispatching requests when a view retires during a fetch", async () => {
+  let current = true;
+  const snapshot = vi.fn(async () => ["a", "b"]);
+  const refresh = vi.fn(async () => {
+    current = false;
+  });
+  const reader = createNearbyReader(snapshot, refresh, () => current, vi.fn());
+  await reader.run(true);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(snapshot).toHaveBeenCalledTimes(1);
+});
+
+it("revalidates a reconnected device even when its identity remains in the eligible set", async () => {
+  const snapshot = vi.fn(async () => ["a", "b"]);
+  const refresh = vi.fn(async (_device: string) => {});
+  const reader = createNearbyReader(snapshot, refresh, () => true, vi.fn());
+  await reader.run(true);
+  reader.forget("a");
+  await reader.run(false);
+  expect(refresh.mock.calls.flat()).toEqual(["a", "b", "a"]);
+});

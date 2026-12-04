@@ -980,6 +980,10 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        if first == mesh_talk_protocol::forum::PROBE {
+            self.serve_forum(&mut channel).await;
+            return;
+        }
         if let Some(request) = super::channel_account_bootstrap::AccountGroupRequest::decode(&first)
         {
             self.serve_account_group_request(&mut channel, request)

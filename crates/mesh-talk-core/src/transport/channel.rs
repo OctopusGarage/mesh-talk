@@ -440,6 +440,10 @@ impl SecureChannel<tokio::net::TcpStream> {
         self.stream.peek(&mut byte).await.map(|_| ())
     }
 
+    pub(crate) fn tcp_local_addr(&self) -> std::io::Result<std::net::SocketAddr> {
+        self.stream.local_addr()
+    }
+
     pub(crate) fn tcp_peer_addr(&self) -> std::io::Result<std::net::SocketAddr> {
         self.stream.peer_addr()
     }

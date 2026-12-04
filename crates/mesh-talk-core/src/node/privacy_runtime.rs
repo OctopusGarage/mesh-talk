@@ -112,6 +112,14 @@ impl PrivacyControl {
 fn denied() -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, "privacy operation denied")
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialPurpose {
+    Ordinary,
+    Interactive,
+    MailboxWatch,
+    ExactLan,
+}
+
 impl Node {
     pub(super) fn profile_policy_wake(&self) -> ProfilePolicyWake<'_> {
         ProfilePolicyWake {
@@ -1525,8 +1533,7 @@ impl Node {
             addr,
             expected,
             priority,
-            false,
-            false,
+            DialPurpose::Ordinary,
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1544,8 +1551,7 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            false,
-            false,
+            DialPurpose::Ordinary,
             admission,
         )
         .await
@@ -1562,8 +1568,7 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            true,
-            false,
+            DialPurpose::Interactive,
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1580,8 +1585,22 @@ impl Node {
             addr,
             expected,
             super::session_pool::AuthenticationPriority::Ordinary,
-            false,
-            true,
+            DialPurpose::MailboxWatch,
+            super::session_pool::AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
+
+    pub(in crate::node) async fn forum_dial(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            DialPurpose::ExactLan,
             super::session_pool::AuthenticationAdmission::Backpressure,
         )
         .await
@@ -1592,8 +1611,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        interactive: bool,
-        watch: bool,
+        purpose: DialPurpose,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         // One caller owns every route attempt and the disclosure lease. Keep
@@ -1601,7 +1619,7 @@ impl Node {
         // fresh full deadline for each capacity wait or candidate wave.
         tokio::time::timeout(
             super::route_timing::MAX_AUTHENTICATION_DEADLINE,
-            self.privacy_dial_inner(addr, expected, priority, interactive, watch, admission),
+            self.privacy_dial_inner(addr, expected, priority, purpose, admission),
         )
         .await
         .map_err(|_| TransportError::Noise("dial deadline exceeded".into()))?
@@ -1612,8 +1630,7 @@ impl Node {
         addr: std::net::SocketAddr,
         expected: &PublicIdentity,
         priority: super::session_pool::AuthenticationPriority,
-        interactive: bool,
-        watch: bool,
+        purpose: DialPurpose,
         admission: super::session_pool::AuthenticationAdmission,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
@@ -1647,7 +1664,13 @@ impl Node {
         }
         #[cfg(test)]
         self.trace_account_client(expected, || "dial_policy_admitted".into());
-        let candidates = self.privacy_route_candidates(addr, expected, announce.as_ref());
+        let interactive = purpose == DialPurpose::Interactive;
+        let watch = purpose == DialPurpose::MailboxWatch;
+        let candidates = if purpose == DialPurpose::ExactLan {
+            vec![addr]
+        } else {
+            self.privacy_route_candidates(addr, expected, announce.as_ref())
+        };
         // A departed LAN endpoint may still accept TCP through a proxy/TUN but
         // never complete Noise. Give a second verified candidate a turn after
         // 200ms instead of serially spending a whole handshake deadline there.
@@ -1722,6 +1745,10 @@ impl Node {
                             });
                             stream.set_nodelay(true)?;
                             crate::transport::net::set_tcp_keepalive(&stream);
+                            if purpose == DialPurpose::ExactLan
+                                && (!self.forum_host_available() || !self.forum_physical_link(stream.local_addr()?, stream.peer_addr()?)) {
+                                return Err(TransportError::AdmissionDenied);
+                            }
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_noise_begin".into());

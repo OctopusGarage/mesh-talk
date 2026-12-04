@@ -1209,6 +1209,68 @@ mod tests {
         );
     }
 
+    #[test]
+    fn registered_nearby_posts_keep_local_edits_owner_scoped() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        let open = json!({"owner":"alice","view":"first","open":true});
+        let board = || {
+            fixture
+                .invoke("nearby_board", json!({"owner":"alice","view":"first"}))
+                .unwrap()
+        };
+        assert_eq!(
+            fixture.invoke("nearby_board", open.clone()).unwrap()["sharing"],
+            false
+        );
+        assert!(
+            fixture
+                .invoke("nearby_write", json!({"owner":"bob","body":"wrong user"}))
+                .is_err()
+        );
+        fixture
+            .invoke("nearby_write", json!({"owner":"alice","body":"first post"}))
+            .unwrap();
+        let post = board()["posts"][0].clone();
+        let read = json!({"owner":"alice","view":"first","device":post["device"],"id":post["id"]});
+        assert_eq!(
+            fixture.invoke("nearby_read", read.clone()).unwrap()["body"],
+            "first post"
+        );
+        fixture
+            .invoke(
+                "nearby_write",
+                json!({"owner":"alice","id":post["id"],"revision":1,"body":"edited"}),
+            )
+            .unwrap();
+        assert!(
+            fixture
+                .invoke(
+                    "nearby_write",
+                    json!({"owner":"alice","id":post["id"],"revision":1,"body":"stale"})
+                )
+                .is_err()
+        );
+        fixture
+            .invoke("nearby_share", json!({"owner":"alice","enabled":true}))
+            .unwrap();
+        assert_eq!(board()["sharing"], true);
+        fixture
+            .invoke(
+                "nearby_write",
+                json!({"owner":"alice","id":post["id"],"revision":2,"body":null}),
+            )
+            .unwrap();
+        assert!(board()["posts"].as_array().unwrap().is_empty());
+        assert!(fixture.invoke("nearby_read", read).is_err());
+        fixture.invoke("nearby_close", open).unwrap();
+        assert!(
+            fixture
+                .invoke("nearby_board", json!({"owner":"alice","view":"first"}))
+                .is_err()
+        );
+    }
+
     struct Fixture {
         root: tempfile::TempDir,
         app_state: AppState,
@@ -1282,6 +1344,12 @@ mod tests {
                     root.path().join("settings.json"),
                 ))
                 .invoke_handler(tauri::generate_handler![
+                    crate::chat_commands::nearby_board,
+                    crate::chat_commands::nearby_close,
+                    crate::chat_commands::nearby_read,
+                    crate::chat_commands::nearby_refresh,
+                    crate::chat_commands::nearby_write,
+                    crate::chat_commands::nearby_share,
                     crate::chat_commands::search,
                     crate::chat_commands::channel_history,
                     crate::chat_commands::read_file,

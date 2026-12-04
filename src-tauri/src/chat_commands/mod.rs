@@ -13,6 +13,8 @@ mod files;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux_screenshot;
 mod messaging;
+mod nearby;
+pub use nearby::*;
 mod models;
 mod platform;
 mod presence;

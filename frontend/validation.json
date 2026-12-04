@@ -2,6 +2,33 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-nearby-posts",
+      "paths": [
+        "frontend/src/features/chat/nearby/",
+        "frontend/src/lib/api/nearby.ts",
+        "frontend/src/features/chat/Sidebar.tsx"
+      ],
+      "frontend": [
+        "src/features/chat/nearby/NearbyDialog.test.ts",
+        "src/features/chat/nearby/nearbyReader.test.ts",
+        "src/features/chat/Sidebar.test.ts",
+        "src/lib/localeParity.test.ts"
+      ],
+      "capability": {
+        "summary": "Browse, publish and withdraw nearby posts in the unlocked desktop session.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Opening displays local posts before contacting peers. Closing releases the board and suppresses queued and retired reader results.",
+            "reference": "docs/ai-coding-reliability.md#r06-exact-authority-and-stale-completions"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify offline cached text, LAN-only discovery, share pause, account changes and window dismissal with native desktop sessions."
+      ]
+    },
+    {
       "id": "frontend-code-blocks",
       "paths": [
         "frontend/src/lib/codeBlock.ts",

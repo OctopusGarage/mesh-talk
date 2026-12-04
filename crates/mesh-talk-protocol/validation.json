@@ -2,6 +2,30 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "protocol-nearby-posts",
+      "paths": [
+        "crates/mesh-talk-protocol/src/forum.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-protocol",
+          "filters": [
+            "forum::tests::"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Publish device-authored nearby text and retain private verified reader copies in Mesh Talk.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          }
+        ]
+      }
+    },
+    {
       "id": "application-protocol-compatibility",
       "paths": [
         "crates/mesh-talk-protocol/"

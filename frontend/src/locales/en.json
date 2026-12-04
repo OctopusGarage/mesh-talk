@@ -1,4 +1,25 @@
 {
+  "nearby": {
+    "previous": "Previous page",
+    "next": "Next page",
+    "title": "Nearby posts",
+    "audience": "When sharing is on, people on your current local network can read your posts. If you change networks, the audience changes. Pausing sharing keeps your originals and readers’ saved copies.",
+    "sharing": "Share my posts on this network",
+    "refresh": "Refresh",
+    "text": "Post text",
+    "publish": "Publish",
+    "stale": "Showing a previously saved revision. Reopen this post when the author is available to get the update.",
+    "back": "Back to posts",
+    "confirm": "Confirm withdrawal",
+    "edit": "Edit",
+    "withdraw": "Withdraw",
+    "compose": "Write a post",
+    "empty": "No nearby posts yet.",
+    "own": "From this device",
+    "cached": "Saved for offline reading",
+    "index": "Author must be reachable to read",
+    "older": "Older posts from {{author}}"
+  },
   "whiteboard": {
     "title": "Whiteboard",
     "invite": "Start whiteboard",

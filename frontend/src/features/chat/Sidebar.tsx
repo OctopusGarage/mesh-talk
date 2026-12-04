@@ -3,6 +3,7 @@ import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { canManageChannel } from "./channelPermissions";
+import { NearbyDialog } from "./nearby/NearbyDialog";
 import { FavoritesDialog } from "./favorites/FavoritesDialog";
 import { useEffect, useMemo, useState } from "react";
 import { Network, Radar, Wifi, WifiOff, X } from "lucide-react";
@@ -277,6 +278,10 @@ export function Sidebar() {
         </div>
         <SearchDialog />
         <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
+        <NearbyDialog
+          key={`nearby:${owner}:${generation}:${favoritesScope}`}
+          ready={ready && !!owner}
+        />
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
 

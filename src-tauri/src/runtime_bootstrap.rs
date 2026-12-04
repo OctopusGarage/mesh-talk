@@ -146,6 +146,12 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
         .await
         {
             Ok(runtime) => {
+                let session = integration_state.session().clone();
+                let generation = authority.lease.generation();
+                let lock = integration_state.app_lock().clone();
+                runtime.handle().set_forum_host_guard(move || {
+                    session.generation() == generation && !lock.is_locked()
+                });
                 let _ = authority.current(|_| {
                     if runtime
                         .handle()

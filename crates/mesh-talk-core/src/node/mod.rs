@@ -70,7 +70,11 @@ pub(crate) mod dm_envelope;
 pub(crate) mod dm_ratchet;
 pub(crate) mod expiry_policy;
 pub(crate) mod favorites;
+mod forum;
+mod forum_local;
+mod forum_store;
 mod forwarding;
+pub use forum_local::{NearbyEntry, NearbyPost};
 pub use forwarding::{
     ForwardBatch, ForwardInspection, ForwardItem, ForwardRequest, ForwardResult, ForwardTarget,
 };

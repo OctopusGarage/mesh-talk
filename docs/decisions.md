@@ -381,3 +381,10 @@ the watch token. The indexed post office adapts its storage to the existing
 mailbox service port. Participant sessions own request policy and response
 validation. Preserve connection-scoped negotiation, resource admission and
 legacy fallback when changing either side.
+
+## Keep nearby publishing in Mesh Talk
+
+Nearby Posts uses Mesh Talk accounts and Foundation-backed secure sessions.
+The author serves retained text on the current eligible LAN after opting in.
+Readers keep private offline caches. The publishing device remains the sole
+source for updates and withdrawals in this version. See [Nearby posts](communication-channels.md#nearby-posts).

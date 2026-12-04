@@ -2,6 +2,38 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-nearby-posts",
+      "paths": [
+        "crates/mesh-talk-core/src/node/forum.rs",
+        "crates/mesh-talk-core/src/node/forum/",
+        "crates/mesh-talk-core/src/node/forum_local.rs",
+        "crates/mesh-talk-core/src/node/forum_store.rs",
+        "crates/mesh-talk-core/src/node/forum_store/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::forum::tests::",
+            "node::forum_store::tests::"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Publish device-authored nearby text and retain private verified reader copies in Mesh Talk.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          }
+        ]
+      },
+      "escalation": [
+        "Exercise two physical LAN devices and a routed-only peer, then pause sharing, move networks and verify cached reads after restart."
+      ]
+    },
+    {
       "id": "core-account-message-actions",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",

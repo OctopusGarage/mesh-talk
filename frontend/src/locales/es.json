@@ -1,4 +1,25 @@
 {
+  "nearby": {
+    "previous": "Página anterior",
+    "next": "Página siguiente",
+    "title": "Publicaciones cercanas",
+    "audience": "Al activar el uso compartido, las personas de tu red local pueden leer tus publicaciones. La audiencia cambia al cambiar de red. Al pausar, se conservan tus originales y las copias guardadas por los lectores.",
+    "sharing": "Compartir mis publicaciones en esta red",
+    "refresh": "Actualizar",
+    "text": "Texto de la publicación",
+    "publish": "Publicar",
+    "stale": "Se muestra una versión guardada. Vuelve a abrir la publicación cuando el autor esté disponible para actualizarla.",
+    "back": "Volver a las publicaciones",
+    "confirm": "Confirmar retirada",
+    "edit": "Editar",
+    "withdraw": "Retirar",
+    "compose": "Escribir una publicación",
+    "empty": "Aún no hay publicaciones cercanas.",
+    "own": "De este dispositivo",
+    "cached": "Guardada para leer sin conexión",
+    "index": "Para leerla es necesario conectarse con el autor",
+    "older": "Publicaciones anteriores de {{author}}"
+  },
   "whiteboard": {
     "title": "Pizarra",
     "invite": "Iniciar pizarra",

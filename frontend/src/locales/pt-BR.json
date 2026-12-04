@@ -1,4 +1,25 @@
 {
+  "nearby": {
+    "previous": "Página anterior",
+    "next": "Próxima página",
+    "title": "Publicações próximas",
+    "audience": "Ao ativar o compartilhamento, as pessoas na sua rede local podem ler suas publicações. O público muda quando você troca de rede. Pausar o compartilhamento preserva os originais e as cópias salvas pelos leitores.",
+    "sharing": "Compartilhar minhas publicações nesta rede",
+    "refresh": "Atualizar",
+    "text": "Texto da publicação",
+    "publish": "Publicar",
+    "stale": "Esta é uma versão salva anteriormente. Abra a publicação novamente quando o autor estiver disponível para atualizá-la.",
+    "back": "Voltar às publicações",
+    "confirm": "Confirmar retirada",
+    "edit": "Editar",
+    "withdraw": "Retirar",
+    "compose": "Escrever publicação",
+    "empty": "Nenhuma publicação próxima ainda.",
+    "own": "Deste dispositivo",
+    "cached": "Salva para leitura offline",
+    "index": "É preciso se conectar ao autor para ler",
+    "older": "Publicações mais antigas de {{author}}"
+  },
   "whiteboard": {
     "title": "Quadro branco",
     "invite": "Iniciar quadro branco",

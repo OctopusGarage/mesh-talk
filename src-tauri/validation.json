@@ -2,6 +2,31 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "desktop-nearby-posts",
+      "paths": [
+        "src-tauri/src/chat_commands/nearby.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "registered_nearby_posts_keep_local_edits_owner_scoped",
+            "replacing_or_closing_a_board_cancels_only_its_readers"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Publish device-authored nearby text and retain private verified reader copies in Mesh Talk.",
+        "guide": "docs/communication-channels.md#nearby-posts",
+        "invariants": [
+          {
+            "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
+            "reference": "docs/communication-channels.md#nearby-posts"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-whiteboard-export",
       "paths": [
         "src-tauri/src/chat_commands/whiteboard.rs",

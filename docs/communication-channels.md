@@ -112,3 +112,25 @@ Exercise offline topology changes with the ignored `post_office_offline` and
 [browser media test](../frontend/e2e/call-media.spec.ts) alongside the
 authenticated signaling loopback. The browser harness substitutes signaling
 and supplies generated media devices.
+
+## Nearby posts
+
+The publishing device owns each plain-text post and its signed revisions.
+An unlocked Mesh Talk participant can publish locally while alone. Explicitly
+enabling sharing lets compatible nearby devices read the retained posts,
+including after the author changes LANs. Pausing sharing preserves originals.
+Only the publishing device edits or withdraws its posts. The author board is
+separate from group membership, chat history and mailbox custody.
+
+Readers discover candidate authors from fresh LAN observations and negotiate
+support on the existing authenticated TCP transport. The serving and requesting
+nodes check current interface scope, peer identity and privacy policy. Opening
+or refreshing the board requests bounded summary pages. Selecting a post
+retrieves the signed revision's text. The per-account reader cache never serves
+posts to another participant. Local commit proves publication; recipient counts
+and read receipts are outside this operation.
+
+A successful refresh reconciles previously seen revisions even when a post
+has fallen outside the newest page. An interrupted body update preserves the
+last verified text. A received withdrawal removes it. Offline readers can
+retain old text until they reconnect or local cache cleanup runs.
