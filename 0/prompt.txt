@@ -1,0 +1,5 @@
+基于最新的origin/main 分支，开始实现，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+This thread's goal is already set. Do not call create_goal. Start working on it now: 实现并验证第一版直接可用的MVP版本，continue；continue；continue；continue；continue；continue；continue；
