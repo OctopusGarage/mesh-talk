@@ -108,6 +108,7 @@
         "scripts/release/delta_assets.py",
         "scripts/diagnostics/release-delta.test.mjs",
         "src-tauri/examples/delta-artifact.rs",
+        "src-tauri/wix/main.wxs",
         "scripts/ci/required-checks.mjs"
       ],
       "node": [
@@ -179,7 +180,7 @@
             "reference": "docs/updates.md#free-updater-signing-setup"
           },
           {
-            "name": "Manual ZIPs contain only native installers, self-contained SHA256SUMS and optional UPDATER_SHA256SUMS manifests of at most 64 KiB each, never duplicate updater payloads. Both macOS ZIP and DMG sizes must independently stay within the reviewed 24 MiB budget.",
+            "name": "Manual ZIPs contain only native installers, self-contained SHA256SUMS and optional UPDATER_SHA256SUMS manifests of at most 64 KiB each, never duplicate updater payloads. Both macOS ZIP and DMG sizes must independently stay within the reviewed 24 MiB budget. Convert ARM64 to ULMO and Intel to UDBZ before signing, verify the image and retain the smaller valid installer. Linux release AppImages must contain the stripped executable. Windows MSI retains the upstream WiX install semantics with high cabinet compression.",
             "reference": "docs/updates.md#manual-package-size-budgets"
           },
           {
