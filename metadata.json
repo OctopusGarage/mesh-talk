@@ -3,7 +3,7 @@
   "checkpoint_id": "01M90NPR5MHC33FJ0EE9396FVM",
   "strategy": "manual-commit",
   "branch": "perf/idle-evidence",
-  "checkpoints_count": 46,
+  "checkpoints_count": 47,
   "files_touched": [
     ".github/workflows/ci.yml",
     ".github/workflows/e2e-backend.yml",
@@ -27,6 +27,7 @@
     "crates/mesh-talk-core/src/node/file_completion.rs",
     "crates/mesh-talk-core/src/node/filebook.rs",
     "crates/mesh-talk-core/src/node/files.rs",
+    "crates/mesh-talk-core/src/node/files/image_frame.rs",
     "crates/mesh-talk-core/src/node/files/reception.rs",
     "crates/mesh-talk-core/src/node/forwarding.rs",
     "crates/mesh-talk-core/src/node/node.rs",
@@ -157,8 +158,10 @@
     "src-tauri/src/chat_commands/models.rs",
     "src-tauri/src/events.rs",
     "src-tauri/src/events/presentation.rs",
+    "src-tauri/src/legacy_icon_wait.json",
     "src-tauri/tauri.conf.json",
-    "src-tauri/validation.json"
+    "src-tauri/validation.json",
+    "src-tauri/wix/main.wxs"
   ],
   "sessions": [
     {
@@ -202,24 +205,31 @@
       "compact_transcript": "/5/transcript.jsonl",
       "content_hash": "/5/content_hash.txt",
       "prompt": "/5/prompt.txt"
+    },
+    {
+      "metadata": "/6/metadata.json",
+      "transcript": "/6/full.jsonl",
+      "compact_transcript": "/6/transcript.jsonl",
+      "content_hash": "/6/content_hash.txt",
+      "prompt": "/6/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 566100,
+    "input_tokens": 808421,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 67993216,
-    "output_tokens": 54781,
-    "api_call_count": 483
+    "cache_read_tokens": 68235008,
+    "output_tokens": 55359,
+    "api_call_count": 485
   },
   "redaction": {
-    "replacements": 14516,
+    "replacements": 14682,
     "layers": {
-      "betterleaks": 13,
+      "betterleaks": 17,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 15,
       "credentialed_uri": 2,
-      "entropy": 14510,
+      "entropy": 14672,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
