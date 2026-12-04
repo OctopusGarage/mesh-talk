@@ -2,6 +2,10 @@ import {
   concealmentKey,
   useConcealmentLookup,
 } from "@/store/messageConcealment";
+import { decodeStickerMedia } from "@/lib/stickerMedia";
+import { inlineImageFrame } from "@/lib/imageDimensions";
+import { isImage, isVideo } from "@/lib/mediaTypes";
+import { withinInlineCap } from "./mediaFile";
 import { isTauri } from "@tauri-apps/api/core";
 import { LanReviewDialog } from "./LanReviewDialog";
 import type { FavoriteSource } from "@/lib/api/messageFavorites";
@@ -373,6 +377,46 @@ export function ConversationView() {
   const bootFailed = useChat((s) => s.bootFailed);
   const myName = useAuth((s) => s.user?.display_name || s.user?.username || "");
 
+  // Seed the virtualizer before its first mount. Extrapolating a text row
+  // across unseen images makes upward scroll compensation move visible rows.
+  const heightEstimates = useMemo(() => {
+    if (!messages.some((m) => m.file?.media)) return undefined;
+    return messages.map((message, index) => {
+      const previous = messages[index - 1];
+      const grouped =
+        previous &&
+        previous.who === message.who &&
+        previous.fromMe === message.fromMe &&
+        !message.recalled &&
+        !previous.recalled &&
+        Math.abs(message.wallClock - previous.wallClock) < 300_000;
+      // Single-line bubble, row padding and receipt. Measurements take over
+      // for wrapped text, replies, day separators and channel author labels.
+      const rowInsets = grouped ? 36 : 44;
+      const file = message.file;
+      if (
+        !message.recalled &&
+        (message.sticker || (file && decodeStickerMedia(file)))
+      )
+        return 128 + rowInsets;
+      if (
+        file?.media &&
+        !message.protection &&
+        !message.recalled &&
+        withinInlineCap(file.name, file.size)
+      ) {
+        if (isImage(file.name)) {
+          const height =
+            inlineImageFrame(file.imageDimensions)?.height ??
+            (message.fromMe ? 144 : 240);
+          return Math.round(height) + rowInsets;
+        }
+        if (isVideo(file.name)) return 180 + rowInsets;
+      }
+      // The measured single-line text body is 41px, plus the incoming border.
+      return (message.fromMe ? 41 : 43) + rowInsets;
+    });
+  }, [messages]);
   const viewport = useConversationViewport(
     key,
     messages,
@@ -810,6 +854,7 @@ export function ConversationView() {
             onClickCapture={viewport.onClickCapture}
             // A little tolerance so "at bottom" isn't lost to sub-pixel rounding.
             atBottomThreshold={48}
+            heightEstimates={heightEstimates}
             increaseViewportBy={400}
             itemContent={(i, m) => {
               if (m.announcement)

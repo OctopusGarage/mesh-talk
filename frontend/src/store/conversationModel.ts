@@ -56,6 +56,7 @@ export interface ChatMessage {
   recalledText?: string | null; // our own recalled text, for "re-edit"
   sticker?: string | null; // animated-sticker id when this message is a sticker
   file?: {
+    imageDimensions?: [number, number];
     name: string;
     size: number;
     mime: string;

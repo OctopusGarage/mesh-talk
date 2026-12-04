@@ -212,6 +212,7 @@ pub struct HistoryEntry {
 /// bytes by `file_conv`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHistoryInfo {
+    pub image_dimensions: Option<[u32; 2]>,
     /// The per-file conversation holding the chunk events (pass to `read_file`/`save_file`).
     pub file_conv: ConversationId,
     pub name: String,
@@ -391,6 +392,7 @@ pub struct Node {
     pub(in crate::node) operation_queries:
         Mutex<HashMap<super::AccountGroupOperationId, (u64, std::time::Instant)>>,
     pub(in crate::node) operation_seen: Mutex<HashMap<String, [u8; 32]>>,
+    pub(in crate::node) image_frame_capabilities: Mutex<super::files::ImageFrameCapabilities>,
     pub(in crate::node) group_operation_versions:
         Mutex<HashMap<String, super::account_documents::sync::GroupOperationSupport>>,
     pub(in crate::node) account_suppression:
@@ -1406,6 +1408,7 @@ impl Node {
             group_operations: Mutex::new(group_operations),
             account_document_updates,
             account_group_versions: Mutex::new(HashMap::new()),
+            image_frame_capabilities: Mutex::default(),
             group_operation_versions: Mutex::new(HashMap::new()),
             operation_epoch: rand_core::RngCore::next_u64(&mut rand_core::OsRng),
             operation_queries: Mutex::new(HashMap::new()),

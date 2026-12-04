@@ -110,7 +110,10 @@ impl Node {
                     row.conversation == entry.reference.group
                         && row.from == entry.reference.executor.device.user_id()
                         && row.wall_clock == event.wall_clock
-                        && row.plaintext == descriptor.manifest
+                        && crate::file::manifest::matches_image_projection(
+                            &descriptor.manifest,
+                            &row.plaintext,
+                        )
                 });
             if !has_card {
                 continue;

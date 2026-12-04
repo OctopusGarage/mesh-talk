@@ -74,6 +74,7 @@ function HistoryMedia({ message }: { message: ChatMessage }) {
     />
   ) : (
     <MediaPreview
+      imageDimensions={file.imageDimensions}
       readOnly
       fileConv={file.fileConv}
       name={file.name}

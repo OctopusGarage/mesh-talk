@@ -546,6 +546,7 @@ mod source_cache_tests {
             invalid.size = size;
             invalid.mime = mime.into();
             let wire = FileManifestV3 {
+                image_dimensions: None,
                 v2: invalid,
                 kind: FileKind::Media,
             }

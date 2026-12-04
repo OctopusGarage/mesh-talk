@@ -297,6 +297,14 @@ impl Node {
         log: &crate::eventlog::PersistentEventLog,
         state: &crate::channel::ChannelState,
     ) -> Result<(DeliveryTransaction, EventId), NodeError> {
+        let wrapped = if kind == EventKind::FileManifest
+            && crate::expiry::split(&wrapped).is_some_and(|(_, body)| body.starts_with(b"MFM5"))
+            && !self.channel_image_frame_current(state.members())
+        {
+            crate::file::manifest::legacy_image_projection(&wrapped).unwrap_or(wrapped)
+        } else {
+            wrapped
+        };
         let (payload, rotation, senders) = state
             .prepare_sender_message(&wrapped)
             .map_err(|e| NodeError::Channel(e.to_string()))?;

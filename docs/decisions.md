@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reserve inline image geometry before decoding
+
+Ordinary image messages use orientation-correct dimensions from the authenticated
+manifest when the audience supports them. Legacy messages reserve a stable frame
+across loading, decode, and virtualized remounts. Seed cold virtual-list row
+heights from that geometry. Waiting artwork can animate briefly inside its frame
+while determinate progress continues to reflect verified chunks. [Inline media presentation](module-boundaries.md#inline-media-presentation)
+owns the bounds, compatibility rules and display contract.
+
 ## Find or record a decision
 
 - Before reopening a question, scan the topic headings or search this file for

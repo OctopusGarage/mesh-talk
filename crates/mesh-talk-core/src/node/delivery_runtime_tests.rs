@@ -5440,6 +5440,7 @@ fn large_manifest_uses_compact_wire_format_before_staging_chunks() {
     );
     let size = 4 * 1024 * 1024 * 1024;
     let prospective = crate::file::FileManifestV3 {
+        image_dimensions: None,
         v2: crate::file::FileManifestV2 {
             name: "large-folder.tar".into(),
             size,
@@ -5460,6 +5461,7 @@ fn large_manifest_uses_compact_wire_format_before_staging_chunks() {
         super::files::compact_manifest_needed(
             &a.identity,
             &crate::file::FileManifestV3 {
+                image_dimensions: None,
                 v2: crate::file::FileManifestV2 {
                     size: 1024,
                     chunk_count: 1,
@@ -8006,6 +8008,7 @@ fn size_mismatch_file_fixture(
     let bytes = b"ab";
     let file = ConversationId::new([83; 32]);
     let manifest = crate::file::FileManifestV3 {
+        image_dimensions: None,
         v2: crate::file::FileManifestV2 {
             name: "size-mismatch.png".into(),
             size: declared_size,
@@ -10322,6 +10325,7 @@ async fn received_manifest_stays_saveable_after_reseed_and_restart() {
             chunk_hashes: vec![crate::file::chunk_hash(payload)],
         };
         let manifest = crate::file::FileManifestV3 {
+            image_dimensions: None,
             v2,
             kind: crate::file::FileKind::File,
         };

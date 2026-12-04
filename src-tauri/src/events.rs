@@ -497,6 +497,8 @@ impl<R: Runtime> ProgressThrottle<R> {
 #[derive(serde::Serialize, Clone)]
 pub struct FileReceivedEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_dimensions: Option<[u32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub received_via: Option<mesh_talk_core::node::ReceivedVia>,
     pub protection: Option<mesh_talk_core::node::MessageProtection>,
     pub expires_at_ms: Option<u64>,
@@ -564,6 +566,7 @@ pub(crate) fn channel_event(
 
 pub(crate) fn file_event(file: mesh_talk_core::node::ReceivedFile) -> FileReceivedEvent {
     FileReceivedEvent {
+        image_dimensions: file.image_dimensions,
         received_via: file.received_via,
         protection: file.protection,
         expires_at_ms: file.expires_at_ms,
@@ -1226,6 +1229,7 @@ mod notification_policy_tests {
             app.handle(),
             "owner",
             mesh_talk_core::node::ReceivedFile {
+                image_dimensions: None,
                 received_via: None,
                 protection: Some(mesh_talk_core::node::MessageProtection::Authenticate),
                 expires_at_ms: None,

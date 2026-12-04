@@ -3779,11 +3779,19 @@
     },
     {
       "id": "core-inline-media-preview",
-      "paths": ["crates/mesh-talk-core/src/node/files.rs"],
+      "paths": [
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/files/image_frame.rs",
+        "crates/mesh-talk-core/src/file/manifest.rs"
+      ],
       "rust": [
         {
           "package": "mesh-talk-core",
           "filters": [
+            "media_lands_in_durable_store_survives_prune_and_restart",
+            "two_nodes_transfer_a_file_in_a_channel",
+            "node::files::image_frame::tests::",
+            "file::manifest::tests::image_frame_",
             "node::files::bounded_preview_tests::",
             "node::files::indexed_file_payload_tests::bounded_preview_"
           ]

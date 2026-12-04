@@ -329,6 +329,7 @@ mod tests {
         );
         let id = mesh_talk_core::eventlog::ConversationId::new([2; 32]);
         let receipt = HostReception::File(mesh_talk_core::node::ReceivedFile {
+            image_dimensions: None,
             received_via: None,
             protection: None,
             expires_at_ms: None,
