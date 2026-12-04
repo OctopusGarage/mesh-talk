@@ -25,7 +25,10 @@ async function readMatch(lines, pattern) {
   let timer;
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(
-      () => reject(Error("Timed out waiting for node output")),
+      () =>
+        reject(
+          Error("Timed out waiting for node output matching " + pattern.source),
+        ),
       120000,
     );
   });
@@ -171,7 +174,11 @@ try {
     return nextMatch(/^(\{.*\})$/);
   }
   const invitation = await invite();
-  const context = await browser.newContext();
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
   context.setDefaultTimeout(15000);
   const page = await context.newPage();
   await page.goto(origin + "/mesh-talk/pwa/");
@@ -207,6 +214,7 @@ try {
     [
       "--name",
       "Recipient",
+      "--bridge-discovery",
       "--keystore",
       join(dir, "recipient/device"),
       "--password",
@@ -351,6 +359,12 @@ try {
     .getByText("Recipient confirmed delivery of 2 message(s).")
     .waitFor();
   assert.deepEqual(await pending(), []);
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth,
+    ),
+    true,
+  );
   const account = await page.evaluate(async () => {
     const { savedBinding } = await import("./device.js");
     const { fingerprint } = await import("./wire.js");
@@ -401,6 +415,27 @@ try {
   await page.getByRole("button", { name: "Send pending messages" }).click();
   await page
     .getByText("Recipient confirmed delivery of 1 message(s).")
+    .waitFor();
+  if (process.env.PWA_TEST_OFFICE === "1") {
+    const { verifyOffice } =
+      await import("./validation/pwa-office-fixture.mjs");
+    await verifyOffice(page, origin, tls, listen, gateway, {
+      peer,
+      peerLines,
+      readMatch,
+      account,
+      cert,
+    });
+    console.log(
+      "Passed browser deposit and incremental retrieval across Worker restart with the desktop gateway offline.",
+    );
+  }
+  const revoked = await page.locator("#device-id").innerText();
+  child.stdin.write("/pwa-revoke " + revoked.trim() + "\n");
+  await nextMatch(/(browser gateway access revoked)/);
+  await lookup(recipientId);
+  await page
+    .getByText("Gateway declined the request", { exact: true })
     .waitFor();
   console.log(
     "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a forged receipt, and offline reload.",

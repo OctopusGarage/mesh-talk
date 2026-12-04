@@ -166,7 +166,7 @@ export async function findRecipient(target) {
   return verifyRecipient(record, hex(targetBytes));
 }
 
-export async function submitEvent(row, peer) {
+export async function submitEvent(row, peer, control = false) {
   const id = unhex(row.eventId, 32);
   const { binding, device, nonce, signature } = await authorized(
     "mesh-talk-browser-submit-v1",
@@ -183,7 +183,14 @@ export async function submitEvent(row, peer) {
     !(await verify(
       bytes(peer.public.ed25519_pub, 32),
       unhex(receipt, 64),
-      join(utf8("mesh-talk-browser-delivered-v1"), id),
+      join(
+        utf8(
+          control
+            ? "mesh-talk-browser-control-accepted-v1"
+            : "mesh-talk-browser-delivered-v1",
+        ),
+        id,
+      ),
     ))
   ) {
     throw Error("Invalid recipient delivery receipt");

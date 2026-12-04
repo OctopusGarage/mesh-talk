@@ -1,0 +1,338 @@
+import { DurableObject } from "cloudflare:workers";
+import {
+  bytes,
+  digest,
+  hex,
+  join,
+  text,
+  verify,
+  verifyEnvelope,
+} from "./envelope.mjs";
+
+const retention = 7 * 86400000;
+const limit = 128 * 1024;
+const maximumRows = 256;
+const response = (body, status = 200) =>
+  Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+async function readBody(request) {
+  if (Number(request.headers.get("Content-Length")) > limit)
+    throw Error("Body too large");
+  const reader = request.body?.getReader();
+  if (!reader) throw Error("Missing body");
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel();
+      throw Error("Body too large");
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(new TextDecoder().decode(join(...chunks)));
+}
+const validId = (value) =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const mailboxId = (value) => validId(value) && value.startsWith("4d544633");
+async function nodeSignature(env, message) {
+  const secret = env.NODE_SIGNING_PKCS8;
+  if (!secret) throw Error("Post-office identity unavailable");
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    bytes(secret, secret.length / 2),
+    "Ed25519",
+    false,
+    ["sign"],
+  );
+  return hex(
+    new Uint8Array(await crypto.subtle.sign("Ed25519", key, text(message))),
+  );
+}
+const actions = [
+  "identity",
+  "grant",
+  "revoke",
+  "disable",
+  "challenge",
+  "deposit",
+  "read",
+];
+export default {
+  async fetch(request, env) {
+    const action = new URL(request.url).pathname.slice(4);
+    if (
+      new URL(request.url).pathname !== "/v1/" + action ||
+      !actions.includes(action)
+    )
+      return response({}, 404);
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== env.PWA_ORIGIN) return response({}, 403);
+    const cors = {
+      "Access-Control-Allow-Origin": env.PWA_ORIGIN,
+      "Access-Control-Allow-Methods": "POST",
+      "Access-Control-Allow-Headers": "Content-Type",
+      Vary: "Origin",
+    };
+    if (request.method === "OPTIONS")
+      return new Response(null, { status: 204, headers: cors });
+    if (request.method !== "POST") return response({}, 405);
+    const admin = ["grant", "revoke", "disable"].includes(action);
+    if (
+      admin &&
+      (origin ||
+        !/^Bearer [^ ]{32,}$/.test(
+          request.headers.get("Authorization") ?? "",
+        ) ||
+        !env.ADMIN_TOKEN_HASH ||
+        hex(await digest(text(request.headers.get("Authorization") ?? ""))) !==
+          env.ADMIN_TOKEN_HASH)
+    )
+      return response({}, 403);
+    let body;
+    try {
+      body = await readBody(request);
+    } catch {
+      return response({}, 400);
+    }
+    if (action === "identity") {
+      if (!validId(body?.client)) return response({}, 400);
+      const signature = await nodeSignature(
+        env,
+        ["mesh-talk-public-office-identity-v1", body.client].join("\n"),
+      );
+      return Response.json(
+        { signature },
+        { headers: { ...cors, "Cache-Control": "no-store" } },
+      );
+    }
+    // Cap object creation at provisioned accounts. The account is its root public key.
+    if (
+      !validId(body?.account) ||
+      !(env.ACCOUNT_KEYS ?? "").split(",").includes(body.account)
+    )
+      return response({}, 403);
+    const box = env.MAIL.getByName(body.account);
+    const [status, value] = await box.handle(action, body);
+    if (action === "deposit" && (status === 200 || status === 201)) {
+      value.signature = await nodeSignature(
+        env,
+        [
+          "mesh-talk-public-office-custody-v1",
+          body.account,
+          body.mailbox,
+          value.id,
+          value.cursor,
+          value.expires,
+        ].join("\n"),
+      );
+    }
+    return Response.json(value, {
+      status,
+      headers: { ...cors, "Cache-Control": "no-store" },
+    });
+  },
+};
+
+export class AccountMail extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(
+      "CREATE TABLE IF NOT EXISTS grants(device TEXT, mailbox TEXT, PRIMARY KEY(device,mailbox)); CREATE TABLE IF NOT EXISTS challenge(nonce TEXT PRIMARY KEY, device TEXT NOT NULL, expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS mail(cursor INTEGER PRIMARY KEY AUTOINCREMENT, mailbox TEXT NOT NULL, id TEXT UNIQUE NOT NULL, wire BLOB NOT NULL, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS mail_page ON mail(mailbox,cursor); CREATE TABLE IF NOT EXISTS rate(device TEXT PRIMARY KEY, window INTEGER, attempts INTEGER); CREATE TABLE IF NOT EXISTS settings(disabled INTEGER NOT NULL);",
+    );
+  }
+  async handle(action, b) {
+    const sql = this.sql;
+    if (action === "disable") {
+      this.ctx.storage.transactionSync(() => {
+        sql.exec("DELETE FROM grants");
+        sql.exec("DELETE FROM challenge");
+        sql.exec("DELETE FROM rate");
+        sql.exec("DELETE FROM settings");
+        sql.exec("INSERT INTO settings VALUES(1)");
+      });
+      return [200, {}];
+    }
+    if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
+      return [403, {}];
+    if (!validId(b.device)) return [400, {}];
+    if (action === "revoke") {
+      this.ctx.storage.transactionSync(() => {
+        sql.exec("DELETE FROM grants WHERE device=?", b.device);
+        sql.exec("DELETE FROM challenge WHERE device=?", b.device);
+        sql.exec("DELETE FROM rate WHERE device=?", b.device);
+      });
+      return [200, {}];
+    }
+    if (!mailboxId(b.mailbox)) return [400, {}];
+    if (action === "grant") {
+      if (b.role !== "bridge") {
+        if (
+          b.role !== "device" ||
+          typeof b.certificate !== "string" ||
+          !/^[a-f0-9]{128}$/.test(b.certificate) ||
+          !(await verify(
+            bytes(b.account, 32),
+            bytes(b.certificate, 64),
+            join(
+              text("mesh-talk-device-cert-v1"),
+              bytes(b.account, 32),
+              bytes(b.device, 32),
+            ),
+          ))
+        )
+          return [403, {}];
+        if (sql.exec("SELECT 1 FROM settings LIMIT 1").toArray().length)
+          return [403, {}];
+      }
+
+      if (sql.exec("SELECT COUNT(*) AS n FROM grants").one().n >= maximumRows)
+        return [429, {}];
+      sql.exec("INSERT OR IGNORE INTO grants VALUES(?,?)", b.device, b.mailbox);
+      return [200, {}];
+    }
+    const allowed = () =>
+      sql
+        .exec(
+          "SELECT 1 FROM grants WHERE device=? AND mailbox=?",
+          b.device,
+          b.mailbox,
+        )
+        .toArray().length === 1;
+    if (!allowed()) return [403, {}];
+    const now = Date.now();
+    if (action === "challenge") {
+      const window = Math.floor(now / 60000);
+      const count = sql
+        .exec(
+          "INSERT INTO rate(device,window,attempts) VALUES(?,?,1) ON CONFLICT(device) DO UPDATE SET attempts=CASE WHEN window=excluded.window THEN MIN(attempts+1,61) ELSE 1 END,window=excluded.window RETURNING attempts",
+          b.device,
+          window,
+        )
+        .one().attempts;
+      if (count > 60) return [429, {}];
+      sql.exec("DELETE FROM challenge WHERE expires<=?", now);
+      if (sql.exec("SELECT COUNT(*) AS n FROM challenge").one().n >= 128)
+        return [429, {}];
+      const nonce = hex(crypto.getRandomValues(new Uint8Array(32)));
+      sql.exec(
+        "INSERT INTO challenge VALUES(?,?,?)",
+        nonce,
+        b.device,
+        now + 30000,
+      );
+      return [200, { nonce }];
+    }
+    let payload, wire;
+    if (action === "deposit") {
+      if (typeof b.event !== "string" || b.event.length > limit - 1024)
+        return [400, {}];
+      try {
+        wire = bytes(b.event, b.event.length / 2);
+      } catch {
+        return [400, {}];
+      }
+      payload = hex(await digest(wire));
+    } else {
+      if (!Number.isSafeInteger(b.after) || b.after < 0) return [400, {}];
+      payload = String(b.after);
+    }
+    if (
+      !validId(b.nonce) ||
+      typeof b.signature !== "string" ||
+      !/^[a-f0-9]{128}$/.test(b.signature)
+    )
+      return [403, {}];
+    const canonical = [
+      "mesh-talk-public-office-v1",
+      action,
+      b.account,
+      b.device,
+      b.mailbox,
+      b.nonce,
+      payload,
+    ].join("\n");
+    if (
+      !(await verify(
+        bytes(b.device, 32),
+        bytes(b.signature, 64),
+        text(canonical),
+      ))
+    )
+      return [403, {}];
+    if (wire && !(await verifyEnvelope(wire, b.mailbox))) return [400, {}];
+    // Arm reclamation before admitting new mail, including process replacement
+    // immediately after the SQLite commit.
+    if (wire && (await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(now + retention);
+    // All checks below and the mutation run in one synchronous storage turn.
+    const answer = this.ctx.storage.transactionSync(() => {
+      if (
+        !allowed() ||
+        !sql
+          .exec(
+            "DELETE FROM challenge WHERE nonce=? AND device=? AND expires>? RETURNING nonce",
+            b.nonce,
+            b.device,
+            Date.now(),
+          )
+          .toArray().length
+      )
+        return [403, {}];
+      sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
+      if (!wire) {
+        const rows = sql
+          .exec(
+            "SELECT cursor,id,wire FROM mail WHERE mailbox=? AND cursor>? ORDER BY cursor LIMIT 1",
+            b.mailbox,
+            b.after,
+          )
+          .toArray();
+        return [
+          200,
+          {
+            items: rows.map((r) => ({
+              cursor: r.cursor,
+              id: r.id,
+              event: hex(new Uint8Array(r.wire)),
+            })),
+          },
+        ];
+      }
+      const id = hex(wire.subarray(0, 32));
+      const existing = sql
+        .exec("SELECT cursor,expires FROM mail WHERE id=?", id)
+        .toArray()[0];
+      if (existing) return [200, { id, ...existing }];
+      const usage = sql
+        .exec(
+          "SELECT COUNT(*) AS n, COALESCE(SUM(length(wire)),0) AS bytes FROM mail",
+        )
+        .one();
+      if (usage.n >= maximumRows || usage.bytes + wire.length > 4 * 1024 * 1024)
+        return [507, {}];
+      const receipt = sql
+        .exec(
+          "INSERT INTO mail(mailbox,id,wire,expires) VALUES(?,?,?,?) RETURNING cursor,expires",
+          b.mailbox,
+          id,
+          wire,
+          Date.now() + retention,
+        )
+        .one();
+      return [201, { id, ...receipt }];
+    });
+    if (wire && answer[0] < 300 && (await this.ctx.storage.getAlarm()) === null)
+      await this.ctx.storage.setAlarm(answer[1].expires);
+    return answer;
+  }
+  async alarm() {
+    this.sql.exec("DELETE FROM mail WHERE expires<=?", Date.now());
+    const next = this.sql
+      .exec("SELECT MIN(expires) AS due FROM mail")
+      .one().due;
+    if (next !== null) await this.ctx.storage.setAlarm(next);
+  }
+}

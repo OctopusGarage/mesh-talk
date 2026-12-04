@@ -391,3 +391,82 @@ relays, 130-member federation presence, legacy fallback, explicit trust rejectio
 three-relay forwarding, and encrypted file consent/completion. The network
 [reference](network-design-reference.md#implementation-and-evidence-tracker)
 records physical evidence and remaining acceptance gaps separately.
+
+## Browser access and public post office
+
+The phone encrypts its signed text event into the existing federated v3
+mailbox. Both endpoints derive the same mailbox identifier. A post office
+checks the signed outer envelope, deduplicates by outer event ID, and returns
+a signed custody receipt. Recipient delivery requires a separate proof from
+the destination device. Public forwarding is explicit in the mobile UI.
+
+### Provision an office
+
+1. Start with a paired phone and a verified recipient. In the phone's
+   **Post-office access** panel choose **Show mailbox grant details**. The grant
+   contains public keys, an account certificate, and the selected mailbox.
+   Provide it privately to the operator. Keeping the selected recipient on the
+   phone allows access while the desktop gateway is offline.
+2. For a native post office, save the approved grants as a JSON array. Start
+   the usual relay with `--post-office --office-http-port 8878
+   --office-http-grants /path/to/grants.json`. Proxy trusted HTTPS to that
+   loopback port. Restart after changing the file. Read its signing key on the
+   office host by POSTing JSON `{"client":"<64 lowercase hex digits>"}` to
+   `/v1/identity` on the loopback listener. Compare the returned `publicKey`
+   with the key entered on the phone. Native clients that exchange federated
+   mail enable bridge discovery and verify the remote device fingerprint for
+   automatic recovery.
+3. For an independently deployed public office, use
+   `services/public-post-office/`. Use Node 24.22 or another supported version
+   listed by its pinned Cloudflare CLI dependency. Run `npm ci`, `npm test`
+   and `npm run build`. The Worker uses a SQLite-backed Durable Object per
+   admitted account. The static GitHub Pages application and the Worker have
+   separate deployment lifecycles.
+4. Run `node office-cli.mjs keygen /private/directory/office-key.json` on
+   the operator host. Copy its printed Ed25519 public key to the phone through
+   a trusted channel. Configure the Worker secrets or bindings below before
+   publishing the build with the Cloudflare CLI. Keep operator credentials and
+   identity files outside the repository.
+
+| Worker setting | Value |
+| --- | --- |
+| `NODE_SIGNING_PKCS8` | Hex `pkcs8` from the private office key file |
+| `ADMIN_TOKEN_HASH` | Lowercase SHA-256 of the complete UTF-8 header value `Bearer <random-secret>`. Generate at least 32 random bytes for the secret. |
+| `ACCOUNT_KEYS` | Comma-separated lowercase account signing public keys from approved grants |
+| `PWA_ORIGIN` | Exact origin hosting the PWA, normally `https://octopusgarage.github.io` |
+
+On the public office, authorize the phone by POSTing the grant JSON to
+`/v1/grant` with the operator's bearer authorization header. This checks the
+account certificate and limits access to the approved mailbox. Operators can
+grant a transport identity `{"role":"bridge","account":"…","device":"…","mailbox":"…"}`
+for that same mailbox. POST `{"account":"…","device":"…"}` to `/v1/revoke`
+to revoke a device's grants and pending challenges. POST `{"account":"…"}`
+to `/v1/disable` to suspend that account and discard all its permissions.
+The service retains already accepted encrypted mail until its expiry deadline.
+
+### Exchange custody with a native office
+
+The bridge initiates both HTTPS connections from a host able to reach the
+native and public offices. Create a separate key with `office-cli.mjs keygen`,
+and grant its public key the bridge role for the same account and mailbox at
+both ends. A bridge cannot derive the inner message keys. Use this local JSON
+configuration, with paths relative to the configuration file:
+
+```json
+{
+  "keyFile": "bridge-key.json",
+  "cursorFile": "bridge-progress.json",
+  "account": "<account signing public key>",
+  "mailbox": "<federated mailbox ID>",
+  "local": { "url": "https://lan-office.example", "key": "<native office signing public key>" },
+  "remote": { "url": "https://public-office.example", "key": "<public office signing public key>" }
+}
+```
+
+Run `node office-cli.mjs bridge /path/to/bridge.json` when a route returns,
+or invoke it from the operator's scheduler. Each invocation transfers up to
+32 envelopes in each direction, verifies the target custody receipt, and saves
+progress after each confirmed transfer. Lost responses retry the deterministic
+outer ID. The public office allows 256 envelopes or 4 MiB per account, with
+seven-day expiry. Its storage alarm reclaims expired rows. The native office
+applies its existing retention and capacity policies.

@@ -19,13 +19,14 @@ use tokio::{
 pub(super) struct BackgroundTasks {
     pub handles: FuturesUnordered<JoinHandle<()>>,
     pub gateway: Option<(watch::Sender<bool>, JoinHandle<()>)>,
+    pub office_http: Option<(watch::Sender<bool>, JoinHandle<()>)>,
 }
 impl Drop for BackgroundTasks {
     fn drop(&mut self) {
         for task in self.handles.iter() {
             task.abort();
         }
-        if let Some((stop, task)) = &self.gateway {
+        for (stop, task) in [&self.gateway, &self.office_http].into_iter().flatten() {
             stop.send_replace(true);
             task.abort();
         }
@@ -36,7 +37,7 @@ impl BackgroundTasks {
         for task in self.handles.iter() {
             task.abort();
         }
-        if let Some((stop, _)) = &self.gateway {
+        for (stop, _) in [&self.gateway, &self.office_http].into_iter().flatten() {
             stop.send_replace(true);
         }
     }
@@ -47,6 +48,10 @@ impl BackgroundTasks {
                     Some(Err(error))=>format!("discovery owner failed: {error}"),
                     _=>"discovery owner exited unexpectedly".into(),
                 })
+            }
+            result=async {match self.office_http.as_mut(){Some((_,task))=>task.await,None=>std::future::pending().await}}=>{
+                self.office_http.take();
+                std::io::Error::other(match result {Ok(())=>"mailbox HTTP owner exited unexpectedly".into(),Err(error)=>format!("mailbox HTTP owner failed: {error}")})
             }
             result=async {match self.gateway.as_mut(){Some((_,task))=>task.await,None=>std::future::pending().await}}=>{
                 self.gateway.take();
@@ -77,6 +82,13 @@ impl BackgroundTasks {
         {
             failure
                 .get_or_insert_with(|| std::io::Error::other(format!("gateway shutdown: {error}")));
+        }
+        if let Some((_, task)) = self.office_http.take()
+            && let Err(error) = task.await
+        {
+            failure.get_or_insert_with(|| {
+                std::io::Error::other(format!("mailbox HTTP shutdown: {error}"))
+            });
         }
         match failure {
             Some(error) => Err(error),

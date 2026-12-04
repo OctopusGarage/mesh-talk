@@ -8,21 +8,84 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+struct Grants {
+    file: crate::storage::record_log::EncryptedRecordLog<PublicIdentity>,
+    devices: Vec<PublicIdentity>,
+}
 pub struct BrowserAccess {
+    grants: tokio::sync::RwLock<Grants>,
     node: Arc<Node>,
     challenges: Mutex<HashMap<[u8; 32], Instant>>,
 }
 
 impl BrowserAccess {
-    pub fn new(node: Arc<Node>) -> Self {
-        Self {
-            node,
-            challenges: Mutex::new(HashMap::new()),
+    pub fn open(
+        node: Arc<Node>,
+        directory: &std::path::Path,
+        password: &str,
+    ) -> Result<Self, super::NodeError> {
+        let path = directory.join(format!("browser-access-{}.log", node.account_id()));
+        let (file, devices) =
+            crate::storage::record_log::EncryptedRecordLog::open(&path, password, b"MTBWG1")?;
+        if devices.len() > 64 {
+            return Err(super::NodeError::InvalidInput(
+                "browser grant limit exceeded".into(),
+            ));
         }
+        Ok(Self {
+            node,
+            grants: tokio::sync::RwLock::new(Grants { file, devices }),
+            challenges: Mutex::default(),
+        })
     }
-
-    pub fn node(&self) -> &Node {
-        &self.node
+    pub async fn enroll(
+        &self,
+        device: PublicIdentity,
+        signature: [u8; 64],
+    ) -> Result<crate::identity::account::DeviceCertificate, super::NodeError> {
+        let mut grants = self.grants.write().await;
+        let exists = grants.devices.contains(&device);
+        if !exists && grants.devices.len() >= 64 {
+            return Err(super::NodeError::Authorization(
+                "browser grant limit reached".into(),
+            ));
+        }
+        let certificate = self
+            .node
+            .approve_browser_device(device.clone(), signature)
+            .await?;
+        if !exists {
+            grants.file.append(&device)?;
+            grants.devices.push(device);
+        }
+        Ok(certificate)
+    }
+    pub async fn revoke(&self, fingerprint: &str) -> Result<bool, super::NodeError> {
+        let mut grants = self.grants.write().await;
+        let remaining: Vec<_> = grants
+            .devices
+            .iter()
+            .filter(|d| d.user_id() != fingerprint)
+            .cloned()
+            .collect();
+        if remaining.len() == grants.devices.len() {
+            return Ok(false);
+        }
+        grants.file.rewrite(&remaining)?;
+        grants.devices = remaining;
+        Ok(true)
+    }
+    async fn granted(
+        &self,
+        device: &PublicIdentity,
+    ) -> Result<tokio::sync::RwLockReadGuard<'_, Grants>, super::NodeError> {
+        let grants = self.grants.read().await;
+        if !grants.devices.contains(device) {
+            return Err(super::NodeError::Authorization(
+                "browser access revoked".into(),
+            ));
+        }
+        Ok(grants)
     }
 
     /// Echo a fresh client nonce in a gateway-signed challenge so a changed
@@ -85,6 +148,7 @@ impl BrowserAccess {
             &target,
             signature,
         )?;
+        let _grant = self.granted(device).await?;
         let denied = || super::NodeError::Authorization("browser lookup denied".into());
         let _transition = self.node.privacy.gate.read().await;
         if !self
@@ -127,6 +191,7 @@ impl BrowserAccess {
             &[target.as_slice(), event.id.as_bytes()].concat(),
             signature,
         )?;
+        let _grant = self.granted(&author.public()).await?;
         let peer = self.route(&author, target).await?;
         if !valid_message(&author, &peer.public, &event) {
             return Err(denied());
@@ -149,6 +214,7 @@ impl BrowserAccess {
             &[target.as_slice(), &sequence.to_le_bytes()].concat(),
             signature,
         )?;
+        let _grant = self.granted(&author.public()).await?;
         let peer = self.route(&author, target).await?;
         self.exchange(peer, PULL, &(author, sequence)).await
     }
@@ -245,8 +311,10 @@ fn valid_message(author: &Announce, recipient: &PublicIdentity, event: &Event) -
         && event.parents.len() <= 1
         && event.ciphertext.len() <= 10 * 1024
         && event.author.ed25519_pub() == &author.ed25519_pub
-        && event.conversation_id
+        && (event.conversation_id
             == super::conversation::dm_conversation_id(&author.public(), recipient)
+            || event.conversation_id
+                == super::delivery_receipt::delivery_conversation_id(&author.public(), recipient))
         && event.is_canonical()
         && event.verify_integrity()
         && event.verify_signature()
@@ -345,6 +413,44 @@ impl Node {
         let mut delivery = self.delivery.lock().expect("delivery");
         self.recover_delivery(&mut delivery).ok()?;
         let id = event.id;
+        if event.conversation_id
+            == super::delivery_receipt::delivery_conversation_id(&self.identity.public(), &public)
+        {
+            let opened = super::delivery_receipt::open_receipt(
+                &self.identity,
+                &self.account_id(),
+                &author,
+                &event,
+            )?;
+            self.process_delivery_control(
+                super::delivery_receipt::ReceiptSource::Incoming(&event),
+                &author,
+                &mut delivery,
+            );
+            if delivery.status(opened.logical_id())
+                != Some(super::delivery_store::DeliveryStatus::Delivered)
+                || self
+                    .log
+                    .lock()
+                    .ok()?
+                    .get_verified_retained(&id)
+                    .ok()?
+                    .is_none()
+            {
+                return None;
+            }
+            return Some(
+                self.identity
+                    .sign(
+                        &[
+                            b"mesh-talk-browser-control-accepted-v1".as_slice(),
+                            id.as_bytes(),
+                        ]
+                        .concat(),
+                    )
+                    .to_vec(),
+            );
+        }
         if !self.received.lock().expect("received").processed(id).ok()? {
             delivery
                 .check_capacity(1, event.ciphertext.len() as u64)

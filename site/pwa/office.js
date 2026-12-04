@@ -1,0 +1,110 @@
+// Every operation is explicitly directed to the selected post office.
+import { hex, unhex, utf8, verify } from "./wire.js";
+
+async function request(office, action, body) {
+  const url = new URL(office.url);
+  if (url.protocol !== "https:" || url.href !== url.origin + "/")
+    throw Error("Enter an HTTPS origin for the post office");
+  const response = await fetch(new URL("/v1/" + action, url), {
+    method: "POST",
+    cache: "no-store",
+    credentials: "omit",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+    referrerPolicy: "no-referrer",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok)
+    throw Error(
+      response.status === 507
+        ? "Post-office quota reached"
+        : "Post office declined the request (" + response.status + ")",
+    );
+  return response.json();
+}
+export async function checkOffice(office) {
+  const key = unhex(office.key, 32);
+  const client = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const { signature } = await request(office, "identity", { client });
+  if (
+    !(await verify(
+      key,
+      unhex(signature, 64),
+      utf8("mesh-talk-public-office-identity-v1\n" + client),
+    ))
+  )
+    throw Error("Post-office identity changed");
+}
+export async function mailRequest(
+  office,
+  device,
+  account,
+  mailbox,
+  action,
+  value,
+) {
+  await checkOffice(office);
+  const pub = hex(
+    new Uint8Array(
+      await crypto.subtle.exportKey("raw", device.signing.publicKey),
+    ),
+  );
+  const context = { device: pub, account, mailbox };
+  const { nonce } = await request(office, "challenge", context);
+  unhex(nonce, 32);
+  const deposit = action === "deposit";
+  const payload = deposit
+    ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)))
+    : String(value);
+  const signature = hex(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        device.signing.privateKey,
+        utf8(
+          [
+            "mesh-talk-public-office-v1",
+            action,
+            account,
+            pub,
+            mailbox,
+            nonce,
+            payload,
+          ].join("\n"),
+        ),
+      ),
+    ),
+  );
+  const result = await request(office, action, {
+    ...context,
+    nonce,
+    signature,
+    ...(deposit ? { event: hex(value) } : { after: value }),
+  });
+  if (deposit) {
+    if (
+      result.id !== hex(value.subarray(0, 32)) ||
+      !Number.isSafeInteger(result.cursor) ||
+      result.cursor <= 0 ||
+      !Number.isSafeInteger(result.expires) ||
+      result.expires <= Date.now() ||
+      !(await verify(
+        unhex(office.key, 32),
+        unhex(result.signature, 64),
+        utf8(
+          [
+            "mesh-talk-public-office-custody-v1",
+            account,
+            mailbox,
+            result.id,
+            result.cursor,
+            result.expires,
+          ].join("\n"),
+        ),
+      ))
+    )
+      throw Error("Invalid post-office custody receipt");
+  }
+  return result;
+}

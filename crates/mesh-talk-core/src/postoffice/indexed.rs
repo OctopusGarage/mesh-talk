@@ -69,6 +69,14 @@ impl IndexedPostOffice {
             )?),
         })
     }
+    pub fn browser_mail(
+        &self,
+        scope: &ConversationId,
+        after: i64,
+        exact: Option<EventId>,
+    ) -> Result<Option<(i64, u64, Event)>, LogError> {
+        self.state.browser_mail(scope, after, exact)
+    }
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.subscribe_changes()
     }

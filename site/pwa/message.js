@@ -2,12 +2,12 @@
 import { utf8, join, unhex, hex, verify } from "./wire.js";
 import { openRatchet, sealRatchet } from "./ratchet.js";
 
-function u64(value) {
+export function u64(value) {
   const bytes = new Uint8Array(8);
   new DataView(bytes.buffer).setBigUint64(0, BigInt(value), true);
   return bytes;
 }
-const vec = (bytes) => join(u64(bytes.length), bytes);
+export const vec = (bytes) => join(u64(bytes.length), bytes);
 const digest = async (...parts) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", join(...parts)));
 const eventDomain = utf8("mesh-talk-event-v1");
@@ -44,6 +44,25 @@ export async function prepareText(
   const other = Uint8Array.from(peer.public.ed25519_pub);
   const pair = hex(author) <= hex(other) ? [author, other] : [other, author];
   const conv = await digest(utf8("mesh-talk-dm-conversation-v1"), ...pair);
+  const event = await signedMessage(
+    device,
+    author,
+    conv,
+    sealed.wire,
+    chain,
+    Date.now(),
+  );
+  return { ...event, state: sealed.state, logicalId: hex(id) };
+}
+
+export async function signedMessage(
+  device,
+  author,
+  conv,
+  ciphertext,
+  chain,
+  clock,
+) {
   const seq = chain?.seq ?? 1,
     lamport = chain?.lamport ?? 1;
   if (
@@ -60,9 +79,9 @@ export async function prepareText(
     u64(parents.length),
     ...parents,
     u64(lamport),
-    u64(Date.now()),
+    u64(clock),
     new Uint8Array(4),
-    vec(sealed.wire),
+    vec(ciphertext),
   );
   const eventId = await digest(eventDomain, fields);
   const sig = new Uint8Array(
@@ -73,15 +92,13 @@ export async function prepareText(
     ),
   );
   return {
-    state: sealed.state,
     event: join(eventId, fields, vec(sig)),
     eventId: hex(eventId),
-    logicalId: hex(id),
     next: { parent: hex(eventId), seq: seq + 1, lamport: lamport + 1 },
   };
 }
 
-function reader(data) {
+export function reader(data) {
   let offset = 0;
   const take = (length) => {
     if (
@@ -116,34 +133,10 @@ const decodeText = (bytes) =>
   new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 
 export async function readReply(wire, device, peer, account, state, sequence) {
-  const r = reader(wire);
-  const id = r.take(32),
-    conversation = r.take(32),
-    author = r.take(32);
-  const own = new Uint8Array(
-    await crypto.subtle.exportKey("raw", device.signing.publicKey),
-  );
-  const pair = hex(own) <= hex(author) ? [own, author] : [author, own];
-  if (
-    hex(author) !== hex(peer.public.ed25519_pub) ||
-    hex(conversation) !==
-      hex(await digest(utf8("mesh-talk-dm-conversation-v1"), ...pair)) ||
-    r.number() !== sequence
-  )
+  const { id, seq, lamport, clock, ciphertext, conversation } =
+    await parseSignedMessage(wire, peer);
+  if (seq !== sequence || !(await isReplyConversation(wire, device, peer)))
     throw Error("Unexpected reply author or sequence");
-  r.take(32 * r.number());
-  const lamport = r.number();
-  r.number();
-  if (hex(r.take(4)) !== "00000000") throw Error("Unsupported event");
-  const ciphertext = r.vec(),
-    end = r.offset(),
-    signature = r.vec();
-  r.finish();
-  if (
-    hex(id) !== hex(await digest(eventDomain, wire.subarray(32, end))) ||
-    !(await verify(author, signature, join(eventDomain, id)))
-  )
-    throw Error("Invalid reply signature");
   const opened = await openRatchet(state, ciphertext);
   const env = reader(opened.plaintext);
   if (
@@ -163,5 +156,49 @@ export async function readReply(wire, device, peer, account, state, sequence) {
     else if (flag !== 0) throw Error("Invalid reply reference");
     body.finish();
   }
-  return { state: opened.state, text, logicalId, eventId: hex(id), lamport };
+  return {
+    state: opened.state,
+    text,
+    logicalId,
+    eventId: hex(id),
+    clock,
+    conversation,
+    lamport,
+  };
+}
+
+export async function isReplyConversation(wire, device, peer) {
+  const own = new Uint8Array(
+    await crypto.subtle.exportKey("raw", device.signing.publicKey),
+  );
+  const other = Uint8Array.from(peer.public.ed25519_pub);
+  const pair = hex(own) <= hex(other) ? [own, other] : [other, own];
+  return (
+    hex(wire.subarray(32, 64)) ===
+    hex(await digest(utf8("mesh-talk-dm-conversation-v1"), ...pair))
+  );
+}
+
+export async function parseSignedMessage(wire, peer) {
+  const r = reader(wire),
+    id = r.take(32),
+    conversation = r.take(32),
+    author = r.take(32),
+    seq = r.number();
+  if (hex(author) !== hex(peer.public.ed25519_pub))
+    throw Error("Unexpected message author");
+  r.take(32 * r.number());
+  const lamport = r.number(),
+    clock = r.number();
+  if (hex(r.take(4)) !== "00000000") throw Error("Unsupported event");
+  const ciphertext = r.vec(),
+    end = r.offset(),
+    signature = r.vec();
+  r.finish();
+  if (
+    hex(id) !== hex(await digest(eventDomain, wire.subarray(32, end))) ||
+    !(await verify(author, signature, join(eventDomain, id)))
+  )
+    throw Error("Invalid reply signature");
+  return { id, conversation, seq, lamport, clock, ciphertext };
 }

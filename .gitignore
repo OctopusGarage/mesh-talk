@@ -130,3 +130,6 @@ docs/superpowers/
 
 # Stable OS lease inodes next to managed SDK snapshots.
 .mesh-*.snapshot-lock
+
+# Local Workers runtime caches
+.wrangler/

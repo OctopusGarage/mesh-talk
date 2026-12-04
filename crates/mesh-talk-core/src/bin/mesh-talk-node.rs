@@ -38,6 +38,8 @@ mod federation_runtime;
 mod file_saves;
 #[path = "mesh-talk-node/network_config.rs"]
 mod network_config;
+#[path = "mesh-talk-node/office_http.rs"]
+mod office_http;
 #[path = "mesh-talk-node/reception.rs"]
 mod reception;
 #[path = "mesh-talk-node/relay_runtime.rs"]
@@ -62,6 +64,12 @@ struct Args {
     /// Exact PWA site origin allowed to read browser API responses.
     #[arg(long, default_value = "https://octopusgarage.github.io", value_parser = browser_gateway::https_origin)]
     pwa_origin: url::Url,
+    /// Loopback HTTPS-proxied opaque mailbox API for a dedicated post office.
+    #[arg(long, requires_all = ["office_http_grants","post_office"])]
+    office_http_port: Option<u16>,
+    /// JSON array of exact account, device and federated mailbox grants.
+    #[arg(long, requires = "office_http_port")]
+    office_http_grants: Option<std::path::PathBuf>,
     /// Path to the encrypted identity keystore (created if absent).
     #[arg(long)]
     keystore: String,
@@ -446,10 +454,17 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     )?
     .launch(&args.name);
 
+    let mut browser_access = None;
     if let Some(port) = args.pwa_port {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
-        let router = browser_gateway::router(
+        let access = Arc::new(mesh_talk_core::node::BrowserAccess::open(
             node.clone(),
+            data_dir,
+            password,
+        )?);
+        browser_access = Some(access.clone());
+        let router = browser_gateway::router(
+            access,
             args.pwa_origin.origin().ascii_serialization().parse()?,
         );
         emit(&format!(
@@ -508,6 +523,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let line = line.trim();
         if line == "/quit" {
             break Ok(());
+        } else if let Some(id) = line.strip_prefix("/pwa-revoke ") {
+            if let (Some(access), Some(device)) =
+                (&browser_access, canonical_verified_peer(id.trim()))
+            {
+                match access.revoke(&device).await {
+                    Ok(true) => emit("browser gateway access revoked"),
+                    Ok(false) => emit("no browser grant for this device"),
+                    Err(_) => emit("could not persist browser grant revocation"),
+                }
+            } else {
+                emit("usage: /pwa-revoke <full-device-fingerprint> on an enabled gateway");
+            }
         } else if line == "/pwa-invite" {
             if let Some(url) = args.pwa_url.as_ref().filter(|_| !service_output::managed()) {
                 let invitation = serde_json::json!({
@@ -741,6 +768,27 @@ async fn run_post_office(
     // Install real service signals before announcing readiness or spawning work.
     let signals = relay_runtime::ShutdownSignals::install()?;
     let mut background = relay_runtime::BackgroundTasks::default();
+
+    if let (Some(port), Some(grants)) = (args.office_http_port, args.office_http_grants.as_ref()) {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let router = office_http::router(
+            store.clone(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            grants,
+            args.pwa_origin.origin().ascii_serialization().parse()?,
+        )?;
+        let (stop, mut receiver) = tokio::sync::watch::channel(false);
+        background.office_http = Some((
+            stop,
+            tokio::spawn(async move {
+                let _ = axum::serve(listener, router)
+                    .with_graceful_shutdown(async move {
+                        let _ = receiver.wait_for(|stop| *stop).await;
+                    })
+                    .await;
+            }),
+        ));
+    }
 
     // Discovery: advertise ourselves (and harmlessly track peers) on the shared socket.
     let roster: Arc<Mutex<Roster>> = Arc::new(Mutex::new(Roster::default()));

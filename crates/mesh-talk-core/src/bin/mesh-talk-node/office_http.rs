@@ -1,0 +1,245 @@
+//! Opt-in HTTP adapter over the existing indexed post-office storage owner.
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, State},
+    http::{HeaderValue, Method, StatusCode, header},
+    routing::post,
+};
+use bincode::Options;
+use mesh_talk_core::{
+    eventlog::{ConversationId, Event, sync::network::NetworkSyncStore},
+    identity::device::DeviceIdentity,
+    postoffice::IndexedPostOffice,
+};
+use rand_core::{OsRng, RngCore};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use tower_http::cors::CorsLayer;
+
+#[derive(Deserialize, Clone, Eq, Hash, PartialEq)]
+struct Scope {
+    account: String,
+    device: String,
+    mailbox: String,
+}
+#[derive(Deserialize)]
+struct Grant {
+    #[serde(flatten)]
+    scope: Scope,
+    role: String,
+    certificate: Option<String>,
+}
+struct Office {
+    identity: DeviceIdentity,
+    store: IndexedPostOffice,
+    grants: HashSet<Scope>,
+    challenges: Mutex<HashMap<String, (Scope, Instant)>>,
+}
+type Error = StatusCode;
+fn decode<const N: usize>(value: &str) -> Result<[u8; N], Error> {
+    let mut out = [0; N];
+    hex::decode_to_slice(value, &mut out).map_err(|_| StatusCode::BAD_REQUEST)?;
+    Ok(out)
+}
+fn field<'a>(b: &'a Value, k: &str) -> Result<&'a str, Error> {
+    b.get(k)
+        .and_then(Value::as_str)
+        .ok_or(StatusCode::BAD_REQUEST)
+}
+pub(super) fn router(
+    store: IndexedPostOffice,
+    identity: DeviceIdentity,
+    grants: &std::path::Path,
+    origin: HeaderValue,
+) -> std::io::Result<Router> {
+    let mut data = Vec::new();
+    std::fs::File::open(grants)?
+        .take(128 * 1024 + 1)
+        .read_to_end(&mut data)?;
+    let invalid = || std::io::Error::other("invalid post-office grants");
+    if data.len() > 128 * 1024 {
+        return Err(invalid());
+    }
+    let rows: Vec<Grant> = serde_json::from_slice(&data)?;
+    if rows.len() > 256 {
+        return Err(invalid());
+    }
+    let mut allowed = HashSet::new();
+    for grant in rows {
+        let account = decode::<32>(&grant.scope.account).map_err(|_| invalid())?;
+        let device = decode::<32>(&grant.scope.device).map_err(|_| invalid())?;
+        let mailbox = decode::<32>(&grant.scope.mailbox).map_err(|_| invalid())?;
+        if !mailbox.starts_with(b"MTF3") {
+            return Err(invalid());
+        }
+        match grant.role.as_str() {
+            "bridge" => {}
+            "device" => {
+                let sig = decode::<64>(grant.certificate.as_deref().ok_or_else(invalid)?)
+                    .map_err(|_| invalid())?;
+                if !DeviceIdentity::verify(
+                    &account,
+                    &[b"mesh-talk-device-cert-v1".as_slice(), &account, &device].concat(),
+                    &sig,
+                ) {
+                    return Err(invalid());
+                }
+            }
+            _ => return Err(invalid()),
+        }
+        allowed.insert(grant.scope);
+    }
+    Ok(Router::new()
+        .route("/v1/{action}", post(handler))
+        .layer(DefaultBodyLimit::max(128 * 1024))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(origin)
+                .allow_methods([Method::POST])
+                .allow_headers([header::CONTENT_TYPE]),
+        )
+        .with_state(Arc::new(Office {
+            identity,
+            store,
+            grants: allowed,
+            challenges: Mutex::default(),
+        })))
+}
+async fn handler(
+    State(office): State<Arc<Office>>,
+    Path(action): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Error> {
+    if action == "identity" {
+        let client = field(&body, "client")?;
+        decode::<32>(client)?;
+        let sig = office
+            .identity
+            .sign(format!("mesh-talk-public-office-identity-v1\n{client}").as_bytes());
+        return Ok(Json(
+            json!({"signature":hex::encode(sig), "publicKey":hex::encode(office.identity.public().ed25519_pub)}),
+        ));
+    }
+    let scope: Scope = serde_json::from_value(body.clone()).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if !office.grants.contains(&scope) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if action == "challenge" {
+        let mut nonces = office.challenges.lock().expect("mailbox challenge");
+        let now = Instant::now();
+        nonces.retain(|_, (_, expires)| *expires > now);
+        if nonces.len() >= 256 || nonces.values().filter(|(s, _)| s == &scope).count() >= 16 {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let mut random = [0u8; 32];
+        OsRng.fill_bytes(&mut random);
+        let nonce = hex::encode(random);
+        nonces.insert(nonce.clone(), (scope, now + Duration::from_secs(30)));
+        return Ok(Json(json!({"nonce":nonce})));
+    }
+    let wire = match action.as_str() {
+        "deposit" => {
+            Some(hex::decode(field(&body, "event")?).map_err(|_| StatusCode::BAD_REQUEST)?)
+        }
+        "read" => None,
+        _ => return Err(StatusCode::NOT_FOUND),
+    };
+    let after = if wire.is_none() {
+        body["after"]
+            .as_i64()
+            .filter(|a| *a >= 0)
+            .ok_or(StatusCode::BAD_REQUEST)?
+    } else {
+        0
+    };
+    let payload = wire
+        .as_ref()
+        .map_or_else(|| after.to_string(), |w| hex::encode(Sha256::digest(w)));
+    let nonce = field(&body, "nonce")?;
+    let sig = decode::<64>(field(&body, "signature")?)?;
+    let signed = [
+        "mesh-talk-public-office-v1",
+        &action,
+        &scope.account,
+        &scope.device,
+        &scope.mailbox,
+        nonce,
+        &payload,
+    ]
+    .join("\n");
+    if !DeviceIdentity::verify(&decode::<32>(&scope.device)?, signed.as_bytes(), &sig) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if !office
+        .challenges
+        .lock()
+        .expect("mailbox challenge")
+        .remove(nonce)
+        .is_some_and(|(s, t)| s == scope && t > Instant::now())
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    tokio::task::spawn_blocking(move || office.exchange(scope, wire, after))
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+impl Office {
+    fn exchange(
+        &self,
+        scope: Scope,
+        wire: Option<Vec<u8>>,
+        after: i64,
+    ) -> Result<Json<Value>, StatusCode> {
+        let conversation = ConversationId::new(decode::<32>(&scope.mailbox)?);
+        let mut store = self.store.clone();
+        if let Some(wire) = wire {
+            let event: Event = bincode::DefaultOptions::new()
+                .with_fixint_encoding()
+                .with_limit(65519)
+                .reject_trailing_bytes()
+                .deserialize(&wire)
+                .map_err(|_| StatusCode::BAD_REQUEST)?;
+            if event.conversation_id != conversation {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let event_id = event.id;
+            store
+                .ingest(event)
+                .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+            let (cursor, expires, _) = store
+                .browser_mail(&conversation, 0, Some(event_id))
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+                .ok_or(StatusCode::INSUFFICIENT_STORAGE)?;
+            let id = event_id.to_hex();
+            let proof = format!(
+                "mesh-talk-public-office-custody-v1\n{}\n{}\n{id}\n{cursor}\n{expires}",
+                scope.account, scope.mailbox
+            );
+            Ok(Json(json!({
+                "id": id, "cursor": cursor, "expires": expires,
+                "signature": hex::encode(self.identity.sign(proof.as_bytes()))
+            })))
+        } else {
+            let mut items = Vec::new();
+            if let Some((cursor, _, event)) = store
+                .browser_mail(&conversation, after, None)
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            {
+                let wire =
+                    bincode::serialize(&event).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+                items.push(
+                    json!({"id": event.id.to_hex(), "cursor": cursor, "event": hex::encode(wire)}),
+                );
+            }
+            Ok(Json(json!({"items":items})))
+        }
+    }
+}

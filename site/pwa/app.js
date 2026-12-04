@@ -1,4 +1,12 @@
-import { deliverPending, queueText, replies } from "./outbox.js";
+import {
+  deliverPending,
+  queueText,
+  replies,
+  localPreference,
+} from "./outbox.js";
+import { checkOffice } from "./office.js";
+import { federatedMailbox } from "./mailbox.js";
+import { hex } from "./wire.js";
 import { findRecipient } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
@@ -40,11 +48,9 @@ async function showBinding() {
   const binding = await savedBinding();
   document.getElementById("recipient").hidden = !binding;
   document.getElementById("deliver").hidden = !binding;
+  document.getElementById("office-settings").hidden = !binding;
   if (binding) message.textContent = "Linked via " + binding.gateway;
 }
-showBinding().catch(() => {
-  message.textContent = "Unable to read saved pairing.";
-});
 pair.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = pair.querySelector("button");
@@ -79,6 +85,7 @@ recipientForm.addEventListener("submit", async (event) => {
   result.textContent = "Checking device and account signatures…";
   try {
     const peer = await findRecipient(input.value.trim().toLowerCase());
+    await localPreference("last-recipient", peer);
     recipient = peer;
     await renderReplies(peer, false);
     compose.hidden = false;
@@ -106,6 +113,7 @@ compose.addEventListener("submit", async (event) => {
   try {
     await queueText(target, field.value);
     field.value = "";
+    await renderReplies(target, false);
     status.textContent = "Queued on this device for " + target.name + ".";
   } catch (error) {
     status.textContent = error.message;
@@ -120,6 +128,7 @@ document.getElementById("deliver").addEventListener("click", async (event) => {
   button.disabled = true;
   try {
     const count = await deliverPending();
+    if (recipient) await renderReplies(recipient, false);
     status.textContent = count
       ? "Recipient confirmed delivery of " + count + " message(s)."
       : "Outbox empty.";
@@ -130,13 +139,18 @@ document.getElementById("deliver").addEventListener("click", async (event) => {
   }
 });
 
-async function renderReplies(peer, refresh) {
-  const messages = await replies(peer, refresh);
+async function renderReplies(peer, refresh, office) {
+  const messages = await replies(peer, refresh, office);
   if (recipient !== peer) return;
   document.getElementById("reply-list").replaceChildren(
-    ...messages.map((text) => {
+    ...messages.map(({ text, label, own }) => {
       const row = document.createElement("li");
-      row.textContent = text;
+      const sender = document.createElement("small"),
+        content = document.createElement("span");
+      sender.textContent = label;
+      content.textContent = text;
+      if (own) row.className = "own";
+      row.append(sender, content);
       return row;
     }),
   );
@@ -153,3 +167,104 @@ document.getElementById("refresh").addEventListener("click", async (event) => {
     button.disabled = false;
   }
 });
+
+const officeStatus = document.getElementById("office-status");
+const urlField = document.getElementById("office-url"),
+  keyField = document.getElementById("office-key");
+const officePicker = document.getElementById("offices");
+async function selectOffice(office) {
+  await navigator.locks.request("mesh-talk-pwa/office-settings", async () => {
+    const list = (await localPreference("office-list")) ?? [];
+    const next = [office, ...list.filter((o) => o.key !== office.key)].slice(
+      0,
+      8,
+    );
+    await localPreference("office-list", next);
+    await localPreference("post-office", office);
+    showOffices(next, office);
+  });
+}
+function showOffices(list, office) {
+  officePicker.replaceChildren(
+    ...list.map((row) => new Option(row.url, row.key)),
+  );
+  officePicker.value = office.key;
+  urlField.value = office.url;
+  keyField.value = office.key;
+  document.getElementById("office-picker").hidden = list.length < 2;
+}
+officePicker.addEventListener("change", async () => {
+  const list = await localPreference("office-list");
+  const office = list.find((row) => row.key === officePicker.value);
+  if (office) await selectOffice(office);
+});
+document
+  .getElementById("office-form")
+  .addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const office = { url: urlField.value.trim(), key: keyField.value.trim() };
+    try {
+      await checkOffice(office);
+      await selectOffice(office);
+      officeStatus.textContent = "Verified post office at " + office.url;
+    } catch (error) {
+      officeStatus.textContent = error.message;
+    }
+  });
+for (const action of ["grant-info", "deposit", "pull-mail"]) {
+  document.getElementById(action).addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      if (action === "grant-info") {
+        if (!recipient) throw Error("Choose a verified recipient first");
+        const binding = await savedBinding();
+        const box = await federatedMailbox(await loadDevice(), recipient);
+        const field = document.getElementById("grant-data");
+        field.value = JSON.stringify({
+          role: "device",
+          account: hex(binding.certificate.account_ed25519_pub),
+          device: hex(binding.certificate.device_ed25519_pub),
+          certificate: hex(binding.certificate.signature),
+          mailbox: hex(box.id),
+        });
+        field.hidden = false;
+      } else {
+        const office = await localPreference("post-office");
+        if (!office) throw Error("Verify the post office first");
+        if (action === "deposit") {
+          const count = await deliverPending(office);
+          if (recipient) await renderReplies(recipient, false);
+          officeStatus.textContent =
+            "Post office confirmed custody of " + count + " message(s).";
+        } else {
+          if (!recipient) throw Error("Choose a verified recipient first");
+          await renderReplies(recipient, true, office);
+          officeStatus.textContent = "Post-office check complete.";
+        }
+      }
+    } catch (error) {
+      officeStatus.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+try {
+  await showBinding();
+  const office = await localPreference("post-office");
+  if (office) {
+    showOffices((await localPreference("office-list")) ?? [office], office);
+  }
+  const peer = await localPreference("last-recipient");
+  if (peer) {
+    recipient = peer;
+    document.getElementById("recipient-id").value = peer.device;
+    document.getElementById("recipient-status").textContent =
+      peer.name + " · Previously verified account " + peer.account;
+    await renderReplies(peer, false);
+    compose.hidden = false;
+  }
+} catch {
+  message.textContent = "Unable to read saved pairing or recipient.";
+}

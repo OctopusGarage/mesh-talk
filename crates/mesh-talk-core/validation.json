@@ -2,6 +2,18 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "public-post-office-browser-custody",
+      "paths": ["services/public-post-office/", "site/pwa/mailbox.js", "site/pwa/office.js", "site/pwa/receipt.js", "scripts/validation/pwa-office-fixture.mjs", "scripts/validation/pwa-native-office-fixture.mjs", "crates/mesh-talk-core/src/bin/mesh-talk-node/office_http.rs"],
+      "node": ["services/public-post-office/custody.test.mjs"],
+      "consumers": ["browser-device-enrollment"],
+      "capability": {
+        "summary": "Independent account-scoped custody of native-compatible opaque mailbox envelopes.",
+        "guide": "docs/post-office-federation.md",
+        "invariants": [{"name":"A durable custody receipt binds the post-office identity, account, mailbox, envelope and retention deadline.", "reference":"docs/post-office-federation.md#browser-access-and-public-post-office"}]
+      },
+      "escalation": ["Install npm dependencies in services/public-post-office. Exercise real browser and native mailbox interop with PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs, and verify the public Worker build using a supported Node runtime."]
+    },
+    {
       "id": "browser-device-enrollment",
       "paths": [
         "site/pwa/",

@@ -166,5 +166,18 @@ reachable. The same signed event is used on retry.
 On the recipient desktop, reply in the account conversation. In the CLI, use
 `/account-msg <phone-account-id> <text>`. On the phone select the same device
 and choose **Check replies**. Each check retrieves up to eight messages and
-keeps the latest 32 replies locally. This path requires a prior phone message
+keeps the latest 32 sent and received messages locally. This path requires a prior phone message
 to introduce the phone's certified device identity to the recipient.
+
+
+To revoke this gateway's access for a lost phone, enter
+`/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
+local HTTP grant. Revoke its grants separately at any configured post office.
+A fresh one-time invitation is required to authorize the device again.
+
+For offline custody, configure an approved office in **Post-office access**.
+Choose **Deposit pending messages** to send through the selected office and
+**Check post-office replies** to retrieve mail. The conversation distinguishes
+queued messages, signed office custody, and recipient-confirmed delivery.
+See [browser access and public post office](../../post-office-federation.md#browser-access-and-public-post-office)
+for operator setup.

@@ -9,6 +9,41 @@ use mesh_talk_protocol::mailbox::watch::MailboxWatchToken;
 const SELECT_DELTA: &str = "SELECT commit_ordinal,id FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2 AND commit_ordinal>=?3 AND commit_ordinal<?4 ORDER BY commit_ordinal,id LIMIT ?5";
 
 impl IndexedRelayState {
+    /// HTTPS clients select one opaque event at a time from the same eligible
+    /// mailbox and commit-ordinal index used by native delta replication.
+    pub(crate) fn browser_mail(
+        &self,
+        scope: &ConversationId,
+        after: i64,
+        exact: Option<EventId>,
+    ) -> Result<Option<(i64, u64, Event)>, LogError> {
+        let now = crate::postoffice::network::unix_now();
+        self.session_transaction(now, None, |connection, cutoff| {
+            let Some(mailbox) = self.eligible_on(connection, scope, cutoff)? else {
+                return Ok(None);
+            };
+            let query = if exact.is_some() {
+                "SELECT commit_ordinal,id FROM retained_events WHERE domain=?1 AND conversation=?2 AND id=?3"
+            } else {
+                "SELECT commit_ordinal,id FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2 AND commit_ordinal>=?3 ORDER BY commit_ordinal,id LIMIT 1"
+            };
+            let mut statement = connection.prepare_cached(query)?;
+            let selector: &dyn rusqlite::ToSql = match exact.as_ref() {
+                Some(id) => id.as_bytes(),
+                None => &after,
+            };
+            let row: Option<(i64, Vec<u8>)> = statement.query_row(
+                params![RELAY_EVENTS.0.as_slice(),scope.as_bytes().as_slice(),selector],
+                |row| Ok((row.get(0)?,row.get(1)?))
+            ).optional()?;
+            let Some((ordinal, id)) = row else {return Ok(None);};
+            let id = EventId::new(id.try_into().map_err(|_|invalid("invalid mailbox event identity"))?);
+            let event = self.repository.get_on(connection,&id)?.ok_or(LogError::StaleCursor)?;
+            let expires = mailbox.first_seen.saturating_add(crate::postoffice::MAX_RELAY_AGE.as_secs()).saturating_mul(1000);
+            let next = ordinal.checked_add(1).ok_or(LogError::RepositoryCounterExhausted)?;
+            Ok(Some((next,expires,event)))
+        })
+    }
     pub(crate) fn mailbox_watch_snapshot_at(
         &self,
         scopes: &[ConversationId],

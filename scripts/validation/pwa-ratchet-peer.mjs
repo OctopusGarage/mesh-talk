@@ -2,6 +2,11 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import {
+  federatedMailbox,
+  wrapMail,
+  openMail,
+} from "../../site/pwa/mailbox.js";
 import { prepareText } from "../../site/pwa/message.js";
 import { startRatchet, openRatchet } from "../../site/pwa/ratchet.js";
 import { hex, unhex } from "../../site/pwa/wire.js";
@@ -30,6 +35,9 @@ const message = await prepareText(
   "hello from the phone",
   null,
 );
+const box = await federatedMailbox({ signing, exchange }, config.peer);
+const outer = await wrapMail(box, message.event);
+assert.deepEqual(await openMail(box, outer), message.event);
 const input = createInterface({ input: process.stdin });
 const reply = once(input, "line");
 console.log(
@@ -37,6 +45,7 @@ console.log(
     ed25519_pub: await pub(signing),
     x25519_pub: await pub(exchange),
     event: hex(message.event),
+    outer: hex(outer),
   }),
 );
 const [line] = await reply;

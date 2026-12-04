@@ -7,7 +7,7 @@ use axum::{
 };
 use mesh_talk_core::{
     identity::{account::DeviceCertificate, device::PublicIdentity},
-    node::{BrowserAccess, Node},
+    node::BrowserAccess,
 };
 use serde::Deserialize;
 use std::sync::Arc;
@@ -36,8 +36,7 @@ async fn enroll(
     let mut signature = [0u8; 64];
     hex::decode_to_slice(request.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
     access
-        .node()
-        .approve_browser_device(request.device, signature)
+        .enroll(request.device, signature)
         .await
         .map(Json)
         .map_err(|_| StatusCode::FORBIDDEN)
@@ -141,7 +140,7 @@ async fn pull(
     Ok(Json(hex::encode(receipt)))
 }
 
-pub(super) fn router(node: Arc<Node>, origin: HeaderValue) -> Router {
+pub(super) fn router(access: Arc<BrowserAccess>, origin: HeaderValue) -> Router {
     Router::new()
         .route("/v1/enroll", post(enroll))
         .route("/v1/pull", post(pull))
@@ -158,5 +157,5 @@ pub(super) fn router(node: Arc<Node>, origin: HeaderValue) -> Router {
                 .allow_methods([Method::POST])
                 .allow_headers([header::CONTENT_TYPE]),
         )
-        .with_state(Arc::new(BrowserAccess::new(node)))
+        .with_state(access)
 }

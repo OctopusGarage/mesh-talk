@@ -1,0 +1,189 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { resolve, join as pathJoin } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { Miniflare } from "miniflare";
+import { bytes, digest, hex, join, text } from "./envelope.mjs";
+
+test("custody survives process replacement, retries and account revocation", async () => {
+  const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-office-"));
+  let device = await crypto.subtle.generateKey("Ed25519", false, [
+    "sign",
+    "verify",
+  ]);
+  const nodeKeys = await crypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ]);
+  const nodePkcs8 = hex(
+    new Uint8Array(await crypto.subtle.exportKey("pkcs8", nodeKeys.privateKey)),
+  );
+  let pub = hex(
+    new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
+  );
+  const roots = [1, 2].map((n) => n.toString().padStart(64, "0"));
+  const mailbox = "4d544633" + "ab".repeat(28);
+  const admin = crypto.randomUUID();
+  const hash = hex(await digest(text("Bearer " + admin)));
+  const root = fileURLToPath(new URL(".", import.meta.url));
+  const modules = await Promise.all(
+    ["worker.mjs", "envelope.mjs"].map(async (name) => ({
+      type: "ESModule",
+      path: resolve(root, name),
+      contents: await readFile(resolve(root, name), "utf8"),
+    })),
+  );
+  function start() {
+    return new Miniflare({
+      modules,
+      modulesRoot: root,
+      compatibilityDate: "2026-07-01",
+      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+      durableObjectsPersist: dir,
+      bindings: {
+        ADMIN_TOKEN_HASH: hash,
+        NODE_SIGNING_PKCS8: nodePkcs8,
+        ACCOUNT_KEYS: roots.join(","),
+        PWA_ORIGIN: "https://example.org",
+      },
+    });
+  }
+  let runtime = start();
+  async function call(action, account, params = {}, manage = false) {
+    return runtime.dispatchFetch("https://office.test/v1/" + action, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(manage ? { Authorization: "Bearer " + admin } : {}),
+      },
+      body: JSON.stringify({ account, device: pub, mailbox, ...params }),
+    });
+  }
+  async function signed(action, account, params) {
+    const challenge = await call("challenge", account);
+    assert.equal(challenge.status, 200);
+    const { nonce } = await challenge.json();
+    const payload =
+      action === "read"
+        ? String(params.after)
+        : hex(await digest(bytes(params.event, params.event.length / 2)));
+    const signature = hex(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          device.privateKey,
+          text(
+            [
+              "mesh-talk-public-office-v1",
+              action,
+              account,
+              pub,
+              mailbox,
+              nonce,
+              payload,
+            ].join("\n"),
+          ),
+        ),
+      ),
+    );
+    return { ...params, nonce, signature };
+  }
+  async function makeEnvelope(size = 540) {
+    const body = crypto.getRandomValues(new Uint8Array(size));
+    const fields = new Uint8Array(108 + body.length);
+    fields.set(bytes(mailbox, 32));
+    fields.set(bytes(pub, 32), 32);
+    fields.set(body.subarray(0, 8), 64);
+    new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
+    fields.set(body, 108);
+    const domain = text("mesh-talk-event-v1"),
+      id = await digest(join(domain, fields));
+    const sig = new Uint8Array(
+      await crypto.subtle.sign("Ed25519", device.privateKey, join(domain, id)),
+    );
+    return hex(join(id, fields, Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0), sig));
+  }
+  const event = await makeEnvelope();
+  try {
+    assert.equal((await call("grant", roots[0])).status, 403);
+    for (const account of roots)
+      assert.equal(
+        (await call("grant", account, { role: "bridge" }, true)).status,
+        200,
+      );
+    const proof = await signed("deposit", roots[0], { event });
+    const first = await call("deposit", roots[0], proof);
+    assert.equal(first.status, 201);
+    const receipt = await first.json();
+    assert.equal(receipt.id, event.slice(0, 64));
+    assert.equal((await call("deposit", roots[0], proof)).status, 403);
+    await runtime.dispose();
+    runtime = start();
+    const again = await call(
+      "deposit",
+      roots[0],
+      await signed("deposit", roots[0], { event }),
+    );
+    assert.deepEqual(await again.json(), receipt);
+    const read = async (account) =>
+      (
+        await call("read", account, await signed("read", account, { after: 0 }))
+      ).json();
+    assert.deepEqual((await read(roots[0])).items, [
+      { cursor: receipt.cursor, id: receipt.id, event },
+    ]);
+    assert.deepEqual((await read(roots[1])).items, []);
+    const pending = await signed("read", roots[0], { after: 0 });
+    assert.equal((await call("disable", roots[0], {}, true)).status, 200);
+    assert.equal((await call("read", roots[0], pending)).status, 403);
+    assert.equal(
+      (
+        await call(
+          "deposit",
+          roots[1],
+          await signed("deposit", roots[1], { event }),
+        )
+      ).status,
+      201,
+    );
+    let stored = 0;
+    for (let i = 0; i < 70; i++) {
+      if (i === 34) {
+        device = await crypto.subtle.generateKey("Ed25519", false, [
+          "sign",
+          "verify",
+        ]);
+        pub = hex(
+          new Uint8Array(
+            await crypto.subtle.exportKey("raw", device.publicKey),
+          ),
+        );
+        assert.equal(
+          (await call("grant", roots[1], { role: "bridge" }, true)).status,
+          200,
+        );
+      }
+      const large = await makeEnvelope(61440 + 28);
+      const res = await call(
+        "deposit",
+        roots[1],
+        await signed("deposit", roots[1], { event: large }),
+      );
+      if (res.status === 507) break;
+      assert.equal(res.status, 201);
+      stored++;
+    }
+    assert.equal(
+      stored,
+      Math.floor((4 * 1024 * 1024 - event.length / 2) / (61440 + 28 + 212)),
+    );
+    const stale = await signed("read", roots[1], { after: 0 });
+    assert.equal((await call("revoke", roots[1], {}, true)).status, 200);
+    assert.equal((await call("read", roots[1], stale)).status, 403);
+  } finally {
+    await runtime.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

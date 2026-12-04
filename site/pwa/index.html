@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
     <meta name="theme-color" content="#183c38" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -15,10 +18,93 @@
         color: #173833;
         background: #f4f7f5;
       }
+      [hidden] {
+        display: none !important;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
       main {
-        max-width: 28rem;
-        margin: 12vh auto;
-        padding: 1.5rem;
+        max-width: 34rem;
+        margin: 0 auto;
+        padding: max(1.25rem, env(safe-area-inset-top))
+          max(1rem, env(safe-area-inset-right))
+          max(2rem, env(safe-area-inset-bottom))
+          max(1rem, env(safe-area-inset-left));
+      }
+      form,
+      details {
+        margin: 1.1rem 0;
+      }
+      input,
+      textarea {
+        display: block;
+        width: 100%;
+        font: inherit;
+        margin: 0.4rem 0;
+        border: 1px solid #a7beb8;
+        border-radius: 0.5rem;
+        padding: 0.55rem 0.7rem;
+        background: white;
+        color: inherit;
+      }
+      button,
+      summary {
+        font: inherit;
+        min-height: 44px;
+        touch-action: manipulation;
+        cursor: pointer;
+      }
+      button {
+        border: 1px solid #24554d;
+        border-radius: 0.55rem;
+        padding: 0.45rem 0.85rem;
+        background: #24554d;
+        color: white;
+        margin: 0.25rem 0.25rem 0.25rem 0;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+      button:active {
+        background: #173833;
+      }
+      code,
+      p,
+      li {
+        overflow-wrap: anywhere;
+      }
+      #reply-list {
+        list-style: none;
+        padding: 0;
+        margin: 0.75rem 0;
+        display: grid;
+        gap: 0.5rem;
+      }
+      #reply-list li {
+        background: white;
+        border: 1px solid #c9d7d2;
+        border-radius: 0.65rem;
+        padding: 0.5rem 0.75rem;
+        max-width: 92%;
+      }
+      #reply-list li.own {
+        justify-self: end;
+        background: #e3f1eb;
+      }
+      #reply-list small,
+      #reply-list span {
+        display: block;
+      }
+      #reply-list small {
+        color: #3d6057;
+      }
+      #reply-list span {
+        white-space: pre-wrap;
       }
       img {
         border-radius: 1rem;
@@ -69,13 +155,43 @@
         <p id="recipient-status" role="status"></p>
       </form>
       <form id="compose" hidden>
+        <ul id="reply-list" aria-label="Recent messages"></ul>
         <label for="message-text">Message</label>
         <textarea id="message-text" maxlength="8192" required></textarea>
         <button>Queue message</button>
         <button id="refresh" type="button">Check replies</button>
-        <ul id="reply-list"></ul>
+
         <p id="send-status" role="status"></p>
       </form>
+      <details id="office-settings" hidden>
+        <summary>Post-office access</summary>
+        <label id="office-picker" hidden
+          >Use saved post office
+          <select id="offices"></select>
+        </label>
+        <form id="office-form">
+          <label
+            >HTTPS origin <input type="url" id="office-url" required
+          /></label>
+          <label
+            >Post-office signing key
+            <input id="office-key" pattern="[0-9a-f]{64}" required
+          /></label>
+          <button>Verify and save post office</button>
+        </form>
+        <button id="grant-info" type="button">
+          Show mailbox grant details
+        </button>
+        <textarea
+          id="grant-data"
+          readonly
+          hidden
+          aria-label="Mailbox grant details"
+        ></textarea>
+        <button id="deposit" type="button">Deposit pending messages</button>
+        <button id="pull-mail" type="button">Check post-office replies</button>
+        <p role="status" id="office-status"></p>
+      </details>
       <output aria-live="polite" id="offline-status"></output>
       <button type="button" id="deliver" hidden>Send pending messages</button>
       <p role="status" id="delivery-status"></p>

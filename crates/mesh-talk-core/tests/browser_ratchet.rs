@@ -37,6 +37,12 @@ fn browser_and_native_exchange_authenticated_dm_bytes() {
     let phone: PublicIdentity = serde_json::from_value(message.clone()).unwrap();
     let event: Event =
         bincode::deserialize(&hex::decode(message["event"].as_str().unwrap()).unwrap()).unwrap();
+    let outer: Event =
+        bincode::deserialize(&hex::decode(message["outer"].as_str().unwrap()).unwrap()).unwrap();
+    let mailbox =
+        mesh_talk_core::postoffice::opaque::RelayMailbox::federated(&desktop, &phone).unwrap();
+    assert_eq!(mailbox.open(&outer).unwrap().id, event.id);
+    assert_eq!(mailbox.wrap(&event).unwrap(), outer);
     assert!(event.is_canonical() && event.verify_integrity() && event.verify_signature());
     assert_eq!(event.author.ed25519_pub(), &phone.ed25519_pub);
     use sha2::{Digest, Sha256};
