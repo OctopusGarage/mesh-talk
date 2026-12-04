@@ -813,6 +813,9 @@ html[data-os="macos"] [data-titlebar-inset] {
   max-width: 60%;
   max-height: 60%;
 }
+.image-wait-surface[data-themed] svg {
+  filter: drop-shadow(0 0 1px hsl(var(--foreground) / 0.65));
+}
 @media (prefers-reduced-motion: no-preference) {
   .image-wait-surface[data-themed] .image-wait-trace {
     stroke-dasharray: 1;

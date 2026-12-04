@@ -63,7 +63,7 @@ pub struct IconTheme {
     window: Option<String>,
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
 struct ImageWaitArtwork {
     path: String,
     color: String,
@@ -167,15 +167,17 @@ mod desktop {
     fn presentation(mut theme: IconTheme, warning: bool) -> IconPresentation {
         // Earlier packs persisted normalized brand pixels but no variant ID.
         // Recognize only exact published artwork, including on an offline launch.
-        if theme.image_wait.is_none()
-            && let Some(brand) = &theme.brand
-        {
+        if let Some(brand) = &theme.brand {
             use sha2::{Digest, Sha256};
             let key = hex::encode(Sha256::digest(brand.as_bytes()));
-            let mut known: std::collections::HashMap<String, super::ImageWaitArtwork> =
+            let mut known: std::collections::HashMap<String, [super::ImageWaitArtwork; 2]> =
                 serde_json::from_str(include_str!("legacy_icon_wait.json"))
                     .expect("bundled legacy icon artwork");
-            theme.image_wait = known.remove(&key);
+            if let Some([old, current]) = known.remove(&key)
+                && theme.image_wait.as_ref().is_none_or(|saved| saved == &old)
+            {
+                theme.image_wait = Some(current);
+            }
         }
         IconPresentation {
             customized: theme.desktop.is_some()
