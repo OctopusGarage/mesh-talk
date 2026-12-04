@@ -1,0 +1,5 @@
+基于最新的nightly版本，评估一下各平台的安装包包大小优化压缩，是否可以优化，是不是引入的不必要的依赖等等，评估一下整个安装包都由哪些构成，是否可以优化等等，全面评估清楚，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你全面评估复核后优化和验证。analyze；analyze；analyze；analyze；analyze；analyze；analyze；

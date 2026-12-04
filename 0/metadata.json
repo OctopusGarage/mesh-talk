@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8ZNK3J7T30K6PN3A5SBNEHN",
+  "session_id": "01a23f4f-4449-7632-9468-b84d270a32c3",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-04T04:39:24.421097Z",
+  "branch": "docs/geo-discovery-cycle",
+  "checkpoints_count": 2,
+  "save_step_count": 2,
+  "files_touched": [
+    "docs/help/catalog.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "c40d4359588e",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 79855,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3333888,
+    "output_tokens": 13615,
+    "api_call_count": 57,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
