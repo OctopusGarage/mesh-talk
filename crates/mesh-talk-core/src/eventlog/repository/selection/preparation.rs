@@ -358,17 +358,22 @@ impl EventRepository {
                 if row.header.conversation != view.binding.conversation {
                     return Err(LogError::StaleCursor);
                 }
-                let retained: bool = c.query_row(
+                let retained: bool = c.prepare_cached(
                     "SELECT EXISTS(SELECT 1 FROM retained_events WHERE domain=?1 AND conversation=?2 AND id=?3 AND commit_ordinal<?4)",
+                )?.query_row(
                     params![self.domain.0.as_slice(), view.binding.conversation.as_bytes().as_slice(), row.header.id.as_bytes().as_slice(), view.binding.cutoff],
                     |r| r.get(0),
                 )?;
                 if !retained {
                     return Err(LogError::StaleCursor);
                 }
-                c.execute("INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)", params![selection.id.as_slice(), row.header.id.as_bytes().as_slice(), row.rank, row.candidate, row.selected, row.own])?;
+                c.prepare_cached(
+                    "INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)",
+                )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice(), row.rank, row.candidate, row.selected, row.own])?;
                 if row.receipt {
-                    c.execute("INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)", params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                    c.prepare_cached(
+                        "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
+                    )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
                 }
             }
             // Repeated observation of the same selected page must not publish
