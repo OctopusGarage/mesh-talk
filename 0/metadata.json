@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8ZC4J6SWG1130Q3NFATYBV9",
+  "session_id": "01a2302e-1410-7ce3-ac0c-b27f1ca43840",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-04T01:54:11.339743Z",
+  "branch": "feat/mobile-pwa-bootstrap",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "site/pwa/app.js",
+    "site/pwa/icon-192.png",
+    "site/pwa/icon-512.png",
+    "site/pwa/index.html",
+    "site/pwa/manifest.webmanifest",
+    "site/pwa/sw.js",
+    "tools/help/build-site.mjs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "60bf5d7dc65d",
+  "checkpoint_transcript_start": 174,
+  "transcript_lines_at_start": 174,
+  "compact_transcript_start": 26,
+  "token_usage": {
+    "input_tokens": 828,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 210688,
+    "output_tokens": 524,
+    "api_call_count": 3
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 9,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 5
+  }
+}
