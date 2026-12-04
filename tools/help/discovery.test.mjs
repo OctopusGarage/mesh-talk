@@ -127,6 +127,15 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  assert.ok(locationSet.has(url + "zh-hans.html"));
+  assert.ok(html.includes('href="zh-hans.html"'));
+  assert.ok(llms.includes(url + "zh-hans.html"));
+  const chinese = await readFile(join(out, "zh-hans.html"), "utf8");
+  assert.match(chinese, /<html lang="zh-Hans">/);
+  for (const [, href] of chinese.matchAll(/href="(help\/[^"]+)"/g)) {
+    const path = href.split("?")[0];
+    await access(join(out, path));
+  }
   for (const topic of data.topics)
     assert.ok(locationSet.has(`${url}help/${topic.id}.html`));
   for (const location of locations) {
