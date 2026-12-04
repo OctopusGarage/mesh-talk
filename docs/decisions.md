@@ -20,7 +20,10 @@ verification when they affect future work.
 
 ## Test the mobile PWA on Cloudflare before opening its integration PR
 
-Deploy the Pages build's `pwa/` directory at `/mesh-talk/pwa/` on a stable
+Run `make pwa-dev-deploy` from the implementation checkout with the project
+Cloudflare account authenticated in Wrangler. The command publishes and
+checks each served asset against the local build. It deploys the Pages build's
+`pwa/` directory at `/mesh-talk/pwa/` on a stable
 Cloudflare development origin. Keep that origin across revisions so physical
 devices can exercise updates, cached shells and persisted device keys. Use
 test accounts and configure each test gateway for the development origin.

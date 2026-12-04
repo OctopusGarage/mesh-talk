@@ -11,6 +11,26 @@ dev: install-deps frontend-install
 	./scripts/setup-hooks.sh
 	./scripts/install-auto-clean-macos.sh
 
+# The Worker name is stable so installed development clients keep their keys.
+.PHONY: pwa-dev-deploy
+pwa-dev-deploy:
+	@set -eu; \
+	mkdir -p tmp; \
+	stage=$$(mktemp -d tmp/pwa-dev.XXXXXX); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	node tools/help/build-site.mjs --out "$$stage/site"; \
+	mkdir -p "$$stage/assets/mesh-talk"; \
+	mv "$$stage/site/pwa" "$$stage/assets/mesh-talk/pwa"; \
+	printf '%s\n' '{"name":"mesh-talk-pwa-uat-ebf2db82","compatibility_date":"2026-07-01","workers_dev":true,"preview_urls":false,"assets":{"directory":"./assets"}}' > "$$stage/wrangler.json"; \
+	CLOUDFLARE_ACCOUNT_ID=385089cff866fba69a3a1c8084deb3e7 npm exec --yes --package=wrangler@4.171.0 -- wrangler deploy --config "$$stage/wrangler.json"; \
+	url=https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/; \
+	for file in "$$stage/assets/mesh-talk/pwa/"*; do \
+		name=$${file##*/}; [ "$$name" != index.html ] || name=''; \
+		curl --retry 3 --max-time 30 -fsSL "$$url$$name" -o "$$stage/download"; \
+		cmp "$$file" "$$stage/download"; \
+	done; \
+	echo "Verified deployed PWA assets at $$url"
+
 build:
 	python3 scripts/build-retention.py run --archive binary -- cargo build --release
 
