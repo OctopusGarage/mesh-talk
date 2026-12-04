@@ -18,6 +18,16 @@ verification when they affect future work.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Test the mobile PWA on Cloudflare before opening its integration PR
+
+Deploy the Pages build's `pwa/` directory at `/mesh-talk/pwa/` on a stable
+Cloudflare development origin. Keep that origin across revisions so physical
+devices can exercise updates, cached shells and persisted device keys. Use
+test accounts and configure each test gateway for the development origin.
+Complete browser, device and messaging acceptance before opening the
+integration PR. After review and merge, the existing main-branch Pages
+workflow publishes the production PWA. Device enrollment is origin-specific.
+
 ## Browser enrollment certifies a device without exporting the account secret
 
 The browser holds its own signing and exchange keys. A browser-scoped invitation
