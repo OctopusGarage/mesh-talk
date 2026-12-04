@@ -42,3 +42,58 @@ it("revalidates a reconnected device even when its identity remains in the eligi
   await reader.run(false);
   expect(refresh.mock.calls.flat()).toEqual(["a", "b", "a"]);
 });
+
+it("continues after an unavailable author and recovers from a failed snapshot on explicit refresh", async () => {
+  const unavailable = new Error("Unavailable");
+  const snapshot = vi
+    .fn(async () => ["a", "b"])
+    .mockRejectedValueOnce(unavailable);
+  const refresh = vi
+    .fn(async (_device: string) => {})
+    .mockRejectedValueOnce(unavailable);
+  const onError = vi.fn();
+  const reader = createNearbyReader(snapshot, refresh, () => true, onError);
+  await reader.run(true);
+  expect(refresh).not.toHaveBeenCalled();
+  await reader.run(true);
+  expect(refresh.mock.calls.flat()).toEqual(["a", "b"]);
+  expect(onError.mock.calls).toEqual([[unavailable], [unavailable]]);
+});
+
+it("does not fetch after a snapshot completes for a retired view", async () => {
+  let current = true;
+  const snapshot = vi.fn(async () => {
+    current = false;
+    return ["a"];
+  });
+  const refresh = vi.fn();
+  const reader = createNearbyReader(snapshot, refresh, () => current, vi.fn());
+  await reader.run(true);
+  await reader.run(true);
+  expect(refresh).not.toHaveBeenCalled();
+  expect(snapshot).toHaveBeenCalledTimes(1);
+});
+
+it("ignores failures delivered after retirement and coalesces a duplicate manual refresh", async () => {
+  let current = true;
+  const snapshot = vi.fn(async () => ["a"]);
+  const refresh = vi.fn(async () => {
+    current = false;
+    throw new Error("Closed");
+  });
+  const onError = vi.fn();
+  const reader = createNearbyReader(snapshot, refresh, () => current, onError);
+  const first = reader.run(true);
+  expect(reader.run(true)).toBe(first);
+  await first;
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(onError).not.toHaveBeenCalled();
+
+  current = true;
+  snapshot.mockImplementationOnce(async () => {
+    current = false;
+    throw new Error("Retired board");
+  });
+  await reader.run(true);
+  expect(onError).not.toHaveBeenCalled();
+});
