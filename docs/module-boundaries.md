@@ -175,7 +175,7 @@ must not swap an ordinary preview from a compact file card to an image row.
 
 Image receipt uses an opaque theme surface and the image presentation of
 `ReceiveProgress.tsx`. Waiting and decode preparation show a photo glyph and a
-low-contrast light sweep. The sweep starts after 180 ms, runs twice and settles
+low-contrast light sweep. An active app icon pack may supply a bounded 24-unit stroke path, color and duration for its variant. The image wait surface traces that artwork in place of the default sweep and renders it statically under reduced motion. Both surfaces leave progress and terminal states to the transfer owner. The sweep starts after 180 ms, runs twice and settles
 to a static surface. Reduced motion keeps that surface static. A known zero
 remains accessible without a visible percentage. Positive incomplete chunk counts drive a small radial
 indicator, with phase-only live announcements. Complete chunk counts, local reads

@@ -37,8 +37,32 @@ export interface AppIconVariant {
   desktop?: string;
   tray?: string;
   brand?: string;
+  imageWait?: ImageWaitArtwork;
   brandText?: string;
   window?: string;
+}
+
+export interface ImageWaitArtwork {
+  path: string;
+  color: string;
+  duration: number;
+}
+
+function parseImageWait(value: unknown): ImageWaitArtwork | undefined {
+  if (value === undefined) return undefined;
+  const { path, color, duration } = object(value);
+  if (
+    typeof path !== "string" ||
+    !/^M[MLHQCVZ0-9 .,-]{1,254}$/.test(path) ||
+    typeof color !== "string" ||
+    !/^#[0-9a-f]{6}$/i.test(color) ||
+    typeof duration !== "number" ||
+    !Number.isInteger(duration) ||
+    duration < 800 ||
+    duration > 2400
+  )
+    throw new Error("Invalid image waiting artwork");
+  return { path, color, duration };
 }
 
 export interface AppIconPack extends PackBase<"app-icon"> {
@@ -323,6 +347,7 @@ export function parsePack(
         tray: entry.tray === undefined ? undefined : iconImage(entry.tray),
         brand: entry.brand === undefined ? undefined : iconImage(entry.brand),
         brandText: parseBrandText(entry.brandText),
+        imageWait: parseImageWait(entry.imageWait),
         window:
           entry.window === undefined ? undefined : iconImage(entry.window),
       };

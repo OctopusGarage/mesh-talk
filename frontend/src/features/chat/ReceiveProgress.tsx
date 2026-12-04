@@ -1,13 +1,40 @@
 import { useTranslation } from "react-i18next";
 import { Image, ImageOff } from "lucide-react";
+import { useAppBrand } from "@/lib/appIconTheme";
 import { humanSize } from "@/lib/format";
 import type { FileStatus } from "@/lib/types";
 
 /** Decorative only. The caller owns the transfer phase and its announcement. */
 export function ImageWaitSurface() {
+  const artwork = useAppBrand((state) => state.imageWait);
   return (
-    <span className="image-wait-surface" aria-hidden="true">
-      <Image size={24} strokeWidth={1.5} />
+    <span
+      data-themed={artwork ? "" : undefined}
+      className="image-wait-surface"
+      aria-hidden="true"
+    >
+      {artwork ? (
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke={artwork.color}
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d={artwork.path} opacity=".4" />
+          <path
+            className="image-wait-trace"
+            d={artwork.path}
+            pathLength={1}
+            style={{ animationDuration: artwork.duration + "ms" }}
+          />
+        </svg>
+      ) : (
+        <Image size={24} strokeWidth={1.5} />
+      )}
     </span>
   );
 }

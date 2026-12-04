@@ -814,7 +814,11 @@ html[data-os="macos"] [data-titlebar-inset] {
   max-height: 60%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .image-wait-surface::before {
+  .image-wait-surface[data-themed] .image-wait-trace {
+    stroke-dasharray: 1;
+    animation: image-wait-trace ease-in-out 180ms 2 backwards;
+  }
+  .image-wait-surface:not([data-themed])::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -826,6 +830,14 @@ html[data-os="macos"] [data-titlebar-inset] {
     );
     transform: translateX(-100%);
     animation: image-wait-light 1.6s ease-in-out 180ms 2;
+  }
+}
+@keyframes image-wait-trace {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
   }
 }
 @keyframes image-wait-light {

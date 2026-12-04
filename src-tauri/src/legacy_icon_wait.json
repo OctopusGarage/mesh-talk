@@ -1,0 +1,57 @@
+{
+  "1429347722b789d9de6e076a1826b31f92ec4ac5c1dff30a18c51c4e34e4b173": {
+    "path": "M12 3 21 8 17 19 7 19 3 8Z M8 9H16L12 16Z",
+    "color": "#42aebb",
+    "duration": 1600
+  },
+  "217521bad9ec823ddfd59f3eddd79c4e2212b80665c19badd7188ff1bda53d40": {
+    "path": "M12 2V22 M2 12H22 M5 5L19 19 M19 5L5 19 M7 7Q12 10 17 7Q14 12 17 17Q12 14 7 17Q10 12 7 7Z",
+    "color": "#d65b61",
+    "duration": 1750
+  },
+  "12cb90a3ad0c9d51f03725bfcafcb5853a8d2fecbff17208d55b2a480d0018e5": {
+    "path": "M2 10H22 M3 10C3 18 10 18 10 11Q12 9 14 11C14 18 21 18 21 10",
+    "color": "#bf724d",
+    "duration": 1800
+  },
+  "bc9df409c18ea8b164f0a28136902d21d17002d587905886719b7aa28d9265e3": {
+    "path": "M14 2 4 14H11L9 22 21 9H13Z",
+    "color": "#d49a20",
+    "duration": 1150
+  },
+  "7bdbbae9f53a99406de7986bdbedccd643cfa3fd651812d842fdec4b3270ded6": {
+    "path": "M5 18Q2 11 9 8Q6 13 11 13Q16 13 15 3Q25 12 16 19Q10 23 5 18Z",
+    "color": "#a16bc4",
+    "duration": 1500
+  },
+  "25d699dad8dbad0f44ec471d101ddd8707c648d849536314edb79a4a64c68a83": {
+    "path": "M10 3H14L13 7H11Z M11 7 8 18 12 22 16 18 13 7",
+    "color": "#b85a55",
+    "duration": 1900
+  },
+  "350430979a814f38daff43166ddcd3456528875ce10527f738e733ec50dff971": {
+    "path": "M4 17V5L10 10Q12 9 14 10L20 5V17 M2 14 8 16 M16 16 22 14 M10 17Q12 21 14 17",
+    "color": "#668fa1",
+    "duration": 1650
+  },
+  "6253515a770ba16356caa55d986a77215827cac472a0edaabeedaec5af2d8a7f": {
+    "path": "M12 2V22 M3 7 21 17 M3 17 21 7 M9 4 12 7 15 4 M9 20 12 17 15 20",
+    "color": "#579abf",
+    "duration": 1800
+  },
+  "a41486ed45d29e0429ba860c835e9fdfd1f2f374112eb4d25bd874d42cc2dd10": {
+    "path": "M4 14 18 5Q20 4 21 7L7 19Q5 20 4 17Z M9 11 12 15 M15 7 18 11",
+    "color": "#799a65",
+    "duration": 1650
+  },
+  "0fa9920be4179bc7ccf2e79e728bb8fc5b7c98ceeb70f93063744f72fcd27e9a": {
+    "path": "M3 10Q7 3 11 9 M13 9Q17 3 21 10 M7 15Q12 22 17 15",
+    "color": "#c87549",
+    "duration": 1400
+  },
+  "8aa2c1fdd982c1f24f9eeb5647d41cc08cef203c32917e6a3685a1200ccde38b": {
+    "path": "M4 17Q4 12 8 12Q8 4 14 5Q20 5 18 12Q23 13 21 16Q18 19 12 17 M8 10Q3 8 4 15",
+    "color": "#758394",
+    "duration": 1950
+  }
+}
