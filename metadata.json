@@ -3,7 +3,7 @@
   "checkpoint_id": "01M90NPR5MHC33FJ0EE9396FVM",
   "strategy": "manual-commit",
   "branch": "perf/idle-evidence",
-  "checkpoints_count": 17,
+  "checkpoints_count": 39,
   "files_touched": [
     ".github/workflows/ci.yml",
     ".github/workflows/e2e-backend.yml",
@@ -181,24 +181,31 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 96979,
+    "input_tokens": 262609,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 25064576,
-    "output_tokens": 23829,
-    "api_call_count": 196
+    "cache_read_tokens": 65256192,
+    "output_tokens": 51141,
+    "api_call_count": 460
   },
   "redaction": {
-    "replacements": 5150,
+    "replacements": 14507,
     "layers": {
       "betterleaks": 13,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 12,
       "credentialed_uri": 2,
-      "entropy": 5146,
+      "entropy": 14504,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
