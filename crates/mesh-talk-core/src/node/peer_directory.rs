@@ -72,6 +72,13 @@ fn check_path(path: &Path) -> io::Result<bool> {
         Err(e) => Err(e),
     }
 }
+fn browser_identity(a: &Announce) -> bool {
+    a.tcp_port == 0
+        && !a.post_office
+        && a.name.len() <= 1024
+        && a.account_cert.is_some()
+        && a.verify()
+}
 fn valid(announce: &Announce) -> bool {
     announce.valid_presence() && announce.account_cert.is_some()
 }
@@ -246,7 +253,9 @@ impl PeerDirectory {
         }
         let mut previous: Option<&str> = None;
         for record in &snapshot.records {
-            if !valid(record) || previous.is_some_and(|p| p >= record.user_id.as_str()) {
+            if !(valid(record) || browser_identity(record))
+                || previous.is_some_and(|p| p >= record.user_id.as_str())
+            {
                 return Err(invalid());
             }
             previous = Some(&record.user_id);
@@ -398,7 +407,7 @@ impl PeerDirectory {
         self.revision
     }
     pub(crate) fn record(&mut self, announce: &Announce) -> io::Result<()> {
-        self.record_bound(announce, false)
+        self.record_bound(announce, false, false)
     }
     /// Trusted local keystore adoption only. The Node supplies its own exact
     /// public identity; remote announcements never use this migration path.
@@ -410,7 +419,7 @@ impl PeerDirectory {
         if announce.public() != *own {
             return Err(invalid());
         }
-        self.record_bound(announce, true)
+        self.record_bound(announce, true, false)
     }
     /// Explicit user acceptance of a verified account binding. Never used by
     /// discovery, inbound authentication, relay ingestion or background probes.
@@ -419,7 +428,7 @@ impl PeerDirectory {
         &mut self,
         announce: &Announce,
     ) -> io::Result<()> {
-        self.record_bound(announce, true)
+        self.record_bound(announce, true, false)
     }
     /// A completed, code-authorized pairing may move a known device into our
     /// account. Keep its full Ed/X identity pinned, and reject the retired account
@@ -509,7 +518,25 @@ impl PeerDirectory {
             })
     }
 
-    fn record_bound(&mut self, announce: &Announce, accept_account_change: bool) -> io::Result<()> {
+    pub(super) fn record_browser(&mut self, announce: &Announce) -> io::Result<()> {
+        if !browser_identity(announce) {
+            return Err(invalid());
+        }
+        self.record_bound(announce, false, true)
+    }
+    pub(super) fn browser_devices(&self, account: &str) -> Vec<PublicIdentity> {
+        self.records
+            .iter()
+            .filter(|proof| proof.tcp_port == 0 && proof.account_id().as_deref() == Some(account))
+            .map(Announce::public)
+            .collect()
+    }
+    fn record_bound(
+        &mut self,
+        announce: &Announce,
+        accept_account_change: bool,
+        browser: bool,
+    ) -> io::Result<()> {
         // Records enter through verification or authenticated storage replay.
         // Full equality reuses only that intrinsic proof, never current binding.
         let identical = self
@@ -517,7 +544,7 @@ impl PeerDirectory {
             .binary_search_by(|a| a.user_id.cmp(&announce.user_id))
             .ok()
             .is_some_and(|i| self.records[i] == *announce);
-        if !identical && !valid(announce) {
+        if !browser && (!identical || announce.tcp_port == 0) && !valid(announce) {
             return Err(RecordRejection::InvalidPresence.error());
         }
         if self.linked_binding(&announce.user_id).is_some() && !self.accepts_binding(announce) {

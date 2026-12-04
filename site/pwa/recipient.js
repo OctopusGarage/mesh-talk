@@ -7,6 +7,52 @@ function lengthPrefix(value) {
   return join(length, value);
 }
 
+function announcementBytes(record, ed, x, account) {
+  const expected = record.user_id;
+  const name = utf8(record.name);
+  const port = new Uint8Array(2);
+  new DataView(port.buffer).setUint16(0, record.tcp_port);
+  return join(
+    utf8("mesh-talk-announce-v1"),
+    lengthPrefix(utf8(expected)),
+    ed,
+    x,
+    lengthPrefix(name),
+    port,
+    Uint8Array.of(0),
+    lengthPrefix(account),
+  );
+}
+
+// Port zero binds the author's identity without advertising a dialable endpoint.
+export async function phoneAnnouncement(device, certificate) {
+  const publicBytes = async (key) =>
+    new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey));
+  const ed = await publicBytes(device.signing);
+  const x = await publicBytes(device.exchange);
+  const record = {
+    user_id: await fingerprint("mesh-talk-id-v1", ed),
+    ed25519_pub: [...ed],
+    x25519_pub: [...x],
+    name: "Mesh Talk phone",
+    tcp_port: 0,
+    post_office: false,
+    account_cert: certificate,
+  };
+  const signed = announcementBytes(
+    record,
+    ed,
+    x,
+    bytes(certificate.account_ed25519_pub, 32),
+  );
+  record.sig = [
+    ...new Uint8Array(
+      await crypto.subtle.sign("Ed25519", device.signing.privateKey, signed),
+    ),
+  ];
+  return record;
+}
+
 // Match the native signed announcement and device certificate before using a
 // recipient exchange key. A display name alone cannot identify an account.
 export async function verifyRecipient(record, expected) {
@@ -28,18 +74,7 @@ export async function verifyRecipient(record, expected) {
   ) {
     throw new Error("Recipient identity mismatch");
   }
-  const port = new Uint8Array(2);
-  new DataView(port.buffer).setUint16(0, record.tcp_port);
-  const announcement = join(
-    utf8("mesh-talk-announce-v1"),
-    lengthPrefix(utf8(expected)),
-    ed,
-    x,
-    lengthPrefix(name),
-    port,
-    Uint8Array.of(0),
-    lengthPrefix(account),
-  );
+  const announcement = announcementBytes(record, ed, x, account);
   if (
     !(await verify(ed, bytes(record.sig, 64), announcement)) ||
     !(await verify(
@@ -75,8 +110,7 @@ async function post(gateway, path, body) {
   return response.json();
 }
 
-export async function findRecipient(target) {
-  const targetBytes = unhex(target, 16);
+async function authorized(domain, payload) {
   const binding = await savedBinding();
   if (!binding) throw new Error("Link this phone first");
   const gatewayKey = bytes(binding.source.ed25519_pub, 32);
@@ -96,12 +130,21 @@ export async function findRecipient(target) {
   const signature = await crypto.subtle.sign(
     "Ed25519",
     device.signing.privateKey,
-    join(
-      utf8("mesh-talk-browser-recipient-v1"),
-      gatewayKey,
-      nonce,
-      targetBytes,
-    ),
+    join(utf8(domain), gatewayKey, nonce, payload),
+  );
+  return {
+    binding,
+    device,
+    nonce: [...nonce],
+    signature: hex(new Uint8Array(signature)),
+  };
+}
+
+export async function findRecipient(target) {
+  const targetBytes = unhex(target, 16);
+  const { binding, device, nonce, signature } = await authorized(
+    "mesh-talk-browser-recipient-v1",
+    targetBytes,
   );
   const record = await post(binding.gateway, "/v1/recipient", {
     device: {
@@ -118,7 +161,51 @@ export async function findRecipient(target) {
     },
     nonce: [...nonce],
     target,
-    signature: hex(new Uint8Array(signature)),
+    signature,
   });
   return verifyRecipient(record, hex(targetBytes));
+}
+
+export async function submitEvent(row, peer) {
+  const id = unhex(row.eventId, 32);
+  const { binding, device, nonce, signature } = await authorized(
+    "mesh-talk-browser-submit-v1",
+    join(unhex(peer.device, 16), id),
+  );
+  const receipt = await post(binding.gateway, "/v1/submit", {
+    author: await phoneAnnouncement(device, binding.certificate),
+    target: peer.device,
+    event: hex(row.event),
+    nonce,
+    signature,
+  });
+  if (
+    !(await verify(
+      bytes(peer.public.ed25519_pub, 32),
+      unhex(receipt, 64),
+      join(utf8("mesh-talk-browser-delivered-v1"), id),
+    ))
+  ) {
+    throw Error("Invalid recipient delivery receipt");
+  }
+}
+
+export async function fetchReply(peer, sequence) {
+  const counter = new Uint8Array(8);
+  new DataView(counter.buffer).setBigUint64(0, BigInt(sequence), true);
+  const { binding, device, nonce, signature } = await authorized(
+    "mesh-talk-browser-pull-v1",
+    join(unhex(peer.device, 16), counter),
+  );
+  const event = await post(binding.gateway, "/v1/pull", {
+    author: await phoneAnnouncement(device, binding.certificate),
+    target: peer.device,
+    sequence,
+    nonce,
+    signature,
+  });
+  if (event === "") return null;
+  if (typeof event !== "string" || event.length > 24 * 1024)
+    throw Error("Invalid reply size");
+  return unhex(event, event.length / 2);
 }

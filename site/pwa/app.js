@@ -1,4 +1,4 @@
-import { queueText } from "./outbox.js";
+import { deliverPending, queueText, replies } from "./outbox.js";
 import { findRecipient } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
@@ -39,6 +39,7 @@ const message = document.getElementById("pair-status");
 async function showBinding() {
   const binding = await savedBinding();
   document.getElementById("recipient").hidden = !binding;
+  document.getElementById("deliver").hidden = !binding;
   if (binding) message.textContent = "Linked via " + binding.gateway;
 }
 showBinding().catch(() => {
@@ -79,6 +80,7 @@ recipientForm.addEventListener("submit", async (event) => {
   try {
     const peer = await findRecipient(input.value.trim().toLowerCase());
     recipient = peer;
+    await renderReplies(peer, false);
     compose.hidden = false;
     result.textContent = peer.name + " · Account " + peer.account;
   } catch (error) {
@@ -109,5 +111,45 @@ compose.addEventListener("submit", async (event) => {
     status.textContent = error.message;
   } finally {
     button.disabled = field.readOnly = false;
+  }
+});
+
+document.getElementById("deliver").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  const status = document.getElementById("delivery-status");
+  button.disabled = true;
+  try {
+    const count = await deliverPending();
+    status.textContent = count
+      ? "Recipient confirmed delivery of " + count + " message(s)."
+      : "Outbox empty.";
+  } catch (error) {
+    status.textContent = "Pending messages saved. " + error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+async function renderReplies(peer, refresh) {
+  const messages = await replies(peer, refresh);
+  if (recipient !== peer) return;
+  document.getElementById("reply-list").replaceChildren(
+    ...messages.map((text) => {
+      const row = document.createElement("li");
+      row.textContent = text;
+      return row;
+    }),
+  );
+}
+document.getElementById("refresh").addEventListener("click", async (event) => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  const target = recipient;
+  try {
+    await renderReplies(target, true);
+  } catch (error) {
+    document.getElementById("send-status").textContent = error.message;
+  } finally {
+    button.disabled = false;
   }
 });

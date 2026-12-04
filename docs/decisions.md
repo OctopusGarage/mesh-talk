@@ -389,3 +389,15 @@ the watch token. The indexed post office adapts its storage to the existing
 mailbox service port. Participant sessions own request policy and response
 validation. Preserve connection-scoped negotiation, resource admission and
 legacy fallback when changing either side.
+
+
+## Mobile browser text through a same-account node
+
+A linked browser signs and encrypts device-addressed events before HTTPS
+submission. Its same-account node verifies enrollment and forwards the signed
+event over the recipient's pinned native connection. A signed phone identity
+with port zero records an account destination without advertising a dialable
+endpoint. Account replies encrypt a separate copy for that phone. The phone
+pulls replies in author-sequence order and commits its cursor with its ratchet
+checkpoint. A signature from the recipient on the accepted event ID permits
+outbox removal, including after a lost response. See [pair a phone](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).

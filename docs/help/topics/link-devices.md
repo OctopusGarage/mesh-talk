@@ -128,7 +128,7 @@ See [Backup and restore](backup.md) before replacing or losing access to a devic
 ## Pair a phone with the browser gateway preview
 
 The command-line node can certify a phone's locally generated device keys.
-The mobile preview currently displays and saves the verified binding.
+The mobile preview supports two-way text with a reachable native recipient running the browser forwarding protocol.
 Use the account and node that should authorize the new device.
 
 1. Publish the PWA build at a stable, trusted HTTPS origin. Use a reverse proxy
@@ -158,4 +158,13 @@ or current availability claim.
 After verifying the recipient, enter a text message and choose **Queue message**.
 The phone encrypts and signs the message and saves it with its updated session
 in one local transaction. The preview retains up to 256 pending messages across
-reloads. A queued message is still on the phone and awaits gateway submission.
+reloads. Choose **Send pending messages** to forward them through the linked
+node. The phone removes an event from the queue after verifying the recipient
+device's signature. If either native node goes offline, retry when both are
+reachable. The same signed event is used on retry.
+
+On the recipient desktop, reply in the account conversation. In the CLI, use
+`/account-msg <phone-account-id> <text>`. On the phone select the same device
+and choose **Check replies**. Each check retrieves up to eight messages and
+keeps the latest 32 replies locally. This path requires a prior phone message
+to introduce the phone's certified device identity to the recipient.

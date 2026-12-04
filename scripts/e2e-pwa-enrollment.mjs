@@ -333,8 +333,77 @@ try {
   await page.reload();
   await linked.waitFor();
   assert.deepEqual(await pending(), second);
+  await context.setOffline(false);
+  const submitUrl = gateway + "/v1/submit";
+  await page.route(submitUrl, async (route) => {
+    const response = await route.fetch({
+      url: "http://127.0.0.1:" + upstreamPort + "/v1/submit",
+    });
+    assert.equal(response.status(), 200, await response.text());
+    await route.fulfill({ response, json: "00".repeat(64) });
+  });
+  await page.getByRole("button", { name: "Send pending messages" }).click();
+  await page.getByText(/Invalid recipient delivery receipt/).waitFor();
+  assert.deepEqual(await pending(), second);
+  await page.unroute(submitUrl);
+  await page.getByRole("button", { name: "Send pending messages" }).click();
+  await page
+    .getByText("Recipient confirmed delivery of 2 message(s).")
+    .waitFor();
+  assert.deepEqual(await pending(), []);
+  const account = await page.evaluate(async () => {
+    const { savedBinding } = await import("./device.js");
+    const { fingerprint } = await import("./wire.js");
+    const binding = await savedBinding();
+    return fingerprint(
+      "mesh-talk-account-v1",
+      Uint8Array.from(binding.certificate.account_ed25519_pub),
+    );
+  });
+  peer.stdin.write("/account-msg " + account + " Native reply for phone\n");
+  await readMatch(
+    peerLines,
+    /(account message sent|account send failed:.*)/,
+  ).then((line) => assert.equal(line, "account message sent"));
+  await lookup(recipientId);
+  await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
+  const pullUrl = gateway + "/v1/pull";
+  await page.route(pullUrl, async (route) => {
+    const response = await route.fetch({
+      url: "http://127.0.0.1:" + upstreamPort + "/v1/pull",
+    });
+    const wire = await response.json();
+    assert.ok(wire.length > 128);
+    await route.fulfill({
+      response,
+      json: wire.slice(0, -2) + (wire.endsWith("00") ? "ff" : "00"),
+    });
+  });
+  await page.getByRole("button", { name: "Check replies" }).click();
+  await page.getByText("Invalid reply signature", { exact: true }).waitFor();
+  await page.unroute(pullUrl);
+  await page.getByRole("button", { name: "Check replies" }).click();
+  await page.getByText("Native reply for phone", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Check replies" }).click();
+  await page.waitForFunction(
+    () => !document.getElementById("refresh").disabled,
+  );
+  assert.equal(
+    await page.getByText("Native reply for phone", { exact: true }).count(),
+    1,
+  );
+
+  await page.reload();
+  await linked.waitFor();
+  await lookup(recipientId);
+  await page.getByText("Native reply for phone", { exact: true }).waitFor();
+  await queue("Reply after receiving a native message");
+  await page.getByRole("button", { name: "Send pending messages" }).click();
+  await page
+    .getByText("Recipient confirmed delivery of 1 message(s).")
+    .waitFor();
   console.log(
-    "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, and offline reload.",
+    "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a forged receipt, and offline reload.",
   );
 } finally {
   await browser?.close();

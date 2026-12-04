@@ -980,6 +980,23 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        let browser_submit = first.strip_prefix(super::browser_access::SUBMIT);
+        let browser_pull = first.strip_prefix(super::browser_access::PULL);
+        if browser_submit.is_some() || browser_pull.is_some() {
+            let receipt = {
+                let _guard = self.privacy.gate.read().await;
+                channel
+                    .peer_announcement()
+                    .and_then(|gateway| match browser_submit {
+                        Some(body) => self.receive_browser_message(gateway, body),
+                        None => self.browser_reply(gateway, browser_pull?),
+                    })
+            };
+            if let Some(receipt) = receipt {
+                let _ = channel.send(&receipt).await;
+            }
+            return;
+        }
         if let Some(request) = super::channel_account_bootstrap::AccountGroupRequest::decode(&first)
         {
             self.serve_account_group_request(&mut channel, request)

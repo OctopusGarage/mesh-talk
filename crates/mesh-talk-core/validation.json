@@ -28,7 +28,7 @@
           }
         ]
       },
-      "escalation": ["Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization and outbox continuity across offline reload. Run cargo test -p mesh-talk-core --test browser_ratchet for browser/native authenticated ciphertext interoperability."]
+      "escalation": ["Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization, outbox continuity across offline reload, two-way text through an authenticated native gateway, and retry after an invalid recipient receipt. Run cargo test -p mesh-talk-core --test browser_ratchet for browser/native authenticated ciphertext interoperability."]
     },
     {
       "id": "core-account-message-actions",

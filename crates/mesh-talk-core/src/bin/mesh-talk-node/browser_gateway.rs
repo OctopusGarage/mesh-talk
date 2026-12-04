@@ -79,12 +79,79 @@ async fn recipient(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Submission {
+    author: mesh_talk_core::discovery::Announce,
+    nonce: [u8; 32],
+    target: String,
+    event: String,
+    signature: String,
+}
+async fn submit(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(req): Json<Submission>,
+) -> Result<Json<String>, StatusCode> {
+    let mut target = [0; 16];
+    let mut signature = [0; 64];
+    hex::decode_to_slice(req.target, &mut target).map_err(|_| StatusCode::BAD_REQUEST)?;
+    hex::decode_to_slice(req.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let event = hex::decode(req.event).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let receipt = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        access.submit(req.author, req.nonce, target, &event, signature),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|error| match error {
+        mesh_talk_core::node::NodeError::Authorization(_) => StatusCode::FORBIDDEN,
+        _ => StatusCode::BAD_GATEWAY,
+    })?;
+    Ok(Json(hex::encode(receipt)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Retrieval {
+    author: mesh_talk_core::discovery::Announce,
+    nonce: [u8; 32],
+    target: String,
+    sequence: u64,
+    signature: String,
+}
+async fn pull(
+    State(access): State<Arc<BrowserAccess>>,
+    Json(req): Json<Retrieval>,
+) -> Result<Json<String>, StatusCode> {
+    let mut target = [0; 16];
+    let mut signature = [0; 64];
+    hex::decode_to_slice(req.target, &mut target).map_err(|_| StatusCode::BAD_REQUEST)?;
+    hex::decode_to_slice(req.signature, &mut signature).map_err(|_| StatusCode::BAD_REQUEST)?;
+
+    let receipt = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        access.pull(req.author, req.nonce, target, req.sequence, signature),
+    )
+    .await
+    .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+    .map_err(|error| match error {
+        mesh_talk_core::node::NodeError::Authorization(_) => StatusCode::FORBIDDEN,
+        _ => StatusCode::BAD_GATEWAY,
+    })?;
+    Ok(Json(hex::encode(receipt)))
+}
+
 pub(super) fn router(node: Arc<Node>, origin: HeaderValue) -> Router {
     Router::new()
         .route("/v1/enroll", post(enroll))
+        .route("/v1/pull", post(pull))
         .route("/v1/challenge", post(challenge))
         .route("/v1/recipient", post(recipient))
         .layer(DefaultBodyLimit::max(2048))
+        .route(
+            "/v1/submit",
+            post(submit).layer(DefaultBodyLimit::max(32 * 1024)),
+        )
         .layer(
             CorsLayer::new()
                 .allow_origin(origin)

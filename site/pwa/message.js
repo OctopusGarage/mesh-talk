@@ -1,6 +1,6 @@
 // Deployed bincode fixint layout for a text-only MTDE1 / MTB1 direct message.
-import { utf8, join, unhex, hex } from "./wire.js";
-import { sealRatchet } from "./ratchet.js";
+import { utf8, join, unhex, hex, verify } from "./wire.js";
+import { openRatchet, sealRatchet } from "./ratchet.js";
 
 function u64(value) {
   const bytes = new Uint8Array(8);
@@ -79,4 +79,89 @@ export async function prepareText(
     logicalId: hex(id),
     next: { parent: hex(eventId), seq: seq + 1, lamport: lamport + 1 },
   };
+}
+
+function reader(data) {
+  let offset = 0;
+  const take = (length) => {
+    if (
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      length > data.length - offset
+    )
+      throw Error("Invalid message length");
+    const start = offset;
+    offset += length;
+    return data.subarray(start, offset);
+  };
+  const number = () => {
+    const word = take(8);
+    const value = Number(
+      new DataView(word.buffer, word.byteOffset, 8).getBigUint64(0, true),
+    );
+    if (!Number.isSafeInteger(value)) throw Error("Invalid message counter");
+    return value;
+  };
+  return {
+    take,
+    number,
+    vec: () => take(number()),
+    offset: () => offset,
+    finish: () => {
+      if (offset !== data.length) throw Error("Trailing message bytes");
+    },
+  };
+}
+const decodeText = (bytes) =>
+  new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+
+export async function readReply(wire, device, peer, account, state, sequence) {
+  const r = reader(wire);
+  const id = r.take(32),
+    conversation = r.take(32),
+    author = r.take(32);
+  const own = new Uint8Array(
+    await crypto.subtle.exportKey("raw", device.signing.publicKey),
+  );
+  const pair = hex(own) <= hex(author) ? [own, author] : [author, own];
+  if (
+    hex(author) !== hex(peer.public.ed25519_pub) ||
+    hex(conversation) !==
+      hex(await digest(utf8("mesh-talk-dm-conversation-v1"), ...pair)) ||
+    r.number() !== sequence
+  )
+    throw Error("Unexpected reply author or sequence");
+  r.take(32 * r.number());
+  const lamport = r.number();
+  r.number();
+  if (hex(r.take(4)) !== "00000000") throw Error("Unsupported event");
+  const ciphertext = r.vec(),
+    end = r.offset(),
+    signature = r.vec();
+  r.finish();
+  if (
+    hex(id) !== hex(await digest(eventDomain, wire.subarray(32, end))) ||
+    !(await verify(author, signature, join(eventDomain, id)))
+  )
+    throw Error("Invalid reply signature");
+  const opened = await openRatchet(state, ciphertext);
+  const env = reader(opened.plaintext);
+  if (
+    decodeText(env.take(5)) !== "MTDE1" ||
+    decodeText(env.vec()) !== peer.account ||
+    decodeText(env.vec()) !== account
+  )
+    throw Error("Unexpected message account");
+  const logicalId = hex(env.take(32)),
+    body = reader(env.vec());
+  env.finish();
+  let text = "Unsupported message type";
+  if (decodeText(body.take(4)) === "MTB1") {
+    text = decodeText(body.vec());
+    const flag = body.take(1)[0];
+    if (flag === 1) body.take(32);
+    else if (flag !== 0) throw Error("Invalid reply reference");
+    body.finish();
+  }
+  return { state: opened.state, text, logicalId, eventId: hex(id), lamport };
 }

@@ -72,9 +72,13 @@
         <label for="message-text">Message</label>
         <textarea id="message-text" maxlength="8192" required></textarea>
         <button>Queue message</button>
+        <button id="refresh" type="button">Check replies</button>
+        <ul id="reply-list"></ul>
         <p id="send-status" role="status"></p>
       </form>
       <output aria-live="polite" id="offline-status"></output>
+      <button type="button" id="deliver" hidden>Send pending messages</button>
+      <p role="status" id="delivery-status"></p>
     </main>
   </body>
 </html>
