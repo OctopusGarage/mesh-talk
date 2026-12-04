@@ -324,7 +324,7 @@ test("release CLI reads paginated workflow provenance and never accepts only PR 
   const root = mkdtempSync(join(tmpdir(), "mesh-source-provenance-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const gh = join(root, "gh");
-  writeFileSync(gh, `#!${process.execPath}\nconst fs=require('node:fs');const args=process.argv.slice(2);if(!args.includes('--paginate')||!args.includes('--slurp'))process.exit(2);const endpoint=args.at(-1);fs.appendFileSync(process.env.TRACE,endpoint+'\\n');let value;if(endpoint.includes('/check-runs?'))value=[{check_runs:JSON.parse(process.env.CHECKS)}];else if(endpoint.includes('/code-scanning/alerts?'))value=[[]];else if(endpoint.includes('/actions/runs?'))value=JSON.parse(process.env.RUN_PAGES);else process.exit(3);process.stdout.write(JSON.stringify(value));\n`, { mode: 0o755 });
+  writeFileSync(gh, `#!${process.execPath}\nconst fs=require('node:fs');const args=process.argv.slice(2);if(!args.includes('--paginate')||!args.includes('--slurp'))process.exit(2);const endpoint=args.at(-1);fs.appendFileSync(process.env.TRACE,endpoint+'\\n');let value;if(endpoint.includes('/check-runs?'))value=[{check_runs:JSON.parse(process.env.CHECKS),metadata:'x'.repeat(2**20)}];else if(endpoint.includes('/code-scanning/alerts?'))value=[[]];else if(endpoint.includes('/actions/runs?'))value=JSON.parse(process.env.RUN_PAGES);else process.exit(3);process.stdout.write(JSON.stringify(value));\n`, { mode: 0o755 });
   const trace = join(root, "trace");
   const run = runs => spawnSync(process.execPath, [resolve("scripts/release/check-source-checks.mjs"), provenance.repo, provenance.sha], {
     encoding: "utf8", env: { ...process.env, PATH: `${root}${delimiter}${process.env.PATH}`, TRACE: trace,
