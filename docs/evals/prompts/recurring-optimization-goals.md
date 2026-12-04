@@ -33,6 +33,22 @@ Set a goal to keep the installed Mesh Talk desktop app responsive during use and
 
 See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../event-driven-design.md) and [scheduled work](../../scheduled-work.md).
 
+## Desktop UI and UX polish
+
+Use the [desktop visual system](../../../frontend/DESIGN.md) for design decisions, the [screenshot review prompt](ui-ux-review.md) for visual critique and the [validation guide](../../testing-feedback-loop.md) for selecting checks.
+
+```text
+Set a goal to make Mesh Talk’s everyday tasks easier to discover, complete and recover from. Complete one review, improvement and verification cycle across the desktop app. Start from the requested revision, defaulting to a freshly fetched origin/main. Record the commit, available platforms and run budget. Preserve unrelated working-tree changes.
+
+1. Map the journeys before choosing a fix. Cover sign-in and recovery, finding a conversation, composing and retrying a message, search, received files, settings and help. On repeat runs, revisit previous gaps and changed shared components, then rotate into a less recently reviewed journey. Record which surfaces you actually exercised.
+2. Walk the selected tasks as a new user and a returning keyboard user. Apply frontend/DESIGN.md and docs/evals/prompts/ui-ux-review.md. Examine spacing, typography, grouping, labels, action priority, focus and motion in context. Include the relevant empty, loading, failure or recovery state. Choose stressful conditions suited to the task, such as a short window, 200% zoom, a long translated label, reduced motion or a dense result list.
+3. Rank up to five findings by user impact and frequency. For each, identify the task, the observed friction and a reproducible acceptance check. For example, can a returning user reach backup recovery at 760×520? Can someone distinguish the current app icon from the action to browse packs? Can they leave 84 search results in one keyboard step, read a long filename’s extension, or retry a failed message without creating a duplicate? Use these as examples and investigate fresh problems on each run.
+4. Fix the highest-impact reproducible findings within the run budget. Extend the owning component or shared primitive and check its other consumers. Use the existing type, color and spacing tokens. Remove redundant copy, preserve meaningful status and trust information, and check translated labels and accessible names. Keep motion purposeful and respect reduced motion. Preserve existing loading, cancellation and idle behavior when changing previews or pickers.
+5. Repeat each acceptance check on the candidate with the same data, locale, viewport, theme and input method as the baseline. Compare screenshots for visual changes and exercise the actual interaction for behavioral claims. Run the affected checks via make verify-plan and make verify-changed, plus the relevant browser scenarios. Check OS-specific behavior in the native app when available. Identify browser engine, mocked IPC, automated accessibility results and any outstanding native or assistive-technology checks. Inspect screenshot differences before updating a baseline.
+6. Finish when the selected tasks meet their acceptance checks or the remaining work reaches a documented limit. If the review finds no material friction, keep the verified baseline. Report the revisions, before/after observations, executed checks and evidence links. Leave the next run a specific unresolved task or unreviewed surface. Store screenshots and run-specific findings in ignored evaluation output or PR artifacts.
+```
+
+
 ## Mesh Foundation SDK and application boundaries
 
 Use this goal after an SDK upgrade, when a communication path changes, or during a periodic architecture review. Supply the previous review's revisions when available.

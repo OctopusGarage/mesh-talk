@@ -782,10 +782,19 @@ html[data-os="macos"] [data-titlebar-inset] {
   .login-panel > button {
     grid-column: 2;
   }
-  .login-panel > p {
+  .login-panel[data-mode="signin"] {
+    grid-template-rows: auto auto auto auto;
+  }
+  .login-panel[data-mode="signin"] > div:first-child {
+    grid-row: 1;
+    align-self: end;
+  }
+  .login-panel[data-mode="signin"] > .login-form-shell {
+    grid-row: 1 / span 4;
+    align-self: start;
+  }
+  .login-panel[data-mode="signin"] > :is(.mt-3, button) {
     grid-column: 1;
-    grid-row: 4;
-    margin-top: 0;
   }
 }
 

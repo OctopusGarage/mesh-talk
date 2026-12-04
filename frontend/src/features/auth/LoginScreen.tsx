@@ -125,7 +125,10 @@ export function LoginScreen() {
           className="absolute inset-x-0 top-0 z-10 h-8"
         />
       )}
-      <div className="login-panel relative w-full max-w-sm py-4">
+      <div
+        className="login-panel relative w-full max-w-sm py-4"
+        data-mode={tab}
+      >
         <motion.div
           initial={false}
           animate="visible"
@@ -197,7 +200,7 @@ export function LoginScreen() {
                 disabled={loading}
                 data-testid="login-tab-register"
               >
-                {t("redesign.createIdentity")}
+                {t("login.createAccount")}
               </TabsTrigger>
             </TabsList>
 
@@ -417,11 +420,6 @@ export function LoginScreen() {
             </Button>
           }
         />
-        {tab === "signin" && (
-          <p className="mt-5 text-center text-xs leading-5 text-muted-foreground">
-            {t("redesign.discoveryHint")}
-          </p>
-        )}
       </div>
     </div>
   );

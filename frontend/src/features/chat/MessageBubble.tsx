@@ -908,8 +908,8 @@ export function MessageBubble({
         {m.failed && (
           <span
             className={cn(
-              "mt-0.5 flex items-center gap-1.5 px-1 text-[11px] text-destructive",
-              mine && "flex-row-reverse",
+              "mt-1 flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-destructive",
+              mine && "justify-end",
             )}
           >
             {!(m.file && m.metadataPending && !m.file.media) && (
@@ -920,7 +920,7 @@ export function MessageBubble({
               onClick={() => m.clientId && onRetry(m.clientId)}
               disabled={!m.clientId || readOnly}
               aria-label={t("message.retry")}
-              className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 font-medium text-destructive underline-offset-2 hover:bg-destructive/10 hover:underline disabled:opacity-40"
+              className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded px-1.5 font-medium underline underline-offset-2 hover:bg-destructive/10 disabled:opacity-40"
             >
               <RotateCw className="h-2.5 w-2.5" />
               {t("message.retry")}

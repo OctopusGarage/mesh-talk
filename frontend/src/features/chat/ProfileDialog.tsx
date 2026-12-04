@@ -136,7 +136,11 @@ export function ProfileDialog({
               >
                 {displayName}
               </span>
-              <Pencil className="h-3.5 w-3.5 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+              <Pencil
+                aria-hidden="true"
+                className="size-3.5 shrink-0 text-muted-foreground opacity-60 group-hover:opacity-100 group-focus-visible:opacity-100"
+              />
+              <span className="sr-only">{t("profile.editName")}</span>
             </button>
           )}
 

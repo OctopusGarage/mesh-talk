@@ -124,6 +124,15 @@ test("failed send keeps retry visible beside the message", async ({ page }) => {
   await expect(page.getByTestId("chat-shell")).toHaveScreenshot(
     snapshotName("failed-send", "dark", 1280, 800),
   );
+  const retry = page.getByRole("button", { name: "Retry" });
+  await retry.focus();
+  await retry.press("Enter");
+  await expect(retry).toHaveCount(0);
+  await expect(
+    page
+      .getByTestId("message-bubble")
+      .filter({ hasText: "Please send this when you can" }),
+  ).toHaveCount(1);
 });
 
 for (const viewport of VIEWPORTS) {
