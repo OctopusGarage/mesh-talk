@@ -293,12 +293,48 @@ try {
     { url: recipientUrl, body: (await proof).postData() },
   );
   assert.equal(replay, 403);
+  async function queue(text) {
+    await page.locator("#message-text").fill(text);
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await page.getByText("Queued on this device for Recipient.").waitFor();
+  }
+  async function pending() {
+    return page.evaluate(async () => {
+      const { openDatabase } = await import("./device.js");
+      const db = await openDatabase();
+      try {
+        return await new Promise((resolve, reject) => {
+          const request = db
+            .transaction("outbox")
+            .objectStore("outbox")
+            .getAll();
+          request.onsuccess = () =>
+            resolve(request.result.map((row) => row.eventId).sort());
+          request.onerror = () => reject(request.error);
+        });
+      } finally {
+        db.close();
+      }
+    });
+  }
+  await queue("First signed message");
+  const first = await pending();
+  assert.equal(first.length, 1);
+  await page.reload();
+  await linked.waitFor();
+  await lookup(recipientId);
+  await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
+  await queue("Second signed message");
+  const second = await pending();
+  assert.equal(second.length, 2);
+  assert.ok(second.includes(first[0]));
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await context.setOffline(true);
   await page.reload();
   await linked.waitFor();
+  assert.deepEqual(await pending(), second);
   console.log(
-    "Passed cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, and offline reload.",
+    "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, and offline reload.",
   );
 } finally {
   await browser?.close();

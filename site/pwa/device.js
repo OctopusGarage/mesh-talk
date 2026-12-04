@@ -5,12 +5,22 @@ const databaseName = "mesh-talk-pwa-devices";
 const storeName = "identity";
 const localDevice = "local";
 
-function openDatabase() {
+export function openDatabase() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(databaseName, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(storeName);
+    const request = indexedDB.open(databaseName, 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(storeName))
+        db.createObjectStore(storeName);
+      db.createObjectStore("sessions");
+      db.createObjectStore("outbox", { keyPath: "eventId" });
+    };
     request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
   });
 }
 

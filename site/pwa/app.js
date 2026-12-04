@@ -1,3 +1,4 @@
+import { queueText } from "./outbox.js";
 import { findRecipient } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
@@ -63,9 +64,13 @@ pair.addEventListener("submit", async (event) => {
 
 pair.querySelector("button").disabled = false;
 
+let recipient;
+const compose = document.getElementById("compose");
 const recipientForm = document.getElementById("recipient");
 recipientForm.addEventListener("submit", async (event) => {
   event.preventDefault();
+  recipient = undefined;
+  compose.hidden = true;
   const result = document.getElementById("recipient-status");
   const input = document.getElementById("recipient-id");
   const button = recipientForm.querySelector("button");
@@ -73,10 +78,36 @@ recipientForm.addEventListener("submit", async (event) => {
   result.textContent = "Checking device and account signatures…";
   try {
     const peer = await findRecipient(input.value.trim().toLowerCase());
+    recipient = peer;
+    compose.hidden = false;
     result.textContent = peer.name + " · Account " + peer.account;
   } catch (error) {
     result.textContent = error.message;
   } finally {
     input.readOnly = button.disabled = false;
+  }
+});
+
+document.getElementById("recipient-id").addEventListener("input", () => {
+  recipient = undefined;
+  compose.hidden = true;
+  document.getElementById("recipient-status").textContent = "";
+});
+compose.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!recipient) return;
+  const target = recipient;
+  const field = document.getElementById("message-text");
+  const status = document.getElementById("send-status");
+  const button = compose.querySelector("button");
+  button.disabled = field.readOnly = true;
+  try {
+    await queueText(target, field.value);
+    field.value = "";
+    status.textContent = "Queued on this device for " + target.name + ".";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = field.readOnly = false;
   }
 });

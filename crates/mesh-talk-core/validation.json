@@ -7,6 +7,8 @@
         "site/pwa/",
         "crates/mesh-talk-core/src/node/browser_access.rs",
         "scripts/e2e-pwa-enrollment.mjs",
+        "crates/mesh-talk-core/tests/browser_ratchet.rs",
+        "scripts/validation/pwa-ratchet-peer.mjs",
         "crates/mesh-talk-core/src/bin/mesh-talk-node/browser_gateway.rs"
       ],
       "rust": [
@@ -26,7 +28,7 @@
           }
         ]
       },
-      "escalation": ["Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup and one-time authorization."]
+      "escalation": ["Exercise cross-origin HTTPS pairing on the built Pages shell, including invalid proof, reuse and offline reload. Run scripts/e2e-pwa-enrollment.mjs against the built native CLI to check pinned gateway identity, signed recipient exchange keys, exact native peer lookup, one-time authorization and outbox continuity across offline reload. Run cargo test -p mesh-talk-core --test browser_ratchet for browser/native authenticated ciphertext interoperability."]
     },
     {
       "id": "core-account-message-actions",

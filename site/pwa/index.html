@@ -68,6 +68,12 @@
         <button>Find recipient</button>
         <p id="recipient-status" role="status"></p>
       </form>
+      <form id="compose" hidden>
+        <label for="message-text">Message</label>
+        <textarea id="message-text" maxlength="8192" required></textarea>
+        <button>Queue message</button>
+        <p id="send-status" role="status"></p>
+      </form>
       <output aria-live="polite" id="offline-status"></output>
     </main>
   </body>

@@ -154,3 +154,8 @@ existing peer records and visibility policy. The phone verifies the gateway
 and the recipient's signed exchange key and account binding before displaying
 the name and account ID. The result identifies a device and makes no delivery
 or current availability claim.
+
+After verifying the recipient, enter a text message and choose **Queue message**.
+The phone encrypts and signs the message and saves it with its updated session
+in one local transaction. The preview retains up to 256 pending messages across
+reloads. A queued message is still on the phone and awaits gateway submission.
