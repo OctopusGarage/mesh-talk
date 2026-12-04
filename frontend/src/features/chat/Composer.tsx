@@ -603,7 +603,7 @@ export function Composer({
               setProtection(undefined);
               onProtectionChange?.(undefined);
             }}
-            className="rounded p-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className="rounded p-1 hover:bg-accent"
           >
             <X className="h-3 w-3" />
           </button>

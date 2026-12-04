@@ -29,7 +29,7 @@ export function CodeBlockView({
             data-testid="code-copy"
             onClick={onCopy}
             aria-label={t("codeBlock.copy")}
-            className="flex shrink-0 items-center gap-1 rounded px-2 py-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex shrink-0 items-center gap-1 rounded px-2 py-1 hover:bg-accent"
           >
             <Copy className="h-3 w-3" />
             {t("codeBlock.copy")}
@@ -52,7 +52,7 @@ export function CodeBlockView({
           data-testid="code-expand"
           aria-expanded={expanded}
           onClick={() => setExpanded(!expanded)}
-          className="w-full border-t border-current/10 px-3 py-1.5 text-xs hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+          className="w-full border-t border-current/10 px-3 py-1.5 text-xs hover:bg-accent"
         >
           {t(expanded ? "codeBlock.collapse" : "codeBlock.expand")}
         </button>

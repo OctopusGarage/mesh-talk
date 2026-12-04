@@ -242,7 +242,10 @@ HOME=/tmp/mesh-po cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 2. **Roster + presence.** Within a few seconds each instance lists the other in the
    **Sidebar** conversation list, with an identity glyph or received account photo and a
    presence dot. Use Up/Down/Home/End to move through conversations; selection and focus
-   should remain visible. A running post office is tagged in Connection → Peers.
+   should remain visible. Clicking a conversation shows its selected background and leading
+   stripe. Keyboard focus on its main action outlines the row once. Tab to the avatar or
+   actions button and verify that only that control carries the focus indicator, including
+   in forced colors. A running post office is tagged in Connection → Peers.
 3. **DM.** Select the peer to open the **ConversationView** (crest header). Type in the
    **Composer** and send: the bubble appears immediately on the sender (optimistic) and
    shortly after on the recipient (live). Reply back the other way.

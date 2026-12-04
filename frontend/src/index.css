@@ -458,6 +458,12 @@ html[data-windows-emoji="true"] {
 }
 
 @layer base {
+  /* A component may supply its own focus indicator in the utilities layer. */
+  :where(button, [role="button"], a[href]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 1px;
+  }
+
   * {
     @apply border-border;
   }
@@ -600,6 +606,29 @@ html[data-os="macos"] [data-titlebar-inset] {
 .conversation-row:has([aria-current="true"]) {
   background-color: hsl(var(--accent) / 0.66);
   box-shadow: inset 2px 0 hsl(var(--signal));
+}
+
+.conversation-row:has([data-conv-option]:focus-visible) {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}
+
+/* Forced colors suppresses shadow-based rings. Keep the outline on the
+   actual target, or on the row when its conversation action owns focus. */
+@media (forced-colors: active) {
+  :is(
+      button,
+      [role="button"],
+      a[href],
+      input,
+      select,
+      textarea,
+      [tabindex]
+    ):not([data-conv-option]):focus-visible,
+  .conversation-row:has([data-conv-option]:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -787,14 +816,6 @@ html[data-os="macos"] [data-titlebar-inset] {
     grid-row: 4;
     margin-top: 0;
   }
-}
-
-/* Tailwind v4 leaves `ring-2` transparent unless a ring color is also present.
-   Provide the app's default focus ring color for interactive controls; component
-   focus-visible:ring-* colors still override this when they opt into a specific color. */
-:is(button, [role="button"], a[href]):focus-visible {
-  outline: 2px solid hsl(var(--ring)) !important;
-  outline-offset: 2px !important;
 }
 
 /* Motion follows real presentation state; Radix retains closed surfaces for exit. */

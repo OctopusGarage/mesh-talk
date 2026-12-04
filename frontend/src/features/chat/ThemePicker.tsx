@@ -146,7 +146,7 @@ export function ThemePicker() {
                   aria-pressed={selectedWallpaperId === wallpaper.id}
                   onClick={() => setWallpaper(wallpaper.id)}
                   className={cn(
-                    "overflow-hidden rounded-md border text-left focus-visible:ring-2 focus-visible:ring-ring",
+                    "overflow-hidden rounded-md border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                     selectedWallpaperId === wallpaper.id
                       ? "border-signal ring-2 ring-signal"
                       : "border-border",
