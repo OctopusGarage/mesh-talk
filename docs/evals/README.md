@@ -6,6 +6,8 @@ or `tmp/`; put current guidance in its owning document.
 
 Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, or audit documentation accuracy and usability.
 
+For periodic GEO work, run the [AI assistant discovery goal](prompts/recurring-optimization-goals.md#improve-discovery-in-ai-assistants-geo).
+
 The [public discovery review prompt](prompts/public-discovery-review.md) defines
 live GEO discovery, branded-search and direct-retrieval checks. It records actual
 citations and claim accuracy separately; source-review model scores do not prove

@@ -554,7 +554,7 @@
     },
     {
       "id": "public-help",
-      "paths": ["tools/help/", "docs/help/", ".github/workflows/pages.yml"],
+      "paths": ["site/zh-hans.html", "tools/help/", "docs/help/", ".github/workflows/pages.yml"],
       "node": [
         "tools/help/corpus.test.mjs",
         "tools/help/help.test.mjs",
