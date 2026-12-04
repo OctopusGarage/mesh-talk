@@ -3509,17 +3509,19 @@ impl Node {
         // There are at most four targets (a small channel's other members) or
         // two (a large channel's seed replicas). Start them together so a
         // stalled handshake cannot block delivery to another reachable member.
-        let sent_frame_bytes = join_all(targets.iter().map(|peer| async {
+        let (sent_frame_bytes, legacy_replies) = join_all(targets.iter().map(|peer| async {
             tokio::time::timeout(
                 CHANNEL_RECOVERY_PEER_TIMEOUT,
                 self.sync_and_confirm_custody(channel, event_id, peer),
             )
             .await
-            .unwrap_or(0)
+            .unwrap_or_default()
         }))
         .await
         .into_iter()
-        .fold(0u64, u64::saturating_add);
+        .fold((0u64, 0usize), |(bytes, replies), (sent, replied)| {
+            (bytes.saturating_add(sent), replies + usize::from(replied))
+        });
         let _ = self
             .replicate_to_post_office_targets_confirming(
                 channel,
@@ -3538,6 +3540,10 @@ impl Node {
                 .lock()
                 .expect("channel send mutex not poisoned") = Some((seeded, sent_frame_bytes));
         }
+        log::debug!(
+            target: crate::postoffice::diagnostics::CHANNEL_FANOUT_TARGET,
+            "channel_send_turn_completed targets={seeded} legacy_replies={legacy_replies}"
+        );
         log::debug!(
             target: "mesh_talk::channel",
             "send conv={} members={} seeded={} confirmed={} sent_frame_bytes={} elapsed_ms={}",
@@ -3877,11 +3883,12 @@ impl Node {
         channel: ConversationId,
         event_id: EventId,
         peer: &PeerRecord,
-    ) -> u64 {
+    ) -> (u64, bool) {
+        let mut legacy_reply = false;
         let mut bytes = 0u64;
         for tick in 0..CHANNEL_FANOUT_PEER_TURNS {
             let Ok(turn) = self
-                .sync_and_confirm_custody_admitted(channel, event_id, peer)
+                .sync_and_confirm_custody_observed(channel, event_id, peer, &mut legacy_reply)
                 .await
             else {
                 break;
@@ -3897,7 +3904,7 @@ impl Node {
                 tokio::task::yield_now().await;
             }
         }
-        bytes
+        (bytes, legacy_reply)
     }
 
     async fn sync_and_confirm_custody_admitted(
@@ -3906,13 +3913,30 @@ impl Node {
         event_id: EventId,
         peer: &PeerRecord,
     ) -> Result<ChannelSyncTurn, super::session::SessionError> {
+        self.sync_and_confirm_custody_observed(channel, event_id, peer, &mut false)
+            .await
+    }
+
+    async fn sync_and_confirm_custody_observed(
+        self: &Arc<Self>,
+        channel: ConversationId,
+        event_id: EventId,
+        peer: &PeerRecord,
+        legacy_reply: &mut bool,
+    ) -> Result<ChannelSyncTurn, super::session::SessionError> {
         let mut conn = self.privacy_sync_dial(peer.addr, &peer.public).await?;
         let before = conn.sent_frame_bytes();
         let store = self.sync_store(conn.peer_identity());
         let _reception = self
             .request_reception_scope(&store, &conn)
             .ok_or(crate::transport::TransportError::AdmissionDenied)?;
-        let round = super::session::request_sync_turn_paged(&mut conn, &store, channel).await;
+        let round = super::session::request_sync_turn_paged_observed(
+            &mut conn,
+            &store,
+            channel,
+            legacy_reply,
+        )
+        .await;
         self.dispatch_received_sync_work(&store);
         if let Ok(outcome) = &round
             && !outcome.complete
@@ -8821,12 +8845,32 @@ mod fanout_tests {
         .await;
         let restored = node.channel_recovery.lock().unwrap().contains_key(&channel);
         let completed_at = tokio::time::Instant::now();
+        node.channel_recovery.lock().unwrap().clear();
+        tokio::time::advance(CHANNEL_RECOVERY_QUIET_INTERVAL - Duration::from_secs(1)).await;
+        for _ in 0..128 {
+            tokio::task::yield_now().await;
+        }
+        let repeated = node.channel_recovery.lock().unwrap().contains_key(&channel);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let next_repair = await_owner_phase(Duration::from_secs(5), || {
+            node.channel_recovery.lock().unwrap().contains_key(&channel)
+                && probe.local_idle.try_recv().is_ok()
+        })
+        .await;
         worker.abort();
         let _ = worker.await;
         node.runtime_work.drain().await;
         assert!(
             startup_completed && repair_completed && network_completed,
             "each recovery turn reaches its actual parked boundary"
+        );
+        assert!(
+            !repeated,
+            "reconnect must return to the sparse repair cadence"
+        );
+        assert!(
+            next_repair,
+            "the parked worker must still repair at its deadline"
         );
         assert!(startup, "startup repair visits the joined channel");
         assert!(

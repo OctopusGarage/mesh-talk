@@ -4,6 +4,7 @@ use crate::eventlog::LogError;
 use std::time::{Duration, Instant};
 
 pub const HEALTH_TARGET: &str = "mesh_talk::relay_health";
+pub const CHANNEL_FANOUT_TARGET: &str = "mesh_talk::channel_fanout_work";
 pub const PHYSICAL_WORK_TARGET: &str = "mesh_talk::relay_physical_work";
 
 pub(crate) fn failure_class(error: &LogError) -> &'static str {

@@ -2,6 +2,39 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-event-repository-replay",
+      "paths": [
+        "crates/mesh-talk-core/src/eventlog/repository/tests.rs",
+        "crates/mesh-talk-core/src/eventlog/repository.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/receiving.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["replay_across_reopen_preserves_exactly_one_copy_per_event"]
+        }
+      ]
+    },
+    {
+      "id": "core-channel-fanout-rehearsal",
+      "paths": [
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/tests/channel_mixed_version.rs",
+        "scripts/channel-compat-rehearsal.sh"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "group_recovery_reconnect_resets_idle_backoff_immediately",
+            "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
+          ]
+        }
+      ],
+      "escalation": ["Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."]
+    },
+    {
       "id": "core-automatic-file-export",
       "paths": [
         "crates/mesh-talk-core/src/node/files.rs",

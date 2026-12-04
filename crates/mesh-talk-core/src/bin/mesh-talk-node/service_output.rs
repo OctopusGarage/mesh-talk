@@ -165,7 +165,9 @@ mod tests {
     use super::*;
     #[test]
     fn managed_logger_only_writes_allowed_targets_and_levels() {
-        use crate::{HEALTH_TARGET, NodeLogger, PHYSICAL_WORK_TARGET, SQL_WORK_TARGET};
+        use crate::{
+            CHANNEL_FANOUT_TARGET, HEALTH_TARGET, NodeLogger, PHYSICAL_WORK_TARGET, SQL_WORK_TARGET,
+        };
         let dir = tempfile::tempdir().unwrap();
         let mut sink = ServiceOutput {
             dir: dir.path().into(),
@@ -186,6 +188,11 @@ mod tests {
                 ),
                 (SQL_WORK_TARGET, log::Level::Info, "sql counter"),
                 (PHYSICAL_WORK_TARGET, log::Level::Debug, "physical counter"),
+                (
+                    CHANNEL_FANOUT_TARGET,
+                    log::Level::Debug,
+                    "channel_send_turn_completed targets=1 legacy_replies=1",
+                ),
                 ("mesh_connect::net", log::Level::Warn, "private address"),
                 (
                     "mesh_talk_core::node::node",
@@ -205,7 +212,7 @@ mod tests {
                 );
             }
             let file = fs::read_to_string(dir.path().join("service.log")).unwrap();
-            assert_eq!(file.lines().count(), if managed { 1 } else { 3 });
+            assert_eq!(file.lines().count(), if managed { 1 } else { 4 });
             assert!(file.starts_with("unix_seconds="));
             assert_eq!(
                 file.matches("level=WARN operation=maintenance state=deferred")
@@ -214,6 +221,10 @@ mod tests {
             );
             assert_eq!(file.contains("sql counter"), trace_work);
             assert_eq!(file.contains("physical counter"), trace_work);
+            assert_eq!(
+                file.contains("channel_send_turn_completed targets=1 legacy_replies=1"),
+                trace_work
+            );
             assert!(!file.contains("private"));
         }
     }
