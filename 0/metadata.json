@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M90ASMT5F5E8E4MKDJ9G97JJ",
+  "session_id": "01a23fec-ccea-7932-bfa2-a0dd97a107f1",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-04T10:49:59.905544Z",
+  "branch": "feat/nearby-posts-v1",
+  "checkpoints_count": 3,
+  "save_step_count": 4,
+  "files_touched": [
+    "crates/mesh-talk-core/src/node/node.rs",
+    "crates/mesh-talk-core/src/node/serving.rs",
+    "crates/mesh-talk-core/validation.json",
+    "docs/decisions.md",
+    "frontend/src/features/chat/Sidebar.tsx",
+    "frontend/src/locales/en.json",
+    "frontend/src/locales/es.json",
+    "frontend/src/locales/ja.json",
+    "frontend/src/locales/ko.json",
+    "frontend/src/locales/pt-BR.json",
+    "frontend/src/locales/yue.json",
+    "frontend/src/locales/zh-Hans.json",
+    "frontend/src/locales/zh-Hant.json",
+    "frontend/validation.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "a61e5e17998c",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 9160,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5136512,
+    "output_tokens": 3837,
+    "api_call_count": 28,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 7,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 3,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 6
+  }
+}
