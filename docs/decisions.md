@@ -388,3 +388,10 @@ Local automation shares the developer’s keyboard and pointer. Select backgroun
 fixtures and agent-desktop accessibility actions for routine native checks. Run
 focus-dependent acceptance scenarios on a dedicated desktop to preserve their
 coverage. The [platform validation guide](platform-validation.md#run-routine-checks-without-activating-the-desktop) owns the execution rule.
+
+## Viewer-controlled message concealment
+
+Desktop users can mark individual messages for temporary, explicit viewing on
+their current device. The local display marker applies across content types and
+leaves sender protection and synchronized message history intact. See
+[Hide a message on this device](privacy-controls.md#hide-a-message-on-this-device).

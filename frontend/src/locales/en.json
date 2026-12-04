@@ -1580,6 +1580,9 @@
     "source": "Backup source"
   },
   "protectedMessage": {
+    "localLabel": "Hidden message",
+    "hideLocal": "Hide on this device",
+    "removeLocal": "Remove local hiding",
     "label": "Protected message",
     "nextSend": "Next message",
     "normal": "Normal",

@@ -146,6 +146,8 @@ export type {
 const INCOMING_FILES_CAP = 300;
 
 export interface IncomingFile {
+  conversationKey?: string;
+  messageId?: string | null;
   protection?: import("@/lib/types").MessageProtection | null;
   expiresAtMs?: number | null;
   fromName: string;
@@ -2741,6 +2743,8 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
       incomingFiles: [
         {
           fromName: peer?.name || e.from,
+          conversationKey: key ?? undefined,
+          messageId: e.event_id,
           expiresAtMs: e.expires_at_ms,
           name: e.name,
           size: e.size,

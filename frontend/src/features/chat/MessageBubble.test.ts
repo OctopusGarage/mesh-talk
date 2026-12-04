@@ -2,9 +2,15 @@ import "@/lib/i18n";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import type { ChatMessage } from "@/store/chat";
 import type { ReactionInfo } from "@/lib/types";
 import { MessageBubble } from "./MessageBubble";
 
+const concealment = vi.hoisted(() => ({ hidden: false }));
+vi.mock("@/store/messageConcealment", async (original) => ({
+  ...(await original<typeof import("@/store/messageConcealment")>()),
+  useConcealed: () => ({ key: "local", hidden: concealment.hidden }),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@/store/packs", () => ({
   usePacks: (select: (state: { packs: [] }) => unknown) =>
@@ -17,6 +23,7 @@ function renderReactions(
   readOnly = false,
   onMoreReactions?: () => void,
   text = "Message",
+  content: Partial<ChatMessage> = {},
 ) {
   return renderToStaticMarkup(
     createElement(MessageBubble, {
@@ -27,6 +34,7 @@ function renderReactions(
         wallClock: Date.now(),
         fromMe: false,
         replyTo: null,
+        ...content,
       },
       parent: null,
       showAuthor: false,
@@ -193,3 +201,33 @@ it("routes fenced messages to literal code cards rather than mention/link render
   expect(html).not.toContain('href="https://example.com');
   expect(html).toContain('data-testid="code-copy"');
 });
+
+it.each<[string, string, boolean]>([
+  ["secret.pdf", "application/pdf", false],
+  ["secret.mov", "video/quicktime", true],
+  ["secret.png", "image/png", true],
+  ["secret-folder.tar", "application/x-mesh-talk-directory-tar", false],
+  ["secret.mtchat", "application/vnd.mesh-talk.chat+json", false],
+])(
+  "conceals %s before rendering its file card or accessible label",
+  (name, mime, media) => {
+    concealment.hidden = true;
+    try {
+      const html = renderReactions(
+        [],
+        false,
+        undefined,
+        "confidential caption",
+        {
+          file: { name, mime, media, size: 128, fileConv: "file-secret" },
+        },
+      );
+      expect(html).toContain("Hidden message");
+      expect(html).not.toContain(name);
+      expect(html).not.toContain("confidential caption");
+      expect(html).not.toMatch(/<(?:img|video)\b/);
+    } finally {
+      concealment.hidden = false;
+    }
+  },
+);

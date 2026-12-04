@@ -1,3 +1,8 @@
+import { useAuth } from "@/store/auth";
+import {
+  concealmentKey,
+  useConcealmentLookup,
+} from "@/store/messageConcealment";
 import { createAttachmentDecision } from "./attachments/attachmentDecision";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -54,9 +59,16 @@ export function FilesTray({
   // Images sent as media appear inline automatically. Files, folders and videos
   // can require approval, so keep them discoverable in the Received files tray.
   const incoming = useChat((s) => s.incomingFiles);
+  const localUser = useAuth((s) => s.user?.id);
+  const concealed = useConcealmentLookup();
   const files = useMemo(
-    () => incoming.filter((f) => !f.media || !f.mime.startsWith("image/")),
-    [incoming],
+    () =>
+      incoming.filter(
+        (f) =>
+          (!f.media || !f.mime.startsWith("image/")) &&
+          !concealed(concealmentKey(localUser, f.conversationKey, f.messageId)),
+      ),
+    [incoming, localUser, concealed],
   );
   const [query, setQuery] = useState("");
   const automaticSaving = useAutomaticDownloads((s) =>

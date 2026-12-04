@@ -401,3 +401,58 @@ test("protected draft reload preserves verification mode and conceals its sideba
     )
     .not.toContain("Secret retained draft");
 });
+
+test("local hiding keeps an ordinary message out of previews during a temporary reveal", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const row = page.getByTestId("conversation-row-acc_bob_bbbb2222");
+  await row.click();
+  const secret = "Local concealment regression sample";
+  await page.getByTestId("composer-input").fill(secret);
+  await page.getByTestId("composer-send").click();
+  const article = page.getByRole("article").filter({ hasText: secret });
+  await article.getByText(secret, { exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide on this device" }).click();
+  const reveal = page.getByRole("button", {
+    name: /Hidden message.*Click to view/,
+  });
+  await expect(reveal).toBeVisible();
+  await expect(row).not.toContainText(secret);
+  await expect(article).toHaveCount(0);
+  await reveal.click();
+  await expect(article).toBeVisible();
+  await expect(row).not.toContainText(secret);
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await expect(reveal).toBeVisible();
+  await reveal.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove local hiding" }).click();
+  await expect(article).toBeVisible();
+  await expect(row).toContainText(secret);
+});
+
+test("received message stays hidden across sign-in and the next reveal expires", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const group = page.getByTestId("conversation-row-chan_team_dddd4444");
+  await group.click();
+  const body = page
+    .getByRole("article")
+    .getByText("channel kickoff", { exact: true });
+  await body.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Hide on this device" }).click();
+  await enterChat(page);
+  await group.click();
+  const reveal = page.getByRole("button", {
+    name: /Hidden message.*Click to view/,
+  });
+  await expect(reveal).toBeVisible();
+  await expect(body).toHaveCount(0);
+  await page.clock.install();
+  await reveal.click();
+  await expect(body).toBeVisible();
+  await page.clock.fastForward(30_000);
+  await expect(reveal).toBeVisible();
+  await expect(body).toHaveCount(0);
+});

@@ -1,3 +1,7 @@
+import {
+  concealmentKey,
+  useConcealmentLookup,
+} from "@/store/messageConcealment";
 import { HighlightedText } from "./HighlightedText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Hash, Search, SearchX } from "lucide-react";
@@ -26,11 +30,20 @@ import { useContactPolicy } from "@/store/contactPolicy";
 import { visibleSearchHits } from "@/lib/contactVisibility";
 import { rosterProjection } from "@/lib/rosterProjection";
 
+function searchTarget(
+  hit: ReferencedSearchHit,
+  roster: ReturnType<typeof rosterProjection>,
+) {
+  return hit.reference.kind === "legacy-device"
+    ? (hit.account_id ?? roster.accountForDevice(hit.reference.target))
+    : hit.reference.target;
+}
+
 export function SearchDialog() {
   const { t } = useTranslation();
   const open = useChat((s) => s.open);
   const peers = useChat((s) => s.peers);
-  const roster = rosterProjection(peers);
+  const roster = useMemo(() => rosterProjection(peers), [peers]);
   const ready = useChat((s) => s.ready);
   const runEpoch = useChat((s) => s.runEpoch);
   const identityEpoch = useChat((s) => s.identityEpoch);
@@ -41,9 +54,20 @@ export function SearchDialog() {
   const [results, setHits] = useState<ReferencedSearchHit[]>([]);
   const contacts = useContactPolicy((s) => s.contacts);
   const policyLoaded = useContactPolicy((s) => s.loaded);
+  const isConcealed = useConcealmentLookup();
   const hits = useMemo(
-    () => visibleSearchHits(results, peers, contacts, policyLoaded),
-    [results, contacts, peers, policyLoaded],
+    () =>
+      visibleSearchHits(results, peers, contacts, policyLoaded).filter(
+        (hit) => {
+          const r = hit.reference;
+          const target = searchTarget(hit, roster);
+          const kind = r.kind === "channel" ? "channel" : "account";
+          return !isConcealed(
+            concealmentKey(owner, kind + ":" + target, r.message_id),
+          );
+        },
+      ),
+    [results, contacts, peers, policyLoaded, isConcealed, owner, roster],
   );
   const [coverage, setCoverage] = useState<RecentSearch["coverage"] | null>(
     null,
@@ -148,10 +172,7 @@ export function SearchDialog() {
     if (!lease.current()) return;
     const request = ++navigation.current;
     const reference = h.reference;
-    const account =
-      reference.kind === "legacy-device"
-        ? (h.account_id ?? roster.accountForDevice(reference.target))
-        : reference.target;
+    const account = searchTarget(h, roster);
     if (!account) {
       setContextError("search.legacyUnavailable");
       return;

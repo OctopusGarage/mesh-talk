@@ -1,3 +1,7 @@
+import {
+  concealmentKey,
+  useConcealmentLookup,
+} from "@/store/messageConcealment";
 import { isTauri } from "@tauri-apps/api/core";
 import { LanReviewDialog } from "./LanReviewDialog";
 import type { FavoriteSource } from "@/lib/api/messageFavorites";
@@ -163,6 +167,7 @@ export function ConversationView() {
   } | null>(null);
   const packs = usePacks((s) => s.packs);
   const motionOK = useMotionOK();
+  const isConcealed = useConcealmentLookup();
   const active = useChat((s) => s.active);
   const owner = useAuth((s) => s.user?.id ?? null);
   const authGeneration = useAuth((s) => s.generation);
@@ -879,7 +884,11 @@ export function ConversationView() {
                         className="h-4 w-4 accent-[hsl(var(--signal))]"
                       />
                       {t("messageFavorites.selectMessage", {
-                        text: messageSummary(m, t, packs).slice(0, 60),
+                        text: isConcealed(
+                          concealmentKey(owner ?? undefined, key, m.id),
+                        )
+                          ? t("protectedMessage.localLabel")
+                          : messageSummary(m, t, packs).slice(0, 60),
                       })}
                     </label>
                   )}

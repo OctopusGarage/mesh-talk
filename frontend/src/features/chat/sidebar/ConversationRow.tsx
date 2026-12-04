@@ -1,3 +1,4 @@
+import { useConcealed } from "@/store/messageConcealment";
 import { useSettings } from "@/store/settings";
 import { useState } from "react";
 import {
@@ -110,13 +111,18 @@ export function ConversationRow({
   const presence = usePresenceFor(conv.id);
   const status = presenceStatus(presence);
   const latest = history?.[history.length - 1];
+  const { hidden } = useConcealed(convKey(conv), latest?.id);
   const lastTime = latest ? formatTime(latest.wallClock) : null;
   const summary =
     channel && !prioritizeSubtitle && !latest
       ? groupPresenceLabel(presence, t)
       : prioritizeSubtitle
         ? subtitle
-        : (latest ? messageSummary(latest, t, packs) : "") ||
+        : (latest
+            ? hidden
+              ? t("protectedMessage.localLabel")
+              : messageSummary(latest, t, packs)
+            : "") ||
           (personal
             ? subtitle
             : channel

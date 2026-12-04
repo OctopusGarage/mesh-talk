@@ -1580,6 +1580,9 @@
     "source": "バックアップの場所"
   },
   "protectedMessage": {
+    "localLabel": "非表示のメッセージ",
+    "hideLocal": "この端末で非表示",
+    "removeLocal": "この端末での非表示を解除",
     "label": "保護されたメッセージ",
     "nextSend": "次のメッセージ",
     "normal": "通常",
