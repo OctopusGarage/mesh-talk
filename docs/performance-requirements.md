@@ -110,6 +110,8 @@ cannot establish the retained-workload result.
   wakeups and disk writes. Observe the full hour to claim the write target.
 - For a warmed, populated and converged post office, target at most 10 MiB of
   process-attributable disk reads and 2 MiB of writes in one full quiet hour.
+  The same run records initial, sampled peak and final RSS and open descriptor
+  counts at one-minute intervals to support post-load retention analysis.
   Use operating-system disk counters and check custody, expiry and federation
   progress over the same window. Report active work separately. A five-minute
   average above 3% of one logical CPU is a field investigation threshold;
