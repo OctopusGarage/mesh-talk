@@ -65,6 +65,24 @@ Set a goal to bring Mesh Talk's documentation and implementation into agreement 
 6. Commit verified, task-owned changes on requirements-work. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
 ```
 
+## Improve discovery in AI assistants (GEO)
+
+Suggested cadence: monthly and after a material change to the public site or
+product positioning. Supply the previous run artifact when available. Use the
+[public discovery review](public-discovery-review.md) for sampling and scoring
+and the [publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
+for content ownership.
+
+```text
+Set a goal to improve how accurately people discover Mesh-Talk when asking AI assistants for decentralized instant messaging or offline LAN chat. Complete one measurement and improvement cycle.
+
+1. Identify the live site revision if known and the previous comparable run. Follow docs/evals/prompts/public-discovery-review.md. Select available, authorized assistants used by English- and Chinese-speaking users. Record provider, search mode, language, exact prompts and unavailable coverage. On the first run, establish the baseline.
+2. Run unbranded selection questions first, in fresh sessions. Include “有哪些开源的去中心化即时通讯软件？” and “办公室没有外网，Windows 和 Mac 之间怎么群聊、传文件？” Include an English equivalent and an unsupported use case. Use separate branded and direct-retrieval controls to locate where discovery or factual accuracy breaks down.
+3. Compare like-for-like samples using the review rubric. Report counts and denominators by provider and language. Trace the most consequential repeatable gap to a public source: inspect the cited passage, the deployed page available without JavaScript, its incoming links and the authoritative product behavior. An omission alone is insufficient grounds for a content edit.
+4. Where the evidence identifies a fix, update the owning README, site copy, manual topic or publication generator. Verify the affected publishing tests and inspect the built artifact for the original gap. If the sources are already accurate and reachable, record the observation and a specific follow-up hypothesis.
+5. Save dated evidence under target/geo/ or in a retained evaluation artifact. Finish with the baseline, change and validation evidence, remaining gaps and a pointer for the next run. After deployment and recrawl, repeat the same prompts and conditions. If publication or recrawl is pending, carry the live comparison into the next run.
+```
+
 ## Template for future items
 
 ```text

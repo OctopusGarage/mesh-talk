@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Mesh-Talk · 开源去中心化局域网即时通讯软件</title>
+    <meta name="description" content="Mesh-Talk 让 macOS、Windows 和 Linux 电脑在可互通的局域网内直接聊天、群聊和传文件。了解无外网通信、跨网段连接和离线投递各自需要的条件。" />
+    <link rel="stylesheet" href="theme.css" />
+    <style>
+      body { margin: 0 auto; max-width: 44rem; padding: 2rem 1.25rem; font: 1.125rem/1.8 system-ui, sans-serif; color: var(--paper); background: var(--ink); }
+      h1, h2 { line-height: 1.4; }
+      h2 { margin-top: 2rem; font-size: 1.35rem; }
+      a { color: var(--signal); }
+    </style>
+  </head>
+  <body class="manual"><main>
+    <h1>Mesh-Talk：开源去中心化局域网即时通讯软件</h1>
+    <p>Mesh-Talk 是一款适用于 macOS、Windows 和 Linux 的桌面即时通讯（IM）软件，采用 MIT 许可证。在能互相访问的局域网内，同事可以用本地账号发现彼此，端到端加密地聊天、群聊和传文件，无需注册云账号或部署中心服务器。</p>
+    <h2 id="lan">办公室断了外网，还能聊天吗？</h2>
+    <p>可以。只要电脑之间的局域网连接仍然可用，就可以直接通信。同连一个 Wi-Fi 却找不到对方时，应检查访客网络隔离、网段和防火墙。<a href="help/find-people.html?lang=zh-Hans">查看设备发现指南</a></p>
+    <h2 id="routed">不同办公室或网段之间怎么联系？</h2>
+    <p>两端已有可达路由时，可以配置跨网发现，例如使用现有的 Tailscale 网络。也可以配置受信任的邮局节点连接站点。Mesh-Talk 本身不会建立 VPN。<a href="help/routed-networks.html?lang=zh-Hans">查看跨网连接条件</a></p>
+    <h2 id="offline">对方关机时，消息能送到吗？</h2>
+    <p>如果有可用的邮局节点，它可以在容量和保留期限内暂存加密消息，等待收件人重新上线。邮局接收消息后，仍需等收件设备取回才能确认送达。<a href="help/post-offices.html?lang=zh-Hans">了解离线投递</a></p>
+    <p>上述操作指南的正文为英文。需要安装包时，请在发布页按操作系统和处理器选择。</p>
+    <nav aria-label="项目资源"><a href="./?lang=zh-Hans">产品首页</a> · <a href="https://github.com/OctopusGarage/mesh-talk/releases">下载桌面版</a> · <a href="https://github.com/OctopusGarage/mesh-talk">GitHub 源码</a></nav>
+  </main></body>
+</html>
