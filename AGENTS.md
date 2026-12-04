@@ -166,6 +166,10 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Testing Guidelines
 
+- Keep automated local tests off the developer’s foreground desktop. Use headless
+  browser tests or background-only native checks. Follow the [desktop isolation
+  rule](docs/platform-validation.md#run-routine-checks-without-activating-the-desktop) before starting a GUI fixture.
+
 - Integration coverage in `crates/mesh-talk-core/tests/` and `node/node_tests.rs`; embed
   unit tests near the code. Networking/crypto changes ship a loopback integration assertion.
 - Backend multi-process E2E via `make e2e` (CI: `e2e-backend.yml`); Playwright UI E2E via

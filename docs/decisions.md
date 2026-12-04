@@ -381,3 +381,10 @@ the watch token. The indexed post office adapts its storage to the existing
 mailbox service port. Participant sessions own request policy and response
 validation. Preserve connection-scoped negotiation, resource admission and
 legacy fallback when changing either side.
+
+## Keep local GUI validation off the developer’s foreground desktop
+
+Local automation shares the developer’s keyboard and pointer. Select background-safe
+fixtures and agent-desktop accessibility actions for routine native checks. Run
+focus-dependent acceptance scenarios on a dedicated desktop to preserve their
+coverage. The [platform validation guide](platform-validation.md#run-routine-checks-without-activating-the-desktop) owns the execution rule.
