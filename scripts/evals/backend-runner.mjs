@@ -319,6 +319,20 @@ export async function runArchivedBackend(directory, output, options = {}) {
     assert.equal(evaluated.failures.length, 0, evaluated.failures.join("; "));
     assert.equal(Object.keys(evaluated.records).length, plan.length, "Incomplete ignored execution");
     await verifyPreparedArchive(prepared);
+    // The small compiler-contract fixture has its own synthetic CLI. The real
+    // archive also exercises the browser gateways before merging raw profiles.
+    if (!options.fixtureRuntime) {
+      const env = plan[0].env;
+      const browser = await runCargo("pwa-custody", {
+        command: [process.execPath, "scripts/e2e-pwa-enrollment.mjs"],
+        cwd: prepared.manifest.identity.root,
+        env: { ...env, MESH_TALK_NODE: env["CARGO_BIN_EXE_mesh-talk-node"], PWA_TEST_OFFICE: "1", PWA_TEST_NATIVE_OFFICE: "1" },
+        signal: options.signal,
+      });
+      assert.ok(!browser.failure && browser.code === 0 && !browser.cleanupUnverified,
+        browser.failure || redact(browser.output) || "PWA custody scenario failed");
+      console.log(requireCommandStdout(browser).trim());
+    }
     const finalHelperSha256 = executableHash(plan[0].env["CARGO_BIN_EXE_mesh-talk-node"]);
     for (const item of plan) {
       assert.equal(executableHash(item.binary), item.binarySha256, "Ignored executable changed during execution");

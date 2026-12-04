@@ -140,6 +140,12 @@ jobs:
         with:
           name: linux-workspace-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/linux-workspace-archive
+      - name: Install browser and local Worker runtime for PWA coverage
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.kind == 'ignored' }}
+        run: |
+          npm ci --prefix frontend
+          npm ci --prefix services/public-post-office
+          frontend/node_modules/.bin/playwright install --with-deps chromium
       - name: Execute the exact archive cohort
         if: ${{ steps.scope.outputs.full == 'true' }}
         env:

@@ -768,6 +768,11 @@ not weaken either partition's failure semantics. The existing required
 `checks (macos-latest)` identity collects on Ubuntu only after actual native,
 producer and aggregate consumer success. Documentation scope independently
 revalidates its cheap required check without manufacturing execution receipts.
+The Linux ignored-test consumer also runs the browser enrollment and two-way
+post-office scenario against the archived, instrumented CLI. Chromium and the
+local Worker runtime are installed only for that consumer. The CLI processes
+exit before the consumer exports its LCOV report.
+
 Linux retains complete instrumented default and ignored coverage through the
 shared archive flow below.
 
