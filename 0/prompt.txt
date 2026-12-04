@@ -1,0 +1,18 @@
+就要最新的origin/main 分析，
+
+目前项目有没有高性能IM，空闲低消耗等的指导AI文档
+还有对应的测试脚本和CI防止后续再把app性能变差
+磁盘读写频率，占用的内存，CPU之类的等指标和约束
+
+建立性能相关的evals
+CI跑确保性能 等等
+
+确保项目在后续迭代过程中能反馈AI，能测试时，合并前等发现性能问题并优化，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你全面复核后实现和优化完善一下，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+全面客观分析一下，还有什么需要优化的没，analyze；analyze；analyze；analyze；analyze；analyze；
