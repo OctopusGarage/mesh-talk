@@ -1,4 +1,5 @@
-import { cp, readFile, writeFile } from "node:fs/promises";
+import { cp, readdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { resolve, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { escapeHtml } from "./render.mjs";
@@ -37,6 +38,14 @@ export async function buildPublicSite({
     recursive: true,
     filter: (path) => path !== join(source, "market"),
   });
+  const pwa = join(destination, "pwa");
+  const hash = createHash("sha256");
+  for (const name of (await readdir(join(source, "pwa"))).sort()) {
+    hash.update(name).update(await readFile(join(pwa, name)));
+  }
+  const workerPath = join(pwa, "sw.js");
+  const worker = await readFile(workerPath, "utf8");
+  await writeFile(workerPath, worker.replace("__SHELL_REVISION__", hash.digest("hex")));
   // A static host serves this page at the missing URL, at any nesting depth.
   const recoveryPath = join(destination, "404.html");
   const recovery = await readFile(recoveryPath, "utf8");
