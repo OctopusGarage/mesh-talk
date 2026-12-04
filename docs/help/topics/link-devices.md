@@ -131,19 +131,10 @@ The command-line node can certify a phone's locally generated device keys.
 The mobile preview supports two-way text with a reachable native recipient running the browser forwarding protocol.
 Use the account and node that should authorize the new device.
 
-1. Publish the PWA build at a stable, trusted HTTPS origin. Use a reverse proxy
-   with a certificate trusted by the phone to forward the gateway's HTTPS
-   endpoint to a loopback port on the node host.
-2. Start the interactive node with its usual keystore, password and name
-   options. Add `--pwa-port 8877 --pwa-url https://mesh.example.org` if the
-   reverse proxy targets port 8877. Set `--pwa-origin` to the exact PWA origin
-   when hosting outside `https://octopusgarage.github.io`.
-3. Enter `/pwa-invite` at the node prompt. Transfer the complete invitation
-   privately to the phone, paste it into **Desktop invitation**, and choose
-   **Link this phone** within two minutes. An accepted invitation is consumed.
-   If the response is lost, request a fresh invitation and retry on the same phone.
-4. Reopen the installed PWA to see the saved gateway. Clearing browser storage
-   removes the local device keys and requires a new enrollment.
+1. Publish the PWA build at a stable, trusted HTTPS origin. Use a reverse proxy with a certificate trusted by the phone to forward the gateway's HTTPS endpoint to a loopback port on the node host.
+2. Start the interactive node with its usual keystore, password and name options. Add `--pwa-port 8877 --pwa-url https://mesh.example.org` if the reverse proxy targets port 8877. Set `--pwa-origin` to the exact PWA origin when hosting outside `https://octopusgarage.github.io`.
+3. Enter `/pwa-invite` at the node prompt. Transfer the complete invitation privately to the phone, paste it into **Desktop invitation**, and choose **Link this phone** within two minutes. An accepted invitation is consumed. If the response is lost, request a fresh invitation and retry on the same phone.
+4. Reopen the installed PWA to see the saved gateway. Clearing browser storage removes the local device keys and requires a new enrollment.
 
 Browser pairing returns the account's signature on the phone's device key.
 The account signing key and desktop login credentials stay on the native node.
@@ -167,8 +158,8 @@ On the recipient desktop, reply in the account conversation. In the CLI, use
 `/account-msg <phone-account-id> <text>`. On the phone select the same device
 and choose **Check replies**. Each check retrieves up to eight messages and
 keeps the latest 32 sent and received messages locally. This path requires a prior phone message
-to introduce the phone's certified device identity to the recipient.
-
+to introduce the phone's certified device identity to the recipient. Returning to the
+open app repeats the last reply check for the selected conversation and route.
 
 To revoke this gateway's access for a lost phone, enter
 `/pwa-revoke <full-phone-device-id>` on the pairing node. This removes its
@@ -179,5 +170,5 @@ For offline custody, configure an approved office in **Post-office access**.
 Choose **Deposit pending messages** to send through the selected office and
 **Check post-office replies** to retrieve mail. The conversation distinguishes
 queued messages, signed office custody, and recipient-confirmed delivery.
-See [browser access and public post office](../../post-office-federation.md#browser-access-and-public-post-office)
+See [browser access and public post office](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md#browser-access-and-public-post-office)
 for operator setup.

@@ -72,6 +72,18 @@ pair.addEventListener("submit", async (event) => {
 pair.querySelector("button").disabled = false;
 
 let recipient;
+let lastReplyCheck;
+// Resume one bounded read on the route explicitly used for this conversation.
+document.addEventListener("visibilitychange", () => {
+  if (
+    document.visibilityState === "visible" &&
+    navigator.onLine &&
+    lastReplyCheck?.peer === recipient &&
+    recipient
+  ) {
+    lastReplyCheck.button.click();
+  }
+});
 const compose = document.getElementById("compose");
 const recipientForm = document.getElementById("recipient");
 recipientForm.addEventListener("submit", async (event) => {
@@ -159,6 +171,7 @@ document.getElementById("refresh").addEventListener("click", async (event) => {
   const button = event.currentTarget;
   button.disabled = true;
   const target = recipient;
+  lastReplyCheck = { peer: target, button };
   try {
     await renderReplies(target, true);
   } catch (error) {
@@ -173,6 +186,7 @@ const urlField = document.getElementById("office-url"),
   keyField = document.getElementById("office-key");
 const officePicker = document.getElementById("offices");
 async function selectOffice(office) {
+  lastReplyCheck = undefined;
   await navigator.locks.request("mesh-talk-pwa/office-settings", async () => {
     const list = (await localPreference("office-list")) ?? [];
     const next = [office, ...list.filter((o) => o.key !== office.key)].slice(
@@ -239,6 +253,7 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
             "Post office confirmed custody of " + count + " message(s).";
         } else {
           if (!recipient) throw Error("Choose a verified recipient first");
+          lastReplyCheck = { peer: recipient, button };
           await renderReplies(recipient, true, office);
           officeStatus.textContent = "Post-office check complete.";
         }

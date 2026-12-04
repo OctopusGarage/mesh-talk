@@ -396,7 +396,12 @@ try {
   await page.getByRole("button", { name: "Check replies" }).click();
   await page.getByText("Invalid reply signature", { exact: true }).waitFor();
   await page.unroute(pullUrl);
-  await page.getByRole("button", { name: "Check replies" }).click();
+  await page.waitForFunction(
+    () => !document.getElementById("refresh").disabled,
+  );
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange")),
+  );
   await page.getByText("Native reply for phone", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Check replies" }).click();
   await page.waitForFunction(
