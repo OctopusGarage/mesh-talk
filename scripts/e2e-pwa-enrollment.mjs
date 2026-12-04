@@ -113,6 +113,28 @@ try {
       }
     }),
   );
+  for (const blocked of ["IndexedDB", "Web Locks"]) {
+    const restricted = await browser.newContext();
+    try {
+      await restricted.addInitScript((name) => {
+        const [owner, key] =
+          name === "IndexedDB" ? [window, "indexedDB"] : [navigator, "locks"];
+        Object.defineProperty(owner, key, { value: undefined });
+      }, blocked);
+      const page = await restricted.newPage();
+      await page.goto(origin + "/mesh-talk/pwa/");
+      await page
+        .getByText("This browser session blocks " + blocked + ".", {
+          exact: false,
+        })
+        .waitFor();
+      assert.equal(await page.locator("#pair").isVisible(), false);
+      assert.equal(await page.locator("#pair button").isEnabled(), false);
+      assert.equal(await page.locator("#device-id").innerText(), "Unavailable");
+    } finally {
+      await restricted.close();
+    }
+  }
   let upstreamPort;
   let loseNextConfirmation = true;
   const gateway = await listen(

@@ -11,7 +11,7 @@ import { findRecipient } from "./recipient.js";
 import { enroll } from "./enroll.js";
 import { deviceId, loadDevice, savedBinding } from "./device.js";
 
-async function prepareOfflineLaunch() {
+async function prepareOfflineLaunch(deviceReady) {
   const status = document.getElementById("offline-status");
   try {
     const registration = await navigator.serviceWorker.register("./sw.js");
@@ -26,24 +26,39 @@ async function prepareOfflineLaunch() {
       report();
     }
     await navigator.serviceWorker.ready;
-    status.textContent = "Ready to open offline.";
+    if (deviceReady) status.textContent = "Ready to open offline.";
   } catch {
     status.textContent =
       "Offline launch is unavailable in this browser session.";
   }
 }
-prepareOfflineLaunch();
-
 const identity = document.getElementById("device-id");
-try {
-  identity.textContent = await deviceId(await loadDevice());
-} catch {
-  identity.textContent =
-    "Device keys unavailable. Check browser storage and Ed25519/X25519 support.";
-}
-
 const pair = document.getElementById("pair");
 const message = document.getElementById("pair-status");
+let deviceReady = false;
+try {
+  const missing = [];
+  if (!globalThis.indexedDB?.open) missing.push("IndexedDB");
+  if (!navigator.locks?.request) missing.push("Web Locks");
+  if (missing.length) {
+    message.textContent =
+      "This browser session blocks " +
+      missing.join(" and ") +
+      ". Mesh Talk needs both to save this device and exchange messages. Open this site in a browser session that supports both, then reload.";
+  } else {
+    identity.textContent = await deviceId(await loadDevice());
+    deviceReady = true;
+  }
+} catch {
+  message.textContent =
+    "Device keys unavailable. Check browser storage and Ed25519/X25519 support, then reload.";
+}
+if (!deviceReady) {
+  identity.textContent = "Unavailable";
+  pair.hidden = true;
+  document.getElementById("pair-intro").hidden = true;
+}
+prepareOfflineLaunch(deviceReady);
 async function showBinding() {
   const binding = await savedBinding();
   document.getElementById("recipient").hidden = !binding;
@@ -53,6 +68,7 @@ async function showBinding() {
 }
 pair.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (!deviceReady) return;
   const button = pair.querySelector("button");
   button.disabled = true;
   const field = document.getElementById("invitation");
@@ -69,7 +85,7 @@ pair.addEventListener("submit", async (event) => {
   }
 });
 
-pair.querySelector("button").disabled = false;
+pair.querySelector("button").disabled = !deviceReady;
 
 let recipient;
 let lastReplyCheck;
@@ -265,21 +281,22 @@ for (const action of ["grant-info", "deposit", "pull-mail"]) {
     }
   });
 }
-try {
-  await showBinding();
-  const office = await localPreference("post-office");
-  if (office) {
-    showOffices((await localPreference("office-list")) ?? [office], office);
+if (deviceReady)
+  try {
+    await showBinding();
+    const office = await localPreference("post-office");
+    if (office) {
+      showOffices((await localPreference("office-list")) ?? [office], office);
+    }
+    const peer = await localPreference("last-recipient");
+    if (peer) {
+      recipient = peer;
+      document.getElementById("recipient-id").value = peer.device;
+      document.getElementById("recipient-status").textContent =
+        peer.name + " · Previously verified account " + peer.account;
+      await renderReplies(peer, false);
+      compose.hidden = false;
+    }
+  } catch {
+    message.textContent = "Unable to read saved pairing or recipient.";
   }
-  const peer = await localPreference("last-recipient");
-  if (peer) {
-    recipient = peer;
-    document.getElementById("recipient-id").value = peer.device;
-    document.getElementById("recipient-status").textContent =
-      peer.name + " · Previously verified account " + peer.account;
-    await renderReplies(peer, false);
-    compose.hidden = false;
-  }
-} catch {
-  message.textContent = "Unable to read saved pairing or recipient.";
-}
