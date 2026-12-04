@@ -6623,10 +6623,20 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
     })
     .await
     .unwrap_or_else(|_| {
-        let retained = carol_node.log.lock().unwrap().conversation_len(&channel);
+        // Compare signed controls on the two real nodes only after a failure.
+        // A retained row count alone cannot distinguish a missing invitation
+        // from one that arrived but has not reached the local channel book.
+        let controls = |node: &Node| {
+            node.log.lock().unwrap().events(&channel).unwrap().into_iter()
+                .filter(|event| event.kind == EventKind::MembershipChange)
+                .map(|event| (event.seq, event.id.to_hex()))
+                .collect::<Vec<_>>()
+        };
+        let issued = controls(&alice_node);
+        let retained = controls(&carol_node);
         let local_invitation = carol_node.channels.lock().unwrap().state(&channel)
             .map(|state| (state.epoch(), state.pending_invite()));
-        panic!("Carol did not observe the invitation: retained={retained:?}, local (epoch, pending)={local_invitation:?}");
+        panic!("Carol did not observe the invitation: owner controls={issued:?}, invitee controls={retained:?}, local (epoch, pending)={local_invitation:?}");
     });
     carol_node.accept_channel_invite(channel).await.unwrap();
 
