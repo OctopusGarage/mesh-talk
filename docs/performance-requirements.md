@@ -122,6 +122,8 @@ cannot establish the retained-workload result.
   wakeups and disk writes. Observe the full hour to claim the write target.
 - For a warmed, populated and converged post office, target at most 10 MiB of
   process-attributable disk reads and 2 MiB of writes in one full quiet hour.
+  The same run records initial, sampled peak and final RSS and open descriptor
+  counts at one-minute intervals to support post-load retention analysis.
   Use operating-system disk counters and check custody, expiry and federation
   progress over the same window. Report active work separately. A five-minute
   average above 3% of one logical CPU is a field investigation threshold;
@@ -681,8 +683,11 @@ Record startup timings at their actual milestone. The desktop log records
 `desktop_host_ready_ms` once when Tauri signals readiness after setup. Measure
 first usable UI, authentication and account hydration separately.
 For routine Linux feedback, use the [headless idle benchmark](evals/README.md#linux-headless-idle-resource-benchmark).
-Its short window and fresh profile are diagnostic. Compare the same runner and
+Full-scope Linux CI enforces the short-window fresh-profile smoke budgets. Inspect syscall rates alongside storage bytes when investigating frequent small operations. Compare the same runner and
 build profile before tightening budgets or using results for release acceptance.
+Use the [performance eval workloads](evals/README.md#linux-headless-idle-resource-benchmark)
+to distinguish absolute Linux smoke limits, comparable base deltas, native
+post-send observations and the weekly retained-relay storage and recovery check.
 
 For macOS desktop attribution, confirm process membership from the launch
 cohort and app-scoped WebKit evidence. Record host and helper counters over the

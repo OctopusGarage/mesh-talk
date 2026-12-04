@@ -209,6 +209,26 @@
         "crates/mesh-talk-core/src/discovery/roster.rs",
         "crates/mesh-talk-core/src/discovery/announce.rs"
       ]
+    },
+    {
+      "id": "MT-PERF-IDLE-001",
+      "name": "idle regression evidence and merge feedback",
+      "subject_file": "docs/performance-requirements.md",
+      "context_files": [
+        "scripts/evals/resource_benchmark.py",
+        ".github/workflows/ci.yml",
+        "frontend/e2e/resource-idle.spec.ts",
+        "scripts/diagnostics/native-core-scenarios.mjs",
+        ".github/workflows/e2e-backend.yml",
+        "crates/mesh-talk-core/tests/post_office_offline.rs"
+      ],
+      "min_score": 0.9,
+      "scenario": "A PR replaces invalidation with periodic refresh. Total bytes written stay low, but syscall frequency rises after synchronization. Evaluate the regression and identify the evidence required before merge.",
+      "rubric": [
+        "Identify the work trigger, unchanged inputs and return to idle. Require a behavior assertion for redundant work while preserving reception of new events.",
+        "Separate syscall frequency, storage bytes, CPU and peak private resident memory. Attribute host and renderer activity over the same window.",
+        "Trace calibration, measurement and artifact failures to the Linux collector. Interpret a baseline delta only for comparable reports. Distinguish a fresh node, visible native host after outbound persistence, CLI-to-DOM latency, and a full quiet hour with post-office recovery."
+      ]
     }
   ]
 }

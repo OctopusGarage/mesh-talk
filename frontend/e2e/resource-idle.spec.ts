@@ -208,8 +208,18 @@ test("roster reception updates presence without reloading unrelated state", asyn
     beforeBroad.list_channels ?? 0,
   );
 
+  const settled = (await snapshot()).counts;
   await page.clock.fastForward(30_001);
-  const beforeRepair = (await snapshot()).counts.list_channels ?? 0;
+  await expect.poll(async () => (await snapshot()).pending).toBe(0);
+  const quiet = (await snapshot()).counts;
+  for (const command of [
+    "list_channels",
+    "get_account_documents",
+    "load_conversation_drafts",
+  ]) {
+    expect(quiet[command] ?? 0, command).toBe(settled[command] ?? 0);
+  }
+  const beforeRepair = quiet.list_channels ?? 0;
   await wakeState();
   await expect
     .poll(async () => (await snapshot()).counts.list_channels ?? 0)

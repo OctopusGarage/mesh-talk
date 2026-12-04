@@ -28,6 +28,7 @@ the real model-backed AI eval. The canonical executable suite is
 | MT-AI-008 | `docs/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
 | MT-AI-009 | `docs/routed-network-discovery.md`     | Tailscale candidate identity boundary, opt-in A/B/C/E bridge flow, opaque message delivery, and explicit network limits.                                                                                                            |
 | MT-AI-010 | `docs/routed-network-discovery.md`     | Equal enrolled post offices exchange eligible signed presence and recipient-encrypted mail with signed consent/completion; direct relay selection, onward routes, bounded reconciliation and custody/evidence limits stay explicit. |
+| MT-PERF-IDLE-001 | `docs/performance-requirements.md` | Review idle work after synchronization, interpret syscall and storage counters, and identify missing desktop or relay evidence. |
 
 Suite version 2 follows the [current communication baseline](../network-design-reference.md).
 It distinguishes equal-relay federation from the older pinned TCP gateway. It
@@ -258,11 +259,39 @@ python3 -B scripts/evals/resource_benchmark.py target/debug/mesh-talk-node /tmp/
 
 The report records single-core CPU percentage from cumulative process ticks,
 peak sampled private resident KiB from `smaps_rollup`, and kernel-attributed
-write bytes from `/proc/PID/io`. The initial diagnostic budgets are 2%, 64 MiB,
+write bytes from `/proc/PID/io`. The Linux smoke budgets are 2%, 64 MiB,
 and 128 KiB per measurement window. Compare reports from the same runner and
-build profile. CI emits a warning and retains a summary and JSON artifact for
-breaches or measurement errors. The diagnostic is non-blocking while hosted
-baselines accumulate.
+build profile. Full-scope Linux CI fails on a budget breach, measurement error or missing
+report. The job summary and JSON include storage read bytes and logical read/write
+syscall counts and rates. Syscalls include non-storage I/O. Investigate a failure
+using the named metric, binary identity and runner image before revising a limit.
+The archive producer forwards measurement and artifact outcomes to the required
+Linux collector, allowing independent test lanes to finish on a breach. Main-target
+PRs attempt to download the comparison commit's successful main-push CI report.
+The summary shows absolute deltas for matching fixture settings, runner image,
+kernel, architecture and build profile. Missing or incompatible baselines leave
+absolute limits in force. To reproduce the comparison locally add
+`--build-profile ci-workspace-debug --baseline PATH` with a matching binary and environment.
+Sampler/workflow changes, scheduled and manual CI runs exercise the Linux controls.
+
+Native direct-message evidence also records CLI send to DOM observation latency.
+On Linux the fixture samples the owned desktop host for five seconds between
+outbound persistence and the next inbound send. CPU, endpoint RSS and storage
+deltas describe this visible host with a live peer. WebKit helper memory, hidden
+windows and long-run history growth require separate measurements. The Chromium
+memory scenario attaches V8 heap usage after forced collection at the same
+conversation before and after 72 switches. Scheduled/manual Chromium runs and
+local runs with `MESH_HEAP_SOAK=1` collect three consecutive batches (216 switches)
+in one document. Compare those samples alongside its
+existing bounded DOM assertion; the JS heap excludes native host allocations.
+
+Scheduled and manually dispatched Backend E2E runs use the existing offline
+custody scenario on Linux. After verifying retained DM and group events and
+stopping the sender, the test settles for five minutes and observes one quiet
+hour. It reports attributable storage bytes (10 MiB read and 2 MiB write
+limits), restarts the original recipient and checks delivery and retained
+custody before enforcing the budget. The JSON records the measured interval;
+the job verdict includes recovery. Ordinary PR runs retain the short scenario.
 
 To verify the real Linux counter and alert path, opt in to the quiet and
 synthetic pressure controls:

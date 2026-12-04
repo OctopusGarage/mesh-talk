@@ -9,10 +9,20 @@ import textwrap
 import unittest
 from unittest.mock import Mock
 
-from resource_benchmark import evaluate, private_kib, wait_ready
+from resource_benchmark import compare_baseline, evaluate, io_activity, private_kib, wait_ready
 
 
 class ResourceBenchmarkTest(unittest.TestCase):
+    def test_io_frequency_includes_calls_without_storage_reads(self):
+        start = dict(read_bytes=4096, syscr=2, syscw=3)
+        end = dict(read_bytes=4096, syscr=42, syscw=7)
+        activity = io_activity(start, end, 4)
+        self.assertEqual(activity["read_bytes"], 0)
+        self.assertEqual(activity["read_syscalls_per_second"], 10)
+        self.assertEqual(activity["write_syscalls_per_second"], 1)
+        with self.assertRaises(ValueError):
+            io_activity(end, start, 4)
+
     def test_private_memory_requires_both_kernel_counters(self):
         self.assertEqual(private_kib("Private_Clean: 2 kB\nPrivate_Dirty: 37 kB\n"), 39)
         with self.assertRaises(ValueError):
@@ -30,6 +40,31 @@ class ResourceBenchmarkTest(unittest.TestCase):
         self.assertFalse(evaluate((2, 1024, 0), [(4, 1030, 4096)], 10, 100)["breaches"])
         with self.assertRaises(ValueError):
             evaluate((3, 1024, 0), [(2, 1030, 0)], 10, 100)
+
+    def test_single_metric_breaches_have_distinct_causes(self):
+        for sample, cause in [
+            ((30, 1, 0), "cpu_percent"),
+            ((0, 65537, 0), "private_resident_kib"),
+            ((0, 1, 131073), "write_bytes"),
+        ]:
+            with self.subTest(cause=cause):
+                self.assertEqual(evaluate((0, 1, 0), [sample], 10, 100)["breaches"], [cause])
+
+    def test_baseline_requires_compatible_measurement_and_reports_absolute_delta(self):
+        report = dict(schema=1, scenario="idle", kernel="linux", architecture="x86_64",
+                      runner_image="1", samples=5, warmup_seconds=5, sample_seconds=3,
+                      build_profile="ci-workspace-debug", budgets={"write_bytes": 128},
+                      status="pass", source="base", metrics={"write_bytes": 0})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "base.json"
+            self.assertEqual(compare_baseline(report, path)["status"], "unavailable")
+            path.write_text(json.dumps(report))
+            changed = dict(report, metrics={"write_bytes": 16})
+            self.assertEqual(compare_baseline(changed, path)["metrics"]["write_bytes"],
+                             {"baseline": 0, "delta": 16})
+            self.assertEqual(compare_baseline(dict(report, runner_image="2"), path)["status"], "incompatible")
+            path.write_text("[]")
+            self.assertEqual(compare_baseline(report, path)["status"], "invalid")
 
     def test_early_exit_and_timeout_are_distinct(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -73,6 +73,14 @@ export function validateObservations(name, observations, platform) {
   const nonempty = value => typeof value === "string" && value.trim().length > 0;
   if (name === "auth-register-signin") require(nonempty(observations?.owner), "missing registered account");
   if (name === "signed-peer-discovery") for (const key of ["accountId", "peerUserId"]) require(/^[0-9a-f]{32}$/.test(observations?.[key] ?? ""), `invalid ${key}`);
+  if (name === "direct-messages") {
+    require(Number.isFinite(observations?.inboundDomObservedMs) && observations.inboundDomObservedMs >= 0, "missing inbound DOM observation latency");
+    if (platform === "linux") {
+      const sample = observations?.linuxHostAfterOutbound;
+      require(["elapsedMs", "cpuPercent", "startRssKiB", "endRssKiB", "readBytes", "writeBytes"].every(key =>
+        Number.isFinite(sample?.[key]) && sample[key] >= 0) && sample.elapsedMs >= 4900 && sample.startRssKiB > 0 && sample.endRssKiB > 0, "missing owned Linux host quiet-window counters");
+    }
+  }
   if (name === "message-content") require(observations?.persistedCount === 3, "not all content classes persisted");
   if (name === "group-message") require(nonempty(observations?.channelId), "missing real channel");
   if (name === "incoming-attachment") {

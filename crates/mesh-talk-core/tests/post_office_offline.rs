@@ -250,6 +250,67 @@ fn await_peer(node: &mut CliNode, want_uid: &str, who: &str) {
     panic!("{who} did not discover the expected peer before the deadline");
 }
 
+// The weekly Linux scenario samples a relay whose exact DM and group custody
+// were already verified. The caller checks recovery before enforcing the budget.
+fn measure_quiet_relay(pid: u32, report: &std::path::Path) -> bool {
+    fn storage_bytes(pid: u32) -> (u64, u64) {
+        let io = std::fs::read_to_string(format!("/proc/{pid}/io")).expect("read relay counters");
+        let counter = |name: &str| -> u64 {
+            io.lines()
+                .find_map(|line| line.strip_prefix(name))
+                .expect("required relay storage counter")
+                .trim()
+                .parse()
+                .expect("numeric relay storage counter")
+        };
+        (counter("read_bytes:"), counter("write_bytes:"))
+    }
+    fn resident_and_fds(pid: u32) -> (u64, usize) {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).expect("relay status");
+        let rss = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmRSS:"))
+            .and_then(|value| value.trim().strip_suffix(" kB"))
+            .and_then(|value| value.trim().parse().ok())
+            .expect("relay resident memory in KiB");
+        let fds = std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .expect("relay fd directory")
+            .try_fold(0, |count, entry| entry.map(|_| count + 1))
+            .expect("relay fd entry");
+        (rss, fds)
+    }
+    // Allow disconnection, checkpointing and presence expiry to settle.
+    std::thread::sleep(Duration::from_secs(300));
+    let before = storage_bytes(pid);
+    let started = Instant::now();
+    let initial = resident_and_fds(pid);
+    let mut peak = initial;
+    let mut last = initial;
+    for minute in 1..=60 {
+        std::thread::sleep(Duration::from_secs(minute * 60).saturating_sub(started.elapsed()));
+        last = resident_and_fds(pid);
+        peak = (peak.0.max(last.0), peak.1.max(last.1));
+    }
+    let after = storage_bytes(pid);
+    let elapsed = started.elapsed();
+    let reads = after.0.checked_sub(before.0).expect("monotonic reads");
+    let writes = after.1.checked_sub(before.1).expect("monotonic writes");
+    let within_budget = reads <= 10 * 1024 * 1024 && writes <= 2 * 1024 * 1024;
+    let evidence = serde_json::json!({
+        "scenario": "quiet-relay-with-retained-dm-and-group-message",
+        "source": std::env::var("GITHUB_SHA").ok(), "elapsed_seconds": elapsed.as_secs_f64(),
+        "read_bytes": reads, "write_bytes": writes,
+        "read_budget_bytes": 10 * 1024 * 1024, "write_budget_bytes": 2 * 1024 * 1024,
+        "resident_kib": {"initial": initial.0, "sampled_peak": peak.0, "final": last.0},
+        "open_fds": {"initial": initial.1, "sampled_peak": peak.1, "final": last.1},
+        "sample_interval_seconds": 60,
+        "within_budget": within_budget,
+    });
+    std::fs::write(report, evidence.to_string()).expect("write relay measurement");
+    eprintln!("{evidence}");
+    within_budget
+}
+
 #[test]
 #[ignore = "three real processes including a post office + UDP discovery; run with --ignored"]
 fn offline_dm_delivered_via_post_office() {
@@ -373,6 +434,9 @@ fn offline_dm_delivered_via_post_office() {
     // returns, otherwise ordinary peer synchronization could fake relay success.
     drop(alice);
 
+    let quiet_within_budget = std::env::var_os("MESH_RELAY_IDLE_HOUR_REPORT")
+        .map(|report| measure_quiet_relay(po.child.id(), std::path::Path::new(&report)));
+
     // Bob comes back (same keystore → same identity); his drain pulls from the PO.
     let bob = CliNode::node(&bob_keystore, "Bob", dp);
     assert_eq!(
@@ -416,5 +480,10 @@ fn offline_dm_delivered_via_post_office() {
             .count,
         0,
         "channel ID stays private"
+    );
+    assert_ne!(
+        quiet_within_budget,
+        Some(false),
+        "quiet relay exceeded its storage budget"
     );
 }

@@ -155,7 +155,7 @@
         ]
       },
       "escalation": [
-        "Run the held-frame success/timeout/cleanup/recovery control, expiry before and after DOM sampling, and the extra-bubble negative control. Run e2e/memory.spec.ts with the complete pointer round, repeated browser-side DOM button journey and final pointer navigation. Preserve every visible destination, readiness deadline, churn count and bubble bound. DOM activation does not certify trusted-input latency; browser DOM bounds do not establish heap retention or the cause of hosted driver latency."
+        "Run the held-frame success/timeout/cleanup/recovery control, expiry before and after DOM sampling, and the extra-bubble negative control. Run e2e/memory.spec.ts with the complete pointer round, repeated browser-side DOM button journey and final pointer navigation. Preserve every visible destination, readiness deadline, churn count and bubble bound. DOM activation does not certify trusted-input latency. Record Chromium post-GC V8 heap before and after the 72 switches at the same destination; keep it separate from DOM bounds, native memory and driver latency."
       ]
     },
     {

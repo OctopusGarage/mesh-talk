@@ -71,7 +71,12 @@ test("requires expanded core scenarios, exact source revision and evidence hashe
 });
 test("typed observations reject missing checks and preserve explicit download limitations", async () => {
   const { validateObservations } = await import("./hidden-contacts-report.mjs");
-  assert.deepEqual(validateObservations("direct-messages", { uiToCliRendered: true, uiToCliPersisted: true, cliToUiRendered: true, cliToUiPersisted: true }), []);
+  const delivered = { inboundDomObservedMs: 120, uiToCliRendered: true, uiToCliPersisted: true, cliToUiRendered: true, cliToUiPersisted: true };
+  const linux = { elapsedMs: 5010, cpuPercent: 0, startRssKiB: 10000, endRssKiB: 10000, readBytes: 0, writeBytes: 0 };
+  assert.deepEqual(validateObservations("direct-messages", delivered, "darwin"), []);
+  assert.ok(validateObservations("direct-messages", delivered, "linux").length);
+  assert.deepEqual(validateObservations("direct-messages", { ...delivered, linuxHostAfterOutbound: linux }, "linux"), []);
+  assert.ok(validateObservations("direct-messages", { ...delivered, linuxHostAfterOutbound: { ...linux, elapsedMs: 2 } }, "linux").length);
   for (const observations of [{}, { uiToCliRendered: "true" }, { uiToCliRendered: false }]) assert.ok(validateObservations("direct-messages", observations).length);
   assert.deepEqual(validateObservations("incoming-attachment", { fileName: "fixture.txt", manifestPersisted: true, genericFileRendered: true, bytesVerified: true, completion: {backendReady:true,renderedComplete:true}, downloadVerified: true, limitation: "OS save picker is not automated" }), []);
   assert.ok(validateObservations("incoming-attachment", { fileName: "fixture.txt", manifestPersisted: true, genericFileRendered: true, downloadVerified: true, limitation: "OS save picker is not automated" }).length);
