@@ -41,6 +41,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
+  ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { chat } from "@/lib/api";
@@ -781,6 +782,89 @@ export function MessageBubble({
               </div>
             </ContextMenuTrigger>
             <ContextMenuContent data-testid="message-context-menu">
+              {!masked && (
+                <>
+                  <ContextMenuItem
+                    data-testid="msg-copy"
+                    disabled={!m.text || !!m.protection}
+                    onSelect={() => void copyText()}
+                  >
+                    <Copy className="h-3.5 w-3.5 opacity-70" />
+                    {t("common.copy")}
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    data-testid="msg-reply"
+                    disabled={!m.id || readOnly}
+                    onSelect={() => onReply(m)}
+                  >
+                    <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                    {t("message.reply")}
+                  </ContextMenuItem>
+                  {onForward && canForward(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-forward"
+                      onSelect={() => onForward(m)}
+                    >
+                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                      {t("messageForwarding.forward")}
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem
+                    data-testid="msg-react"
+                    disabled={!m.id || readOnly}
+                    // Defer so the menu finishes closing before the picker popover opens
+                    // (avoids a focus/layer fight between the two radix overlays).
+                    onSelect={() => setTimeout(() => setPickerOpen(true), 0)}
+                  >
+                    <Smile className="h-3.5 w-3.5 opacity-70" />
+                    {t("message.react")}
+                  </ContextMenuItem>
+                  {onMoreReactions && (
+                    <ContextMenuItem
+                      data-testid="msg-more-reactions"
+                      onSelect={() => setTimeout(() => onMoreReactions(), 0)}
+                    >
+                      <Ellipsis className="h-3.5 w-3.5 opacity-70" />
+                      {t("message.reactionsMore")}
+                    </ContextMenuItem>
+                  )}
+                  {onCollect && canCollect(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-collect"
+                      onSelect={() => onCollect(m)}
+                    >
+                      <Star className="h-3.5 w-3.5 opacity-70" />
+                      {t(
+                        collected
+                          ? "messageFavorites.saved"
+                          : "messageFavorites.add",
+                      )}
+                    </ContextMenuItem>
+                  )}
+                  {onSelectMessages && canCollect(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-select-messages"
+                      onSelect={() => onSelectMessages(m)}
+                    >
+                      <ListChecks className="h-3.5 w-3.5 opacity-70" />
+                      {t("messageForwarding.selectMessages")}
+                    </ContextMenuItem>
+                  )}
+                  {onLanReview &&
+                    canCollect(m) &&
+                    !m.file &&
+                    !m.sticker &&
+                    !!m.text.trim() && (
+                      <ContextMenuItem
+                        data-testid="msg-lan-review"
+                        onSelect={() => onLanReview(m)}
+                      >
+                        <Link2 className="h-3.5 w-3.5 opacity-70" />
+                        {t("lanReview.title")}
+                      </ContextMenuItem>
+                    )}
+                </>
+              )}
               {key && !m.recalled && (
                 <ContextMenuItem
                   onSelect={() => {
@@ -804,85 +888,7 @@ export function MessageBubble({
               )}
               {!masked && (
                 <>
-                  {onForward && canForward(m) && (
-                    <ContextMenuItem
-                      data-testid="msg-forward"
-                      onSelect={() => onForward(m)}
-                    >
-                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                      {t("messageForwarding.forward")}
-                    </ContextMenuItem>
-                  )}
-                  {onLanReview &&
-                    canCollect(m) &&
-                    !m.file &&
-                    !m.sticker &&
-                    !!m.text.trim() && (
-                      <ContextMenuItem
-                        data-testid="msg-lan-review"
-                        onSelect={() => onLanReview(m)}
-                      >
-                        <Link2 className="h-3.5 w-3.5 opacity-70" />
-                        {t("lanReview.title")}
-                      </ContextMenuItem>
-                    )}
-                  {onCollect && canCollect(m) && (
-                    <ContextMenuItem
-                      data-testid="msg-collect"
-                      onSelect={() => onCollect(m)}
-                    >
-                      <Star className="h-3.5 w-3.5 opacity-70" />
-                      {t(
-                        collected
-                          ? "messageFavorites.saved"
-                          : "messageFavorites.add",
-                      )}
-                    </ContextMenuItem>
-                  )}
-                  {onSelectMessages && canCollect(m) && (
-                    <ContextMenuItem
-                      data-testid="msg-select-messages"
-                      onSelect={() => onSelectMessages(m)}
-                    >
-                      <ListChecks className="h-3.5 w-3.5 opacity-70" />
-                      {t("messageForwarding.selectMessages")}
-                    </ContextMenuItem>
-                  )}
-                  <ContextMenuItem
-                    data-testid="msg-copy"
-                    disabled={!m.text || !!m.protection}
-                    onSelect={() => void copyText()}
-                  >
-                    <Copy className="h-3.5 w-3.5 opacity-70" />
-                    {t("common.copy")}
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    data-testid="msg-reply"
-                    disabled={!m.id || readOnly}
-                    onSelect={() => onReply(m)}
-                  >
-                    <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                    {t("message.reply")}
-                  </ContextMenuItem>
-                  {onMoreReactions && (
-                    <ContextMenuItem
-                      data-testid="msg-more-reactions"
-                      onSelect={() => setTimeout(() => onMoreReactions(), 0)}
-                    >
-                      <Ellipsis className="h-3.5 w-3.5 opacity-70" />
-                      {t("message.reactionsMore")}
-                    </ContextMenuItem>
-                  )}
-                  <ContextMenuItem
-                    data-testid="msg-react"
-                    disabled={!m.id || readOnly}
-                    // Defer so the menu finishes closing before the picker popover opens
-                    // (avoids a focus/layer fight between the two radix overlays).
-                    onSelect={() => setTimeout(() => setPickerOpen(true), 0)}
-                  >
-                    <Smile className="h-3.5 w-3.5 opacity-70" />
-                    {t("message.react")}
-                  </ContextMenuItem>
+                  <ContextMenuSeparator />
                   {canRecall && (
                     <ContextMenuItem
                       data-testid="msg-recall"

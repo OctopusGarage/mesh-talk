@@ -413,6 +413,10 @@ test("local hiding keeps an ordinary message out of previews during a temporary 
   await page.getByTestId("composer-send").click();
   const article = page.getByRole("article").filter({ hasText: secret });
   await article.getByText(secret, { exact: true }).click({ button: "right" });
+  const items = page.getByTestId("message-context-menu").getByRole("menuitem");
+  await expect(items.nth(0)).toHaveAttribute("data-testid", "msg-copy");
+  await expect(items.nth(1)).toHaveAttribute("data-testid", "msg-reply");
+  await expect(items.last()).toHaveAttribute("data-testid", "msg-delete");
   await page.getByRole("menuitem", { name: "Hide on this device" }).click();
   const reveal = page.getByRole("button", {
     name: /Hidden message.*Click to view/,
