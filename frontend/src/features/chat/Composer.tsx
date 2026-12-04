@@ -1269,7 +1269,7 @@ export function Composer({
                     : Number(event.target.value),
                 )
               }
-              className="max-w-24 rounded-md bg-transparent px-1 text-xs text-muted-foreground"
+              className="h-9 min-w-0 max-w-32 rounded-md bg-transparent px-1 text-xs text-muted-foreground"
             >
               <option value="off">{t("composer.keep")}</option>
               <option value={60_000}>{t("composer.oneMinute")}</option>

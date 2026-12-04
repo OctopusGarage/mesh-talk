@@ -39,7 +39,8 @@ export function AppearanceSettings() {
           </select>
         }
       />
-      <div className="pb-4">
+      <AppIconSettings />
+      <div className="pt-2">
         <h3 className="flex items-center gap-2 text-sm font-medium">
           <Palette className="h-4 w-4 text-muted-foreground" />
           {t("settings.theme")}
@@ -63,7 +64,6 @@ export function AppearanceSettings() {
           />
         }
       />
-      <AppIconSettings />
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
         {t("settings.appearanceSyncHint")}
       </p>

@@ -56,7 +56,7 @@ function SectionLabel({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between px-2.5 pb-1.5 pt-4 text-[10px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
+    <div className="flex items-center justify-between px-2.5 pb-1.5 pt-4 text-[11px] font-semibold uppercase tracking-[0.11em] text-muted-foreground">
       <span>{children}</span>
       {action}
     </div>

@@ -69,12 +69,12 @@ export function SettingsRow({
           <div className="mt-0.5 shrink-0 text-muted-foreground">{icon}</div>
         )}
         <div className="min-w-0">
-          <label htmlFor={id} className="block text-[13px] font-medium">
+          <label htmlFor={id} className="block text-sm font-medium leading-5">
             {title}
           </label>
           <div
             id={helpId}
-            className="text-[12px] leading-[1.5] text-muted-foreground"
+            className="mt-0.5 text-xs leading-[1.5] text-muted-foreground"
           >
             {desc}
             {reason && <p className="mt-1 font-medium">{reason}</p>}

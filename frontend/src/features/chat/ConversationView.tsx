@@ -126,7 +126,7 @@ function ArrivalBubble({
 function DaySeparator({ label }: { label: string }) {
   return (
     <div className="mx-auto flex max-w-[820px] items-center justify-center px-5 py-4">
-      <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+      <span className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
         {label}
       </span>
     </div>

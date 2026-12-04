@@ -160,7 +160,7 @@
     "resuming": "正在恢复你的会话…",
     "footer": "你的密钥永远不会离开本设备。对端通过局域网发现。",
     "signingIn": "正在登录…",
-    "creatingIdentity": "正在创建身份…",
+    "creatingIdentity": "正在创建账户…",
     "newPasswordPlaceholder": "设置账户密码",
     "passwordGuidance": "至少 8 个字符。继续前可点击眼睛图标检查密码。",
     "signInGuidance": "输入创建此本地账户时设置的密码。",
@@ -468,7 +468,7 @@
   },
   "composer": {
     "expireAfterSend": "发送后到期",
-    "keep": "保留",
+    "keep": "不过期",
     "oneMinute": "1 分钟",
     "fiveMinutes": "5 分钟",
     "oneHour": "1 小时",
@@ -1319,7 +1319,7 @@
     "appNotifications": "应用与通知",
     "messagesFiles": "消息与文件",
     "advanced": "高级设置",
-    "identityStep": "创建保存在此设备上的身份。",
+    "identityStep": "设置在此设备上登录时使用的用户名和密码。",
     "discoveryStep": "进入应用，查找同一本地网络上的其他人。"
   },
   "packs": {
