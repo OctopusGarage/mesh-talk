@@ -69,6 +69,38 @@ pub(crate) enum Operation {
     },
 }
 
+struct PreparedUpdate {
+    sources: Option<Vec<Source>>,
+    write: Option<config_store::PreparedAccountWrite>,
+}
+
+fn prepare_update(path: &Path, operation: Operation) -> Result<PreparedUpdate, CommandError> {
+    let previous = read(path)?;
+    let next = match operation {
+        Operation::Load => None,
+        Operation::Import { sources } => previous.is_none().then_some(sources),
+        Operation::Replace { expected, sources } => {
+            if previous.as_ref() != Some(&expected) {
+                return Err(CommandError::InvalidInput(
+                    "Marketplace changed. Preview the link again.".into(),
+                ));
+            }
+            Some(sources)
+        }
+    };
+    let prepared = next
+        .as_ref()
+        .map(|rows| {
+            validate(rows)?;
+            config_store::prepare_account_write(path, rows)
+        })
+        .transpose()?;
+    Ok(PreparedUpdate {
+        sources: next.or(previous),
+        write: prepared,
+    })
+}
+
 #[tauri::command]
 pub(crate) async fn marketplace_sources(
     app: tauri::State<'_, AppState>,
@@ -91,32 +123,13 @@ pub(crate) async fn marketplace_sources(
             .lock()
             .map_err(|_| CommandError::Internal("Marketplace registry unavailable".into()))?;
         let path = config_store::with_account_lease(&app, &lease, FILE, |p| Ok(p.to_owned()))?;
-        let previous = read(&path)?;
-        let next = match operation {
-            Operation::Load => None,
-            Operation::Import { sources } => previous.is_none().then_some(sources),
-            Operation::Replace { expected, sources } => {
-                if previous.as_ref() != Some(&expected) {
-                    return Err(CommandError::InvalidInput(
-                        "Marketplace changed. Preview the link again.".into(),
-                    ));
-                }
-                Some(sources)
-            }
-        };
-        let prepared = next
-            .as_ref()
-            .map(|rows| {
-                validate(rows)?;
-                config_store::prepare_account_write(&path, rows)
-            })
-            .transpose()?;
+        let update = prepare_update(&path, operation)?;
         config_store::with_account_lease(&app, &lease, FILE, |_| {
             app.app_lock().with_unchanged_revision(revision, || {
-                if let Some(write) = prepared {
+                if let Some(write) = update.write {
                     write.commit_durable()?;
                 }
-                Ok(next.or(previous))
+                Ok(update.sources)
             })
         })
     })
@@ -127,6 +140,51 @@ pub(crate) async fn marketplace_sources(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_import_is_once_only_and_replace_requires_the_previewed_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE);
+        let initial = vec![Source {
+            id: "a1234567-0123-4abc-8123-0123456789ab".into(),
+            url: "https://team.example/catalog.json".into(),
+        }];
+        let load = prepare_update(&path, Operation::Load).unwrap();
+        assert!(load.sources.is_none() && load.write.is_none());
+        let import = prepare_update(
+            &path,
+            Operation::Import {
+                sources: initial.clone(),
+            },
+        )
+        .unwrap();
+        assert!(!path.exists());
+        import.write.unwrap().commit_durable().unwrap();
+        let repeat = prepare_update(&path, Operation::Import { sources: vec![] }).unwrap();
+        assert_eq!(repeat.sources.as_ref(), Some(&initial));
+        assert!(repeat.write.is_none());
+        assert!(
+            prepare_update(
+                &path,
+                Operation::Replace {
+                    expected: vec![],
+                    sources: vec![]
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(read(&path).unwrap().as_ref(), Some(&initial));
+        let replace = prepare_update(
+            &path,
+            Operation::Replace {
+                expected: initial,
+                sources: vec![],
+            },
+        )
+        .unwrap();
+        replace.write.unwrap().commit_durable().unwrap();
+        assert_eq!(read(&path).unwrap(), Some(vec![]));
+    }
 
     #[test]
     fn catalog_registry_preserves_user_input_and_rejects_corrupt_storage() {

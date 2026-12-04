@@ -427,9 +427,11 @@ for (const viewport of [
       await page
         .getByTestId("settings-language-select")
         .selectOption("zh-Hans");
+      // The Chinese catalog loads on demand. Windows CI can take over 15s
+      // to render the first translated dialog under full-suite load.
       await expect(
         page.getByRole("combobox", { name: "语言", exact: true }),
-      ).toBeVisible();
+      ).toBeVisible({ timeout: process.platform === "win32" ? 30_000 : 5_000 });
       await page.keyboard.press("Escape");
       await openBobDm(page);
       await boundedShell(page);

@@ -59,6 +59,53 @@ fn merge(mut old: Rows, observed: Rows) -> Rows {
     old
 }
 
+fn project(
+    original: &Option<Rows>,
+    account: &str,
+    operation: Operation,
+    visible: impl Fn(&(String, u64)) -> bool,
+) -> Result<(Option<Rows>, bool), CommandError> {
+    let (mut rows, return_rows) = match operation {
+        Operation::Load => (original.clone(), true),
+        Operation::Import { rows } if original.is_none() => {
+            validate(&rows, account)?;
+            (Some(rows), true)
+        }
+        Operation::Import { .. } => (original.clone(), true),
+        Operation::Observe { mut rows } => {
+            validate(&rows, account)?;
+            rows.retain(&visible);
+            (
+                Some(merge(
+                    original.clone().ok_or_else(|| {
+                        CommandError::InvalidInput("Contact observations not initialized".into())
+                    })?,
+                    rows,
+                )),
+                false,
+            )
+        }
+        Operation::Forget { id } => {
+            if !valid_account(&id) {
+                return Err(CommandError::InvalidInput("Invalid contact".into()));
+            }
+            (
+                original.clone().map(|mut rows| {
+                    rows.retain(|(peer, _)| peer != &id);
+                    rows
+                }),
+                false,
+            )
+        }
+    };
+    // Loads and imports project all rows. Checkpoints only authorize incoming
+    // observations; native contact deletion already reclaims its own row.
+    if return_rows && let Some(rows) = rows.as_mut() {
+        rows.retain(&visible);
+    }
+    Ok((rows, return_rows))
+}
+
 #[tauri::command]
 pub(crate) async fn contact_observations(
     owner: String,
@@ -121,46 +168,7 @@ pub(super) async fn access_admitted(
                 .conversation_personal_state(&DocumentConversation::Account(id.clone()))
                 .hidden
         };
-        let (mut rows, return_rows) = match operation {
-            Operation::Load => (original.clone(), true),
-            Operation::Import { rows } if original.is_none() => {
-                validate(&rows, &account)?;
-                (Some(rows), true)
-            }
-            Operation::Import { .. } => (original.clone(), true),
-            Operation::Observe { mut rows } => {
-                validate(&rows, &account)?;
-                rows.retain(visible);
-                (
-                    Some(merge(
-                        original.clone().ok_or_else(|| {
-                            CommandError::InvalidInput(
-                                "Contact observations not initialized".into(),
-                            )
-                        })?,
-                        rows,
-                    )),
-                    false,
-                )
-            }
-            Operation::Forget { id } => {
-                if !valid_account(&id) {
-                    return Err(CommandError::InvalidInput("Invalid contact".into()));
-                }
-                (
-                    original.clone().map(|mut rows| {
-                        rows.retain(|(peer, _)| peer != &id);
-                        rows
-                    }),
-                    false,
-                )
-            }
-        };
-        // Loads and imports project all rows. Checkpoints only authorize incoming
-        // observations; native contact deletion already reclaims its own row.
-        if return_rows && let Some(rows) = rows.as_mut() {
-            rows.retain(visible);
-        }
+        let (rows, return_rows) = project(&original, &account, operation, visible)?;
         let write = rows
             .as_ref()
             .filter(|next| original.as_ref() != Some(next))
@@ -180,6 +188,51 @@ pub(super) async fn access_admitted(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_load_observe_and_forget_preserve_visibility_and_initialization() {
+        let account = "a".repeat(32);
+        let peer = "b".repeat(32);
+        let hidden = "c".repeat(32);
+        let rows = vec![(peer.clone(), 7), (hidden.clone(), 8)];
+        let apply = |old: &Option<Rows>, op| project(old, &account, op, |(id, _)| id != &hidden);
+        assert!(apply(&None, Operation::Observe { rows: rows.clone() }).is_err());
+        let initial = Some(vec![(peer.clone(), 7)]);
+        assert_eq!(
+            apply(&None, Operation::Import { rows: rows.clone() }).unwrap(),
+            (initial.clone(), true)
+        );
+        assert_eq!(
+            apply(&initial, Operation::Import { rows: vec![] }).unwrap(),
+            (initial.clone(), true)
+        );
+        assert_eq!(
+            apply(&Some(rows), Operation::Load).unwrap(),
+            (initial.clone(), true)
+        );
+        let (next, returns_rows) = apply(
+            &initial,
+            Operation::Observe {
+                rows: vec![(peer.clone(), 10), (hidden.clone(), 11)],
+            },
+        )
+        .unwrap();
+        assert!(!returns_rows);
+        assert_eq!(next, Some(vec![(peer.clone(), 10)]));
+        assert!(
+            apply(
+                &next,
+                Operation::Forget {
+                    id: "invalid".into()
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(
+            apply(&next, Operation::Forget { id: peer }).unwrap(),
+            (Some(vec![]), false)
+        );
+    }
 
     #[test]
     fn history_reopens_in_update_order_and_reclaims_the_oldest_observation() {
