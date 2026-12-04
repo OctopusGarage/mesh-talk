@@ -485,6 +485,24 @@ describe("group voice lifecycle", () => {
     expect(sent().some(({ packet }) => packet?.kind === "ready")).toBe(false);
   });
 
+  it("withdraws outstanding invites when a host leaves and ignores unrelated withdrawals", async () => {
+    await startGroupVoice("g", "local", "owner", ["peer"]);
+    stopGroupVoice(true);
+    expect(
+      sent().some(({ to, packet }) => to === "peer" && packet?.kind === "end"),
+    ).toBe(true);
+    signal("host", "announce");
+    await flush();
+    signal("other", "end");
+    signal("host", "end", {}, "old");
+    expect(useGroupVoice.getState().invites.g).toBeDefined();
+    signal("host", "end");
+    expect(useGroupVoice.getState().invites.g).toBeUndefined();
+    signal("host", "announce");
+    signal("host", "end");
+    await flush();
+    expect(useGroupVoice.getState().invites.g).toBeUndefined();
+  });
   it("bounds and expires authenticated announcements without opening media", async () => {
     for (let index = 0; index < 18; index++) {
       handleGroupVoiceSignal(
@@ -772,16 +790,17 @@ describe("group voice lifecycle", () => {
     expect(sent()).toEqual([]);
     expect(track.stop).toHaveBeenCalledOnce();
   });
-  it("contains a failed best-effort announcement", async () => {
+  it("releases the microphone and reports when no announcement succeeds", async () => {
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "group_voice_member") return "account";
       throw new Error("offline");
     });
     await startGroupVoice("g", "local", "owner", ["host"]);
-    expect(useGroupVoice.getState().active).toMatchObject({
-      host: true,
-      joining: false,
+    expect(useGroupVoice.getState()).toMatchObject({
+      active: null,
+      error: "groupVoice.unreachable",
     });
+    expect(track.stop).toHaveBeenCalledOnce();
   });
   it("rejects a signal from a revoked sender and a pending check after stop", async () => {
     await joined();

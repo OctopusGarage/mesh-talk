@@ -1844,6 +1844,9 @@
     "capturing": "Capturando…"
   },
   "groupVoice": {
+    "noPeers": "No hay dispositivos de otros miembros accesibles. Inténtalo cuando otro miembro esté en línea y tenga conexión directa.",
+    "starting": "Iniciando la llamada de grupo…",
+    "waiting": "Esperando a que se unan los demás…",
     "title": "Voz de grupo",
     "join": "Unirse a la llamada de grupo",
     "start": "Iniciar llamada de grupo",

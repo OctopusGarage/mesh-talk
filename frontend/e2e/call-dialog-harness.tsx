@@ -9,3 +9,33 @@ export function mountCallDialog() {
   document.body.append(container);
   createRoot(container).render(createElement(CallDialog));
 }
+
+export async function mountGroupVoice(
+  self: string,
+  peer: string,
+  group: string,
+) {
+  const { GroupVoiceControls, GroupVoiceEntry } =
+    await import("../src/features/chat/GroupVoiceControls");
+  const { applyChatCallSignal } =
+    await import("../src/store/chatRuntimeEffects");
+  const { useGroupVoice } = await import("../src/store/groupVoice");
+  const container = document.createElement("div");
+  document.body.append(container);
+  createRoot(container).render(
+    <>
+      <GroupVoiceEntry
+        group={group}
+        self={self}
+        owner={self}
+        memberDevices={() => [peer]}
+      />
+      <GroupVoiceControls />
+    </>,
+  );
+  return {
+    signal: (from: string, payload: string) =>
+      applyChatCallSignal({ from, payload }, self, []),
+    idle: () => useGroupVoice.getState().active === null,
+  };
+}
