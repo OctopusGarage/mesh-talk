@@ -1,0 +1,11 @@
+https://github.com/OctopusGarage/mesh-talk/pulls
+
+等PR405 完成合并之后，逐个串行推进其他的PR合并，出现问题就帮忙修复，然后继续推进合并
+
+所有的PR都合并完成之后，确保origin/main 的所有CI都passed之后，开始发正式版本0.4.6， 发0.4.6 正式版本的release， 
+
+看懂整个任务和目标了吗，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+This thread's goal is already set. Do not call create_goal. Start working on it now: 完成目标
