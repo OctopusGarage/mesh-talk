@@ -6651,6 +6651,34 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
         carol_addr.port(),
         &bob_uid,
     );
+    // Carol receiving Alice's new-epoch message proves nothing about Bob's
+    // local view. Observe Bob's own delivery and Carol's accepted membership
+    // before asking this independent peer to author exactly one message.
+    let got_bob = tokio::time::timeout(
+        Duration::from_secs(5),
+        next_channel_content(&mut b_ch_r, channel),
+    )
+    .await
+    .expect("Bob receives the epoch-1 message")
+    .expect("channel stream open");
+    assert_eq!(got_bob.text, b"epoch1 msg");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            bob_node.await_channel_metadata(channel).await.unwrap();
+            if bob_node
+                .channels
+                .lock()
+                .unwrap()
+                .state(&channel)
+                .is_some_and(|state| state.is_accepted_member(&carol_uid))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Bob observes Carol's accepted membership before sending");
     bob_node
         .send_channel_message(channel, b"bob after invite")
         .await
