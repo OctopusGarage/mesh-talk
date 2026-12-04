@@ -1,0 +1,74 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8ZXME0PY7D91737NAJ3MB8D",
+  "strategy": "manual-commit",
+  "branch": "feat/desktop-ui-polish",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/evals/README.md",
+    "docs/evals/prompts/recurring-optimization-goals.md",
+    "frontend/e2e/break-ui.spec.ts",
+    "frontend/e2e/chat.spec.ts",
+    "frontend/e2e/login-layout.spec.ts",
+    "frontend/e2e/message-expiry.spec.ts",
+    "frontend/e2e/ui-visual-regression.spec.ts",
+    "frontend/src/components/PackManager.tsx",
+    "frontend/src/components/ui/dialog.tsx",
+    "frontend/src/features/auth/LoginScreen.tsx",
+    "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
+    "frontend/src/features/chat/Composer.tsx",
+    "frontend/src/features/chat/ConversationView.tsx",
+    "frontend/src/features/chat/FilesTray.tsx",
+    "frontend/src/features/chat/HighlightedText.tsx",
+    "frontend/src/features/chat/MessageBubble.tsx",
+    "frontend/src/features/chat/ProfileDialog.tsx",
+    "frontend/src/features/chat/SearchDialog.tsx",
+    "frontend/src/features/chat/Sidebar.tsx",
+    "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
+    "frontend/src/features/chat/settings/AppIconSettings.tsx",
+    "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+    "frontend/src/features/chat/settings/primitives.tsx",
+    "frontend/src/features/help/HelpDialog.tsx",
+    "frontend/src/features/help/help.css",
+    "frontend/src/index.css",
+    "frontend/src/locales/en.json",
+    "frontend/src/locales/es.json",
+    "frontend/src/locales/ja.json",
+    "frontend/src/locales/ko.json",
+    "frontend/src/locales/pt-BR.json",
+    "frontend/src/locales/yue.json",
+    "frontend/src/locales/zh-Hans.json",
+    "frontend/src/locales/zh-Hant.json"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 136049,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 7891456,
+    "output_tokens": 22216,
+    "api_call_count": 93,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 358,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 358,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
