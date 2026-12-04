@@ -98,7 +98,10 @@ videos, folders and forwarded records. Viewing the card and opening its attachme
 are separate actions. The sidebar and reply previews stay concealed during a reveal.
 Hidden messages are omitted from desktop search and the history browser.
 The desktop WebView retains only a marker scoped to the signed-in local user,
-conversation and message ID. Clearing its site data removes these preferences.
+conversation and message ID. These markers survive a normal app restart. On
+Windows, forcibly terminating the app and its WebView processes can lose a
+recent marker, allowing the message to appear again at next launch. Clearing
+WebView site data also removes these preferences.
 Other devices and independent copies such as previously forwarded messages keep
 their own presentation.
 
