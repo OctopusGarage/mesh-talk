@@ -6602,18 +6602,15 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let pending = match carol_node.list_channels() {
-                Ok(channels) => channels
-                    .iter()
-                    .any(|row| row.id == channel && row.pending_invite),
-                Err(NodeError::Log(LogError::StaleCursor)) => {
-                    // The change that invalidated this read may already have been consumed.
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                    continue;
-                }
-                Err(error) => panic!("invitee channel observation failed: {error}"),
-            };
-            if pending {
+            // Acceptance reads this channel's installed invitation. Listing
+            // every channel also reads independent account and archive indexes.
+            if carol_node
+                .channels
+                .lock()
+                .unwrap()
+                .state(&channel)
+                .is_some_and(|state| state.pending_invite())
+            {
                 break;
             }
             match carol_changes.recv().await {
@@ -6625,7 +6622,12 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
         }
     })
     .await
-    .expect("the new member observes the real invitation before accepting");
+    .unwrap_or_else(|_| {
+        let retained = carol_node.log.lock().unwrap().conversation_len(&channel);
+        let local_invitation = carol_node.channels.lock().unwrap().state(&channel)
+            .map(|state| (state.epoch(), state.pending_invite()));
+        panic!("Carol did not observe the invitation: retained={retained:?}, local (epoch, pending)={local_invitation:?}");
+    });
     carol_node.accept_channel_invite(channel).await.unwrap();
 
     // Epoch 1: Alice sends. Her lazy SKD for epoch 1 is distributed before the seal,
