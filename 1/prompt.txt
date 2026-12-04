@@ -1,0 +1,249 @@
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on b7d25f5:
+  - native-core / Real native UI (ubuntu-24.04) https://github.com/OctopusGarage/mesh-talk/actions/runs/47077732647/job/144153615455
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 5ac963b:
+  - Backend core (windows-2022) https://github.com/OctopusGarage/mesh-talk/actions/runs/47081191136/job/144165540812
+  - windows / Windows workspace build https://github.com/OctopusGarage/mesh-talk/actions/runs/47081191222/job/144165551960
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+看下以下这份资料，并仔细分析调研，看看有哪些功能也适合这个项目来做，而且roadmap目前也没记录的，仔细分析调研并结合项目分析，不要着急，:
+"
+
+
+—
+
+开源项目 Columba 解决的就是这个问题——无互联网、无基站、无中心服务器，照样能发消息和语音通话。
+
+基于 Reticulum 网状网络协议，设备通过蓝牙、WiFi、LoRa 无线电或 TCP 互相连接，只要能建立链路就能组网。
+
+端到端加密，不需要手机号，身份直接在设备上生成。
+
+https://github.com/torlando-tech/columba
+
+
+https://github.com/permissionlesstech/bitchat
+
+
+当然。下面我整理成一版可以直接转发的简洁版，保留项目地址和核心特点。
+开源局域网聊天软件推荐
+如果想找 不依赖云服务器、可在局域网内直接通信、开源 的聊天软件，下面几个比较值得关注：
+项目	核心特点	适合场景
+LAN Messenger ⭐⭐⭐⭐⭐	无服务器、完全离线、AES-256/RSA-2048、文件传输、群聊；支持 Windows/macOS/Linux	最推荐，直接拿来用
+LANChat ⭐⭐⭐⭐⭐	Rust + Tauri，支持 Windows/Linux/Android/Web，聊天、文件传输、SQLite、本地发现	跨平台、适合二次开发
+Mesh-Talk ⭐⭐⭐⭐⭐	真正 P2P、端到端加密、Noise Protocol、无账号/云服务，支持离线网络	安全、隐私要求高
+Squiggle ⭐⭐⭐⭐	P2P 局域网聊天、文件、语音、屏幕共享、聊天记录、跨子网	功能比较全面
+BeeBEEP ⭐⭐⭐⭐	老牌 LAN Messenger，无服务器、群聊、文件传输、消息记录	传统办公室内网聊天
+BLIP ⭐⭐⭐⭐	P2P 聊天、语音/视频、屏幕共享、大文件、群聊，无服务器无账号	功能丰富、喜欢新玩法
+Technitium Mesh ⭐⭐⭐	P2P、DHT、强加密，可在 LAN/Internet/Tor 环境使用	隐私/P2P 爱好者
+HostTalk ⭐⭐⭐	局域网自建服务，浏览器/PWA 使用	不想给每个人安装客户端
+1. LAN Messenger —— 最推荐
+真正的 Serverless LAN Messenger：
+* Windows / macOS / Linux
+* 不需要服务器、账号、互联网
+* AES-256 + RSA-2048
+* 文件传输
+* 群组/联系人
+* 消息历史
+* 完全离线可用
+目前官网提供 v1.3.9，适合直接部署使用。
+项目： https://github.com/lanmessenger/lanmessenger
+官网： https://lanmessenger.github.io/
+
+2. LANChat —— 跨平台/开发者首选
+技术栈比较现代：
+Rust + Tauri + SQLite + WebSocket
+支持：
+* Windows
+* Linux
+* Android
+* Web
+* LAN 自动发现
+* 文件传输
+* 图片预览
+* 消息记录
+* 跨 VLAN / WireGuard 手动发现
+如果以后想自己二次开发，这个项目很值得研究。
+项目： https://github.com/cap153/LANChat
+
+3. Mesh-Talk —— 安全性首选
+核心理念是：
+P2P + E2E 加密 + 无服务器
+采用 Noise 加密通信、签名 LAN 发现、端到端加密消息，并支持离线消息转发。
+支持：
+* Windows
+* macOS
+* Linux
+* 一对一聊天
+* 群组
+* 文件
+* 完全离线 LAN
+* 无云服务、无账号依赖
+如果是实验室、企业内网、隔离网络等场景，我会重点考虑它。
+项目： https://github.com/OctopusGarage/mesh-talk
+官网： https://octopusgarage.github.io/mesh-talk/
+
+4. Squiggle —— 功能最全面之一
+除了普通聊天，还支持：
+* 文件传输
+* 语音聊天
+* 屏幕共享
+* 截图
+* 聊天记录
+* 消息翻译
+* 跨子网通信
+完全 P2P，没有中央服务器。
+支持 Windows / Linux / macOS。
+项目： https://github.com/hasankhan/Squiggle
+目前 GitHub 有约 127 Stars、973 次提交，项目活跃度不错。
+
+5. BeeBEEP —— 老牌经典
+老牌的局域网即时通讯软件：
+* 无服务器
+* Windows / macOS / Linux
+* 一对一聊天
+* 群聊
+* 文件/文件夹传输
+* 消息记录
+* AES 加密
+优点是成熟、简单；缺点是整体技术和 UI 相对传统。
+官网： https://www.beebeep.net/
+
+6. BLIP —— 聊天 + 音视频 + 屏幕共享
+比较“现代”的 P2P LAN Messenger：
+* 文字聊天
+* 群聊
+* 语音
+* 视频
+* 屏幕共享
+* 文件传输
+* LAN Clipboard
+* WebRTC
+* 无服务器
+* 无账号
+* 支持 LAN / VPN
+目前 2.0 仍在开发，适合尝鲜和关注后续发展。
+项目： https://github.com/krwg/blip
+
+最终怎么选？
+想装完就用：
+🥇 LAN Messenger
+想 Windows + Linux + Android + Web：
+🥈 LANChat
+最看重安全和端到端加密：
+🥇 Mesh-Talk
+需要语音/屏幕共享：
+🥇 Squiggle
+喜欢老牌稳定方案：
+BeeBEEP
+想要音视频 + P2P + 很多新功能：
+BLIP
+我的最终推荐
+如果只让我留下 3 个：
+① LAN Messenger —— 成熟、简单、开箱即用 ② LANChat —— 跨平台、现代、适合二次开发 ③ Mesh-Talk —— 架构先进、安全性最高
+如果是我自己搭一个局域网聊天系统，会优先从这三个开始实际测试。
+如果你要直接发给技术群，上面这版基本可以原样转发；如果是发给非技术人员，我也可以再压缩成一版 “一张表 + 3 个推荐” 的超短版。
+
+
+===
+"
+
+research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze; research and analyze;
+
+---
+
+发错了，忽略掉，继续原来的任务，continue；continue；continue；continue；continue；continue；
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on d04e9fd:
+  - windows / Windows workspace build https://github.com/OctopusGarage/mesh-talk/actions/runs/47083104406/job/144172232339
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 867b5d8:
+  - Backend core (windows-2022) https://github.com/OctopusGarage/mesh-talk/actions/runs/47084873675/job/144178439605
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 867b5d8:
+  - Analyze (rust) https://github.com/OctopusGarage/mesh-talk/actions/runs/47084873699/job/144178275812
+  - CodeQL https://github.com/OctopusGarage/mesh-talk/runs/144178686525
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/391?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/391#issuecomment-7164839878
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- Checks failed on 6b84963:
+  - ASan core shard (1/8) https://github.com/OctopusGarage/mesh-talk/actions/runs/47087912561/job/144202543849
+  - ASan core shard (5/8) https://github.com/OctopusGarage/mesh-talk/actions/runs/47087912561/job/144202543839
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/391?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/391#issuecomment-7164839878
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- All 29 required checks passed on 6b84963.
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/391?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/391#issuecomment-7164839878
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/391?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/391#issuecomment-7164839878
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- All 30 required checks passed on 6b84963.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- All 31 required checks passed on 6b84963.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #391 (https://github.com/OctopusGarage/mesh-talk/pull/391), which T3 Code is watching for you:
+- All 33 required checks passed on 6b84963.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+make sure all origin/main CI passed
