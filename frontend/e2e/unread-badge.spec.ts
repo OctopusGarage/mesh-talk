@@ -1,3 +1,4 @@
+import type { ReceptionSnapshot } from "../src/lib/receptionSnapshot";
 import { test, expect } from "./helpers/portable-evidence";
 import { waitForChatShell, enterChat, BOB, CHANNEL } from "./helpers/session";
 
@@ -24,6 +25,24 @@ async function observeBadge(page: import("@playwright/test").Page) {
   });
 }
 
+async function committedReception(page: import("@playwright/test").Page) {
+  return page.evaluate(async () => {
+    const { invoke } = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: object) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const owner = "u_self";
+    const scope = await invoke("owner_node_identity", { owner });
+    const encoded = await invoke("load_reception_snapshot", { scope });
+    return typeof encoded === "string"
+      ? (JSON.parse(encoded) as ReceptionSnapshot)
+      : null;
+  });
+}
+
 function latestBadgeCount(page: import("@playwright/test").Page) {
   return page.evaluate(() => {
     const counts = (window as unknown as { __badgeCounts: number[] })
@@ -35,7 +54,6 @@ function latestBadgeCount(page: import("@playwright/test").Page) {
 test("incoming unread count reaches the OS badge and clears on read and logout", async ({
   page,
 }) => {
-  test.setTimeout(process.platform === "win32" ? 90_000 : 30_000);
   await enterChat(page);
   await page.evaluate(() => {
     const w = window as unknown as Window & {
@@ -464,7 +482,7 @@ test("an undiscovered sender remains unread across restart until discovery", asy
   page,
 }) => {
   // This scenario signs in twice; each mocked startup can take ~30s on Windows CI.
-  test.setTimeout(process.platform === "win32" ? 120_000 : 30_000);
+  if (process.platform === "win32") test.setTimeout(120_000);
   await enterChat(page);
   await page.evaluate(() => {
     (
@@ -479,14 +497,11 @@ test("an undiscovered sender remains unread across restart until discovery", asy
     });
   });
   await expect
-    .poll(() =>
-      page.evaluate(() =>
-        localStorage.getItem(
-          "mesh-talk-pending-unread-v1:u_self:acc_self_aaaa1111",
-        ),
-      ),
+    .poll(
+      async () =>
+        (await committedReception(page))?.pendingUnknownUnread.device_late_9999,
     )
-    .toContain("device_late_9999");
+    .toBe(1);
   await enterChat(page);
   await observeBadge(page);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -551,7 +566,7 @@ test("one logical DM remains one unread badge across duplicate live events and h
 }) => {
   await enterChat(page);
   await observeBadge(page);
-  await page.evaluate(() => {
+  await page.evaluate((account) => {
     const w = window as unknown as Record<string, unknown>;
     const internals = w.__TAURI_INTERNALS__ as {
       invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -561,7 +576,13 @@ test("one logical DM remains one unread badge across duplicate live events and h
     w.__dmHistoryScans = 0;
     internals.invoke = async (cmd, args) => {
       const result = await original(cmd, args);
-      if (cmd === "owner_account_history" && w.__unreadHistoryRevision === 2)
+      if (
+        cmd === "owner_account_history" &&
+        args.account === account &&
+        w.__unreadHistoryRevision === 2 &&
+        Array.isArray(result) &&
+        result.some((row) => row.id === "one-logical-dm")
+      )
         w.__dmHistoryScans = Number(w.__dmHistoryScans) + 1;
       if (cmd === "owner_node_identity")
         return {
@@ -570,17 +591,26 @@ test("one logical DM remains one unread badge across duplicate live events and h
         };
       return result;
     };
-  });
+  }, BOB.account);
+  const notifyHistoryChanged = () =>
+    page.evaluate(async () => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (cmd: string, args: object) => Promise<object>;
+        };
+        __mockEmit: (event: string, args: object) => void;
+      };
+      const identity = await host.__TAURI_INTERNALS__.invoke(
+        "owner_node_identity",
+        { owner: "u_self" },
+      );
+      host.__mockEmit("node-state-changed", { ...identity, kind: "state" });
+    });
+  await notifyHistoryChanged();
   await expect
-    .poll(
-      () =>
-        page.evaluate(() =>
-          localStorage.getItem(
-            "mesh-talk-reception-v2:u_self:acc_self_aaaa1111",
-          ),
-        ),
-      { timeout: 10_000 },
-    )
+    .poll(async () => (await committedReception(page))?.historyFullBaselines, {
+      timeout: 10_000,
+    })
     .toContain(`account:${BOB.account}`);
   await page.evaluate(({ account, device }) => {
     const w = window as unknown as {
@@ -607,24 +637,20 @@ test("one logical DM remains one unread badge across duplicate live events and h
     w.__mockEmit("dm-received", event);
     w.__unreadHistoryRevision = 2;
   }, BOB);
+  await notifyHistoryChanged();
   await expect.poll(() => latestBadgeCount(page)).toBe(1);
   const row = page.getByTestId(`conversation-row-${BOB.account}`);
   await expect(row.locator("..").getByText("1", { exact: true })).toBeVisible();
   // The next roster/history scan reads the same stable logical ID.
   await expect
     .poll(
-      () =>
-        page.evaluate(() => {
-          const saved = JSON.parse(
-            localStorage.getItem(
-              "mesh-talk-reception-v2:u_self:acc_self_aaaa1111",
-            ) ?? "{}",
-          );
-          return JSON.stringify(saved);
-        }),
+      async () =>
+        (await committedReception(page))?.ledger[`account:${BOB.account}`]?.[
+          "one-logical-dm"
+        ],
       { timeout: 10_000 },
     )
-    .toContain("one-logical-dm");
+    .toBeDefined();
   await expect
     .poll(
       () =>
