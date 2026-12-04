@@ -498,9 +498,7 @@ impl Node {
                             (matches!(
                                 response,
                                 AccountGroupResponse::Capability { version: 1, .. }
-                            ) && proof.public() == peer.public
-                                && proof.valid_presence()
-                                && proof.account_id().is_some()
+                            ) && peer.account_id.is_some()
                                 && proof.account_id() == peer.account_id
                                 && !proof.post_office)
                                 .then_some(proof)
