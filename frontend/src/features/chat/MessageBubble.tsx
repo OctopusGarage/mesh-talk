@@ -176,6 +176,7 @@ function FileBubble({
     return (
       <div data-inline-media="" className="relative max-w-xs">
         <MediaPreview
+          imageDimensions={file.imageDimensions}
           fileConv={file.fileConv}
           name={file.name}
           size={file.size}

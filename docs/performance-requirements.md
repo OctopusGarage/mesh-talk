@@ -429,6 +429,10 @@ reproduction; never describe a passing correctness test as performance acceptanc
    to their own current expiry checks.
    Compressed file size is not decoded image memory. Avoid keeping archives,
    base64 strings, Blobs and decoded originals together without a measured need.
+   Derive virtual-list height estimates from the message metadata already in the
+   active history window. Loading feedback must settle without timers or recurring
+   frame callbacks when bytes are delayed. Qualify cold upward scrolling by the
+   movement of visible rows as well as the dimensions of the decoded image.
    Reuse expensive unchanged presentation work with bounded semantic keys. Keep
    renderer collection and row references when a refresh yields the same facts,
    so store subscribers can skip rendering. Delivery projections still clear

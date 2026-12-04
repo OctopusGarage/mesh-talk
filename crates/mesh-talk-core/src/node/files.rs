@@ -5,7 +5,11 @@
 //! events a peer is missing — so transfer RESUMES across reconnects for free.
 
 mod channel_receive;
+mod image_frame;
 pub(in crate::node) use channel_receive::ChannelFileTurn;
+pub(in crate::node) use image_frame::{
+    IMAGE_FRAME_PROBE, IMAGE_FRAME_SUPPORTED, ImageFrameCapabilities,
+};
 mod chunks;
 mod reception;
 pub(in crate::node) use chunks::ChunkChain;
@@ -99,7 +103,8 @@ pub(in crate::node) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
         .with_fixint_encoding()
         .with_limit(crate::transport::MAX_PLAINTEXT as u64)
         .reject_trailing_bytes();
-    let manifest = if bytes.starts_with(b"MFP") {
+    let (dimensions, bytes) = crate::file::manifest::split_image_frame(bytes)?;
+    let mut manifest = if bytes.starts_with(b"MFP") {
         crate::file::decode_manifest(bytes)?
     } else if let Some(body) = bytes.strip_prefix(b"MFM4") {
         AnyManifest::V4(decode.deserialize::<FileManifestV4>(body).ok()?)
@@ -114,6 +119,14 @@ pub(in crate::node) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
                 .ok()?,
         )
     };
+    if dimensions.is_some() && !crate::node::media_store::automatic_inline_image(&manifest) {
+        return None;
+    }
+    match &mut manifest {
+        AnyManifest::V3(m) => m.image_dimensions = dimensions,
+        AnyManifest::V4(m) => m.v3.image_dimensions = dimensions,
+        _ => {}
+    }
     if manifest.protection().is_some()
         && !crate::node::media_store::automatic_inline_image(&manifest)
     {
@@ -499,7 +512,9 @@ impl Node {
 
         self.initiate_device_locally_if(&peer.public, &mut authorize)
             .await?;
-        let (manifest, file_conv) = self.stage_file_blocking(path, kind, on_progress).await?;
+        let (mut manifest, file_conv) = self.stage_file_blocking(path, kind, on_progress).await?;
+        self.select_image_manifest(&mut manifest, std::slice::from_ref(&peer), None)
+            .await;
         let dm_conv = dm_conversation_id(&self.identity.public(), &peer.public);
         let id = self.accept_staged_manifest_if(
             std::slice::from_ref(&peer),
@@ -674,10 +689,11 @@ impl Node {
         authorize(&mut || Ok(()))?;
         let personal = target_account_id == self.account_id();
         // Own devices receive one account-history card and optionally pull blobs.
-        let dests = self
-            .account_fanout_targets(target_account_id)
-            .into_iter()
+        let audience = self.account_fanout_targets(target_account_id);
+        let dests = audience
+            .iter()
             .filter(|peer| peer.account_id.as_deref() != Some(self.account_id().as_str()))
+            .cloned()
             .collect::<Vec<_>>();
         if !personal
             && !dests
@@ -715,6 +731,8 @@ impl Node {
                 path.extension().and_then(|s| s.to_str()).unwrap_or("img")
             );
         }
+        self.select_image_manifest(&mut manifest, &audience, protection)
+            .await;
         let id = self.accept_staged_manifest_with_protection_if(
             &dests,
             account_conv,
@@ -808,10 +826,11 @@ impl Node {
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
         let clock = super::node::now_millis();
-        let plaintext = crate::expiry::wrap(
-            &protected_manifest_bytes(manifest, protection),
-            expires_at_ms,
+        let body = crate::file::manifest::encode_image_frame(
+            protected_manifest_bytes(manifest, protection),
+            manifest.image_dimensions.filter(|_| protection.is_none()),
         );
+        let plaintext = crate::expiry::wrap(&body, expires_at_ms);
         let destinations = self.prepare_dm_manifest_destinations(
             peers,
             target_account.as_deref(),
@@ -1067,10 +1086,19 @@ impl Node {
         authorize(&mut || Ok(()))?;
         self.await_channel_metadata(channel).await?;
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
+        if manifest.image_dimensions.is_some()
+            && protection.is_none()
+            && !self.confirm_channel_image_audience(channel).await
+        {
+            manifest.image_dimensions = None;
+        }
         let id = self.enqueue_channel_payload_if(
             channel,
             crate::expiry::wrap(
-                &protected_manifest_bytes(&manifest, protection),
+                &crate::file::manifest::encode_image_frame(
+                    protected_manifest_bytes(&manifest, protection),
+                    manifest.image_dimensions.filter(|_| protection.is_none()),
+                ),
                 expires_at_ms,
             ),
             EventKind::FileManifest,
@@ -1285,6 +1313,7 @@ impl Node {
         // must fit a sync frame, even when the declared file size is supported.
         // Estimate from an empty hash list before reading or staging any chunks.
         let prospective = FileManifestV3 {
+            image_dimensions: None,
             v2: FileManifestV2 {
                 name: name.clone(),
                 size,
@@ -1314,6 +1343,7 @@ impl Node {
         } else {
             Vec::with_capacity(chunk_count as usize)
         };
+        let mut image_dimensions = None;
         let mut buf = vec![0u8; CHUNK_SIZE];
 
         for index in 0..chunk_count {
@@ -1323,6 +1353,13 @@ impl Node {
             let n = read_full(&mut reader, &mut buf)
                 .map_err(|e| NodeError::File(format!("read: {e}")))?;
             let plain = &buf[..n];
+            if index == 0
+                && kind == FileKind::Media
+                && size <= 16 * 1024 * 1024
+                && !crate::file::sticker::is_sticker_name(&name)
+            {
+                image_dimensions = image_frame::display_dimensions(plain, &mime);
+            }
             whole.update(plain);
             if !compact {
                 chunk_hashes.push(chunk_hash(plain));
@@ -1347,6 +1384,7 @@ impl Node {
         }
 
         let manifest = FileManifestV3 {
+            image_dimensions,
             v2: FileManifestV2 {
                 name,
                 size,
@@ -2484,6 +2522,10 @@ mod bounded_preview_tests {
         encoder
             .encode(&[100; 3 * 20 * 10], 20, 10, image::ExtendedColorType::Rgb8)
             .unwrap();
+        assert_eq!(
+            super::image_frame::display_dimensions(&bytes, "image/jpeg"),
+            Some([10, 20])
+        );
         let preview = super::bounded_static_preview(&bytes).unwrap();
         let image = image::load_from_memory(&preview).unwrap();
         assert_eq!((image.width(), image.height()), (10, 20));

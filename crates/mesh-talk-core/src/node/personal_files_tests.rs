@@ -311,6 +311,7 @@ async fn personal_file_store_requires_bound_local_owner() {
 fn personal_file_compact_manifest_reserves_proof_and_expiry_frame_overhead() {
     let identity = DeviceIdentity::generate();
     let prospective = FileManifestV3 {
+        image_dimensions: None,
         v2: FileManifestV2 {
             name: "frame-boundary.bin".into(),
             size: CHUNK_SIZE as u64,

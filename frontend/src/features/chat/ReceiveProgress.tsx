@@ -3,6 +3,15 @@ import { Image, ImageOff } from "lucide-react";
 import { humanSize } from "@/lib/format";
 import type { FileStatus } from "@/lib/types";
 
+/** Decorative only. The caller owns the transfer phase and its announcement. */
+export function ImageWaitSurface() {
+  return (
+    <span className="image-wait-surface" aria-hidden="true">
+      <Image size={24} strokeWidth={1.5} />
+    </span>
+  );
+}
+
 export function ReceiveProgress({
   status,
   presentation = "file",
@@ -42,6 +51,23 @@ export function ReceiveProgress({
     );
     const transferring = !terminalKey && !imagePreparing;
     const showRing = transferring && receiving;
+    if (!terminalKey && !showRing)
+      return (
+        <>
+          <span role="status" aria-live="polite" className="sr-only">
+            {phase}
+          </span>
+          <div
+            role={transferring ? "progressbar" : undefined}
+            aria-label={transferring ? phase : undefined}
+            aria-valuemin={transferring ? 0 : undefined}
+            aria-valuemax={transferring ? 100 : undefined}
+            aria-valuenow={transferring ? percent : undefined}
+          >
+            <ImageWaitSurface />
+          </div>
+        </>
+      );
     const PhotoIcon =
       status?.unavailable || status?.consent === "declined" ? ImageOff : Image;
     return (

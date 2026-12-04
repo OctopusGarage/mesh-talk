@@ -1,3 +1,4 @@
+import { inlineImageFrame } from "@/lib/imageDimensions";
 import {
   useCallback,
   useEffect,
@@ -38,7 +39,7 @@ import {
   ContextMenuItem,
 } from "@/components/ui/context-menu";
 import { canCopyImage, copyImage } from "@/lib/imageClipboard";
-import { ReceiveProgress } from "./ReceiveProgress";
+import { ImageWaitSurface, ReceiveProgress } from "./ReceiveProgress";
 import { isVideo } from "@/lib/mediaTypes";
 import { isMacOverlay } from "@/lib/platform";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
@@ -48,9 +49,8 @@ import { useVideoPoster } from "./mediaFile";
 import { useMediaPreviewSource } from "./useMediaPreviewSource";
 import { useImageViewport } from "./useImageViewport";
 
-// Geometry follows the live Blob URL, so retirement cannot reuse another file's size.
-// Bound numeric metadata just like ordinary media reuse; no plaintext bytes are retained.
-const imageGeometry = new Map<string, { width: number; height: number }>();
+// A live URL that has already decoded can skip replaying its preparation surface.
+const decodedImages = new Set<string>();
 
 function useInlineImageDecode(
   fileConv: string,
@@ -59,8 +59,6 @@ function useInlineImageDecode(
 ) {
   const [decoded, setDecoded] = useState<{
     url: string;
-    width: number;
-    height: number;
     selected?: boolean;
   } | null>(null);
   const [failedSelected, setFailedSelected] = useState<string | null>(null);
@@ -68,33 +66,7 @@ function useInlineImageDecode(
     localPreview?.current() && failedSelected !== localPreview.url
       ? localPreview
       : undefined;
-  const [selectedGeometry, setSelectedGeometry] = useState<{
-    url: string;
-    width: number;
-    height: number;
-  } | null>(null);
-  const geometry = url
-    ? decoded?.url === url
-      ? decoded
-      : imageGeometry.get(url)
-    : undefined;
-  // A provisional 4:3 frame becomes the actual aspect ratio on the first decode.
-  // Reused URLs reserve the decoded geometry immediately on virtualized remounts.
-  const frameGeometry =
-    geometry ??
-    (selectedGeometry?.url === selectedPreview?.url
-      ? selectedGeometry
-      : undefined);
-  const imageStyle: CSSProperties | undefined = frameGeometry
-    ? {
-        width: Math.min(
-          frameGeometry.width,
-          320,
-          (320 * frameGeometry.width) / frameGeometry.height,
-        ),
-        aspectRatio: `${frameGeometry.width} / ${frameGeometry.height}`,
-      }
-    : undefined;
+  const imageReady = !!url && (decoded?.url === url || decodedImages.has(url));
   const imageSource = useRef<{ fileConv: string; url: string | null } | null>(
     null,
   );
@@ -114,10 +86,10 @@ function useInlineImageDecode(
   const rememberImage = (event: SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
     if (!url || !currentImage(event.currentTarget) || !width || !height) return;
-    if (imageGeometry.size >= 64 && !imageGeometry.has(url))
-      imageGeometry.delete(imageGeometry.keys().next().value!);
-    imageGeometry.set(url, { width, height });
-    setDecoded({ url, width, height, selected: !!selectedPreview });
+    if (decodedImages.size >= 64 && !decodedImages.has(url))
+      decodedImages.delete(decodedImages.keys().next().value!);
+    decodedImages.add(url);
+    setDecoded({ url, selected: !!selectedPreview });
     if (selectedPreview?.current()) selectedPreview.release();
   };
   // An inline image whose codec the webview can't decode (e.g. HEIC outside Safari) fires
@@ -126,31 +98,22 @@ function useInlineImageDecode(
   const imgFailed = !!url && failedImageUrl === url;
   const failImage = (event: SyntheticEvent<HTMLImageElement>) => {
     if (!url || !currentImage(event.currentTarget)) return;
-    imageGeometry.delete(url);
+    decodedImages.delete(url);
     setFailedImageUrl(url);
   };
 
-  const rememberSelectedImage = (event: SyntheticEvent<HTMLImageElement>) => {
-    if (!selectedPreview?.current() || !imageLease.current()) return;
-    const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-    if (width && height)
-      setSelectedGeometry({ url: selectedPreview.url, width, height });
-  };
   const failSelectedImage = () => {
     if (selectedPreview?.current() && imageLease.current())
       setFailedSelected(selectedPreview.url);
   };
   return {
-    geometry,
-    frameGeometry,
-    imageStyle,
+    imageReady,
     selectedPreview,
     replacedSelectedPreview: decoded?.url === url && decoded.selected,
     imgFailed,
     rememberImage,
     failImage,
     clearFailedImage: () => setFailedImageUrl(null),
-    rememberSelectedImage,
     failSelectedImage,
   };
 }
@@ -218,6 +181,15 @@ function OutgoingMediaPlaceholder({
     : unavailable
       ? "files.unavailable"
       : "transfer.imagePreparing";
+  if (!blocked && !video)
+    return (
+      <>
+        <ImageWaitSurface />
+        <span role="status" className="sr-only">
+          {t(label)}
+        </span>
+      </>
+    );
   return (
     <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-muted-foreground">
       <Icon className="h-6 w-6" aria-hidden="true" />
@@ -233,6 +205,7 @@ function OutgoingMediaPlaceholder({
  * retain a quiet status frame until the current source can display. Bytes are fetched
  * only when under the relevant size cap. */
 export function MediaPreview({
+  imageDimensions,
   fileConv,
   name,
   size,
@@ -246,6 +219,7 @@ export function MediaPreview({
   fileConv: string;
   name: string;
   size: number;
+  imageDimensions?: [number, number];
   /** The manifest MIME; needed so the inline <video> blob is typed (else macOS won't play). */
   mime?: string;
   /** Non-interactive: render just the image / video poster — no click-to-enlarge, no play,
@@ -288,16 +262,13 @@ export function MediaPreview({
     setError(t("files.couldntOpen", { error: errorMessage(error) })),
   );
   const {
-    geometry,
-    frameGeometry,
-    imageStyle,
+    imageReady,
     selectedPreview,
     replacedSelectedPreview,
     imgFailed,
     rememberImage,
     failImage,
     clearFailedImage,
-    rememberSelectedImage,
     failSelectedImage,
   } = useInlineImageDecode(
     fileConv,
@@ -305,8 +276,16 @@ export function MediaPreview({
     video || readOnly ? undefined : localPreview,
   );
   const frameClass = `relative ${outgoing && !video ? "w-48" : "w-80"} max-w-full overflow-hidden rounded-lg ${video ? "aspect-video bg-muted/40" : "aspect-[4/3] bg-card text-card-foreground ring-1 ring-inset ring-border"}`;
-  const imageFrameClass =
-    "relative block max-w-full overflow-hidden rounded-lg";
+  // A mounted message owns its first frame. Hydrating an optimistic row must
+  // not resize it beneath the reader; a fresh history mount reads durable metadata.
+  const [reservedDimensions] = useState(imageDimensions);
+  const frame = video ? undefined : inlineImageFrame(reservedDimensions);
+  const frameStyle: CSSProperties | undefined = frame && {
+    width: frame.width,
+    aspectRatio: `${frame.width} / ${frame.height}`,
+    padding: 0,
+  };
+  const frameProps = { "data-media-frame": "", style: frameStyle };
   const triggerRef = useRef<HTMLButtonElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -427,7 +406,7 @@ export function MediaPreview({
   // Native video playback owns a composited surface. Keep it and its controls out
   // of shared-element projection; the backdrop still supplies the entry/exit fade.
   const layoutId =
-    motionOK && !video && geometry ? `media-${fileConv}` : undefined;
+    motionOK && !video && imageReady ? `media-${fileConv}` : undefined;
   const layoutTransition = { duration: motionOK ? 0.22 : 0.08, ease };
   const backdropTransition = { duration: motionOK ? 0.16 : 0.08, ease };
 
@@ -507,6 +486,7 @@ export function MediaPreview({
   // never a dead end (no empty bubble, no broken-image icon).
   const unpreviewable = (msgKey: string, testid?: string) => (
     <div
+      {...frameProps}
       className={`${frameClass} flex items-center gap-3 ${video ? "border px-3 py-2" : "flex-col justify-center p-5 text-center"}`}
       data-testid={testid}
     >
@@ -554,7 +534,7 @@ export function MediaPreview({
 
   // This source is presentation-only: it never enables Save, lightbox or file readiness.
   const selectedArtwork =
-    selectedPreview && !geometry ? (
+    selectedPreview && !imageReady ? (
       <img
         key={selectedPreview.url}
         src={selectedPreview.url}
@@ -562,7 +542,6 @@ export function MediaPreview({
         alt={displayName}
         draggable={false}
         data-testid="outgoing-media-preview"
-        onLoad={rememberSelectedImage}
         className="absolute inset-0 h-full w-full select-none object-contain"
       />
     ) : null;
@@ -578,14 +557,9 @@ export function MediaPreview({
   if (!video && (imgFailed || (previewFailed && !url))) {
     if (selectedArtwork)
       return (
-        <div>
-          <div
-            className={frameGeometry ? imageFrameClass : frameClass}
-            style={imageStyle}
-          >
-            {selectedArtwork}
-          </div>
-          <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+        <div className={frameClass} {...frameProps}>
+          {selectedArtwork}
+          <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-card px-2 py-1 text-xs text-card-foreground">
             <span role="status">
               {t(imgFailed ? "files.imageUnsupported" : "files.unavailable")}
             </span>
@@ -610,16 +584,13 @@ export function MediaPreview({
   if (!available || !url) {
     if (selectedArtwork)
       return (
-        <div
-          className={frameGeometry ? imageFrameClass : frameClass}
-          style={imageStyle}
-        >
+        <div className={frameClass} {...frameProps}>
           {selectedArtwork}
         </div>
       );
     if (outgoing)
       return (
-        <div data-media-placeholder="" className={frameClass}>
+        <div data-media-placeholder="" className={frameClass} {...frameProps}>
           <OutgoingMediaPlaceholder
             failed={failed}
             unavailable={status?.unavailable}
@@ -630,6 +601,7 @@ export function MediaPreview({
     if (!video)
       return (
         <div
+          {...frameProps}
           className={`${frameClass} flex items-center justify-center p-5`}
           title={displayName}
         >
@@ -651,6 +623,7 @@ export function MediaPreview({
     if (!available)
       return (
         <div
+          {...frameProps}
           className={`${frameClass} flex flex-col justify-center p-2 text-xs`}
           title={displayName}
         >
@@ -660,6 +633,7 @@ export function MediaPreview({
       );
     return (
       <div
+        {...frameProps}
         className={`${frameClass} flex items-center justify-center px-3 text-center text-xs text-muted-foreground`}
         role="status"
       >
@@ -694,7 +668,7 @@ export function MediaPreview({
     // Read-only (history viewer): show the poster + badge, no click-to-play, no lightbox.
     if (readOnly) {
       return (
-        <div className={frameClass}>
+        <div className={frameClass} {...frameProps}>
           {thumb}
           {playBadge}
         </div>
@@ -710,6 +684,7 @@ export function MediaPreview({
           ref={triggerRef}
           title={t("files.playVideo")}
           aria-label={t("files.playVideo")}
+          {...frameProps}
           className={`${frameClass} block`}
         >
           <motion.div
@@ -780,25 +755,26 @@ export function MediaPreview({
   }
 
   // An available Blob URL is not yet a displayable image. Keep the same local
-  // surface until onLoad; cached geometry skips preparation on virtualized remounts.
+  // surface until onLoad; a decoded URL skips preparation on virtualized remounts.
   const imageOpacity: CSSProperties = {
-    opacity: geometry ? 1 : 0,
+    opacity: imageReady ? 1 : 0,
   };
   const preparingImage = (
     <div
-      aria-hidden={!!geometry}
+      aria-hidden={!!imageReady}
       className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-card p-5 text-card-foreground ring-1 ring-inset ring-border"
       style={{
         // Reveal the fully painted image beneath one dissolving surface. Fading
         // both layers would let the wallpaper bleed through halfway through.
-        opacity: geometry ? 0 : 1,
-        transition: replacedSelectedPreview
-          ? undefined
-          : `opacity ${motionOK ? 180 : 80}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+        opacity: imageReady ? 0 : 1,
+        transition:
+          replacedSelectedPreview || !motionOK
+            ? undefined
+            : "opacity 180ms cubic-bezier(0.22, 1, 0.36, 1)",
       }}
     >
       {selectedArtwork ||
-        (!geometry &&
+        (!imageReady &&
           (outgoing ? (
             <OutgoingMediaPlaceholder
               failed={failed}
@@ -819,19 +795,16 @@ export function MediaPreview({
   // Read-only (history viewer): no click-to-enlarge, no play, no lightbox.
   if (readOnly) {
     return (
-      <div
-        className={frameGeometry ? imageFrameClass : frameClass}
-        style={imageStyle}
-      >
+      <div className={frameClass} {...frameProps}>
         <img
           key={url}
           src={url}
           alt={displayName}
           data-testid="file-image"
-          aria-hidden={!geometry}
+          aria-hidden={!imageReady}
           onLoad={rememberImage}
           onError={failImage}
-          className="h-full w-full select-none object-contain"
+          className="absolute inset-0 m-auto h-auto max-h-full w-auto max-w-full select-none object-contain"
           style={imageOpacity}
         />
         {preparingImage}
@@ -841,18 +814,14 @@ export function MediaPreview({
 
   return (
     <>
-      <div
-        data-inline-image=""
-        className={frameGeometry ? imageFrameClass : frameClass}
-        style={imageStyle}
-      >
+      <div data-inline-image="" className={frameClass} {...frameProps}>
         <button
           type="button"
           ref={triggerRef}
           onClick={open}
           title={t("files.viewFullSize")}
           aria-label={t("files.viewFullSize")}
-          disabled={!geometry}
+          disabled={!imageReady}
           className="block h-full w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <motion.img
@@ -862,10 +831,10 @@ export function MediaPreview({
             layoutId={layoutId}
             transition={layoutTransition}
             data-testid="file-image"
-            aria-hidden={!geometry}
+            aria-hidden={!imageReady}
             onLoad={rememberImage}
             onError={failImage}
-            className="h-full w-full select-none object-contain"
+            className="absolute inset-0 m-auto h-auto max-h-full w-auto max-w-full select-none object-contain"
             style={imageOpacity}
           />
         </button>

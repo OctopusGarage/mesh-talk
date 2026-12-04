@@ -322,24 +322,28 @@ it("shows preparation for a saved photo without waiting for network bytes", asyn
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
 });
 
-it("reuses decoded geometry without replaying preparation on remount", async () => {
+it("keeps the reserved frame before decode, after decode and on remount", async () => {
   await renderImage();
   const image = host.querySelector<HTMLImageElement>(
     '[data-testid="file-image"]',
   )!;
+  const initialFrame = image.closest<HTMLElement>(
+    "[data-inline-image]",
+  )!.className;
+  expect(initialFrame).toContain("aspect-[4/3]");
   await loadImage(image, 1600, 200);
-  expect(
-    image.closest<HTMLElement>("[data-inline-image]")!.style.aspectRatio,
-  ).toBe("1600 / 200");
+  expect(image.closest<HTMLElement>("[data-inline-image]")!.className).toBe(
+    initialFrame,
+  );
   await act(async () => root.render(null));
   await renderImage();
   const reused = host.querySelector<HTMLImageElement>(
     '[data-testid="file-image"]',
   )!;
   expect(reused.style.opacity).toBe("1");
-  expect(
-    reused.closest<HTMLElement>("[data-inline-image]")!.style.aspectRatio,
-  ).toBe("1600 / 200");
+  expect(reused.closest<HTMLElement>("[data-inline-image]")!.className).toBe(
+    initialFrame,
+  );
   expect(host.textContent).not.toContain("transfer.imagePreparing");
 });
 
@@ -362,8 +366,8 @@ it("prepares a replacement URL and does not carry an old decode failure forward"
   )!;
   await loadImage(replacement, 200, 800);
   expect(
-    replacement.closest<HTMLElement>("[data-inline-image]")!.style.aspectRatio,
-  ).toBe("200 / 800");
+    replacement.closest<HTMLElement>("[data-inline-image]")!.className,
+  ).toContain("aspect-[4/3]");
 });
 
 it("ignores image load and failure events after the captured session retires", async () => {
@@ -932,7 +936,7 @@ it("keeps selected image geometry and pixels until the durable source decodes", 
   )!;
   expect(selected).not.toBeNull();
   await loadImage(selected, 400, 800);
-  expect(selected.parentElement?.style.aspectRatio).toBe("400 / 800");
+  expect(selected.parentElement?.className).toContain("aspect-[4/3]");
   expect(host.querySelector("button")).toBeNull();
   state.status = { ...state.status, ready: true };
   state.url = "blob:durable-selected-photo";
@@ -940,9 +944,9 @@ it("keeps selected image geometry and pixels until the durable source decodes", 
   const durable = host.querySelector<HTMLImageElement>(
     '[data-testid="file-image"]',
   )!;
-  expect(
-    durable.closest("[data-inline-image]")?.getAttribute("style"),
-  ).toContain("400 / 800");
+  expect(durable.closest("[data-inline-image]")?.className).toContain(
+    "aspect-[4/3]",
+  );
   expect(preview.release).not.toHaveBeenCalled();
   await loadImage(durable, 400, 800);
   expect(preview.release).toHaveBeenCalledTimes(1);
@@ -1042,6 +1046,11 @@ it("retains exact selected artwork when the canonical preview read fails", async
   expect(
     host.querySelector('[data-testid="outgoing-media-preview"]'),
   ).not.toBeNull();
+  const frame = host.querySelector(
+    '[data-testid="outgoing-media-preview"]',
+  )!.parentElement!;
+  expect(frame.className).toContain("aspect-[4/3]");
+  expect(frame.contains(host.querySelector("button"))).toBe(true);
   expect(host.textContent).toContain("files.unavailable");
   expect(host.textContent).toContain("common.retry");
   expect(preview.release).not.toHaveBeenCalled();

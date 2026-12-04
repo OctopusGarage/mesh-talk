@@ -797,6 +797,43 @@ html[data-os="macos"] [data-titlebar-inset] {
   outline-offset: 2px !important;
 }
 
+/* The image frame owns layout throughout transfer and decode. */
+.image-wait-surface {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  overflow: hidden;
+  color: hsl(var(--muted-foreground) / 0.68);
+  background: linear-gradient(135deg, hsl(var(--muted) / 0.7), transparent);
+}
+.image-wait-surface svg {
+  position: relative;
+  max-width: 60%;
+  max-height: 60%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .image-wait-surface::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      110deg,
+      transparent 25%,
+      hsl(var(--signal) / 0.09) 50%,
+      transparent 75%
+    );
+    transform: translateX(-100%);
+    animation: image-wait-light 1.6s ease-in-out 180ms 2;
+  }
+}
+@keyframes image-wait-light {
+  to {
+    transform: translateX(100%);
+  }
+}
+
 /* Motion follows real presentation state; Radix retains closed surfaces for exit. */
 @media (prefers-reduced-motion: no-preference) {
   .popover-surface[data-state="closed"] {

@@ -7648,16 +7648,20 @@ async fn media_lands_in_durable_store_survives_prune_and_restart() {
     let bob_task = tokio::spawn(Arc::clone(&bob_node).run_accept_loop(listener));
 
     // A multi-chunk IMAGE payload sent via the MEDIA button (kind drives media-store).
-    let mut payload = vec![0x89u8; crate::file::CHUNK_SIZE + 4242];
-    payload[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
     let src = dir.path().join("shot.png");
+    image::DynamicImage::new_rgba8(1600, 200)
+        .save(&src)
+        .unwrap();
+    let mut payload = std::fs::read(&src).unwrap();
+    payload.resize(crate::file::CHUNK_SIZE + 4242, 0);
     std::fs::write(&src, &payload).unwrap();
 
     let bob_uid = bob_node.user_id();
-    let file_conv = alice_node
-        .send_file_dm(&bob_uid, &src, crate::file::FileKind::Media)
+    let (card, file_conv) = alice_node
+        .enqueue_file_dm(&bob_uid, &src, crate::file::FileKind::Media)
         .await
         .unwrap();
+    alice_node.flush_delivery(card).await;
 
     // SENDER: the image was copied into Alice's media store on send, readable from there.
     assert!(
@@ -7676,6 +7680,17 @@ async fn media_lands_in_durable_store_survives_prune_and_restart() {
         .expect("bob received the media file within 5s")
         .expect("file stream open");
     assert_eq!(rf.name, "shot.png");
+    assert_eq!(rf.image_dimensions, Some([1600, 200]));
+    assert!(
+        bob_node
+            .log
+            .lock()
+            .unwrap()
+            .events(&file_conv)
+            .unwrap()
+            .is_empty()
+    );
+    alice_node.flush_file_delivery(card).await;
 
     // The receive-complete persist runs from a background tick in the real runtime; here we
     // drive it directly (mirroring `pull_pending_files`) after the chunks have synced.
@@ -7763,6 +7778,14 @@ async fn media_lands_in_durable_store_survives_prune_and_restart() {
         bob_node2.read_media(file_conv).as_deref(),
         Some(&payload[..]),
         "stored media still reads back after restart, with no chunks"
+    );
+    assert!(
+        bob_node2
+            .dm_history(&alice_node.identity.public(), 10)
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.file.as_ref())
+            .any(|file| file.file_conv == file_conv && file.image_dimensions == Some([1600, 200]))
     );
     alice_node.runtime_work.close();
     alice_node.clear_delivery_observations();
@@ -8977,6 +9000,20 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
     .await
     .expect("alice saved Bob's channel file within 5s");
     assert_eq!(std::fs::read(&dest2).unwrap(), payload2);
+    let panorama = dir.path().join("panorama.png");
+    image::DynamicImage::new_rgba8(800, 100)
+        .save(&panorama)
+        .unwrap();
+    let panorama_file = alice_node
+        .send_file_channel(channel, &panorama, crate::file::FileKind::Media)
+        .await
+        .unwrap();
+    let received = tokio::time::timeout(Duration::from_secs(5), b_f_r.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(received.file_conv, panorama_file);
+    assert_eq!(received.image_dimensions, Some([800, 100]));
 }
 
 #[tokio::test]

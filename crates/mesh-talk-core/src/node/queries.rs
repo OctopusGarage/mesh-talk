@@ -944,6 +944,7 @@ impl HistoryRow<'_> {
             let manifest =
                 crate::file::decode_manifest(self.plaintext).expect("validated file history");
             Some(FileHistoryInfo {
+                image_dimensions: manifest.image_dimensions(),
                 file_conv: manifest.file_conv(),
                 name: if manifest.protection().is_some() {
                     "Protected image".into()

@@ -2435,7 +2435,10 @@ preparation can become a swipe or canceled click, so preserve its reading intent
 until activation completes. Preserve wheel and navigation-key anchoring over the
 same control. The viewport unit regressions cover delayed geometry, disclosure
 reveal and insertion/resize pinning under reader intent; real browser delivery
-and media scenarios qualify the virtualizer interaction.
+and media scenarios qualify the virtualizer interaction. For cold variable-height
+rows, track a shared visible message across consecutive frames in the direction
+of the wheel gesture. A constant image height alone misses reversals caused by
+the list correcting its estimate for a newly mounted offscreen row.
 
 ### Fixtures that bypass production paths
 

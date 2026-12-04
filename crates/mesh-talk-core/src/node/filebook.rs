@@ -17,6 +17,7 @@ mod work;
 /// A received file announcement, surfaced to the application.
 #[derive(Debug, Clone)]
 pub struct ReceivedFile {
+    pub image_dimensions: Option<[u32; 2]>,
     /// Local first-ingress observation; absent for unknown or imported history.
     pub received_via: Option<super::ReceivedVia>,
     pub protection: Option<super::MessageProtection>,

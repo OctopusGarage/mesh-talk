@@ -2465,6 +2465,7 @@
     {
       "id": "frontend-inline-media",
       "paths": [
+        "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
         "frontend/e2e/download-remembered.spec.ts",
@@ -2527,7 +2528,7 @@
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Receiving and unsupported previews keep a responsive placeholder; decoded images fit their original ratio without upscaling, and user scroll intent prevents stale anchor restoration.",
+            "name": "Image rows without dimension metadata retain the same responsive frame through decode and virtualized remount; decoded pixels fit their original ratio without upscaling, and user scroll intent prevents stale anchor restoration.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -2541,7 +2542,7 @@
         ]
       },
       "escalation": [
-        "Run media-scroll, media-recovery, media-lifecycle, chat, protected-message and visual browser scenarios. Verify trackpad momentum and image/lightbox rendering in native WKWebView; Chromium with mocked IPC does not establish native scrolling or decoder behavior. Geometry polls must retain unavailable measurements as pending, capture positive baselines and reuse coherent visible image/frame samples. A transient unavailable measurement must recover and permanent absence must fail without weakening exact geometry, cache reuse or assertion budgets.",
+        "Run media-scroll, media-recovery, media-lifecycle, chat, protected-message and visual browser scenarios. Verify cold mixed-row scrolling on native desktop hardware, tracking shared visible rows through upward and downward momentum. Verify image/lightbox rendering in native WKWebView; Chromium with mocked IPC does not establish native scrolling or decoder behavior. Geometry polls must retain unavailable measurements as pending, capture positive baselines and reuse coherent visible image/frame samples. A transient unavailable measurement must recover and permanent absence must fail without weakening exact geometry, cache reuse or assertion budgets.",
         "Verify pending image frame dimensions before/after decoding and video source dimensions before/after player metadata, including cached remount, portrait and oversized sources. Confirm actual WKWebView geometry and frame timing separately. Video players and native controls must remain outside shared-element transforms from the first frame; keep opacity feedback, autoplay, Escape, focus restoration and rapid reopening. Separate fresh-process startup from repeat opens, record visibility and media presentation counters, and exclude hidden-window samples from performance comparisons.",
         "Run e2e/stickers.spec.ts and e2e/file-send-progress.spec.ts for original 128px unframed sticker stages, unobscured photo preparation and continued byte-status refresh after an early offer receipt. Keep real file progress, incoming-media controls and native preview ownership intact."
       ]
