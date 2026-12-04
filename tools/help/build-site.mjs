@@ -95,7 +95,7 @@ export async function buildPublicSite({
   const helpIndex = await readFile(join(destination, "help/llms.txt"), "utf8");
   await writeFile(
     join(destination, "llms.txt"),
-    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
+    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [中文项目介绍](${new URL("zh-hans.html", base)})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
   );
   await cp(
     join(destination, "help/llms-full.txt"),
@@ -105,6 +105,7 @@ export async function buildPublicSite({
     join(destination, "sitemap.xml"),
     sitemap([
       base,
+      new URL("zh-hans.html", base),
       new URL("help/index.html", base),
       ...data.topics.map((topic) => new URL(`help/${topic.id}.html`, base)),
     ]),

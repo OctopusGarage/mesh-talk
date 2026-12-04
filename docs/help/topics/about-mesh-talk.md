@@ -1,6 +1,6 @@
 # About Mesh-Talk
 
-Mesh-Talk is an open-source encrypted desktop messenger for local and connected networks, with local accounts and no required vendor-operated messaging server.
+Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. People on a reachable local network can use local accounts to exchange end-to-end-encrypted messages and files without internet access or a central messaging server.
 
 ## Do I need an account or an internet connection?
 
