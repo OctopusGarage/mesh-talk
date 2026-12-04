@@ -3,7 +3,7 @@
   "checkpoint_id": "01M90637Q4FKAJWC06SE2HZWGG",
   "strategy": "manual-commit",
   "branch": "perf/idle-evidence",
-  "checkpoints_count": 53,
+  "checkpoints_count": 56,
   "files_touched": [
     "crates/mesh-talk-core/src/eventlog/repository/order/combined.rs",
     "crates/mesh-talk-core/src/eventlog/repository/order/combined/incremental.rs",
@@ -98,14 +98,21 @@
       "compact_transcript": "/9/transcript.jsonl",
       "content_hash": "/9/content_hash.txt",
       "prompt": "/9/prompt.txt"
+    },
+    {
+      "metadata": "/10/metadata.json",
+      "transcript": "/10/full.jsonl",
+      "compact_transcript": "/10/transcript.jsonl",
+      "content_hash": "/10/content_hash.txt",
+      "prompt": "/10/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 2915620,
+    "input_tokens": 3100319,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 362801280,
-    "output_tokens": 587545,
-    "api_call_count": 2517,
+    "cache_read_tokens": 398011392,
+    "output_tokens": 635209,
+    "api_call_count": 2777,
     "subagent_tokens": {
       "input_tokens": 68564,
       "cache_creation_tokens": 0,
@@ -116,14 +123,14 @@
     "subagent_tokens_complete": true
   },
   "redaction": {
-    "replacements": 17834,
+    "replacements": 17841,
     "layers": {
-      "betterleaks": 31,
+      "betterleaks": 35,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 6,
       "credentialed_uri": 4,
-      "entropy": 17998,
+      "entropy": 18001,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
