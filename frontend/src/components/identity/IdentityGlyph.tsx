@@ -68,7 +68,7 @@ export function IdentityGlyph({
   // stable string|undefined, so this hook adds no re-render churn.
   const customAvatar = useAvatar(seed);
 
-  const { paths, hue, accentHue } = useMemo(() => {
+  const { cells, hue, accentHue, rng } = useMemo(() => {
     const h = hashSeed(seed || "·");
     const rand = mulberry32(h);
     // Hue harmonized toward teal/ink: bias into the 150–215 (teal→blue) arc.
@@ -86,23 +86,7 @@ export function IdentityGlyph({
         cells[y][GRID - 1 - x] = on;
       }
     }
-    // Circles never overlap. Group their outlines by tint so a nine-tile
-    // group avatar does not need one DOM node per lattice point.
-    const paths = ["", "", ""];
-    for (let y = 0; y < GRID; y++) {
-      for (let x = 0; x < GRID; x++) {
-        if (!cells[y][x]) continue;
-        const core = x === Math.floor(GRID / 2);
-        const tint = core ? 2 : rand() > 0.5 ? 0 : 1;
-        const radius = CELL * (core ? 0.34 : 0.28);
-        const cx = PAD + x * CELL + CELL / 2;
-        const cy = PAD + y * CELL + CELL / 2;
-        const arc = `a${radius},${radius} 0 1 0 `;
-        paths[tint] +=
-          `M${cx - radius},${cy}${arc}${2 * radius},0${arc}${-2 * radius},0Z`;
-      }
-    }
-    return { paths, hue, accentHue };
+    return { cells, hue, accentHue, rng: rand };
   }, [seed]);
 
   // A custom avatar replaces the deterministic glyph. Same square footprint + rounded
@@ -164,9 +148,24 @@ export function IdentityGlyph({
         strokeWidth={verified ? 1.6 : 1}
       />
       <g>
-        {paths[0] && <path d={paths[0]} fill={fg} />}
-        {paths[1] && <path d={paths[1]} fill={fgDim} />}
-        {paths[2] && <path d={paths[2]} fill={accent} />}
+        {cells.flatMap((row, y) =>
+          row.map((on, x) => {
+            if (!on) return null;
+            const cx = PAD + x * CELL + CELL / 2;
+            const cy = PAD + y * CELL + CELL / 2;
+            // Center column nodes get the accent tint for a focal "core".
+            const isCore = x === Math.floor(GRID / 2);
+            return (
+              <circle
+                key={`${x}-${y}`}
+                cx={cx}
+                cy={cy}
+                r={CELL * (isCore ? 0.34 : 0.28)}
+                fill={isCore ? accent : rng() > 0.5 ? fg : fgDim}
+              />
+            );
+          }),
+        )}
         {/* Vertical spine connecting the symmetric core for a "mesh-node" read. */}
         <line
           x1={VIEW / 2}

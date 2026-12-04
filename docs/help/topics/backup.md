@@ -38,13 +38,6 @@ Restoring retains the account fingerprint but creates a new device fingerprint. 
 
 ## Know what is excluded
 
-Current backups include the local deletion records known when the backup was
-created. Restore applies those records before importing history, so a linked
-device offering an older copy cannot bring back a matching deleted message.
-A backup taken before you deleted a message can still contain it. Older backup
-formats (schemas 1–5) also lack these local deletion records. See
-[Delete a chat or its history](history.md).
-
 Backups include Favorites, their titles and notes, and retained Favorite attachments, even if the original chat history was cleared. Expired content stays unavailable. File cards without retained bytes remain visible; the preview reports missing Favorite files separately. Backups made before Favorites backup support contain no Favorites.
 
 Backups exclude machine settings, local UI customizations, pending deliveries, old device keys and files outside Mesh-Talk's managed stores. There is no vendor password-reset or recovery service. To restore from an archive, you need both the archive and its matching recovery key.

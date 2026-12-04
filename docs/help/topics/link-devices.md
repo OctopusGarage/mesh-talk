@@ -85,10 +85,7 @@ verification records stay on their devices. The existing local user and its
 retained history and files remain in place when sign-in switches to the shared
 credentials. Passwords never appear in public profiles, contact remarks or
 ordinary chat messages. Channel membership is still required for channel
-history. Expired messages stay unavailable. A device that retains a local
-deletion record skips the matching message when a linked device offers it
-again. For older backups and account-wide chat removal, see [History](history.md).
-Appearance settings share
+history. Deleted or expired data cannot be recreated. Appearance settings share
 theme and wallpaper selections together with validated custom library assets.
 Private DM reactions and recalls synchronize through account records; channel
 reactions follow the authorized group event stream. Both devices need a current

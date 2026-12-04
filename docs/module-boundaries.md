@@ -255,9 +255,7 @@ file or search-context expiry with a monotonic floor and a sparse clock check
 only while expiring content exists. Quiet state publishes no clock tick. Chat
 boot/group controls retain a timer only while recovery or an operation is pending.
 `conversationState.ts` evicts inactive presentation arrays under the existing
-50-conversation cap and an 8 MiB charged-payload budget. Chat store writes enforce
-this budget before notifying subscribers, including when a page arrives after
-a switch or the active conversation closes. The active page, durable
+50-conversation cap and an 8 MiB charged-payload budget. The active page, durable
 reception/deletion evidence and pending send intents retain their existing owners;
 this budget is not a total renderer-residency ceiling.
 

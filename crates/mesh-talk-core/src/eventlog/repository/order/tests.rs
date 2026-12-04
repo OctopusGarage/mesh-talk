@@ -1545,28 +1545,13 @@ fn runtime_metadata_combined_history_append_failure_and_expiry_never_publish_par
     assert_eq!(append.job, first.job);
     assert!(!append.ready);
     db.transaction(|c| {
-        c.execute_batch("CREATE TEMP TRIGGER reject_history_append BEFORE INSERT ON history_order_candidates WHEN NEW.ordinal=3 BEGIN SELECT RAISE(ABORT,'append interrupted'); END;")?;
+        c.execute_batch("CREATE TEMP TRIGGER reject_history_append BEFORE INSERT ON history_order_candidates BEGIN SELECT RAISE(ABORT,'append interrupted'); END;")?;
         Ok(())
     }).unwrap();
     assert!(
-        repo.history_add_page(
-            &conv,
-            append.job,
-            Some(prefix),
-            &[(row(2, 30), None), (row(3, 40), None)]
-        )
-        .is_err()
+        repo.history_append_candidate(&conv, append.job, prefix, row(2, 30), None)
+            .is_err()
     );
-    db.read(|c| {
-        let count: i64 = c.query_row(
-            "SELECT count(*) FROM history_order_candidates WHERE job=?1 AND ordinal>1",
-            [append.job.as_slice()],
-            |r| r.get(0),
-        )?;
-        assert_eq!(count, 0, "a failed page must roll back earlier candidates");
-        Ok(())
-    })
-    .unwrap();
     assert!(
         repo.history_append_generation(
             &conv,
@@ -1610,7 +1595,6 @@ fn runtime_metadata_combined_history_append_failure_and_expiry_never_publish_par
     repo.history_add_page(
         &conv,
         rebuilt.job,
-        None,
         &[
             (row(1, 10), Some(40)),
             (row(2, 11), Some(20)),
@@ -1697,23 +1681,13 @@ fn runtime_metadata_combined_history_prefix_reuses_signed_tail_and_rejects_retar
         .unwrap();
     assert_eq!(append.job, first.job);
     assert!(
-        repo.history_add_page(
-            &conv,
-            append.job,
-            Some(prefix),
-            &[(candidate(tail.id, 101, 2), None)]
-        )
-        .unwrap()
+        repo.history_append_candidate(&conv, append.job, prefix, candidate(tail.id, 101, 2), None)
+            .unwrap()
     );
     let archive = EventId::new([9; 32]);
     assert!(
-        repo.history_add_page(
-            &conv,
-            append.job,
-            Some(prefix),
-            &[(candidate(archive, 102, 3), None)]
-        )
-        .unwrap()
+        repo.history_append_candidate(&conv, append.job, prefix, candidate(archive, 102, 3), None)
+            .unwrap()
     );
     while !repo.history_order_step(append.job).unwrap().ready {}
     assert_eq!(
@@ -1734,7 +1708,7 @@ fn runtime_metadata_combined_history_prefix_reuses_signed_tail_and_rejects_retar
     replacement.priority = 1;
     assert!(
         !repo
-            .history_add_page(&conv, retarget.job, Some(prefix), &[(replacement, None)])
+            .history_append_candidate(&conv, retarget.job, prefix, replacement, None)
             .unwrap(),
         "an earlier winning archive selector must rebuild its rank"
     );

@@ -71,17 +71,6 @@ impl NodeState {
         self.1.clone().lock_owned().await
     }
 
-    /// Hold installation closed until process exit, including concurrent profile opens.
-    pub(crate) async fn stop_for_exit(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.next_lifecycle_ticket();
-        let lifecycle = self.lock_profile_lifecycle().await;
-        let runtime = self.0.write().await.take();
-        if let Some(runtime) = runtime {
-            runtime.stop().await;
-        }
-        lifecycle
-    }
-
     #[cfg(test)]
     pub(crate) fn test_startup_gate(&self) -> &Arc<Mutex<()>> {
         &self.1
@@ -557,28 +546,5 @@ mod tests {
             node.node_handle().await,
             Err(CommandError::NotStarted(_))
         ));
-    }
-}
-
-#[cfg(test)]
-mod exit_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn exit_waits_for_profile_work_and_fences_subsequent_installation() {
-        let state = NodeState::empty();
-        let in_flight = state.lock_profile_lifecycle().await;
-        let ticket = state.next_lifecycle_ticket();
-        let retiring = state.clone();
-        let mut stopped = std::pin::pin!(retiring.stop_for_exit());
-        tokio::select! {
-            biased;
-            _ = &mut stopped => panic!("exit passed an active profile operation"),
-            _ = std::future::ready(()) => {}
-        }
-        assert!(!state.ticket_current(ticket));
-        drop(in_flight);
-        let _exit_guard = stopped.await;
-        assert!(state.test_startup_gate().try_lock().is_err());
     }
 }

@@ -12,18 +12,6 @@ heights from that geometry. Waiting artwork can animate briefly inside its frame
 while determinate progress continues to reflect verified chunks. [Inline media presentation](module-boundaries.md#inline-media-presentation)
 owns the bounds, compatibility rules and display contract.
 
-## Qualify desktop startup and idle performance by workload
-
-Track the actionable list and the first visible retained message separately.
-Native runs showed that a responsive list can precede usable history by tens
-of seconds. The [desktop performance targets](performance-requirements.md#desktop-acceptance)
-own the reference workload, timing and treatment of failed reads. Compare desktop
-memory across builds with the same populated workload and use a tenfold history
-fixture to test scaling. An empty account also removes the
-sidebar contents and message view, so its footprint delta cannot set a universal
-desktop limit. The headless node keeps its separate private-commit budget.
-Measure recovery separately from quiet idle.
-
 ## Preserve native installer compatibility when reducing downloads
 
 Use architecture-specific DMG compression and retain standard Deflate for

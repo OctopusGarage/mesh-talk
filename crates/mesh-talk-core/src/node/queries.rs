@@ -579,17 +579,25 @@ impl Node {
                             sequence: header.sequence,
                             charged_bytes: bytes,
                         };
-                        candidates.push((candidate, header.deadline));
+                        if let Some(prefix) = prefix {
+                            if !repository.history_append_candidate(
+                                &conversation,
+                                generation.job,
+                                prefix,
+                                candidate,
+                                header.deadline,
+                            )? {
+                                rebuild = true;
+                                break;
+                            }
+                        } else {
+                            candidates.push((candidate, header.deadline));
+                        }
                     }
-                    if !repository.history_add_page(
-                        &conversation,
-                        generation.job,
-                        prefix,
-                        &candidates,
-                    )? {
-                        rebuild = true;
+                    if rebuild {
                         break;
                     }
+                    repository.history_add_page(&conversation, generation.job, &candidates)?;
                 }
                 if rebuild {
                     break;

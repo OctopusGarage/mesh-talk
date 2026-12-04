@@ -124,24 +124,21 @@ impl EventRepository {
         row: HistorySelector,
         deadline: Option<u64>,
     ) -> Result<(), LogError> {
-        self.history_add_page(conv, job, None, &[(row, deadline)])
-            .map(|_| ())
+        self.history_add_page(conv, job, &[(row, deadline)])
     }
 
-    /// Commit one bounded page of metadata to an unfinished generation. A false
-    /// result leaves the generation unpublished and requires the caller to rebuild.
+    /// Commit one bounded page of metadata to an unfinished generation.
     pub(crate) fn history_add_page(
         &self,
         conv: &ConversationId,
         job: [u8; 16],
-        prefix: Option<HistoryAppendPrefix>,
         rows: &[(HistorySelector, Option<u64>)],
-    ) -> Result<bool, LogError> {
+    ) -> Result<(), LogError> {
         if rows.len() > 128 {
             return Err(LogError::InvalidPageBudget);
         }
         if rows.is_empty() {
-            return Ok(true);
+            return Ok(());
         }
 
         self.database.transaction(|connection| {
@@ -163,25 +160,9 @@ impl EventRepository {
                  WHERE (excluded.priority,excluded.clock,excluded.sequence,excluded.ordinal)
                     <(priority,clock,sequence,ordinal)",
             )?;
-            let signed_job: Option<Vec<u8>> = if prefix.is_some() {
-                connection.query_row(
-                    "SELECT signed_job FROM history_order_jobs WHERE job=?1",
-                    [job.as_slice()],
-                    |r| r.get(0),
-                )?
-            } else {
-                None
-            };
-            let mut append_safe = true;
             let mut checked_generation = false;
             let mut earliest_deadline = None;
             for &(row, deadline) in rows {
-                if let Some(prefix) = prefix
-                    && !prefix.accepts(connection, &job, signed_job.as_deref(), row)?
-                {
-                    append_safe = false;
-                    break;
-                }
                 let lifecycle: Option<i64> = scope
                     .query_row(
                         params![
@@ -236,7 +217,7 @@ impl EventRepository {
                     )?
                     .execute(params![job.as_slice(), deadline.to_be_bytes().as_slice()])?;
             }
-            Ok(append_safe)
+            Ok(())
         })
     }
     pub(crate) fn history_order_step(&self, job: [u8; 16]) -> Result<HistoryGeneration, LogError> {

@@ -113,7 +113,6 @@ import {
   convKey,
   expireConversationMessages,
   openConversationState,
-  withConversationCacheBudget,
   deleteConversationMessage,
   clearConversationMessages,
 } from "./conversationState";
@@ -1028,7 +1027,7 @@ async function refreshRosterSnapshot(
   }
 }
 
-const createChatState = (rawSet: Set, get: Get): ChatState => ({
+export const useChat = create<ChatState>((rawSet, get) => ({
   ...emptySessionData(),
   runEpoch: 0,
 
@@ -2525,11 +2524,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     open: (conversation) => get().open(conversation),
     reportError: (message) => rawSet({ error: message }),
   }),
-});
-
-export const useChat = create<ChatState>(
-  withConversationCacheBudget(createChatState),
-);
+}));
 
 /** UI recovery observations do not change the durable reception commit. */
 function durableReceptionChanged(state: ChatState, previous: ChatState) {

@@ -12029,7 +12029,7 @@ fn account_history_deduplicates_direct_and_linked_copies_by_message_id() {
 }
 
 #[test]
-fn account_history_open_and_append_batch_candidate_writes() {
+fn first_account_history_open_batches_candidate_writes() {
     use crate::identity::account::Account;
     use crate::node::conversation::account_conversation_id;
     use crate::node::dm_envelope::DmEnvelope;
@@ -12055,7 +12055,8 @@ fn account_history_open_and_append_batch_candidate_writes() {
     )
     .unwrap();
 
-    let record = |index: u8| {
+    let mut expected = Vec::new();
+    for index in 1..=32u8 {
         let text = format!("stored message {index}").into_bytes();
         let envelope = DmEnvelope::new(
             peer.clone(),
@@ -12075,9 +12076,8 @@ fn account_history_open_and_append_batch_candidate_writes() {
                 EventId::new([index + 64; 32]),
             )
             .unwrap();
-        text
-    };
-    let mut expected: Vec<_> = (1..=32).map(record).collect();
+        expected.push(text);
+    }
 
     let database = node.storage.database();
     let read = || {
@@ -12115,15 +12115,6 @@ fn account_history_open_and_append_batch_candidate_writes() {
         .map(|entry| entry.text)
         .collect();
     assert_eq!(recent, expected[30..]);
-
-    expected.extend((33..=64).map(record));
-    let before_append = database.successful_write_commits();
-    assert_eq!(read(), expected);
-    let append_commits = database.successful_write_commits() - before_append;
-    assert!(
-        (1..=10).contains(&append_commits),
-        "one appended page used {append_commits} write commits"
-    );
 }
 
 #[test]
