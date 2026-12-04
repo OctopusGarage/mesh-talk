@@ -1,0 +1,1 @@
+基于最新的origin/main 分析，现在的群语音会议好像有bug，一个发起后好像另一个人根本无法加入，你仔细复核一下是否有问题，另外语音会议的整个交互的UI，很丑，可以适当评估后优化一下，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
