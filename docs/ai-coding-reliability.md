@@ -156,7 +156,9 @@ parent chat subscription can rerender its virtualized message viewport for every
 peer-check timestamp even when the rows are unchanged. The mounted
 [conversation idle regression](../frontend/src/features/chat/ConversationViewIdle.test.ts)
 requires live status updates without viewport renders, while new messages and
-conversation replacement remain live.
+conversation replacement remain live. A seeded glyph must finish deriving its
+geometry and tints before rendering. The [mounted avatar test](../frontend/src/components/ui/avatar.test.ts)
+checks the same identity across repeated renders and after a seed change.
 Apply the same semantic boundary to native effects: the mounted
 [chat shell regression](../frontend/src/features/chat/ChatAppIdle.test.ts) requires
 unchanged notification context through peer freshness and ordering changes,
@@ -226,6 +228,11 @@ same independent host and retirement owner, including separate reactors for both
 full-host participants and the synchronous history observer. Desktop diagnostics likewise
 keep caller-thread inventory observations on the observer while each actual
 participant and its network commands retain their own two-worker reactor.
+For normal desktop quit, keep the event loop responsive while the installed
+node and its workers stop. Keep profile installation closed until the process
+exits. Native acceptance must observe both the last required history read and
+a clean process exit; a renderer callback alone cannot prove safe teardown.
+
 Keep real probes, original deadlines and actual shutdown/join evidence; this
 qualifies execution ownership without identifying every historical OS send stall. Manual-probe IPC
 controls own their UDP destination and decode the actual query at the requested
@@ -907,6 +914,11 @@ a cursor is only a replay hint, bound checkpoint frequency while preserving
 fairness across restarts, exact owner fences and retry after checkpoint failure.
 An in-memory cursor must not acknowledge a failed required checkpoint or override
 a newer durable cursor written by another owner.
+Exercise the initial build and incremental update of a paged index separately.
+Measure write commits per input page on both paths. When rows share an identity,
+each replacement decision must observe earlier writes from the same page. The
+[account history regression](../crates/mesh-talk-core/src/node/node_tests.rs)
+checks the commit count after first open and after a batch of new messages.
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and
 generation, while preserving durable demand before any preparation can mutate
@@ -1745,6 +1757,9 @@ existing frame, file, count, depth and byte limits. Preserve exact account/devic
 bindings and path/consent checks. Display metadata and frontend validation are
 not authorization. Bound queues and retained retry state as well as active work;
 do not remove backpressure to make a benchmark look faster.
+Enforce a cache budget when a result is published or its active exemption ends.
+The [history cache regressions](../frontend/src/store/conversationHistory.test.ts)
+exercise a delayed page and the last active page becoming inactive.
 
 Presentation classifiers shared with history/IPC consumers must tolerate absent
 legacy fields before calling string methods. A frontend static type does not

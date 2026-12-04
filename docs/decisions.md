@@ -3,6 +3,18 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Qualify desktop startup and idle performance by workload
+
+Track the actionable list and the first visible retained message separately.
+Native runs showed that a responsive list can precede usable history by tens
+of seconds. The [desktop performance targets](performance-requirements.md#desktop-acceptance)
+own the reference workload, timing and treatment of failed reads. Compare desktop
+memory across builds with the same populated workload and use a tenfold history
+fixture to test scaling. An empty account also removes the
+sidebar contents and message view, so its footprint delta cannot set a universal
+desktop limit. The headless node keeps its separate private-commit budget.
+Measure recovery separately from quiet idle.
+
 ## Find or record a decision
 
 - Before reopening a question, scan the topic headings or search this file for

@@ -6,6 +6,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 import type { Conversation } from "./conversationModel";
 import { useAuth } from "./auth";
+import { withConversationCacheBudget } from "./conversationState";
 import {
   emptyConversationHistory,
   type ConversationHistoryContext,
@@ -34,12 +35,14 @@ const row = (id: string) => ({
   wall_clock: 1,
 });
 function session() {
-  return createStore<ConversationHistoryContext>(() => ({
-    ...emptyConversationHistory(),
-    runEpoch: 0,
-    identityEpoch: 0,
-    refreshStatuses: vi.fn(async () => {}),
-  }));
+  return createStore<ConversationHistoryContext>(
+    withConversationCacheBudget<ConversationHistoryContext>(() => ({
+      ...emptyConversationHistory(),
+      runEpoch: 0,
+      identityEpoch: 0,
+      refreshStatuses: vi.fn(async () => {}),
+    })),
+  );
 }
 
 beforeEach(() => {
@@ -251,6 +254,68 @@ it("rejects a reload completed after its cache is evicted", async () => {
   expect(await pending).toBe(false);
   expect(store.getState().messages[key]).toBeUndefined();
   expect(store.getState().historyBaselines).not.toContain(key);
+});
+
+it.each([false, true])(
+  "applies the inactive cache budget when a delayed page arrives (oversized: %s)",
+  async (oversized) => {
+    const store = session();
+    store.setState({ active: conversation, cacheOrder: [key] });
+    let finish!: (rows: unknown[]) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = reloadConversation(store.setState, store.getState);
+    const active = { ...conversation, id: "other" };
+    const activeKey = "account:other";
+    store.setState({
+      active,
+      cacheOrder: [key, activeKey],
+      messages: { [activeKey]: [] },
+    });
+    const text = "x".repeat(oversized ? 48 * 1024 : 10);
+    finish(
+      Array.from({ length: 100 }, (_, i) => ({ ...row(String(i)), text })),
+    );
+    expect(await pending).toBe(true);
+    const state = store.getState();
+    expect(state.active).toEqual(active);
+    expect(state.messages[activeKey]).toEqual([]);
+    expect(state.cacheOrder.includes(key)).toBe(!oversized);
+    if (oversized) {
+      expect(state.messages[key]).toBeUndefined();
+      expect(state.historyRequests[key]).toBeUndefined();
+    } else {
+      expect(state.messages[key]).toHaveLength(100);
+    }
+  },
+);
+
+it("reclaims an oversized active page on close before observers see the inactive state", async () => {
+  const store = session();
+  store.setState({ active: conversation, cacheOrder: [key] });
+  const text = "x".repeat(48 * 1024);
+  invoke.mockResolvedValueOnce(
+    Array.from({ length: 100 }, (_, index) => ({
+      ...row(String(index)),
+      text,
+    })),
+  );
+  expect(await reloadConversation(store.setState, store.getState)).toBe(true);
+  expect(store.getState().messages[key]).toHaveLength(100);
+  const reception = store.getState().ledger;
+  const snapshots: boolean[] = [];
+  const unsubscribe = store.subscribe((state) =>
+    snapshots.push(!!state.messages[key]),
+  );
+  store.setState({ active: null });
+  unsubscribe();
+  expect(snapshots).toEqual([false]);
+  expect(store.getState().ledger).toBe(reception);
+  expect(store.getState().cacheOrder).toEqual([]);
 });
 
 it("retires a superseded roster scan without leaving future scans busy", async () => {

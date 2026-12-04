@@ -3367,7 +3367,7 @@
             "selected_history_and_archive_wait_for_admitted_recall_before_body_reads",
             "retained_channel_without_checkpoint_cannot_publish_saved_plaintext",
             "indexed_runtime_recent_history_",
-            "first_account_history_open_batches_candidate_writes",
+            "account_history_open_and_append_batch_candidate_writes",
             "node::filebook::indexed::tests::",
             "node::attachment_consent::",
             "direct_file_approval_shares_signed_revision_with_relay_delivery",

@@ -882,6 +882,7 @@
       ],
       "consumers": ["frontend-history", "frontend-outgoing"],
       "frontend": [
+        "src/store/conversationHistory.test.ts",
         "src/store/reception.test.ts",
         "src/store/outgoingIntent.test.ts"
       ],
@@ -890,7 +891,7 @@
         "guide": "docs/module-boundaries.md#coordinated-state-owners",
         "invariants": [
           {
-            "name": "Inactive caches retain the existing conversation cap plus an aggregate charged-payload budget; no-op expiry preserves references and active pages retain their own lifecycle.",
+            "name": "Conversation switches and history pages arriving after a switch both enforce the inactive count and charged-payload budgets; no-op expiry preserves references and active pages retain their own lifecycle.",
             "reference": "docs/module-boundaries.md#coordinated-state-owners"
           }
         ]
@@ -2427,6 +2428,8 @@
         "frontend/src/lib/groupAnnouncements.ts",
         "frontend/src/lib/groupAnnouncements.test.ts",
         "frontend/src/components/GroupAvatar.tsx",
+        "frontend/src/components/identity/IdentityGlyph.tsx",
+        "frontend/src/components/ui/avatar.test.ts",
         "frontend/src/components/GroupAvatar.test.ts",
         "frontend/src/components/identity/AvatarEditMenu.tsx",
         "frontend/src/features/chat/ConversationView.tsx",
@@ -2453,6 +2456,7 @@
         "Run group-metadata, channel-history and group avatar browser scenarios plus applicable visual regression. Native IPC and encrypted loopback/restart/capability evidence are required; browser mocks do not certify physical peer synchronization."
       ],
       "frontend": [
+        "src/components/ui/avatar.test.ts",
         "src/features/chat/ChannelMetadataSettings.test.ts",
         "src/lib/groupAnnouncements.test.ts",
         "src/components/GroupAvatar.test.ts",

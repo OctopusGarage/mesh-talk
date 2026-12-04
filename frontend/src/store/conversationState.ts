@@ -1,3 +1,4 @@
+import type { StateCreator } from "zustand/vanilla";
 import type { HistoryItem, ReactionInfo } from "@/lib/types";
 import type {
   ChatMessage,
@@ -43,7 +44,13 @@ export const CONV_CACHE_LIMIT = 50;
  * page remains usable; only inactive presentation arrays are budget-evicted. */
 export const INACTIVE_CONVERSATION_BYTES = 8 * 1024 * 1024;
 
-function retainedPayloadBytes(value: unknown): number {
+// Presentation arrays are replaced on every edit. Weak keys reuse their charge
+// across navigation without extending the lifetime of an evicted page.
+const payloadCharges = new WeakMap<object, number>();
+function retainedPayloadBytes(value: readonly unknown[] | undefined): number {
+  if (!value) return 0;
+  const cached = payloadCharges.get(value);
+  if (cached !== undefined) return cached;
   const pending: unknown[] = [value];
   const seen = new WeakSet<object>();
   let bytes = 0;
@@ -59,6 +66,7 @@ function retainedPayloadBytes(value: unknown): number {
       }
     } else if (typeof item === "number") bytes += 8;
   }
+  payloadCharges.set(value, bytes);
   return bytes;
 }
 
@@ -300,7 +308,7 @@ function evictCaches(
   messages: Record<string, ChatMessage[]>,
   reactions: Record<string, ReactionInfo[]>,
   order: string[],
-  keep: string,
+  keep: string | null,
 ) {
   const inactive = order.filter((key) => key !== keep);
   const sizes = new Map(
@@ -342,8 +350,6 @@ export function openConversationState(
 ) {
   const key = convKey(conversation);
   const order = [...state.cacheOrder.filter((item) => item !== key), key];
-  const trimmed = evictCaches(state.messages, state.reactions, order, key);
-  const retained = new Set(trimmed.order);
   return {
     active: conversation,
     searchTarget: target ? { ...target, key, request } : null,
@@ -351,6 +357,29 @@ export function openConversationState(
     activeRequest: request,
     members: [],
     channelOwner: "",
+    ...trimConversationCaches(state, order, key),
+  };
+}
+
+function trimConversationCaches(
+  state: ConversationCacheState,
+  order: string[],
+  activeKey: string | null,
+) {
+  const trimmed = evictCaches(
+    state.messages,
+    state.reactions,
+    order,
+    activeKey,
+  );
+  if (trimmed.order === state.cacheOrder)
+    return {
+      messages: trimmed.messages,
+      reactions: trimmed.reactions,
+      cacheOrder: trimmed.order,
+    };
+  const retained = new Set(trimmed.order);
+  return {
     messages: trimmed.messages,
     reactions: trimmed.reactions,
     cacheOrder: trimmed.order,
@@ -365,6 +394,47 @@ export function openConversationState(
     deleted: Object.fromEntries(
       Object.entries(state.deleted).filter(([item]) => retained.has(item)),
     ),
+  };
+}
+
+/** Enforce the same retention policy when navigation or asynchronous publication
+ * makes a payload inactive. Apply it before notifying store subscribers. */
+export function withConversationCacheBudget<
+  T extends ConversationCacheState & { active: Conversation | null },
+>(createState: StateCreator<T>): StateCreator<T> {
+  return (set, get, api) => {
+    const write: typeof set = (update, replace) =>
+      set((previous) => {
+        const patch = typeof update === "function" ? update(previous) : update;
+        if (patch === previous) return previous;
+        const next = replace ? (patch as T) : { ...previous, ...patch };
+        if (
+          previous.active === next.active &&
+          previous.messages === next.messages &&
+          previous.reactions === next.reactions
+        )
+          return next;
+        const activeKey = next.active && convKey(next.active);
+        const previousKey = previous.active && convKey(previous.active);
+        const changedInactive = next.cacheOrder.some(
+          (key) =>
+            key !== activeKey &&
+            (key === previousKey ||
+              previous.messages[key] !== next.messages[key] ||
+              previous.reactions[key] !== next.reactions[key]),
+        );
+        if (!changedInactive) return next;
+        const trimmed = trimConversationCaches(
+          next,
+          next.cacheOrder,
+          activeKey,
+        );
+        return trimmed.cacheOrder === next.cacheOrder
+          ? next
+          : { ...next, ...trimmed };
+      }, true);
+    api.setState = write;
+    return createState(write, get, api);
   };
 }
 
