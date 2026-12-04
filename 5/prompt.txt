@@ -1,0 +1,61 @@
+基于最新的origin/main 分析，现在的群语音会议好像有bug，一个发起后好像另一个人根本无法加入，你仔细复核一下是否有问题，另外语音会议的整个交互的UI，很丑，可以适当评估后优化一下，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+全面复核修复和验证吧，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+另外调研业界这类IM的处理和交互方式，成熟的祖法都是怎么做的，参考优化一下提示交互体验，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+都修复和验证完了是吧，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你快点验证完吧，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+原生测试已复现：Mac 上两端都成功加入，但 WebRTC 只提供了虚拟网卡 utun1024 的地址，随后音频超时。是否允许在跨机测试也失败时，临时关闭本机代理的 TUN 模式做一次对照，再恢复原设置？这会短暂影响本机其他应用的网络。
+你直接在windows和本机之间继续测试吧，另外使用https://github.com/vercel-labs/agent-desktop ，不要老是弹出来影响我其他操作，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+跨机实测发现 Windows 防火墙有两条明确阻止本次 voice-native.exe 的规则。是否允许仅对该临时程序调整规则，限定来源为这台 Mac 的局域网 IP，验证后立即恢复？这一步会改变 Windows 的入站访问策略。
+允许临时调整并恢复
+
+---
+
+已经允许了，continue；continue；continue；continue；
+
+---
+
+两台真机的邀请现在已双向送达，双方都显示了「加入群语音」。剩下的真实麦克风测试卡在系统授权：Windows 返回 prompt，Mac 窗口隐藏时采集请求也一直未返回。是否方便现在把两个测试窗口各显示一次，由你处理麦克风提示，之后继续后台测试？
+现在可以，各显示一次
+
+---
+
+continue；
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "sed -i '' 's/58432 58439\"/58432 58439 --hidden\"/' tmp/voice-native-dec04/launch-win.ps1
+scp -q tmp/voice-native-dec04/launch-win.ps1 windows10:D:/MeshTalkValidation/voice-acceptance-de...
+
+---
+
+Background command completed (exit 143): /bin/zsh -lc 'codesign -d --entitlements - /Applications/mesh-talk.app 2>/dev/null |head -15
+codesign --force --sign - "tmp/voice-native-dec04/MeshTalk Voice QA.app" && "tmp/voice-native-dec04/MeshTal...
+
+Output tail:
+tmp/voice-native-dec04/MeshTalk Voice QA.app: replacing existing signature
+
+---
+
+验证完了？都做完了是吧？？continue；continue；continue；continue；continue；
+
+---
+
+提交推送，continue；continue；continue；continue；continue；
