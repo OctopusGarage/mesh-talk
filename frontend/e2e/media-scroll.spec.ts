@@ -444,6 +444,16 @@ test("scrolling upward through cold mixed image rows keeps visible messages movi
   expect(sharedSamples).toBeGreaterThan(20);
   expect(distance).toBeGreaterThan(10);
   expect(greatestReversal).toBeLessThanOrEqual(1);
+  // Opening at the newest message must not hydrate the oldest image as a
+  // stepping stone. This gesture stays in the newest part of the history.
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as ProbeWindow).__mediaScroll.reads[
+          "scroll-image-1"
+        ] ?? 0,
+    ),
+  ).toBe(0);
   await expect(
     log.locator('[data-message-id="scroll-message-59"]'),
   ).not.toBeInViewport();

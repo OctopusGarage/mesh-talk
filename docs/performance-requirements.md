@@ -529,6 +529,9 @@ reproduction; never describe a passing correctness test as performance acceptanc
    active history window. Loading feedback must settle without timers or recurring
    frame callbacks when bytes are delayed. Qualify cold upward scrolling by the
    movement of visible rows as well as the dimensions of the decoded image.
+   Match estimates to the virtualizer's rounded row measurements. On a fresh
+   open, verify that reading starts at the newest rows without loading the
+   oldest media to reach them.
    Reuse expensive unchanged presentation work with bounded semantic keys. Keep
    renderer collection and row references when a refresh yields the same facts,
    so store subscribers can skip rendering. Delivery projections still clear

@@ -29,7 +29,9 @@ export function estimateMessageRowHeights(
       !previous.recalled &&
       Math.abs(message.wallClock - previous.wallClock) < 300_000;
     const insets = grouped ? 36 : 44;
-    const singleLine = insets + (message.fromMe ? 41 : 43);
+    // Virtuoso records rounded border-box heights. The incoming single-line
+    // bubble measures 43.69 CSS pixels before row insets at the default size.
+    const singleLine = insets + (message.fromMe ? 41 : 44);
     const file = message.file;
     if (
       !(file?.media || message.sticker) ||
