@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M90KHF5GV508KR1BQVSS7209",
+  "session_id": "01a23a5f-9389-7792-ae8e-78d588d7b661",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-04T13:23:03.306799Z",
+  "branch": "feat/pwa-mvp",
+  "checkpoints_count": 3,
+  "save_step_count": 5,
+  "files_touched": [
+    "crates/mesh-talk-core/src/bin/mesh-talk-node.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "c2b717fe0b42",
+  "checkpoint_transcript_start": 4718,
+  "transcript_lines_at_start": 4718,
+  "compact_transcript_start": 789,
+  "token_usage": {
+    "input_tokens": 8297,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3006336,
+    "output_tokens": 2032,
+    "api_call_count": 14,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 181,
+    "layers": {
+      "betterleaks": 6,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 182,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 86
+  }
+}
