@@ -3,6 +3,7 @@ use super::NodeState;
 use crate::{
     commands::CommandError, config_store, runtime_admission::RuntimeAdmission, state::AppState,
 };
+use mesh_talk_core::node::{ManualExportDestination, ManualExportSource};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -101,17 +102,34 @@ fn apply_authorized(
     Ok(open.then_some(value))
 }
 
-pub(crate) fn record_saved_path(
-    node: &mesh_talk_core::node::Node,
-    owner: &str,
-    id: mesh_talk_core::eventlog::ConversationId,
-    path: &std::path::Path,
-) -> Result<(), CommandError> {
-    node.record_download_receipt(owner, id, path).map_err(|e| {
-        CommandError::Io(format!(
-            "file saved but its location could not be recorded: {e}"
-        ))
-    })
+pub(crate) async fn save_manual_export(
+    admission: RuntimeAdmission,
+    source: ManualExportSource,
+    destination: ManualExportDestination<'_>,
+    progress: impl FnMut(mesh_talk_core::node::FileProgress) + Send + 'static,
+) -> Result<String, CommandError> {
+    let (path, to_directory) = match destination {
+        ManualExportDestination::SelectedFile(path) => (path.to_owned(), false),
+        ManualExportDestination::Directory(path) => (path.to_owned(), true),
+    };
+    admission
+        .blocking_at_commit(move |runtime, admission, revision| {
+            let path = runtime.handle().save_manual_export_if(
+                admission.lease().owner(),
+                source,
+                if to_directory {
+                    ManualExportDestination::Directory(&path)
+                } else {
+                    ManualExportDestination::SelectedFile(&path)
+                },
+                progress,
+                |commit| admission.authorize_at_lock_revision(runtime, revision, commit),
+            )?;
+            admission.checked_at_lock_revision(runtime, revision, || {
+                Ok(path.to_string_lossy().into_owned())
+            })
+        })
+        .await
 }
 
 pub(super) fn scope(runtime: &mesh_talk_core::node::NodeRuntime) -> String {
@@ -126,70 +144,85 @@ pub(crate) async fn download_projection(
     state: tauri::State<'_, NodeState>,
 ) -> Result<serde_json::Value, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
-    let revision = app.app_lock().authorization_revision()?;
-    let guard = state.0.clone().read_owned().await;
-    tokio::task::spawn_blocking(move || {
-        static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _writer = WRITER
-            .lock()
-            .map_err(|_| CommandError::Internal("download writer unavailable".into()))?;
-        let runtime = guard.as_ref().ok_or_else(CommandError::not_started)?;
-        let scope = admission.checked_at_lock_revision(runtime, revision, || Ok(scope(runtime)))?;
-        let name = format!("downloads-{scope}.json");
-        let path = config_store::account_path(&crate::data_dir(), &owner, &name)
-            .ok_or_else(|| CommandError::InvalidInput("invalid download profile".into()))?;
-        let node = runtime.handle();
-        let committed_paths = |legacy: &BTreeMap<String, String>| {
-            admission.checked_at_lock_revision(runtime, revision, || {
-                let paths = node.download_receipts(&owner, legacy)?;
-                node.acknowledge_download_paths(&owner, &paths)?;
-                Ok(paths)
-            })
-        };
-        if let DownloadChange::Receipts { scope: expected } = &change {
-            if expected != &scope {
-                return Err(CommandError::Authorization(
-                    "download profile changed".into(),
-                ));
-            }
-            let value = load(&path)?
-                .ok_or_else(|| CommandError::Io("download projection missing".into()))?;
-            let paths = committed_paths(&value.paths)?;
-            return admission
-                .checked_at_lock_revision(runtime, revision, || Ok(serde_json::json!(paths)));
-        }
-        let opening = matches!(&change, DownloadChange::Open { .. });
-        let value = apply_authorized(&path, &scope, change, |prepared| {
-            admission.checked_at_lock_revision(runtime, revision, || prepared.commit_durable())
-        })?;
-        let Some(mut value) = value else {
-            return if opening {
-                admission.checked_at_lock_revision(runtime, revision, || {
-                    Ok(serde_json::json!({"scope":scope,"missing":true}))
-                })
-            } else {
-                Ok(serde_json::Value::Null)
+    admission
+        .blocking_at_commit(move |runtime, admission, revision| {
+            let scope = scope(runtime);
+            let name = format!("downloads-{scope}.json");
+            let path = config_store::account_path(&crate::data_dir(), &owner, &name)
+                .ok_or_else(|| CommandError::InvalidInput("invalid download profile".into()))?;
+            let node = runtime.handle();
+            static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let writer = || {
+                WRITER
+                    .lock()
+                    .map_err(|_| CommandError::Internal("download writer unavailable".into()))
             };
-        };
-        let paths = committed_paths(&value.paths)?;
-        if !value.paths.is_empty() {
-            value.paths.clear();
-            let prepared = config_store::prepare_account_write(&path, &value)?;
-            admission.checked_at_lock_revision(runtime, revision, || prepared.commit_durable())?;
-        }
-        let ids = value
-            .queue
-            .iter()
-            .filter_map(|v| v["fileConv"].as_str().map(str::to_owned))
-            .collect::<Vec<_>>();
-        let resumable = node.journaled_downloads(&owner, &ids)?;
-        let response = serde_json::json!({
-            "scope":scope, "paths":paths, "queue":value.queue, "resumable":resumable
-        });
-        admission.checked_at_lock_revision(runtime, revision, || Ok(response))
-    })
-    .await
-    .map_err(|_| CommandError::Internal("download projection worker terminated".into()))?
+            let guard = writer()?;
+            let committed_paths = |legacy: &BTreeMap<String, String>| {
+                admission.checked_at_lock_revision(runtime, revision, || {
+                    let paths = node.download_receipts(&owner, legacy)?;
+                    node.acknowledge_download_paths(&owner, &paths)?;
+                    Ok(paths)
+                })
+            };
+            if let DownloadChange::Receipts { scope: expected } = &change {
+                if expected != &scope {
+                    return Err(CommandError::Authorization(
+                        "download profile changed".into(),
+                    ));
+                }
+                let value = load(&path)?
+                    .ok_or_else(|| CommandError::Io("download projection missing".into()))?;
+                let paths = committed_paths(&value.paths)?;
+                return admission
+                    .checked_at_lock_revision(runtime, revision, || Ok(serde_json::json!(paths)));
+            }
+            let opening = matches!(&change, DownloadChange::Open { .. });
+            let value = apply_authorized(&path, &scope, change, |prepared| {
+                admission.checked_at_lock_revision(runtime, revision, || prepared.commit_durable())
+            })?;
+            let Some(mut value) = value else {
+                return if opening {
+                    admission.checked_at_lock_revision(runtime, revision, || {
+                        Ok(serde_json::json!({"scope":scope,"missing":true}))
+                    })
+                } else {
+                    Ok(serde_json::Value::Null)
+                };
+            };
+            // Only an effective Open reaches this point. Hash staged exports
+            // without the session, projection writer or a SQLite transaction.
+            drop(guard);
+            node.recover_manual_exports_if(&owner, |commit| {
+                admission.authorize_at_lock_revision(runtime, revision, commit)
+            })?;
+            let paths = committed_paths(&value.paths)?;
+            if !value.paths.is_empty() {
+                // A queue change can commit during recovery. Clear the migration
+                // input from the current record, preserving the intervening queue.
+                let _guard = writer()?;
+                value = load(&path)?
+                    .ok_or_else(|| CommandError::Io("download projection missing".into()))?;
+                if !value.paths.is_empty() {
+                    value.paths.clear();
+                    let prepared = config_store::prepare_account_write(&path, &value)?;
+                    admission.checked_at_lock_revision(runtime, revision, || {
+                        prepared.commit_durable()
+                    })?;
+                }
+            }
+            let ids = value
+                .queue
+                .iter()
+                .filter_map(|v| v["fileConv"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            let resumable = node.journaled_downloads(&owner, &ids)?;
+            let response = serde_json::json!({
+                "scope":scope, "paths":paths, "queue":value.queue, "resumable":resumable
+            });
+            admission.checked_at_lock_revision(runtime, revision, || Ok(response))
+        })
+        .await
 }
 
 #[cfg(test)]

@@ -1,15 +1,19 @@
 //! Confirmed device-local export locations. Native callers upsert a single
 //! receipt, so simultaneous manual exports cannot replace each other's paths.
 use super::*;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::BTreeMap;
 
-const SCHEMA: &str = "
+pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS download_receipts(
     owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL,
     file TEXT NOT NULL, path TEXT NOT NULL, legacy INTEGER NOT NULL,
     UNIQUE(owner,account,device,file));
 CREATE INDEX IF NOT EXISTS download_receipt_scope ON download_receipts(owner,account,device,legacy);
+CREATE TABLE IF NOT EXISTS download_receipt_tickets(
+    token TEXT PRIMARY KEY, owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL,
+    file TEXT NOT NULL, superseded INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS download_ticket_scope ON download_receipt_tickets(owner,account,device,file);
 CREATE TABLE IF NOT EXISTS download_receipt_imports(
     owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL,
     PRIMARY KEY(owner,account,device)) WITHOUT ROWID;";
@@ -28,6 +32,99 @@ fn reclaim(
     )?;
     Ok(())
 }
+pub(super) struct ReceiptKey<'a> {
+    pub owner: &'a str,
+    pub account: String,
+    pub device: String,
+    pub file: String,
+}
+
+impl<'a> ReceiptKey<'a> {
+    pub fn new(node: &Node, owner: &'a str, file: ConversationId) -> Self {
+        Self {
+            owner,
+            account: node.account_id(),
+            device: node.user_id(),
+            file: hex::encode(file.as_bytes()),
+        }
+    }
+
+    pub fn reserve(&self, db: &Connection, ticket: &str) -> Result<(), LogError> {
+        db.execute_batch(SCHEMA)?;
+        db.execute(
+            "INSERT INTO download_receipt_tickets(token,owner,account,device,file) VALUES(?1,?2,?3,?4,?5)",
+            params![ticket, self.owner, self.account, self.device, self.file],
+        )?;
+        Ok(())
+    }
+
+    /// A pre-ticket journal predates all current receipts and outstanding actions.
+    pub fn import_automatic(&self, db: &Connection, path: &str) -> Result<(), LogError> {
+        db.execute_batch(SCHEMA)?;
+        db.execute(
+            "INSERT OR IGNORE INTO download_receipts(owner,account,device,file,path,legacy)
+             SELECT ?1,?2,?3,?4,?5,0 WHERE NOT EXISTS
+             (SELECT 1 FROM download_receipt_tickets WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4)",
+            params![self.owner, self.account, self.device, self.file, path],
+        )?;
+        reclaim(db, self.owner, &self.account, &self.device)
+    }
+
+    pub fn commit(
+        &self,
+        db: &Connection,
+        path: &str,
+        ticket: Option<&str>,
+    ) -> Result<(), LogError> {
+        db.execute_batch(SCHEMA)?;
+        let order = if let Some(token) = ticket {
+            let reserved = db
+                .query_row(
+                    "SELECT rowid,superseded FROM download_receipt_tickets
+                 WHERE token=?1 AND owner=?2 AND account=?3 AND device=?4 AND file=?5",
+                    params![token, self.owner, self.account, self.device, self.file],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
+                )
+                .optional()?;
+            let Some((order, stale)) = reserved else {
+                return Ok(());
+            };
+            db.execute(
+                "DELETE FROM download_receipt_tickets WHERE token=?1",
+                [token],
+            )?;
+            if stale {
+                return Ok(());
+            }
+            order
+        } else {
+            i64::MAX
+        };
+        if super::export::has_export_table(db)? {
+            // Retire pre-ticket automatic receipt claims while the newer save is
+            // known, including when its path will eventually leave the 500-row cache.
+            db.execute(
+                "UPDATE automatic_file_exports SET intent=json_set(intent,'$.ordered_receipt',json('true'))
+                 WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4
+                 AND coalesce(json_extract(intent,'$.ordered_receipt'),0)=0",
+                params![self.owner, self.account, self.device, self.file],
+            )?;
+        }
+        db.execute(
+            "UPDATE download_receipt_tickets SET superseded=1
+             WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4 AND rowid<?5",
+            params![self.owner, self.account, self.device, self.file, order],
+        )?;
+        db.execute(
+            "INSERT OR REPLACE INTO download_receipts(owner,account,device,file,path,legacy)
+             SELECT ?1,?2,?3,?4,?5,0 WHERE NOT EXISTS
+             (SELECT 1 FROM download_receipts WHERE owner=?1 AND account=?2 AND device=?3
+              AND file=?4 AND path=?5 AND legacy=0)",
+            params![self.owner, self.account, self.device, self.file, path],
+        )?;
+        reclaim(db, self.owner, &self.account, &self.device)
+    }
+}
 impl Node {
     pub fn record_download_receipt(
         &self,
@@ -43,20 +140,10 @@ impl Node {
             .to_str()
             .filter(|s| !s.is_empty() && s.len() <= 32768)
             .ok_or_else(|| NodeError::File("invalid receipt path".into()))?;
-        let account = self.account_id();
-        let device = self.user_id();
-        let id = hex::encode(file.as_bytes());
-        self.storage.database().transaction(|c| {
-            self.storage.check_participant_account_on(c)?;
-            c.execute_batch(SCHEMA)?;
-            c.execute(
-                "INSERT OR REPLACE INTO download_receipts(owner,account,device,file,path,legacy)
-                 SELECT ?1,?2,?3,?4,?5,0 WHERE NOT EXISTS
-                 (SELECT 1 FROM download_receipts WHERE owner=?1 AND account=?2 AND device=?3
-                  AND file=?4 AND path=?5 AND legacy=0)",
-                params![owner, account, device, id, destination],
-            )?;
-            reclaim(c, owner, &account, &device)
+        let key = ReceiptKey::new(self, owner, file);
+        self.storage.database().transaction(|db| {
+            self.storage.check_participant_account_on(db)?;
+            key.commit(db, destination, None)
         })?;
         Ok(())
     }

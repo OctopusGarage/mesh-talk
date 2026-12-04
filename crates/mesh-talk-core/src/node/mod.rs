@@ -181,7 +181,7 @@ pub use discovery_origin::{OriginConsent, RegistrationOrigin};
 pub use dm_envelope::{DmEnvelope, DmRoute, ReactionEnvelope, RecallEnvelope};
 pub use dm_ratchet::DmRatchet;
 pub use filebook::{FileBook, ReceivedFile};
-pub use files::{FileProgress, OutgoingFileProgress};
+pub use files::{FileProgress, ManualExportDestination, ManualExportSource, OutgoingFileProgress};
 pub use linking::LinkingError;
 pub use message::{MessageBody, MessageProtection};
 pub use node::{

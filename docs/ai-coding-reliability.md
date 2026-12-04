@@ -14,6 +14,16 @@ Link to those owners instead of copying their changing contracts here. When code
 and a contract disagree, resolve the intended behavior rather than documenting
 the regression as the new rule.
 
+## Verify publication across filesystem and database commits
+
+A saved path is evidence of a specific publication. When a confirmed overwrite
+and its database receipt have different commit boundaries, exercise process
+exit on each side of the filesystem operation with an identical file already
+at the destination. Reopen twice. Check object identity, receipt and source
+availability separately. Recovery must preserve external edits and the ordering
+of subsequent user actions. The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
+owns the relevant native regressions.
+
 ## Validate the data that authorizes a durable cursor
 
 A native receipt checkpoint accepts the complete bounded ledger before publishing

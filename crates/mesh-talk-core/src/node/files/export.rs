@@ -1,5 +1,6 @@
 //! Installation-local automatic export intents. The verified receipt precedes
 //! completion/reclamation so a lost IPC reply can replay the same publication.
+mod manual;
 use super::*;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,8 @@ struct Intent {
     checksum: [u8; 32],
     object: Option<(u64, u64)>,
     phase: Phase,
+    #[serde(default)]
+    ordered_receipt: bool,
 }
 #[derive(Serialize, Deserialize)]
 enum Phase {
@@ -28,7 +31,7 @@ fn io_error(e: io::Error) -> NodeError {
     NodeError::File(format!("attachment export: {e}"))
 }
 
-fn has_export_table(c: &rusqlite::Connection) -> Result<bool, LogError> {
+pub(super) fn has_export_table(c: &rusqlite::Connection) -> Result<bool, LogError> {
     Ok(c.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='automatic_file_exports')",
         [],
@@ -78,25 +81,48 @@ impl Node {
         let db = self.storage.database();
         if !db.read(has_export_table)? {
             db.transaction(|c| {
-            c.execute_batch("CREATE TABLE IF NOT EXISTS automatic_file_exports(
-                owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL, file TEXT NOT NULL,
-                intent TEXT NOT NULL, completed INTEGER NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0,
-                UNIQUE(owner,account,device,file));
-                CREATE INDEX IF NOT EXISTS automatic_file_export_capacity ON automatic_file_exports(owner,account,device,acknowledged)")?;
-            Ok(())
-        })?;
+                c.execute_batch(
+                    "CREATE TABLE IF NOT EXISTS automatic_file_exports(
+                        owner TEXT NOT NULL, account TEXT NOT NULL, device TEXT NOT NULL, file TEXT NOT NULL,
+                        intent TEXT NOT NULL, completed INTEGER NOT NULL, acknowledged INTEGER NOT NULL DEFAULT 0,
+                        UNIQUE(owner,account,device,file));
+                     CREATE INDEX IF NOT EXISTS automatic_file_export_capacity
+                        ON automatic_file_exports(owner,account,device,acknowledged)",
+                )?;
+                Ok(())
+            })?;
         }
-        let prior: Option<String> = db.read(|c| Ok(c.query_row(
-            "SELECT intent FROM automatic_file_exports WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4",
-            params![key.0,key.1,key.2,key.3], |row| row.get(0)).optional()?))?;
+        let prior: Option<String> = db.read(|c| {
+            Ok(c.query_row(
+                "SELECT intent FROM automatic_file_exports WHERE owner=?1 AND account=?2 AND device=?3 AND file=?4",
+                params![key.0, key.1, key.2, key.3],
+                |row| row.get(0),
+            ).optional()?)
+        })?;
         let write_record = |intent: &Intent| -> Result<(), NodeError> {
-            let json = serde_json::to_string(intent).map_err(|e| NodeError::File(e.to_string()))?;
+            let mut representation =
+                serde_json::to_value(intent).map_err(|e| NodeError::File(e.to_string()))?;
+            if matches!(intent.phase, Phase::Complete(_)) {
+                representation["ordered_receipt"] = true.into();
+            }
+            let json = representation.to_string();
             db.transaction(|c| {
                 self.storage.check_participant_account_on(c)?;
+                let receipt = receipts::ReceiptKey::new(self, owner, file);
+                if matches!(intent.phase, Phase::Planned) {
+                    receipt.reserve(c, &intent.marker.to_string())?;
+                } else if matches!(intent.phase, Phase::Complete(_)) {
+                    let path = intent.destination.to_str().ok_or(LogError::IncompatibleEventSchema)?;
+                    if intent.ordered_receipt {
+                        receipt.commit(c,path,Some(&intent.marker.to_string()))?;
+                    } else {
+                        receipt.import_automatic(c,path)?;
+                    }
+                }
                 c.execute(
                     "INSERT INTO automatic_file_exports(owner,account,device,file,intent,completed) VALUES(?1,?2,?3,?4,?5,?6)
                     ON CONFLICT(owner,account,device,file) DO UPDATE SET intent=excluded.intent,completed=excluded.completed",
-                    params![key.0, key.1, key.2, key.3, json,matches!(intent.phase,Phase::Complete(_))],
+                    params![key.0, key.1, key.2, key.3, json, matches!(intent.phase, Phase::Complete(_))],
                 )?;
                 Ok(())
             })?;
@@ -111,7 +137,11 @@ impl Node {
             && let Phase::Complete(digest) = intent.phase
         {
             intent.verify(&intent.destination, digest)?;
-            authorize(&mut || Ok(()))?;
+            if !intent.ordered_receipt {
+                record(intent)?;
+            } else {
+                authorize(&mut || Ok(()))?;
+            }
             return Ok(intent.destination.clone());
         }
         self.check_automatic_export(file)?;
@@ -125,7 +155,14 @@ impl Node {
         let mut intent = match prior {
             Some(intent) => intent,
             None => {
-                let full=db.read(|c| Ok(c.query_row("SELECT count(*)>=4096 FROM automatic_file_exports WHERE owner=?1 AND account=?2 AND device=?3 AND acknowledged=0",params![key.0,key.1,key.2],|r| r.get::<_,bool>(0))?))?;
+                let full = db.read(|c| {
+                    Ok(c.query_row(
+                        "SELECT count(*) >= 4096 FROM automatic_file_exports
+                         WHERE owner=?1 AND account=?2 AND device=?3 AND acknowledged=0",
+                        params![key.0, key.1, key.2],
+                        |row| row.get::<_, bool>(0),
+                    )?)
+                })?;
                 if full {
                     return Err(NodeError::File(
                         "automatic export journal capacity exceeded".into(),
@@ -170,6 +207,7 @@ impl Node {
                     checksum: manifest.checksum(),
                     object: None,
                     phase: Phase::Planned,
+                    ordered_receipt: true,
                 };
                 record(&intent)?;
                 let _ = staging.keep();
@@ -360,7 +398,7 @@ fn file_digest(path: &Path, size: u64) -> Result<[u8; 32], NodeError> {
     }
     let mut hash = Sha256::new();
     let count = io::copy(
-        &mut fs::File::open(path).map_err(io_error)?.take(size + 1),
+        &mut manual::open_object(path).map_err(io_error)?.take(size + 1),
         &mut hash,
     )
     .map_err(io_error)?;
@@ -371,6 +409,14 @@ fn file_digest(path: &Path, size: u64) -> Result<[u8; 32], NodeError> {
 }
 
 fn tree_digest(root: &Path, budget: u64) -> Result<[u8; 32], NodeError> {
+    tree_digest_excluding(root, budget, None)
+}
+
+fn tree_digest_excluding(
+    root: &Path,
+    budget: u64,
+    ignore: Option<&Path>,
+) -> Result<[u8; 32], NodeError> {
     if !fs::symlink_metadata(root).map_err(io_error)?.is_dir() {
         return Err(NodeError::RequestConflict);
     }
@@ -378,9 +424,16 @@ fn tree_digest(root: &Path, budget: u64) -> Result<[u8; 32], NodeError> {
     let mut dirs = vec![root.to_path_buf()];
     let mut remaining = budget;
     while let Some(dir) = dirs.pop() {
+        let directory = manual::open_object(&dir).map_err(io_error)?;
+        if !directory.metadata().map_err(io_error)?.is_dir() {
+            return Err(NodeError::RequestConflict);
+        }
         for entry in fs::read_dir(dir).map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
             let path = entry.path();
+            if Some(path.as_path()) == ignore {
+                continue;
+            }
             let rel = path
                 .strip_prefix(root)
                 .expect("descendant")
@@ -568,3 +621,6 @@ fn interrupt(point: &str) -> Result<(), NodeError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+thread_local!(pub(super) static MANUAL_TEST_PHASE: std::cell::Cell<Option<fn(&str)>> = const { std::cell::Cell::new(None) });

@@ -648,7 +648,10 @@ impl Node {
             .map_err(|e| NodeError::File(e.to_string()))?;
         Ok(true)
     }
-    fn favorite_file_metadata(&self, file_conv: ConversationId) -> Option<FavoriteFile> {
+    pub(in crate::node) fn favorite_file_metadata(
+        &self,
+        file_conv: ConversationId,
+    ) -> Option<FavoriteFile> {
         let requested = hex::encode(file_conv.as_bytes());
         self.favorites
             .lock()

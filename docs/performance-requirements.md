@@ -38,6 +38,18 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Manual attachment export recovery
+
+One explicit save reserves private staging in the destination volume. An
+unlocked profile open inspects its outstanding operations once on a blocking
+worker. Limit the initial snapshot to 16 operations and 8 GiB of reserved
+staging per local user, account and device. Directory staging reserves space
+for the archive and extraction. Unavailable volumes are retried on a later
+open. A successful recovery releases its reservation and private staging.
+Queue updates, receipt refreshes and idle sessions schedule no filesystem scan.
+The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
+owns the process-exit, recovery-order and capacity regressions.
+
 ### Local storage under mixed load
 
 Use the reference fixture above and a tenfold history variant to evaluate a

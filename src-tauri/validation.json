@@ -14,16 +14,17 @@
           "filters": [
             "chat_commands::downloads::tests::",
             "owner_commands::tests::registered_message_favorite_files_retain_export_and_revoke_access",
+            "owner_commands::tests::registered_manual_exports_record_explicit_and_derived_destinations",
             "chat_commands::files::tests::automatic_save_rejects_another_account_before_waiting_for_its_runtime"
           ]
         }
       ],
       "capability": {
-        "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
+        "summary": "Recover attachment exports across filesystem publication and native receipt commit, preserving one-time manual overwrite authority.",
         "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
         "invariants": [
           {
-            "name": "An interrupted export keeps its destination and verified source until durable publication. Owner and device changes isolate queued work and filesystem receipts.",
+            "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           }
         ]

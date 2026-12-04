@@ -7698,6 +7698,83 @@ async fn completed_file_fixture(
 }
 
 #[tokio::test]
+async fn manual_export_v2_reopens_after_receipt_before_reclamation() {
+    let sender = tempfile::tempdir().unwrap();
+    let recipient = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let (_, receiver, proof, _, _, file, final_chunk, bytes) =
+        completed_file_fixture(sender.path(), recipient.path(), crate::file::FileKind::File).await;
+    let (ed, x) = receiver.identity.secret_bytes();
+    let account = receiver.account.secret_bytes();
+    let id = hex::encode(file.as_bytes());
+    let path = output.path().join("explicit.bin");
+    let result = receiver.save_manual_export_if(
+        "owner",
+        ManualExportSource::Attachment(file),
+        ManualExportDestination::SelectedFile(&path),
+        |_| {},
+        |commit| {
+            if receiver
+                .download_receipts("owner", &Default::default())?
+                .contains_key(&id)
+            {
+                return Err(NodeError::Authorization("interrupted after receipt".into()));
+            }
+            commit()
+        },
+    );
+    assert!(matches!(result, Err(NodeError::Authorization(_))));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(
+        !receiver
+            .historical_file_completion(file, final_chunk, &proof.public())
+            .unwrap()
+    );
+    assert!(
+        !receiver
+            .log
+            .lock()
+            .unwrap()
+            .events(&file)
+            .unwrap()
+            .is_empty()
+    );
+    drop(receiver);
+    for _ in 0..2 {
+        let (receiver, _) = node(
+            recipient.path(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            Account::from_secret_bytes(account),
+            &proof,
+        );
+        receiver
+            .recover_manual_exports_if("owner", |commit| commit())
+            .unwrap();
+        assert!(
+            receiver
+                .log
+                .lock()
+                .unwrap()
+                .events(&file)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            receiver
+                .historical_file_completion(file, final_chunk, &proof.public())
+                .unwrap()
+        );
+        assert_eq!(
+            receiver
+                .download_receipts("owner", &Default::default())
+                .unwrap()[&id],
+            path.to_str().unwrap()
+        );
+        assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn automatic_export_replays_published_v2_after_real_reclamation_and_lost_reply() {
     let sender_dir = tempfile::tempdir().unwrap();
     let profile = tempfile::tempdir().unwrap();

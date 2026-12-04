@@ -18,6 +18,15 @@ verification when they affect future work.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Recover a manual attachment export without repeating an overwrite
+
+A manual save authorizes one publication to the selected destination. Persist
+the operation before publication. After interruption the native host can finish
+a receipt and transfer completion from verified publication evidence. A previous
+file with identical contents cannot establish that the operation took place.
+A later save of the same attachment takes precedence over older pending receipts.
+See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports).
+
 ## Keep recoverable desktop business state in its native profile
 
 Desktop receipts, pending file exports, private reminder and visibility markers,

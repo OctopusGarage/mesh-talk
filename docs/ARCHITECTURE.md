@@ -995,7 +995,7 @@ locations under its local user, cryptographic account and device before updating
 the tray. The native projection allows 500 saved paths, 4,096 queued offers and
 4 MiB of JSON. Opening a profile imports its owner-scoped browser values once.
 Pending work changes drive persistence and watching. Idle workers add no timer.
-Recovery selects only journal IDs present in the restored queue.
+Automatic recovery selects only journal IDs present in the restored queue.
 
 Each automatic export uses the file conversation as its stable operation ID
 within that same scope. Before writing plaintext, the encrypted participant
@@ -1005,11 +1005,27 @@ Interrupted writes restart from retained inputs. A prepared export verifies its
 staged contents or the published target before resuming. A recorded publication
 precedes transfer completion and chunk reclamation. A missing or edited target
 raises an error on replay. The journal retains up to 4,096 unacknowledged operations
-and the newest 500 acknowledged receipts per scope. Manual Save As, folder exports
-and favorite exports also commit their selected path to the encrypted participant
-database before replying. They update one receipt and retain at most 500 paths
-per local user, account and device. The renderer refreshes that native collection
-after success. An intentional second export requires another user action.
+and the newest 500 acknowledged receipts per scope.
+
+Each manual Save As, save to folder, or favorite export has its own operation
+identity. The live action publishes a verified, same-volume staged object to the
+chosen destination. A derived filename is published exclusively. A user-selected
+file can be replaced once by that live action. Recovery on profile open checks
+the recorded publication evidence. It never writes the staged content onto the
+selected destination. This distinction matters even when a pre-existing file
+contains exactly the expected bytes.
+
+Regular files require a destination volume that supports stable file identity
+and hard links. If the volume cannot pin the staged object, the save reports an
+error before it publishes. Folder exports identify the published directory by
+its identity, a unique marker and a digest of its contents. The host closes
+handles to files inside the staged directory before renaming it on Windows.
+
+The participant database records the saved path before normal transfer
+completion can reclaim the source chunks. A favorite follows its own retention
+policy. A late recovery cannot supersede the recorded path of a newer save of
+the same attachment. The renderer refreshes the device-local path collection
+after success. It retains up to 500 entries per local user, account and device.
 
 Incoming file, folder and video manifests are offers. The node stores a manual-by-default
 receive policy in an encrypted, account-local sidecar; an explicit file decision overrides
