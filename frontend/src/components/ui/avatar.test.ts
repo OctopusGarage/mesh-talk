@@ -1,4 +1,6 @@
-import { createElement } from "react";
+// @vitest-environment jsdom
+import { createRoot } from "react-dom/client";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { Avatar } from "./avatar";
@@ -26,4 +28,24 @@ it("falls back to a stable identity glyph and uses the id when the name is empty
   expect(html).toContain("alice");
   expect(html).not.toContain("<img");
   expect(render()).toBe(html);
+});
+
+it("keeps a mounted identity stable across parent renders and changes with its seed", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const draw = async (id: string) => {
+    await act(() => root.render(createElement(Avatar, { id, name: "Chat" })));
+    return host.querySelector("svg")!.innerHTML;
+  };
+  try {
+    const original = await draw("alice");
+    expect(
+      host.querySelectorAll("svg circle, svg path").length,
+    ).toBeLessThanOrEqual(3);
+    expect(await draw("alice")).toBe(original);
+    expect(await draw("bob")).not.toBe(original);
+    expect(await draw("alice")).toBe(original);
+  } finally {
+    await act(() => root.unmount());
+  }
 });

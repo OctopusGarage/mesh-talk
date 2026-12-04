@@ -2,6 +2,12 @@
 
 Search available local conversations and choose how long this device keeps history.
 
+## What opens at startup?
+
+On an ordinary sign-in, Mesh-Talk reads a recent window of messages from encrypted local storage. Opening a conversation normally requests its latest 200 records. Sidebar search covers the latest 2,000 history entries in each eligible conversation. A message outside that search window can still be stored on this device. The app keeps message and reaction lists for up to 50 recently opened conversations, including the active one. Inactive lists share an estimated 8 MiB budget. When either limit is exceeded, the app evicts the least recently opened inactive lists first. Reopening one reads its history from disk again. Unread badges survive eviction. The 8 MiB figure covers inactive lists only.
+
+The first sign-in after a storage upgrade can take longer while Mesh-Talk imports old records. After time offline, the conversation list may already be usable while missing messages are still arriving. The first time you open a conversation after a large import or sync, Mesh-Talk may need to update its local message index before it can show the latest page.
+
 ## Search available history
 
 Use the sidebar search for messages across available conversations, or open the history control in a conversation header to search that conversation. Results reflect the locally available history and the app's visibility and expiry rules.
@@ -22,7 +28,7 @@ gap, load the available older pages, then choose **Retry recent messages**.
 
 If the peer is offline or the request is still preparing, choose **Retry history request** to try again. A reset starts the next request from the recent page.
 Closing the dialog or switching conversations discards pending results from the
-old view. Account conversations show local history only.
+old view. In an account conversation this dialog reads the history already on this device. Linked-device sync can add eligible messages to that local history.
 
 ## Follow a reply
 
@@ -46,6 +52,13 @@ images keep a photo placeholder without loading their bytes.
 Group messages can arrive after reconnecting through another authorized member or a post office. Their position follows retained conversation history rather than download time. While you read older content, the view keeps your place; use **New messages** or **Earlier messages received** to move to unread content.
 
 Opening a conversation does not mark every offscreen message read. Newly recovered content can remain unread even when it was authored before messages you already read. Catch-up notifications summarize recovered messages rather than treating every row as a new live alert. If the app cannot open a tracked message or asks you to review more unread history, use the offered review or explicit mark-read action. See [Channels](channels.md) for recovery and sharing limits.
+
+## How far back can messages arrive?
+
+- **From a linked device:** With history sync enabled, a certified device can supply eligible history it still holds. Your devices can have different retention settings. See [Link devices](link-devices.md).
+- **From an existing group member:** A reachable member that permits sharing can supply older retained messages and the keys needed to read them. Recovery can continue across multiple pages. See [Channels](channels.md).
+- **When joining a group:** New invitation-based groups default to sharing up to ten messages from the three days before the invitation. The owner can change the policy for future invitations. Older channels without a signed policy share no invitation history.
+- **From a post office:** A queued copy can survive for up to 30 days from its original arrival at a post office. Capacity pressure can remove it earlier. An authorized device may still have its own copy afterward. See [Post offices](post-offices.md).
 
 ## Find or clear an unread badge
 
@@ -86,6 +99,12 @@ does not block them: a new incoming message or explicitly reopening the contact
 can make the chat visible again. Deleted history stays deleted; ordinary
 presence updates do not restore the contact.
 
+### What happens when an old copy returns?
+
+After you delete an individual message locally, this device keeps a small record of the conversation and message ID on disk. It uses that record to skip a matching old copy. Deleting the same message again reuses the record. Deleting many different messages can therefore leave growing metadata even after their bodies are gone.
+
+For example, if you delete a message on your laptop while your phone is offline, the laptop recognizes the old copy when the phone reconnects. Restoring a backup made before the deletion can change that outcome because the backup predates the decision. Current backups preserve known local deletion records. See [Backup](backup.md).
+
 ## Keep an unfinished message
 
 Text drafts stay with their conversation when you switch between contacts, groups
@@ -108,11 +127,13 @@ the current window and offers **Retry**.
 ## Change retention
 
 1. Open **More → Settings → History & backup**.
-2. Review the local history retention setting.
+2. Choose how long this device keeps eligible history: forever (the default), 7 days, 30 days or 90 days.
 3. Before shortening retention, read the confirmation: eligible history is deleted immediately.
 4. Choose **Create a backup first** if you want to preserve a recoverable copy before changing it.
 
 Cancel keeps the previous retention value. Increasing retention later cannot restore deleted history. Other devices keep their own retained data; changing this setting does not guarantee remote deletion.
+
+The storage figure on this page counts files directly inside the current profile folder, including history and indexes. Attachment subfolders and backups saved elsewhere are excluded. Open the page or choose **Refresh** to update it. At 1 GiB the page suggests reviewing retention or making a backup. This prompt does not trigger automatic cleanup. Deleting messages may leave the database file size unchanged.
 
 Local retention and per-message expiry are separate. See [Delivery](delivery.md) and [Backup](backup.md).
 

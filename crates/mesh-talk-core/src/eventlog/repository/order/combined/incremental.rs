@@ -115,32 +115,6 @@ impl EventRepository {
         })
     }
 
-    pub(crate) fn history_append_candidate(
-        &self,
-        conversation: &ConversationId,
-        job: [u8; 16],
-        prefix: HistoryAppendPrefix,
-        candidate: HistorySelector,
-        deadline: Option<u64>,
-    ) -> Result<bool, LogError> {
-        let safe = self.database.read(|c| {
-            type ExistingCandidate = (i64,Vec<u8>,Vec<u8>,i64,bool);
-            let old: Option<ExistingCandidate> = c.query_row("SELECT priority,clock,sequence,ordinal,archive FROM history_order_candidates WHERE job=?1 AND id=?2",params![job.as_slice(),candidate.id.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
-            let signed: Option<Vec<u8>> = c.query_row("SELECT signed_job FROM history_order_jobs WHERE job=?1",[job.as_slice()],|r|r.get(0))?;
-            let rank: Option<i64> = if let Some(signed)=&signed {c.query_row("SELECT rank FROM event_order_rows WHERE job=?1 AND id=?2",params![signed,candidate.id.as_bytes().as_slice()],|r|r.get(0)).optional()?} else {None};
-            if let Some((priority,clock,sequence,ordinal,archive))=old {
-                let new_clock=candidate.clock.to_be_bytes(); let new_sequence=candidate.sequence.to_be_bytes();
-                if (candidate.priority,new_clock.as_slice(),new_sequence.as_slice(),candidate.ordinal)>=(priority,clock.as_slice(),sequence.as_slice(),ordinal) { return Ok(true); }
-                return Ok(signed.is_some() && !archive && rank.is_some() || clock==new_clock);
-            }
-            Ok(if let Some(rank)=rank { rank>prefix.signed_rank } else { (candidate.clock,candidate.id)>prefix.maximum })
-        })?;
-        if safe {
-            self.history_add(conversation, job, candidate, deadline)?;
-        }
-        Ok(safe)
-    }
-
     pub(crate) fn history_finish_inputs(
         &self,
         conversation: &ConversationId,
@@ -157,6 +131,48 @@ impl EventRepository {
             let event_after:i64=c.query_row("SELECT COALESCE(MAX(commit_ordinal),-1) FROM retained_events WHERE domain=?1 AND conversation=?2",params![self.domain.0.as_slice(),conversation.as_bytes().as_slice()],|r|r.get(0))?;
             c.execute("INSERT INTO history_order_inputs VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(job) DO UPDATE SET stable=excluded.stable,sent_after=excluded.sent_after,received_after=excluded.received_after,files_after=excluded.files_after,maximum_clock=excluded.maximum_clock,maximum_id=excluded.maximum_id,event_after=excluded.event_after,sent_sequence=excluded.sent_sequence",params![job.as_slice(),stable,after[0],after[1],after[2],maximum.0,maximum.1,event_after,sent_sequence.to_be_bytes().as_slice()])?;
             Ok(())
+        })
+    }
+}
+
+impl HistoryAppendPrefix {
+    /// Check against the candidate winners already inserted in this transaction,
+    /// including earlier entries with the same ID in the current page.
+    pub(super) fn accepts(
+        self,
+        connection: &rusqlite::Connection,
+        job: &[u8; 16],
+        signed_job: Option<&[u8]>,
+        row: HistorySelector,
+    ) -> Result<bool, LogError> {
+        type Winner = (i64, Vec<u8>, Vec<u8>, i64, bool);
+        let id = row.id.as_bytes().as_slice();
+        let winner: Option<Winner> = connection.prepare_cached(
+            "SELECT priority,clock,sequence,ordinal,archive FROM history_order_candidates WHERE job=?1 AND id=?2",
+        )?.query_row(params![job.as_slice(), id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        }).optional()?;
+        let rank: Option<i64> = match signed_job {
+            Some(signed) => connection
+                .prepare_cached("SELECT rank FROM event_order_rows WHERE job=?1 AND id=?2")?
+                .query_row(params![signed, id], |r| r.get(0))
+                .optional()?,
+            None => None,
+        };
+        if let Some((priority, clock, sequence, ordinal, archive)) = winner {
+            let new_clock = row.clock.to_be_bytes();
+            let new_sequence = row.sequence.to_be_bytes();
+            let loses = (
+                row.priority,
+                new_clock.as_slice(),
+                new_sequence.as_slice(),
+                row.ordinal,
+            ) >= (priority, clock.as_slice(), sequence.as_slice(), ordinal);
+            return Ok(loses || (!archive && rank.is_some()) || clock == new_clock);
+        }
+        Ok(match rank {
+            Some(rank) => rank > self.signed_rank,
+            None => (row.clock, row.id) > self.maximum,
         })
     }
 }

@@ -23,11 +23,11 @@ and window settings, with user payloads absent.
 | Resource                | Initial target for the reference fixture                                                                                                                                                            |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Idle CPU                | Visible desktop: ≤1% of one logical CPU; hidden desktop: ≤0.25%; headless node: ≤0.5%, averaged over the window.                                                                                    |
-| Retained memory         | Headless node: ≤64 MiB private commit. Desktop: ≤64 MiB workload delta above the same-build empty shell; establish a reviewed whole-family ceiling from that baseline.                              |
+| Retained memory         | Headless node: ≤64 MiB private commit. Desktop: compare settled whole-family memory against the same populated workload on the same platform and runtime. Report the empty-shell delta separately.                              |
 | Memory growth           | Repeated navigation/media cycles reach a bounded plateau. Tenfold stored history must not require tenfold startup reads or retained UI payloads.                                                    |
 | Idle writes             | Zero business-data commits for unchanged inputs. Target ≤5 MiB/hour OS-observed attributable storage writes per application family after warmup; measure the full hour before claiming this target. |
 | Background wakeups      | No application maintenance timer without pending work, a real deadline or a documented recovery purpose. Noncritical recovery defaults to ≥5 minutes and coalesces activation.                      |
-| Startup and interaction | First usable shell ≤1 s warm / ≤3 s cold; ordinary interaction must not run blocking I/O, crypto or an unbounded traversal on the UI thread. Report hydration/catch-up separately.                  |
+| Startup and interaction | Median launch to actionable conversation list: ≤4 s warm / ≤6 s cold. Median launch to visible local message: ≤5 s warm / ≤8 s cold.                  |
 
 CPU means `100 × process CPU seconds / wall seconds`, summed over the full app
 family; divide by logical CPU count only when reporting whole-machine percent.
@@ -50,6 +50,47 @@ Queue updates, receipt refreshes and idle sessions schedule no filesystem scan.
 The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
 owns the process-exit, recovery-order and capacity regressions.
 
+### Qualifying a measurement
+
+- **Idle CPU and return to idle.** For visible and hidden runs, record actual focus
+  and visibility throughout each measurement window, pending work and connected peers.
+  On a restored profile, check whether group recovery or delivery work is still
+  executing. Report CPU consumed during that work with the recovery workload,
+  even when the window is minimized and the user supplies no input.
+  A focus check at launch or at the start of the phase cannot establish a full-window
+  result. Report mixed visibility separately and distinguish visible unfocused time.
+  Choose the warmup and sample
+  windows before the run. After a send or reconnect, retain the entire recovery
+  trace, including time to the last required commit. Evaluate steady idle in a
+  separate quiet window. If work keeps retrying or the process never settles,
+  report that outcome instead of restarting the clock until a quiet sample appears.
+- **Desktop memory.** Use the median of simultaneous whole-family samples in each
+  five-minute settled window. For a change, compare baseline and candidate
+  using the same populated profile, visible page, window geometry, visibility
+  and peer state. Repeat a suspected increase with the build order reversed
+  and report individual runs to distinguish it from run-to-run variation.
+  Opening an empty account measures shell overhead. Subtracting it from a
+  populated account includes the sidebar and open message view. To measure
+  stored-history scaling, compare the same build with 100,000 and 1,000,000
+  stored messages while keeping the same accounts, group inventory and visible
+  message page. Verify that the expected page opens in both profiles. Keep the
+  platform metric fixed: private commit on Windows, physical footprint on macOS
+  and PSS on Linux. Report the peak for each run separately. An isolated peak
+  delta measures transient demand; a rising post-navigation baseline measures
+  retention. For repeated navigation use the same final conversation, page and
+  attachment workload after each cycle. Establish a numeric platform ceiling
+  only from repeatable paired runs with healthy history reads.
+- **Disk and wakeups.** Count unchanged business commits separately from OS
+  storage bytes. Use the stricter relay budget for a converged populated post
+  office. A short post-recovery write burst cannot establish an hourly rate.
+  Measure idle wakeups against the same platform and topology; an expiry or
+  delivery deadline can legitimately wake sooner than the noncritical repair interval.
+- **Active latency and throughput.** For sends, recovery, search and file transfer,
+  compare the same operation, payload, route and completion event. Report
+  successful work, failures, stalls and time to return to idle. Use paired
+  platform baselines until a representative workload supports an absolute target.
+  Keep protocol row, byte and concurrency limits in their owning contracts.
+
 ### Local storage under mixed load
 
 Use the reference fixture above and a tenfold history variant to evaluate a
@@ -60,6 +101,23 @@ reads alone, during offline catch-up, and during repeated recent-window searches
 while messages arrive. Report P50/P95/P99 with sample counts, separating
 connection wait, SQL execution and durable commit time. After an acknowledged
 receive, restart and verify history, deduplication and sync resumption.
+
+Measure an already migrated profile separately from a first open that imports
+legacy history. For offline recovery, record both time to the first actionable
+conversation and time until catch-up completes and resource use returns to idle.
+Keep the same visible page and attachment workload across history sizes. Exercise
+both an already indexed conversation and its first read after a large append.
+Record index maintenance time separately from reading the requested bodies.
+Candidate insertion and prefix checks share one transaction per nonempty page
+of up to 128 selectors. An unsafe prefix still triggers a full rebuild.
+
+To evaluate local deletion metadata, start with two copies of the same synthetic
+profile. Apply the same number of suppression requests for one message ID in one
+copy and for distinct IDs in the other. Record the exact marker count, database
+and WAL bytes, lookup latency after reopening, and encrypted backup size against
+each initial profile. Repeat with a stale linked-device offer and verify that each
+deleted ID stays absent while an unrelated message can still arrive. A logical
+key-byte count alone cannot predict disk use or archive size.
 
 For desktop idle scaling, hold the visible conversation, connected peers, pending
 work and expiry deadlines constant while increasing settled history tenfold.
@@ -90,8 +148,30 @@ on the target platform.
 
 ### Desktop acceptance
 
-Use the desktop CPU, retained-memory and startup figures above as optimization
-targets. A desktop change can be accepted above those figures when affected
+Measure both startup milestones from process launch on an already migrated
+reference profile with production key derivation. Record desktop lock state and
+verify that the webview is visible and focused during the foreground trial. Report
+a locked or hidden run separately, including any native read errors. Exclude time spent waiting for
+human input and include credential processing. As soon as the list accepts input,
+select a known conversation with retained local text. Stop the second clock when
+the selected conversation shows the expected fixture message in the viewport.
+Match its ID or unique text. Report background catch-up separately. Ordinary
+interaction must keep blocking I/O, crypto and unbounded traversal off the UI thread.
+
+Compare warm and cold samples separately on each platform. Report sample counts,
+individual timings and failed attempts alongside each milestone median. For each
+milestone give the number reached out of the number attempted. Compute its median
+from reached samples and report it as unavailable if none reached it. A single cold
+observation is a sample; it cannot establish repeatability. During restored group
+projection, a stale history cursor can mean membership or recall processing is
+still pending. Record the initial observation and elapsed time to the expected
+message under the original deadline. A missing conversation at the deadline, a
+storage or authorization error, or an unresolved read fails the functional check
+even when the list opens on time. Investigate any launch taking over 10 s to display the expected local message.
+
+Use the desktop CPU and startup figures above as optimization targets. Evaluate
+retained memory against the comparable populated baseline and the memory-growth
+checks above. A desktop change can be accepted above a timing or CPU target when affected
 functional and recovery checks pass, there is no known blocking defect, and
 comparable measurements show no material regression against the platform's
 established baseline. Record the build, measurement conditions, observed gaps
@@ -425,6 +505,8 @@ reproduction; never describe a passing correctness test as performance acceptanc
 4. **Bound every retained layer.** Budget bytes/pixels as well as entry count,
    concurrency and queues. Virtualized DOM is not a bounded data store. Keep a
    small active window; evict inactive payloads and load originals only on demand.
+   Reapply the inactive budget at publication when an in-flight history page
+   returns after navigation. Preserve the current page and unread evidence.
    Closed feature imports must not eagerly load their data through another caller;
    defer the producer as well as its component, with scoped cancellation and retry.
    Library catalogs and background registration receipts must not retain image

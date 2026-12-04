@@ -140,6 +140,8 @@ pub fn run_tauri_configured(
     let started = std::time::Instant::now();
     crate::diagnostics::record_desktop_start(started);
     let mut desktop_start = Some(started);
+    let mut exiting = false;
+    let stopped_profile = std::sync::Arc::new(std::sync::OnceLock::new());
     log::info!("Starting Mesh-Talk desktop runtime");
 
     // Data directory + file manager (~/.mesh-talk), shared by the auth keystore.
@@ -642,6 +644,29 @@ pub fn run_tauri_configured(
             std::process::exit(1);
         })
         .run(move |app, event| {
+            // Keep the event loop available to producers waiting on native callbacks.
+            // The lifecycle guard remains held through the second exit event.
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = &event
+                && *code != Some(tauri::RESTART_EXIT_CODE)
+                && stopped_profile.get().is_none()
+            {
+                api.prevent_exit();
+                if !exiting {
+                    exiting = true;
+                    let app = app.clone();
+                    let node = app
+                        .state::<crate::chat_commands::NodeState>()
+                        .inner()
+                        .clone();
+                    let stopped = stopped_profile.clone();
+                    let code = code.unwrap_or(0);
+                    tauri::async_runtime::spawn(async move {
+                        let guard = node.stop_for_exit().await;
+                        let _ = stopped.set(guard);
+                        app.exit(code);
+                    });
+                }
+            }
             #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
             if matches!(event, tauri::RunEvent::Ready) {
                 app_icon::restore_app_icon_theme(app.clone());

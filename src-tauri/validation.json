@@ -1143,6 +1143,7 @@
             "tray::",
             "window_geometry::",
             "window_visibility::tests::",
+            "exit_waits_for_profile_work_and_fences_subsequent_installation",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences"
           ]
         }
