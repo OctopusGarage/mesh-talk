@@ -177,11 +177,10 @@ pub(super) async fn with_sites(
         assert!(!introduced.has_direct_route());
         assert!(local.has_relay_call_route(&introduced));
     }
-    let work = run(
+    let mut work = Box::pin(run(
         [caller.clone(), callee.clone()],
         [west.user_id(), east.user_id()],
-    );
-    tokio::pin!(work);
+    ));
     if browser {
         // Browser startup, negotiation and a blocked call can outlast a registration.
         // Refresh signed local-office observations and both directory directions
