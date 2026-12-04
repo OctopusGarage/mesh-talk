@@ -76,8 +76,8 @@ export function Sidebar() {
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
   const favoritesScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
-  const publiclyVisible = usePrivacy(
-    (s) => s.owner === owner && s.loaded && s.snapshot?.invisible === false,
+  const invisible = usePrivacy((s) =>
+    s.owner === owner && s.loaded ? s.snapshot?.invisible : undefined,
   );
   const accounts = useMemo(
     () =>
@@ -475,11 +475,13 @@ export function Sidebar() {
               size={34}
               title={displayName}
             />
-            <PresenceDot
-              status={ready && publiclyVisible ? "online" : "offline"}
-              size="md"
-              className="pointer-events-none absolute -bottom-0.5 -right-0.5"
-            />
+            {(!ready || invisible !== undefined) && (
+              <PresenceDot
+                status={ready && !invisible ? "online" : "offline"}
+                size="md"
+                className="pointer-events-none absolute -bottom-0.5 -right-0.5"
+              />
+            )}
           </span>
           <span className="min-w-0 flex-1">
             <span

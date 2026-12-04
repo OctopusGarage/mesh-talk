@@ -3,6 +3,7 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useChat } from "@/store/chat";
+import { usePrivacy } from "@/store/privacy";
 import { useAuth } from "@/store/auth";
 import type { PeerInfo } from "@/lib/types";
 import { ChatApp } from "./ChatApp";
@@ -209,4 +210,43 @@ it("surfaces a native visibility read failure for the signed-in user", async () 
     owner: "alice",
     legacy: null,
   });
+});
+
+it("recovers a failed privacy read on focus and stops retrying after success", async () => {
+  let reads = 0;
+  mocks.invoke.mockImplementation(async (command) => {
+    if (command !== "get_privacy") return [];
+    if (++reads <= 2) throw new Error("Temporary privacy read failure");
+    return {
+      owner: "alice",
+      version: 2,
+      invisible: false,
+      allowed_accounts: [],
+      contacts_only: false,
+      blocked_accounts: [],
+    };
+  });
+  useAuth.setState({
+    user: { id: "alice" } as NonNullable<
+      ReturnType<typeof useAuth.getState>["user"]
+    >,
+  });
+  useChat.setState({ ready: true });
+  await mount();
+  expect(usePrivacy.getState().error).toBe("load");
+  // A settings read can start while the focus recovery callback is queued.
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+    await usePrivacy.getState().load("alice");
+  });
+  expect(reads).toBe(2);
+  expect(usePrivacy.getState().error).toBe("load");
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(usePrivacy.getState().loaded).toBe(true);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  expect(reads).toBe(3);
 });

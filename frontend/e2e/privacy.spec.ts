@@ -103,6 +103,45 @@ test("profile presence waits for the node before loading visibility", async ({
     page.getByTestId("open-profile").locator('[role="status"]'),
   ).toHaveAttribute("aria-label", "online");
 });
+test("a failed startup visibility read recovers on focus without opening settings", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      __TAURI_INTERNALS__: {
+        invoke: (c: string, a: unknown) => Promise<unknown>;
+      };
+    };
+    const ipc = host.__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = async (command, args) => {
+      if (
+        command === "get_privacy" &&
+        !sessionStorage.getItem("allowPrivacy")
+      ) {
+        sessionStorage.setItem("failedPrivacy", "1");
+        throw new Error("temporary read failure");
+      }
+      return invoke(command, args);
+    };
+  });
+  await page.getByTestId("login-username").fill("tester");
+  await page.getByTestId("login-password").fill("a strong password");
+  await page.getByTestId("login-submit").click();
+  await waitForChatShell(page);
+  await expect
+    .poll(() => page.evaluate(() => sessionStorage.getItem("failedPrivacy")))
+    .toBe("1");
+  const dot = page.getByTestId("open-profile").locator('[role="status"]');
+  await expect(dot).toHaveCount(0);
+  await page.evaluate(() => {
+    sessionStorage.setItem("allowPrivacy", "1");
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(dot).toHaveAttribute("aria-label", "online");
+});
+
 test("invisible mode requires confirmation and survives reload", async ({
   page,
 }) => {

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import { usePrivacy } from "@/store/privacy";
 import { useSettings } from "@/store/settings";
 import { useGroupVoice } from "@/store/groupVoice";
 
@@ -621,3 +622,38 @@ it.each(["my-account", "alice", "group"])(
     expect(html).not.toContain("screenshot.png");
   },
 );
+
+it("shows own presence only for the current owner's confirmed visibility", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const dot = () =>
+    host.querySelector('[data-testid="open-profile"] [role="status"]');
+  const snapshot = {
+    owner: "owner",
+    version: 2,
+    invisible: false,
+    allowed_accounts: [],
+  };
+  try {
+    usePrivacy.setState({
+      owner: "other",
+      loaded: true,
+      snapshot: { ...snapshot, owner: "other" },
+    });
+    await act(async () => root.render(createElement(Sidebar)));
+    expect(dot()).toBeNull();
+    await act(async () =>
+      usePrivacy.setState({ owner: "owner", loaded: false, snapshot: null }),
+    );
+    expect(dot()).toBeNull();
+    await act(async () => usePrivacy.setState({ loaded: true, snapshot }));
+    expect(dot()?.getAttribute("aria-label")).toBe("online");
+    await act(async () =>
+      usePrivacy.setState({ snapshot: { ...snapshot, invisible: true } }),
+    );
+    expect(dot()?.getAttribute("aria-label")).toBe("offline");
+  } finally {
+    await act(async () => root.unmount());
+    usePrivacy.getState().reset();
+  }
+});
