@@ -1,3 +1,5 @@
+import { deviceId, loadDevice } from "./device.js";
+
 async function prepareOfflineLaunch() {
   const status = document.getElementById("offline-status");
   try {
@@ -17,3 +19,10 @@ async function prepareOfflineLaunch() {
   }
 }
 prepareOfflineLaunch();
+
+const identity = document.getElementById("device-id");
+try {
+  identity.textContent = await deviceId(await loadDevice());
+} catch {
+  identity.textContent = "Device keys unavailable. Check browser storage and Ed25519/X25519 support.";
+}

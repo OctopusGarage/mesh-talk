@@ -2,7 +2,7 @@
 const scope = self.registration.scope;
 const prefix = "mesh-talk-pwa:" + scope + ":";
 const cacheName = prefix + "__SHELL_REVISION__";
-const files = ["index.html", "app.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
+const files = ["index.html", "app.js", "device.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 const urls = files.map((file) => new URL(file, scope).href);
 
 self.addEventListener("install", (event) => {

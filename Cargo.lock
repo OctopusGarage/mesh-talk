@@ -3647,6 +3647,8 @@ dependencies = [
  "aes-gcm",
  "bincode",
  "ed25519-dalek",
+ "getrandom 0.2.16",
+ "getrandom 0.4.3",
  "hex",
  "hkdf 0.12.4",
  "log",

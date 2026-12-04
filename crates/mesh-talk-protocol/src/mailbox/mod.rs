@@ -524,6 +524,7 @@ pub mod delta;
 pub mod service;
 
 /// Durable bounded spool for mailbox hosts.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod spool;
 
 /// Budgeted mailbox retrieval with atomic cursor acknowledgement.

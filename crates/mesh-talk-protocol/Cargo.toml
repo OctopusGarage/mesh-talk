@@ -15,7 +15,6 @@ test-observability = []
 mesh-identity = { version = "=0.1.0-alpha.7", package = "mesh-foundation-identity" }
 mesh-mailbox = { version = "=0.1.0-alpha.7", package = "mesh-foundation-mailbox", default-features = false }
 mesh-replication = { version = "=0.1.0-alpha.7", package = "mesh-foundation-replication" }
-mesh-storage = { version = "=0.1.0-alpha.7", package = "mesh-foundation-storage" }
 bincode.workspace = true
 serde.workspace = true
 hex.workspace = true
@@ -32,3 +31,11 @@ ed25519-dalek.workspace = true
 mesh-connect = { version = "=0.1.0-alpha.7", package = "mesh-foundation-connect", default-features = false }
 tokio.workspace = true
 tempfile.workspace = true
+
+# Browser builds obtain entropy from Web Crypto for both RNG generations.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
+getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+mesh-storage = { version = "=0.1.0-alpha.7", package = "mesh-foundation-storage" }
