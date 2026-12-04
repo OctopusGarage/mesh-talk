@@ -71,12 +71,24 @@ describe("group voice signaling", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it("reports no reachable group members before requesting a microphone", async () => {
+    const capture = vi.fn();
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: capture } });
+    useSettings.setState({ callsEnabled: true });
+    await startGroupVoice("g", "local", "owner", ["local"]);
+    expect(capture).not.toHaveBeenCalled();
+    expect(useGroupVoice.getState()).toMatchObject({
+      active: null,
+      error: "groupVoice.noPeers",
+    });
+  });
+
   it("requires current membership before microphone access", async () => {
     const capture = vi.fn();
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: capture } });
     useSettings.setState({ callsEnabled: true });
     vi.mocked(invoke).mockResolvedValue(null);
-    await startGroupVoice("g", "local", "owner", []);
+    await startGroupVoice("g", "local", "owner", ["peer"]);
     expect(capture).not.toHaveBeenCalled();
     expect(useGroupVoice.getState().active).toBeNull();
   });
@@ -93,7 +105,7 @@ describe("group voice signaling", () => {
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: capture } });
     useSettings.setState({ callsEnabled: true });
     vi.mocked(invoke).mockResolvedValue("account");
-    const start = startGroupVoice("g", "local", "owner", []);
+    const start = startGroupVoice("g", "local", "owner", ["peer"]);
     await vi.waitFor(() => expect(capture).toHaveBeenCalled());
     useSettings.setState({ callsEnabled: false });
     finish({ getTracks: () => [{ stop }] });

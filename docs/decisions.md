@@ -69,6 +69,14 @@ when adding a field, cache or native store.
 [Customization packs](CUSTOMIZATION_PACKS.md) and [privacy controls](privacy-controls.md)
 describe the feature-specific recovery behavior.
 
+## Distinguish group voice invitations from connected calls
+
+Group voice uses a quiet invitation in the conversation list and a visible join
+action in the group. Report waiting only after an announcement succeeds and
+show an active call once a peer connection is connected. Check both independent
+browser participants for advancing inbound audio samples when changing this
+flow. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
+
 ## Recover an accepted account DM when its mailbox becomes available
 
 A recipient can stay online throughout a post-office outage. The sender retains

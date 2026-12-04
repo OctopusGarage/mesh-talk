@@ -1847,6 +1847,9 @@
     "capturing": "Capturing…"
   },
   "groupVoice": {
+    "noPeers": "No other group device is reachable. Try again when another member is online with a direct connection.",
+    "starting": "Starting group voice…",
+    "waiting": "Waiting for others to join…",
     "title": "Group voice",
     "join": "Join group voice",
     "start": "Start group voice",

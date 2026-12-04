@@ -457,3 +457,109 @@ for (const scenario of [
     }
   });
 }
+
+test("two group members join from the controls, play audio both ways and end the meeting", async ({
+  browser,
+  baseURL,
+}) => {
+  const ids = ["a".repeat(32), "b".repeat(32)];
+  const group = "c".repeat(64);
+  const contexts = await Promise.all(
+    ids.map(() => browser.newContext({ permissions: ["microphone"] })),
+  );
+  try {
+    const pages = await Promise.all(
+      contexts.map((context) => context.newPage()),
+    );
+    for (const [index, page] of pages.entries()) {
+      const peer = 1 - index;
+      await page.exposeFunction(
+        "__deliverCallSignal",
+        async ({ target, payload }: Signal) => {
+          expect(target).toBe(ids[peer]);
+          await pages[peer].evaluate(
+            ([from, data]) => window.__groupVoiceHarness.signal(from, data),
+            [ids[index], payload],
+          );
+        },
+      );
+      await prepareCallMedia(page, baseURL!, ids[index]);
+      await page.evaluate(
+        async ([self, peer, group]) => {
+          const internals = Reflect.get(window, "__TAURI_INTERNALS__");
+          const original = internals.invoke;
+          internals.invoke = (
+            command: string,
+            args: { groupId: string; deviceId: string },
+          ) =>
+            command === "group_voice_member"
+              ? Promise.resolve(
+                  args.groupId === group && [self, peer].includes(args.deviceId)
+                    ? args.deviceId
+                    : null,
+                )
+              : original(command, args);
+          const path = "/e2e/call-dialog-harness.tsx";
+          window.__groupVoiceHarness = await (
+            await import(path)
+          ).mountGroupVoice(self, peer, group);
+        },
+        [ids[index], ids[peer], group],
+      );
+    }
+    await pages[0]
+      .getByRole("button", { name: /groupVoice.start|Start group voice/i })
+      .click();
+    await expect(pages[0].getByRole("status")).toContainText(
+      /groupVoice.waiting|Waiting for others/i,
+    );
+    await pages[1]
+      .getByRole("button", { name: /groupVoice.join|Join group voice/i })
+      .click();
+    for (const page of pages) {
+      await expect
+        .poll(() =>
+          page
+            .locator("audio")
+            .evaluateAll((elements) =>
+              elements.some(
+                (audio) =>
+                  audio instanceof HTMLAudioElement &&
+                  !audio.paused &&
+                  audio.currentTime > 0,
+              ),
+            ),
+        )
+        .toBe(true);
+      await expect(page.getByRole("status")).toContainText(
+        /call.inCall|In call/i,
+      );
+      const samples = () =>
+        page.evaluate(
+          async () =>
+            (await window.__callMediaHarness.stats()).audioSamples as number,
+        );
+      const first = await samples();
+      await expect.poll(samples).toBeGreaterThan(first);
+    }
+    await pages[0]
+      .getByRole("button", { name: /groupVoice.end|End meeting/i })
+      .click();
+    for (const page of pages) {
+      await expect
+        .poll(() => page.evaluate(() => window.__groupVoiceHarness.idle()))
+        .toBe(true);
+      await expect(page.locator("audio")).toHaveCount(0);
+    }
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
+
+declare global {
+  interface Window {
+    __groupVoiceHarness: Awaited<
+      ReturnType<typeof import("./call-dialog-harness").mountGroupVoice>
+    >;
+  }
+}
