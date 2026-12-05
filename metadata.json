@@ -3,7 +3,7 @@
   "checkpoint_id": "01M931X2P150SG9W9SQAR6E2YR",
   "strategy": "manual-commit",
   "branch": "fix/image-geometry-pr410",
-  "checkpoints_count": 7,
+  "checkpoints_count": 8,
   "files_touched": [
     "crates/mesh-talk-core/src/node/files.rs",
     "crates/mesh-talk-core/src/node/files/image_frame.rs",
@@ -55,6 +55,13 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
   "token_usage": {
@@ -66,14 +73,14 @@
     "subagent_tokens_complete": true
   },
   "redaction": {
-    "replacements": 2132,
+    "replacements": 6171,
     "layers": {
-      "betterleaks": 2,
+      "betterleaks": 22,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 4,
       "credentialed_uri": 2,
-      "entropy": 2922,
+      "entropy": 6941,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
