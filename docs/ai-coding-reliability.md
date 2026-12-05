@@ -783,6 +783,9 @@ cannot quiet a peer's other queued destinations. The
 [delivery runtime](../crates/mesh-talk-core/src/node/delivery_runtime.rs) owns
 peer failure pacing separately from bounded exact-destination quiet hints;
 its real relay-replacement regression keeps both prequeued events eligible.
+For account fanout, preserve each unconfirmed device’s retry across another
+device’s receipt. Exercise both ordinary journal replay and compacted state
+in the [delivery store regression](../crates/mesh-talk-core/src/node/delivery_store_tests.rs).
 
 Local admission pressure is a deferral, not remote failure or successful
 progress. Preserve learned failures while releasing only the exact reservation;

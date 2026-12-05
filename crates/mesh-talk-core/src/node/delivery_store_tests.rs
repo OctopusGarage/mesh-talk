@@ -565,6 +565,39 @@ fn account_dm_mailbox_retry_rebuilds_pending_backs_off_and_retires() {
 }
 
 #[test]
+fn account_dm_mailbox_retry_survives_sibling_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tx = outgoing_with_fanout_at(dir.path(), 7, super::super::node::now_millis());
+    let DeliveryTransaction::Outgoing { message, .. } = &mut tx else {
+        unreachable!()
+    };
+    message.destinations[1].account = message.recipient_account.clone();
+    message.destinations[1].receipt_eligible = true;
+    let id = message.logical_id;
+    let desktop = message.destinations[0].event.id;
+    let phone = message.destinations[1].event.id;
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.install_record(metadata_for(&tx).unwrap()).unwrap();
+    store.mark_delivered_for(id, desktop).unwrap();
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.admit_mailbox_retries(true, std::time::Instant::now());
+    assert!(store.claim_destination(phone, SendTrigger::RelayRecovery));
+    assert!(!store.claim_destination(desktop, SendTrigger::RelayRecovery));
+    store.outbox_records = store.limits.max_outbox_records();
+    store
+        .ensure_outbox_space(&OutboxRecord::Cancel(account_conv(), id))
+        .unwrap();
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.admit_mailbox_retries(true, std::time::Instant::now());
+    assert!(store.claim_destination(phone, SendTrigger::RelayRecovery));
+    assert!(!store.claim_destination(desktop, SendTrigger::RelayRecovery));
+    store.retire_destination(id, phone).unwrap();
+    assert!(store.mailbox_retry_deadline().is_none());
+}
+
+#[test]
 fn online_retry_requires_matching_edge_and_includes_exact_ten_day_boundary() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
@@ -681,7 +714,11 @@ fn old_compact_receipt_keeps_dedup_but_only_new_bound_record_can_project_after_r
 }
 
 fn outgoing_with_own_fanout(dir: &std::path::Path, n: u8) -> DeliveryTransaction {
-    let mut tx = outgoing(dir, n);
+    outgoing_with_fanout_at(dir, n, 100)
+}
+
+fn outgoing_with_fanout_at(dir: &std::path::Path, n: u8, clock: u64) -> DeliveryTransaction {
+    let mut tx = outgoing_at(dir, n, None, clock);
     if let DeliveryTransaction::Outgoing {
         message,
         sent,

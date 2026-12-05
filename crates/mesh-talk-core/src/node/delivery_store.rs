@@ -2620,8 +2620,13 @@ impl DeliveryStore {
             if self
                 .work_events
                 .get(&event)
-                .and_then(|id| self.messages.get(id))
-                .is_some_and(|message| message.wall_clock >= cutoff)
+                .and_then(|id| {
+                    self.messages
+                        .get(id)
+                        .map(|m| m.wall_clock)
+                        .or_else(|| self.completed.get(id).map(|m| m.wall_clock))
+                })
+                .is_some_and(|clock| clock >= cutoff)
             {
                 self.ready_destinations
                     .entry(event)
@@ -3153,13 +3158,31 @@ impl DeliveryStore {
                 }
                 if let Some(message) = self.messages.get(&completed.logical_id) {
                     for destination in &message.destinations {
-                        self.mailbox_retries.remove(destination.event.id);
                         if !completed
                             .remaining
                             .iter()
                             .any(|d| d.event_id == destination.event.id)
                         {
+                            self.mailbox_retries.remove(destination.event.id);
                             self.ready_destinations.remove(&destination.event.id);
+                        }
+                    }
+                } else if !self.files.contains_key(&completed.logical_id)
+                    && completed.wall_clock
+                        >= super::node::now_millis().saturating_sub(RETRY_WINDOW_MS)
+                {
+                    // A compacted outbox starts with completed references, without the
+                    // original Message record that normally arms each mailbox retry.
+                    for d in &completed.remaining {
+                        if d.receipt_eligible
+                            && d.account.is_some()
+                            && d.account == completed.recipient_account
+                        {
+                            self.mailbox_retries.schedule(
+                                d.event_id,
+                                std::time::Instant::now(),
+                                std::time::Duration::from_secs(3),
+                            );
                         }
                     }
                 }
@@ -3171,6 +3194,7 @@ impl DeliveryStore {
                     .completed
                     .get_mut(&id)
                     .ok_or_else(|| invalid("unknown completed delivery"))?;
+                self.mailbox_retries.remove(event);
                 self.ready_destinations.remove(&event);
                 completed.remaining.retain(|d| d.event_id != event);
                 if completed.remaining.is_empty() {
@@ -3236,6 +3260,7 @@ impl DeliveryStore {
                     && let Some(message) = self.completed.remove(&id)
                 {
                     for d in message.remaining {
+                        self.mailbox_retries.remove(d.event_id);
                         self.ready_destinations.remove(&d.event_id);
                     }
                 }
