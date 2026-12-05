@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How a live call connects",
+    "output": "site/architecture/live-calls.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "caller",
+      "type": "frontend",
+      "label": "Caller",
+      "sublabel": "Desktop app",
+      "sources": [
+        {
+          "path": "frontend/src/store/calls.ts",
+          "line": 466,
+          "end_line": 490,
+          "label": "Prepare and send offer"
+        },
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1676,
+          "end_line": 1698,
+          "label": "Signaling and media contract"
+        }
+      ]
+    },
+    {
+      "id": "callee",
+      "type": "frontend",
+      "label": "Callee",
+      "sublabel": "Desktop app",
+      "sources": [
+        {
+          "path": "frontend/src/store/calls.ts",
+          "line": 548,
+          "end_line": 577,
+          "label": "Prepare and send answer"
+        },
+        {
+          "path": "src-tauri/src/chat_commands/messaging.rs",
+          "line": 41,
+          "end_line": 63,
+          "label": "Ephemeral device signaling"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 250,
+      "label": "Authenticated signaling"
+    },
+    {
+      "from": 278,
+      "to": 411,
+      "label": "Separate media transport"
+    },
+    {
+      "from": 439,
+      "to": 486,
+      "label": "Teardown"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "caller",
+      "to": "callee",
+      "y": 182,
+      "label": "Send offer after ICE gathering",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-2",
+      "from": "callee",
+      "to": "caller",
+      "y": 225,
+      "label": "Return SDP answer with gathered ICE candidates",
+      "variant": "return"
+    },
+    {
+      "id": "step-3",
+      "from": "caller",
+      "to": "callee",
+      "y": 300,
+      "label": "Negotiate the WebRTC media path",
+      "variant": "security"
+    },
+    {
+      "id": "step-4",
+      "from": "caller",
+      "to": "callee",
+      "y": 343,
+      "label": "Send media on the negotiated path",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-5",
+      "from": "callee",
+      "to": "caller",
+      "y": 386,
+      "label": "Return media",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-6",
+      "from": "caller",
+      "to": "callee",
+      "y": 461,
+      "label": "Signal hangup when reachable",
+      "variant": "default"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Two connectivity requirements",
+      "items": [
+        "Live signaling uses an authenticated Noise connection. WebRTC must also find a permitted media path."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Local resources",
+      "items": [
+        "Hangup and timeout cancel pending negotiation and close local capture and the peer connection. Post Offices supply no TURN service."
+      ]
+    }
+  ]
+}

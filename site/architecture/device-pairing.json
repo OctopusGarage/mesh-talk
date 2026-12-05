@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How a one-time code pairs a device",
+    "locale": "en",
+    "output": "site/architecture/device-pairing.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "label": "User",
+      "sublabel": "Chooses which account to keep",
+      "type": "external",
+      "sources": [
+        {
+          "path": "docs/help/topics/link-devices.md",
+          "line": 7,
+          "end_line": 20,
+          "label": "User confirmation and account direction"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "label": "Source device",
+      "sublabel": "Keeps its account",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/help/topics/link-devices.md",
+          "line": 12,
+          "end_line": 25,
+          "label": "Code issuance and source account"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "label": "Joining device",
+      "sublabel": "Adopts the selected account",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/help/topics/link-devices.md",
+          "line": 34,
+          "end_line": 44,
+          "label": "Direct reachability and code lifetime"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 300,
+      "label": "Choose the account"
+    },
+    {
+      "from": 329,
+      "to": 424,
+      "label": "Direct enrollment"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "p0",
+      "to": "p1",
+      "label": "Request a linking code",
+      "variant": "default",
+      "y": 183
+    },
+    {
+      "id": "step-2",
+      "from": "p1",
+      "to": "p0",
+      "label": "Show one-time code",
+      "variant": "return",
+      "y": 228
+    },
+    {
+      "id": "step-3",
+      "from": "p0",
+      "to": "p2",
+      "label": "Select source and confirm switch",
+      "variant": "security",
+      "y": 273
+    },
+    {
+      "id": "step-4",
+      "from": "p2",
+      "to": "p1",
+      "label": "Join with the current code",
+      "variant": "security",
+      "y": 352
+    },
+    {
+      "id": "step-5",
+      "from": "p1",
+      "to": "p2",
+      "label": "Authorize selected account adoption",
+      "variant": "emphasis",
+      "y": 397
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Code lifetime",
+      "items": [
+        "A code expires after two minutes, is single-use and requires a working direct route, such as a shared LAN or reachable VPN."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Local login conflict",
+      "items": [
+        "If the source login name belongs to another local user on the joining computer, linking stops without replacing that user."
+      ]
+    }
+  ]
+}

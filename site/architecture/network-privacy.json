@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How network privacy gates discovery and delivery",
+    "locale": "en",
+    "output": "site/architecture/network-privacy.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "actor-0",
+      "type": "external",
+      "label": "Remote peer",
+      "sublabel": "Public or authorized",
+      "sources": [
+        {
+          "path": "docs/help/topics/privacy.md",
+          "line": 45,
+          "end_line": 53
+        }
+      ]
+    },
+    {
+      "id": "actor-1",
+      "type": "backend",
+      "label": "Local node",
+      "sublabel": "Applies device policy",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 743,
+          "end_line": 766
+        }
+      ]
+    },
+    {
+      "id": "actor-2",
+      "type": "messagebus",
+      "label": "Post Office",
+      "sublabel": "Directory and custody",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 743,
+          "end_line": 764
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 298,
+      "label": "Public discovery"
+    },
+    {
+      "from": 328,
+      "to": 422,
+      "label": "Direct admission"
+    },
+    {
+      "from": 452,
+      "to": 546,
+      "label": "Relay directions"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 183,
+      "label": "Probe for public presence",
+      "variant": "default",
+      "from": "actor-0",
+      "to": "actor-1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Disclose only within permitted scope",
+      "variant": "return",
+      "from": "actor-1",
+      "to": "actor-0"
+    },
+    {
+      "id": "step-3",
+      "y": 271,
+      "label": "Register if bridge discovery permits",
+      "variant": "security",
+      "from": "actor-1",
+      "to": "actor-2"
+    },
+    {
+      "id": "step-4",
+      "y": 351,
+      "label": "Attempt a private interaction",
+      "variant": "default",
+      "from": "actor-0",
+      "to": "actor-1"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Admit only when policy permits",
+      "variant": "security",
+      "from": "actor-1",
+      "to": "actor-0"
+    },
+    {
+      "id": "step-6",
+      "y": 475,
+      "label": "Publish if master and send allow",
+      "variant": "emphasis",
+      "from": "actor-1",
+      "to": "actor-2"
+    },
+    {
+      "id": "step-7",
+      "y": 519,
+      "label": "Return available mailbox data",
+      "variant": "return",
+      "from": "actor-2",
+      "to": "actor-1"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Visibility",
+      "items": [
+        "Invisible mode suppresses public presence. Physical-only mode limits disclosure to physical interfaces. Private interactions follow separate authorization rules."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Directory and mailbox policy",
+      "items": [
+        "The master switch gates both relay directions and public directory participation. The local node checks the receive setting before admitting incoming content. Receive-off can still incur network bytes. Directory consent is separate."
+      ]
+    }
+  ]
+}

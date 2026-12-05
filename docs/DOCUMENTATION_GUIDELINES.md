@@ -88,6 +88,27 @@ them self-contained under GitHub Pages project paths. Edit these sources rather
 than generated CSS or HTML. Application surfaces remain governed by
 [the desktop visual system](../frontend/DESIGN.md).
 
+The [Architecture gallery](../site/architecture/index.html) owns public,
+interactive explanations of the implementation. Lead with the system overview,
+follow it with a curated set of core and distinctive features, and keep feature
+diagrams discoverable by series in the catalog. Featured links reuse catalog
+pages. The network design reference
+and owning feature guides remain the behavior sources. Keep diagram definitions
+beside their standalone Archify output so the Pages build can publish the gallery
+without installing the authoring tool. Refresh a diagram when its cited behavior
+changes. Update the pinned repository revision and cited lines, then run Archify
+`finalize` for the diagram type with `--repo-root` and `--quality showcase`.
+Use a checkout whose origin resolves to the public GitHub repository for source
+links. Retain the original generated HTML and definition in the repository and
+keep local verification receipts outside `site/`.
+
+The public build applies the shared site palette and diagram navigation to a
+copy of each viewer. The gallery and fresh viewer visits start in dark mode.
+Viewer theme links and saved explicit choices take precedence. The build removes promotional and local authoring controls,
+retains source evidence and export controls, and publishes a readable copy of
+the embedded software notices alongside the gallery. Use the built site to
+preview the public presentation.
+
 The public site uses a deep blue-green ground, mint actions and generous spacing.
 Keep product imagery ahead of implementation detail: a centered introduction,
 real app previews, then communication, recovery and privacy explanations. The
@@ -220,6 +241,47 @@ manual topics by task; use the catalog as the source for search and navigation.
 Technical references keep their detailed contracts and scoped evidence rather
 than repeating the landing page's product copy. Prefer consistent terminology
 over making every document use identical prose.
+
+## Recurring architecture gallery goal
+
+Use the following goal for a periodic maintenance pass on the
+[architecture gallery](../site/architecture/index.html).
+
+```text
+Keep the Mesh-Talk architecture gallery aligned with the current implementation
+and maintained documentation. Review the project overview, the featured core
+and distinctive capabilities, and the categorized diagram catalog.
+
+1. Record the revision under review. If the previous reviewed revision is
+   available, use the intervening source and documentation changes to prioritize
+   the review. If it is unavailable, compare the current capability index and
+   owning guides with the gallery inventory.
+2. Check relevant diagrams against the current code and owning guides. Verify
+   who performs each action, arrow direction and order, permissions, prerequisites,
+   alternate paths, and what counts as completion. Distinguish confirmed issues
+   from intentional simplifications and open questions.
+3. Use Archify to fix misleading diagrams, update changed behavior or stale
+   evidence, and add diagrams for important uncovered capabilities. Reuse
+   existing pages for related explanations when that keeps the diagram clear.
+   Leave accurate diagrams in place. If there are no material gaps or errors,
+   record that outcome and finish without changing files.
+4. For each changed diagram, update the definition and its verified source
+   references, regenerate the standalone HTML, and apply the gallery maintenance
+   instructions in this guide. Check the overview, featured links and catalog
+   when adding, renaming or moving a diagram. Build the public site and run the
+   applicable discovery and browser checks. Verify that changed diagrams render
+   clearly on desktop and mobile and that cited sources remain accessible.
+5. Finish with a brief summary of the reviewed revision, diagrams added or
+   corrected, validation run and any remaining gaps. Keep review evidence in
+   ignored output or the associated PR, and use the existing review and
+   publication workflow for any release.
+```
+
+Start with the [capability index](../specifications/TODO.md), the
+[network design reference](network-design-reference.md), and the
+[architecture guide](ARCHITECTURE.md). The gallery spans several feature owners,
+so follow each diagram's references to the implementation or guide that owns
+the behavior being checked.
 
 ## Writing and maintenance rules
 

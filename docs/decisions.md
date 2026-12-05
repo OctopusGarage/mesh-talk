@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep public architecture diagrams reproducible
+
+Publish the Architecture gallery through the existing GitHub Pages build. Keep
+the source-pinned Archify definitions with their standalone HTML so publishing
+does not depend on the authoring tool. The [documentation guidelines](DOCUMENTATION_GUIDELINES.md)
+own diagram maintenance.
+
 ## Reserve inline image geometry before decoding
 
 Ordinary image messages use orientation-correct dimensions from the authenticated

@@ -26,20 +26,30 @@
   --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   --maxw: 1200px;
   --pad: clamp(1.25rem, 5vw, 3rem);
+  --reader-ink: #f6f8f6;
+  --reader-ink-2: #edf2ee;
+  --reader-ink-3: #e3ebe6;
+  --reader-line: #d2ded6;
+  --reader-line-2: #9eb6a8;
+  --reader-paper: #20362f;
+  --reader-muted: #4d675c;
+  --reader-faint: #526e60;
+  --reader-signal: #28664f;
+  --reader-signal-2: #20513f;
 }
 @media (prefers-color-scheme: light) {
   .manual {
     color-scheme: light;
-    --ink: #f6f8f6;
-    --ink-2: #edf2ee;
-    --ink-3: #e3ebe6;
-    --line: #d2ded6;
-    --line-2: #9eb6a8;
-    --paper: #20362f;
-    --muted: #4d675c;
-    --faint: #526e60;
-    --signal: #28664f;
-    --signal-2: #20513f;
+    --ink: var(--reader-ink);
+    --ink-2: var(--reader-ink-2);
+    --ink-3: var(--reader-ink-3);
+    --line: var(--reader-line);
+    --line-2: var(--reader-line-2);
+    --paper: var(--reader-paper);
+    --muted: var(--reader-muted);
+    --faint: var(--reader-faint);
+    --signal: var(--reader-signal);
+    --signal-2: var(--reader-signal-2);
   }
 }
 * {

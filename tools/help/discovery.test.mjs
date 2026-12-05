@@ -127,6 +127,35 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  assert.ok(locationSet.has(`${url}architecture/index.html`));
+  assert.match(html, /href="architecture\/index\.html"/);
+  const gallery = await readFile(join(out, "architecture/index.html"), "utf8");
+  const diagrams = [
+    ...gallery.matchAll(/href="([a-z]+(?:-[a-z]+)+)\.html"/g),
+  ].map(([, slug]) => slug);
+  const uniqueDiagrams = new Set(diagrams);
+  assert.equal(uniqueDiagrams.size, 23);
+  for (const slug of uniqueDiagrams) {
+    const diagram = await readFile(
+      join(out, "architecture", `${slug}.html`),
+      "utf8",
+    );
+    assert.match(diagram, /href="diagram-theme.css"/);
+    assert.match(diagram, /href="index.html">Architecture<\/a>/);
+    assert.match(diagram, /id="archify-source-evidence-data"/);
+    assert.match(diagram, /id="archify-software-notices"/);
+    assert.doesNotMatch(
+      diagram,
+      /<footer class="page-feedback|<a class="diagram-guide-credit|<button id="code-analysis-info"/,
+    );
+  }
+  assert.match(gallery, /href="third-party-notices.txt"/);
+  const notices = await readFile(
+    join(out, "architecture", "third-party-notices.txt"),
+    "utf8",
+  );
+  assert.match(notices, /Apache License/);
+  assert.match(notices, /JetBrains Mono/);
   for (const topic of data.topics)
     assert.ok(locationSet.has(`${url}help/${topic.id}.html`));
   for (const location of locations) {

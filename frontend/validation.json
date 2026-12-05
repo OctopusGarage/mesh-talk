@@ -1792,6 +1792,7 @@
       "id": "public-site-experience",
       "paths": [
         "site/index.html",
+        "site/architecture/",
         "site/landing.css",
         "site/site.js",
         "site/theme.css",
@@ -1822,6 +1823,7 @@
         "frontend/e2e/site-network-flow.spec.ts",
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
+        "tools/help/publish-diagrams.mjs",
         "tools/help/discovery.mjs",
         "tools/help/discovery.test.mjs",
         "frontend/e2e/site-discovery.spec.ts",
@@ -3666,6 +3668,7 @@
       "id": "public-site-experience",
       "paths": [
         "site/index.html",
+        "site/architecture/",
         "site/landing.css",
         "site/site.js",
         "site/theme.css",
@@ -3696,6 +3699,7 @@
         "frontend/e2e/site-network-flow.spec.ts",
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
+        "tools/help/publish-diagrams.mjs",
         "tools/help/discovery.mjs",
         "tools/help/discovery.test.mjs",
         "frontend/e2e/site-discovery.spec.ts",
