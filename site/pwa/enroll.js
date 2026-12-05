@@ -82,6 +82,10 @@ export async function enroll(text) {
         b.toString(16).padStart(2, "0"),
       ).join(""),
     }),
+  }).catch(() => {
+    throw new Error(
+      "Could not reach the desktop gateway over HTTPS. Check its address and certificate. For a LAN gateway, join its network and allow local network access. Retry with a fresh invitation.",
+    );
   });
   if (response.status >= 500) {
     throw new Error(

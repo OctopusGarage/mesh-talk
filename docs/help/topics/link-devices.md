@@ -140,6 +140,16 @@ specific to the browser and site where you linked them.
 3. Enter `/pwa-invite` at the node prompt. Transfer the complete invitation privately to the phone, paste it into **Desktop invitation**, and choose **Link this phone** within two minutes. An accepted invitation is consumed. If the response is lost, request a fresh invitation and retry on the same phone.
 4. Reopen the installed PWA to see the saved gateway. Clearing browser storage removes the local device keys and requires a new enrollment.
 
+For a home LAN gateway, choose a stable hostname that the phone can resolve
+on Wi-Fi. A multicast DNS name such as `desktop.local` requires both devices
+to be on a network that forwards local multicast. Configure the reverse proxy
+with a certificate trusted by the phone and valid for that exact hostname.
+Open the gateway's HTTPS origin on the phone to check DNS and certificate
+trust; an HTTP response from the gateway confirms the connection. Return to
+the PWA, allow local network access if the browser prompts, and use a fresh
+invitation. Keeping the hostname and port stable preserves the saved gateway
+URL when the desktop's LAN address changes.
+
 Browser pairing returns the account's signature on the phone's device key.
 The account signing key and desktop login credentials stay on the native node.
 

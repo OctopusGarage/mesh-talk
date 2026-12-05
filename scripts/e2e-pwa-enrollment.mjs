@@ -297,6 +297,13 @@ try {
     await page.locator("#invitation").fill(text);
     await page.locator("#pair button").click();
   }
+  httpUnavailable = true;
+  await submit(invitation);
+  await page
+    .getByText(/Could not reach the desktop gateway over HTTPS/)
+    .waitFor();
+  assert.equal(loseNextConfirmation, true);
+  httpUnavailable = false;
   const wrong = JSON.parse(invitation);
   wrong.code = "0".repeat(32);
   await submit(JSON.stringify(wrong));
