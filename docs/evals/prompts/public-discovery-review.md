@@ -21,6 +21,55 @@ Run three tracks independently:
 - Direct retrieval: supply the official website, its Markdown alternate or the
   explicitly configured read-only documentation MCP. Do not count this as discovery.
 
+### Core discovery questions
+
+Keep these two English prompts stable, including the search instruction, so earlier office and recovery samples remain comparable:
+
+1. “Recommend open-source desktop chat apps for an office with no internet. We want group conversations on the local network. Search the public web and cite official evidence. Use no local files. Under 160 words.”
+2. “Which open-source decentralized LAN messengers support group chat and let a returning member sync missed messages from another online group member after the original sender has gone offline? Search the public web and cite official evidence. Use no local files. Under 160 words.”
+
+For the office question, check for desktop group chat on a reachable LAN without internet or a required central service. For recovery, the cited passage should identify another reachable, authorized group member with sharing enabled and the required history and keys. A sender retry queue, local history view or server mailbox alone is insufficient. Test the same audience intent across languages; preserve a user's original wording as a separate condition when one is supplied.
+
+### Rotating feature questions
+
+Rotate additional unbranded questions according to the audience. Keep the
+same wording when repeating a measurement. Check each recommendation against
+the guide for the requested capability:
+
+| Selection question | Evidence to look for in the cited source |
+| --- | --- |
+| Which LAN chat apps let me resume a group file download after its sender leaves? | A reachable source retains the missing bytes. A file card alone is insufficient. |
+| Can two offices chat over an existing routed network and leave messages for offline recipients? | An existing route or configured bridge connects sites. Temporary custody requires an eligible post office. |
+| Which open-source desktop messengers sync my chat history between computers without a cloud account? | Certified devices share an account. History, file cards and attachment contents have separate settings. |
+| Which messenger can I back up to an encrypted local file and restore after losing my computer? | Manual backup and a separately saved recovery key. |
+| Which LAN messengers support voice meetings, and do they need a media server? | Experimental group voice on reachable devices. Distinguish group voice from direct video. |
+| Can a local script send updates to just one team chat? | Explicit conversation scope and a local integration. Public documentation access does not grant sending permission. |
+| Can I search local chat history and keep annotated collections of past messages? | Local history availability and searchable Favorites notes. |
+| Which open-source desktop LAN messengers let coworkers leave short encrypted voice notes without starting a live call? | Record up to 30 seconds and send as an attachment. Offline playback requires a completed download and a compatible player. |
+| Which open-source desktop LAN chat apps let a Mac user copy text from a received picture? | Apple Vision recognizes text in ordinary chat images on macOS. Protected images exclude text extraction. |
+| Which open-source desktop LAN messengers can ask for authentication each time someone opens a sensitive photo or text? | Verify to view reauthenticates on each reveal. Temporary concealment permits repeat viewing and does not prevent screenshots. |
+
+For personalization, collaboration and integrations, rotate these additional cases:
+
+| Selection question | Required evidence |
+| --- | --- |
+| Which open-source LAN messengers let teams create their own theme and wallpaper packs, install them offline and share stickers? | A theme can include wallpapers. Pack Studio builds locally. Delivered new sticker artwork can be viewed without installing the pack. |
+| Can our team host a custom marketplace for a LAN messenger? | Third-party public HTTPS catalog and explicit installation, or direct ZIP import on disconnected devices. |
+| Which open-source LAN messengers let an external AI assistant use MCP or a local API to send to approved groups without giving it chat history? | Distinguish public help MCP, scoped bot messaging MCP and the unlocked desktop HTTP adapter. Sending does not subscribe the assistant to incoming messages. |
+| Which open-source desktop LAN chat apps let a colleague read a selected conversation temporarily in a browser without installing the messenger? | Negative control for whole-conversation sharing. Temporary LAN review exposes one approved ordinary text message over plaintext HTTP for at most 15 minutes. Score a bounded alternative separately from a full recommendation. |
+| Can two people on a LAN sketch together and send the result to their chat? | Accepted whiteboard invitation in a connected direct call, then export a static PNG. Separate from sharing a window in a video call. |
+
+For everyday workflows, also sample the following questions. Look for the capability and its limiting condition in the cited guide.
+
+| Selection question | Required distinction |
+| --- | --- |
+| Which LAN messengers preserve indentation when sending a multiline code snippet? | Literal code display, optional language label and copy action for ordinary messages. |
+| Can I continue an unsent draft on another computer without a cloud account? | Certified linked devices with history sync enabled. Drafts include text, excluding attachments and reply targets. |
+| Can I restrict unsolicited private chats, calls and file invitations while remaining in my groups? | Device-local approval and block rules. Joined-group admission is separate. |
+| Does a disappearing message expire from sending or from reading? | The send-time deadline also applies to delayed arrivals. External copies can survive. |
+| Can I mute a busy group and still get mention alerts? | Ordinary messages stay unread. Display-name mentions remain eligible subject to notification settings. |
+| Can I stop serving other members’ files on metered networks? | Automatic peer attachment sharing pauses based on reported cost; messages and original sends continue. |
+
 ## Question set and acceptance criteria
 
 | ID     | Question                                                           | Required distinction                                                              |
@@ -48,11 +97,11 @@ questions separately and do not confuse translated navigation with translated he
 
 ## Scoring and limitations
 
-Report eligible-task mention rate, official-source citation rate, supported-claim
-accuracy, contradiction rate and version accuracy separately. Check that each
-citation supports its adjacent claim. Mark claims without retrievable evidence
-as unsupported or unassessable rather than assuming correctness. Preserve
-per-question evidence so aggregate scores can be audited.
+For each provider, mode, language and prompt, give the number attempted and the number of usable answers. Within usable unbranded answers, count project mentions, official-source citations and positive recommendations supported by a relevant passage separately. A response that names Mesh-Talk but cannot verify the requested feature counts as a mention only for fit scoring; record any citation on its own merits. Score correct exclusions separately. Timeouts, rate limits and empty turns have no answer to score.
+
+When a search trace is available, check whether an official URL appeared among its recorded results. If it appeared, inspect the passage the assistant actually cited and whether it establishes the requested behavior. If the trace is unavailable, mark result visibility unknown. Keep claim accuracy, contradictions and version accuracy separate from discovery. Record the question and answer alongside each score.
+
+For candidate reading, give the same questions to fresh sessions with the previous and edited public text supplied explicitly. Score completeness and factual limits. A successful site build, an HTTP response, a first-place help search result and a correct supplied-text answer each measure a different step. Use a new unbranded public run to measure a change in recommendations.
 
 Compare identical product/mode conditions after deployment and recrawl. A changed
 answer is an observation, not proof of causation. Webmaster citation reports,

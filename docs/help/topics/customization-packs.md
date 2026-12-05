@@ -10,6 +10,10 @@ Use the marketplace or a local ZIP to extend your personal libraries.
 
 These screens offer marketplace installation and **Install ZIP** for a local pack. Read the offered version and choose the appropriate install, reinstall or replace action. Installed packs can be removed from their library.
 
+## Use your own marketplace
+
+Open **Manage marketplaces** in a theme, avatar or sticker library. Preview the public HTTPS catalog URL and confirm it. The official catalog is built in; you can add up to eight more for this local user on this device. Refreshing a catalog loads its listings. You choose which packs to install, and removing a source leaves its installed packs available offline. For a disconnected team, distribute the ZIP directly. See [hosting a compatible catalog](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/CUSTOMIZATION_PACKS.md#subscribe-to-additional-marketplaces).
+
 ## Change the desktop app icon
 
 On macOS, Windows or Linux, open **Appearance & language → App icon → Browse
@@ -31,7 +35,7 @@ Appearance and wallpapers can differ with the installed library. Custom colors a
 
 ## Make your own pack
 
-Use the linked format guide and Pack Studio for supported images, ZIP layout, limits and validation. Installing a theme is not a way to run scripts or change messaging permissions.
+Use [Pack Studio](https://octopusgarage.github.io/marketplace/studio/) to build a theme, avatar or sticker ZIP from a source folder, preview the images and validate the archive locally in your browser. Your files stay on your computer. Installing a ZIP privately does not publish it to a marketplace. Installing a theme is not a way to run scripts or change messaging permissions.
 
 ## Further reference
 
