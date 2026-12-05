@@ -284,3 +284,15 @@ test("the stable required WebKit check admits only both successful partitions", 
    for (const windows of ["failure","cancelled"]) assert.equal(renderReports({windows, platforms:["ubuntu-24.04","windows-latest"]}).status,0);
    for (const windows of ["", "unknown", "in_progress"]) assert.notEqual(renderReports({windows}).status,0);
  });
+
+test("verified desktop reuse still requires fresh Linux, coverage and portable checks", () => {
+  const env = { LINUX: "success", DESKTOP_SOURCE: "verified", DESKTOP: "skipped", WINDOWS: "skipped",
+    COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success",
+    EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
+  const name = "Require complete selected UI matrices";
+  assert.equal(gate(name, env), 0);
+  for (const key of ["LINUX", "DESKTOP", "WINDOWS", "COVERAGE", "PACKS", "CHROMIUM", "PORTABLE", "FIREFOX"]) {
+    assert.notEqual(gate(name, { ...env, [key]: "failure" }), 0, key);
+  }
+  assert.notEqual(gate(name, { ...env, DESKTOP_SOURCE: "" }), 0);
+});

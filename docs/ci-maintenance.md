@@ -46,6 +46,8 @@ a draft. Retained evidence from a failed run is diagnostic; the verified-build o
 still requires successful exact-source jobs/run before authorizing reuse. The existing
 release-gates and release-reuse regressions own these producer/consumer boundaries.
 
+For candidate checks, post-merge desktop Chromium evidence and the operator rollout switch, see the [PR merge flow](pr-merge-flow.md).
+
 ## Make the cost of a change explicit
 
 Before adding a suite, fixture, dependency, platform or workflow, identify the
