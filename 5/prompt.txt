@@ -1,0 +1,10 @@
+看看这个项目有什么用https://github.com/ai-evals-course/evals-skills，analyze analyze analyze analyze analyze analyze analyze
+
+---
+
+Delegated task node:delegated-task:command%3Amcp%3Ab0fe46dc-bf8d-422c-b640-c5553fb13c3c%3Adelegate-task%3A5f38405e-dca0-4288-a7de-aa7981847bb1 [completed]:
+英文研究笔记已保存到 [tmp/evals-skills-research.md](/Users/kingsonwu/programming/OctopusGarage/mesh-talk/tmp/evals-skills-research.md)。已确认 Git 忽略该文件。本次只新增了这一份笔记，引用均固定到所查阅的上游提交。
+
+- **工作流**：已有评估流程就先审计。已有 traces 但失败模式不清楚，就先由人工审阅，代理归纳失败模式。客观规则写成代码检查，主观规则交给按失败模式设计的 LLM judge，再用留出集验证。[入口技能](https://github.com/ai-evals-course/evals-skills/blob/80d5f7b0127c7572ed9e9339937adbfd7240ffeb/skills/evals-start/SKILL.md)
+- **抽样边界**：聚类加随机抽样用于发现更多失败类型，审阅队列里的计数不能用来估算线上失败率。代理提出的标注仍需人工确认。[错误发现](https://github.com/ai-evals-course/evals-skills/blob/80d5f7b0127c7572ed9e9339937adbfd7240ffeb/skills/error-discovery/SKILL.md) · [审阅循环](https://github.com/ai-evals-course/evals-skills/blob/80d5f7b0127c7572ed9e9339937adbfd7240ffeb/skills/error-discovery/review-loop.md)
+- **落地成本**：仓库提供技能说明，由代理在目标项目生成审阅工具和评估代码。实时审阅依赖人工参与和宿主的后台能力。Judge 校准建议每种失败模式准备约 50 条通过、50 条失败的专家标注。本次结论来自源码查阅，未运行安装或评估流程。[项目 README](https://github.com/ai-evals-course/evals-skills/blob/80d5f7b0127c7572ed9e9339937adbfd7240ffeb/README.md) · [评估器验证](https://github.com/ai-evals-course/evals-skills/blob/80d5f7b0127c7572ed9e9339937adbfd7240ffeb/skills/validate-evaluator/SKILL.md)
