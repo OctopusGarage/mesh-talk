@@ -6089,6 +6089,38 @@ mod fanout_tests {
         control_metadata_setup_value::<()>(Err(NodeError::RequestConflict));
     }
 
+    async fn accept_fixture_invitation(node: &Arc<Node>, group: ConversationId) {
+        retry_control_metadata_setup(|| async {
+            // Acceptance can return StaleCursor during the read after commit.
+            // Recover that exact signed event before considering another write.
+            let accepts = node
+                .log
+                .lock()
+                .unwrap()
+                .events(&group)?
+                .into_iter()
+                .filter(|event| {
+                    event.kind == EventKind::ChannelAccept
+                        && event.author.ed25519_pub() == &node.identity.public().ed25519_pub
+                })
+                .map(|event| event.id)
+                .collect::<Vec<_>>();
+            match accepts.as_slice() {
+                [] => node.accept_channel_invite(group).await?,
+                [event] => {
+                    node.await_channel_metadata(group).await?;
+                    let projection = node.account_group_projection(group)?;
+                    assert!(projection.is_authorized(*event)?);
+                    node.distribute_channel(group, &node.channel_members(group))
+                        .await;
+                }
+                _ => panic!("fixture authored duplicate accept events"),
+            }
+            Ok(())
+        })
+        .await;
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn two_full_accept_owners_settle_signed_controls_without_replay_feedback() {
         use crate::{
@@ -6136,7 +6168,7 @@ mod fanout_tests {
             tokio::time::timeout(Duration::from_secs(20), async {
                 let group = nodes[0].create_channel_invited("settled duplex controls", vec![nodes[1].identity.public()]).await.unwrap();
                 settle_group_metadata(&nodes[1], group);
-                nodes[1].accept_channel_invite(group).await.unwrap();
+                accept_fixture_invitation(&nodes[1], group).await;
                 for node in &nodes {
                     retry_control_metadata_setup(|| node.set_channel_replica_enabled(group, true)).await;
                 }
