@@ -6037,6 +6037,29 @@ mod fanout_tests {
         }
     }
 
+    async fn retry_control_metadata_setup<T, F>(mut operation: impl FnMut() -> F) -> T
+    where
+        F: std::future::Future<Output = Result<T, NodeError>>,
+    {
+        loop {
+            if let Some(value) = control_metadata_setup_value(operation().await) {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn accept_owner_metadata_setup_retries_stale_operation_until_ready() {
+        let mut responses = [Err(NodeError::Log(LogError::StaleCursor)), Ok(42)].into_iter();
+        let value = retry_control_metadata_setup(|| {
+            std::future::ready(responses.next().expect("unexpected extra attempt"))
+        })
+        .await;
+        assert_eq!(value, 42);
+        assert!(responses.next().is_none());
+    }
+
     #[test]
     fn accept_owner_metadata_setup_preserves_ready_and_explicitly_stale_results() {
         assert_eq!(control_metadata_setup_value(Ok(())), Some(()));
@@ -6115,19 +6138,12 @@ mod fanout_tests {
                 settle_group_metadata(&nodes[1], group);
                 nodes[1].accept_channel_invite(group).await.unwrap();
                 for node in &nodes {
-                    while control_metadata_setup_value(node.set_channel_replica_enabled(group, true).await).is_none() {
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                    }
+                    retry_control_metadata_setup(|| node.set_channel_replica_enabled(group, true)).await;
                 }
                 // Both real parents can advance this source between preparation
                 // and its guarded append. Retry only that precommit rejection
                 // inside the original shared twenty-second fixture deadline.
-                loop {
-                    if control_metadata_setup_value(nodes[0].set_channel_announcement_if(group, Some("signed metadata before observation"), None, |commit| commit()).await).is_some() {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
+                retry_control_metadata_setup(|| nodes[0].set_channel_announcement_if(group, Some("signed metadata before observation"), None, |commit| commit())).await;
                 phase.set("authenticated duplex warmup");
                 // Explicit authenticated warmup is not the measured oracle: each
                 // full parent must serve the real session in both directions.
