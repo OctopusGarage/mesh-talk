@@ -2624,6 +2624,12 @@ without extending the measured deadline or warming away the required cold work.
 
 ### Test deadlines and workload size
 
+When a maintenance owner derives its next eligible time from measured SQL cost,
+a paused-clock functional test should advance to the deadline the owner armed.
+Bound the number of polls by fixture size and assert the required work occurred.
+The post-office regression `actual_role_gc_supplies_free_pages_for_physical_progress`
+checks two vacuum attempts, page reclamation and pacing between slices.
+
 A progressing serial test partition can exhaust its job watchdog without a hung
 case. Equal case counts do not imply equal cost when a runner groups cases by
 worker options before sharding. The [Chromium inventory owner](../scripts/evals/chromium-evidence.mjs)
