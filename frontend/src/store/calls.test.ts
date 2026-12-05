@@ -1323,6 +1323,36 @@ describe("non-trickle ICE preparation ownership", () => {
   afterEach(() => vi.useRealTimers());
 
   for (const kind of ["offer", "answer"] as const) {
+    it(`releases ${kind} capture when a site configuration lookup outlives its call`, async () => {
+      let grant!: (servers: RTCIceServer[]) => void;
+      invoke.mockImplementation((command) =>
+        command === "call_ice_servers"
+          ? new Promise<RTCIceServer[]>((resolve) => {
+              grant = resolve;
+            })
+          : Promise.resolve(),
+      );
+      const stop = vi.fn();
+      getUserMedia.mockResolvedValueOnce({
+        getTracks: () => [{ stop }],
+        getVideoTracks: () => [],
+      });
+      const pending = begin(kind);
+      await vi.advanceTimersByTimeAsync(0);
+      const callId = replaceCurrentCall();
+      grant([]);
+      await pending;
+      expect(stop).toHaveBeenCalledOnce();
+      expect(peers).toHaveLength(0);
+      expect(useCalls.getState()).toMatchObject({
+        phase: "incoming",
+        peerId: "carol",
+        callId,
+        localStream: null,
+      });
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
     it(`gives ${kind} ICE gathering its own budget after a cold issuer lookup`, async () => {
       let grant!: (servers: RTCIceServer[]) => void;
       invoke.mockImplementation((cmd) =>
