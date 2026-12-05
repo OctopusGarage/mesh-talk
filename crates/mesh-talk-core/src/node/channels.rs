@@ -6115,7 +6115,9 @@ mod fanout_tests {
                 settle_group_metadata(&nodes[1], group);
                 nodes[1].accept_channel_invite(group).await.unwrap();
                 for node in &nodes {
-                    node.set_channel_replica_enabled(group, true).await.unwrap();
+                    while control_metadata_setup_value(node.set_channel_replica_enabled(group, true).await).is_none() {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
                 }
                 // Both real parents can advance this source between preparation
                 // and its guarded append. Retry only that precommit rejection
