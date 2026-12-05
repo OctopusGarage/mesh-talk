@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M92DM77KNPDM2989G6Q9Z8ME",
+  "session_id": "01a23ecf-ab1a-7e90-8c7d-74486df329ea",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T06:17:59.038562Z",
+  "branch": "perf/idle-evidence",
+  "checkpoints_count": 4,
+  "save_step_count": 6,
+  "files_touched": [],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "53d6959ea98e",
+  "checkpoint_transcript_start": 2776,
+  "transcript_lines_at_start": 2776,
+  "compact_transcript_start": 460,
+  "token_usage": {
+    "input_tokens": 53399,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 15702144,
+    "output_tokens": 21819,
+    "api_call_count": 82,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 43,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 2,
+      "entropy": 46,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 33
+  }
+}
