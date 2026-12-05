@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { findEvidence } from "../ci/verified-desktop-ui.mjs";
+
+const repo = "OctopusGarage/mesh-talk";
+const [before, after, head, candidate, tree] = "abcde".split("").map(key => key.repeat(40));
+const now = Date.now();
+function fixture() {
+  const run = { id: 42, run_attempt: 2, status: "completed", conclusion: "success",
+    repository: { full_name: repo }, head_repository: { full_name: repo },
+    head_sha: head, event: "pull_request", path: ".github/workflows/e2e-ui.yml", created_at: new Date(now).toISOString() };
+  const receipt = { name: `Verified desktop UI for PR 10 at ${candidate}`, conclusion: "success" };
+  const pr = { number: 10, merged_at: run.created_at, merge_commit_sha: after,
+    head: { sha: head, repo: run.head_repository }, base: { ref: "main", repo: run.repository } };
+  const jobs = { total_count: 2, jobs: [
+    { name: "Playwright UI E2E", run_attempt: 2, conclusion: "success", steps: [receipt] },
+    { name: "Chromium portable evidence", run_attempt: 1, conclusion: "success" },
+  ] };
+  const commit = { sha: candidate, parents: [{ sha: before }, { sha: head }], tree: { sha: tree } };
+  const artifact = { name: "chromium-portable-validated-1", expired: false };
+  const api = new Map([
+    [`git/commits/${after}`, { sha: after, parents: [{ sha: before }], tree: { sha: tree } }],
+    [`commits/${after}/pulls?per_page=100`, [pr]],
+    [`actions/workflows/e2e-ui.yml/runs?event=pull_request&head_sha=${head}&per_page=1`, { workflow_runs: [run] }],
+    ["actions/runs/42/jobs?filter=latest&per_page=100", jobs],
+    [`git/commits/${candidate}`, commit],
+    ["actions/runs/42/artifacts?name=chromium-portable-validated-1", { total_count: 1, artifacts: [artifact] }],
+  ]);
+  return { pr, run, receipt, jobs, commit, artifact, resolve: () => findEvidence({ repo, before, after, now,
+    read: path => { assert.ok(api.has(path), path); return api.get(path); } }) };
+}
+test("same-tree squash retains the PR run and the actual collector attempt", async () => {
+  assert.equal(await fixture().resolve(), `https://github.com/${repo}/actions/runs/42/attempts/2`);
+});
+for (const [reason, invalidate] of Object.entries({
+  "wrong base": f => { f.commit.parents[0].sha = after; },
+  "wrong head": f => { f.commit.parents[1].sha = before; },
+  "different tree": f => { f.commit.tree.sha = head; },
+  "fork": f => { f.pr.head.repo = { full_name: "fork/repo" }; },
+  "different merge": f => { f.pr.merge_commit_sha = head; },
+  "stale run": f => { f.run.created_at = new Date(now - 86400001).toISOString(); },
+  "new run pending": f => { f.run.status = "queued"; },
+  "failed workflow": f => { f.run.conclusion = "failure"; },
+  "unrelated workflow": f => { f.run.path = "other"; },
+  "skipped receipt": f => { f.receipt.conclusion = "skipped"; },
+  "other PR": f => { f.pr.number++; },
+  "older gate": f => { f.jobs.jobs[0].run_attempt--; },
+  "truncated listing": f => { f.jobs.total_count++; },
+  "expired evidence": f => { f.artifact.expired = true; },
+})) {
+  test(`rejects ${reason}`, async () => {
+    const f = fixture();
+    invalidate(f);
+    await assert.rejects(f.resolve());
+  });
+}

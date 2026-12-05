@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reuse desktop Chromium evidence after verified squash merges
+
+Keep a main push acceptance gate. A recent, successful full PR UI run may supply
+desktop Chromium results when the checked-out candidate has the exact merged tree
+and expected parents. Start in audit mode and retain fresh main coverage and release
+checks. The [PR merge flow](pr-merge-flow.md) owns rollout and recovery.
+
 ## Keep public architecture diagrams reproducible
 
 Publish the Architecture gallery through the existing GitHub Pages build. Keep
