@@ -10,6 +10,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
 | [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
+| [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
 
 ## Post-office performance
 
@@ -129,6 +130,43 @@ Set a goal to bring Mesh Talk's documentation and implementation into agreement 
 5. Run the affected checks. Verify paths and heading anchors, exercise changed instructions where feasible, and run help, structural or behavior tests as applicable. Recheck each fix and search other entry points for the same discrepancy. Finish when a follow-up pass finds no further evidence-backed corrections in the reviewed scope. If coverage or runtime evidence is incomplete, identify what remains and where the next run should resume.
 6. Commit verified, task-owned changes on requirements-work. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
 ```
+
+## Architecture diagram maintenance
+
+```text
+Set a goal to keep the Mesh-Talk architecture gallery aligned with the current implementation
+and maintained documentation. Review the project overview, the featured core
+and distinctive capabilities, and the categorized diagram catalog.
+
+1. Record the revision under review. If the previous reviewed revision is
+   available, use the intervening source and documentation changes to prioritize
+   the review. If it is unavailable, compare the current capability index and
+   owning guides with the gallery inventory.
+2. Check relevant diagrams against the current code and owning guides. Verify
+   who performs each action, arrow direction and order, permissions, prerequisites,
+   alternate paths, and what counts as completion. Distinguish confirmed issues
+   from intentional simplifications and open questions.
+3. Use Archify to fix misleading diagrams, update changed behavior or stale
+   evidence, and add diagrams for important uncovered capabilities. Reuse
+   existing pages for related explanations when that keeps the diagram clear.
+   Leave accurate diagrams in place. If there are no material gaps or errors,
+   record that outcome and finish without changing files.
+4. For each changed diagram, update the definition and its verified source
+   references, regenerate the standalone HTML, and apply the gallery maintenance
+   instructions in docs/DOCUMENTATION_GUIDELINES.md. Check the overview, featured links and catalog
+   when adding, renaming or moving a diagram. Build the public site and run the
+   applicable discovery and browser checks. Verify that changed diagrams render
+   clearly on desktop and mobile and that cited sources remain accessible.
+5. Finish with a brief summary of the reviewed revision, diagrams added or
+   corrected, validation run and any remaining gaps. Keep review evidence in
+   ignored output or the associated PR, and use the existing review and
+   publication workflow for any release.
+```
+
+Start with the [capability index](../../../specifications/TODO.md), the
+[network design reference](../../network-design-reference.md), and the
+[architecture guide](../../ARCHITECTURE.md). Follow each diagram's references
+to the implementation or guide that owns the behavior being checked.
 
 ## Improve discovery in AI assistants (GEO)
 
