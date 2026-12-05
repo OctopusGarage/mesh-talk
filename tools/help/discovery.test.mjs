@@ -143,6 +143,14 @@ test("public site builds share the manual and honor a custom project subpath", a
     assert.match(diagram, /href="diagram-theme.css"/);
     assert.match(diagram, /href="index.html">Architecture<\/a>/);
     assert.match(diagram, /id="archify-source-evidence-data"/);
+    assert.match(
+      diagram,
+      /Mesh-Talk removed unused Archify drilldown navigation/,
+    );
+    assert.doesNotMatch(
+      diagram,
+      /function (?:navigateToParent|hrefWithFrom|renderDrilldowns)\(/,
+    );
     assert.match(diagram, /id="archify-software-notices"/);
     assert.doesNotMatch(
       diagram,

@@ -99,7 +99,10 @@ without installing the authoring tool. Refresh a diagram when its cited behavior
 changes. Update the pinned repository revision and cited lines, then run Archify
 `finalize` for the diagram type with `--repo-root` and `--quality showcase`.
 Use a checkout whose origin resolves to the public GitHub repository for source
-links. Retain the original generated HTML and definition in the repository and
+links. After Archify verifies the generated file, run
+\`node tools/help/prepare-diagram.mjs site/architecture/<diagram>.html\` to remove
+unused drilldown navigation. The gallery and diagram header own navigation.
+Retain the prepared HTML and definition in the repository and
 keep local verification receipts outside `site/`.
 
 The public build applies the shared site palette and diagram navigation to a

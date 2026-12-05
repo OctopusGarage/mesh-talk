@@ -1,5 +1,6 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { prepareDiagram } from "./prepare-diagram.mjs";
 
 const noticeData =
   /<script type="application\/json" id="archify-software-notices">([^<]+)<\/script>/;
@@ -26,6 +27,9 @@ export async function publishDiagrams(sourceDir, destination) {
   const pages = await Promise.all(
     diagrams.map(async (name) => {
       const source = await readFile(join(sourceDir, name), "utf8");
+      if (prepareDiagram(source) !== source) {
+        throw Error("Prepare the committed diagram before publishing: " + name);
+      }
       const notice = source.match(noticeData);
       if (
         !notice ||
