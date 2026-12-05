@@ -10,6 +10,26 @@ import { join, resolve } from "node:path";
 import { writeFile } from "node:fs/promises";
 
 const run = promisify(execFile);
+async function checkRepliesUntil(page, matches, advance) {
+  const deadline = Date.now() + 90000;
+  while (!(await matches())) {
+    assert.ok(
+      Date.now() < deadline,
+      "Expected mail through the selected office",
+    );
+    if (advance) await advance();
+    await page.getByText("Check post-office replies", { exact: true }).click();
+    await page.waitForFunction(
+      () => !document.getElementById("pull-mail").disabled,
+    );
+    assert.equal(
+      await page.locator("#office-status").innerText(),
+      "Post-office check complete.",
+    );
+    if (!(await matches())) await new Promise((done) => setTimeout(done, 1000));
+  }
+}
+
 export async function verifyNativeOffice({
   page,
   origin,
@@ -107,10 +127,10 @@ export async function verifyNativeOffice({
         try {
           const reply = await fetch(url + req.url, {
             method: req.method,
-            headers: { "Content-Type": "application/json" },
-            body: Buffer.concat(chunks),
+            headers: req.headers,
+            ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
           });
-          res.writeHead(reply.status, { "Content-Type": "application/json" });
+          res.writeHead(reply.status, Object.fromEntries(reply.headers));
           res.end(Buffer.from(await reply.arrayBuffer()));
         } catch {
           res.writeHead(502);
@@ -142,56 +162,66 @@ export async function verifyNativeOffice({
       peerLines,
       /(account message sent|account send failed:.*)/,
     ).then((msg) => assert.equal(msg, "account message sent"));
-    const deadline = Date.now() + 90000;
-    while (Date.now() < deadline) {
-      await bridge();
-      await page
-        .getByText("Check post-office replies", { exact: true })
-        .click();
-      await page.waitForFunction(
-        () => !document.getElementById("pull-mail").disabled,
-      );
-      assert.equal(
-        await page.locator("#office-status").innerText(),
-        "Post-office check complete.",
-      );
-      if (
-        await page
-          .getByText("Reply through native post office", { exact: true })
-          .count()
-      )
-        break;
-      await new Promise((r) => setTimeout(r, 1000));
-    }
-    assert.equal(
-      await page
-        .getByText("Reply through native post office", { exact: true })
-        .count(),
-      1,
-    );
+    const federatedReply = page.getByText("Reply through native post office", {
+      exact: true,
+    });
+    await checkRepliesUntil(page, () => federatedReply.isVisible(), bridge);
+    assert.equal(await federatedReply.count(), 1);
     // Pull the destination receipt through the same two offices. The browser
     // retains the queued event until the receipt's immutable binding verifies.
     const received = page
       .locator("#reply-list li.own")
       .filter({ hasText: "Offline custody via public office" });
-    const receiptDeadline = Date.now() + 90000;
-    while (
-      Date.now() < receiptDeadline &&
-      !(await received.innerText()).includes("Delivered")
-    ) {
-      await bridge();
-      await page
-        .getByText("Check post-office replies", { exact: true })
-        .click();
-      await page.waitForFunction(
-        () => !document.getElementById("pull-mail").disabled,
-      );
-      if (!(await received.innerText()).includes("Delivered"))
-        await new Promise((r) => setTimeout(r, 1000));
-    }
-    assert.match(await received.innerText(), /Delivered/);
+    await checkRepliesUntil(
+      page,
+      async () => (await received.innerText()).includes("Delivered"),
+      bridge,
+    );
     console.log(
       "Passed bidirectional browser / public office / native post office / native recipient relay.",
+    );
+
+    // Select the native office directly. No bridge rounds or desktop HTTP
+    // requests are needed for custody, replies, or recipient confirmation.
+    await page.locator("#office-url").fill(local);
+    await page.locator("#office-key").fill(identity.publicKey);
+    await page
+      .getByText("Verify and save post office", { exact: true })
+      .click();
+    await page
+      .getByText("Verified post office at " + local, { exact: true })
+      .waitFor();
+    await page.locator("#message-text").fill("Direct native office delivery");
+    await page.getByRole("button", { name: "Queue message" }).click();
+    const sent = page
+      .locator("#reply-list li.own")
+      .filter({ hasText: "Direct native office delivery" });
+    await sent.waitFor();
+    await page.getByText("Deposit pending messages", { exact: true }).click();
+    await page
+      .getByText("Post office confirmed custody of 1 message(s).")
+      .waitFor();
+    await readMatch(peerLines, /(Direct native office delivery)/);
+    peer.stdin.write(
+      "/account-msg " + account + " Direct native office reply\n",
+    );
+    assert.equal(
+      await readMatch(
+        peerLines,
+        /(account message sent|account send failed:.*)/,
+      ),
+      "account message sent",
+    );
+    const reply = page.getByText("Direct native office reply", { exact: true });
+    await checkRepliesUntil(
+      page,
+      async () =>
+        (await reply.isVisible()) &&
+        (await sent.innerText()).includes("Delivered"),
+    );
+    assert.equal(await reply.count(), 1);
+    console.log(
+      "Passed direct browser / native post-office two-way delivery with the desktop gateway unavailable.",
     );
   } finally {
     if (relay.exitCode === null && relay.signalCode === null)
