@@ -1472,10 +1472,20 @@ function requireDigest(value) {
 export function macShardAttempts(pages, env) {
   const producer = Number(archiveProducerAttempt(env, "MESH_MACOS_PRODUCER_ATTEMPT"));
   const current = Number(env.GITHUB_RUN_ATTEMPT);
-  const jobs = pages.flatMap(page => page.jobs);
+  assert.ok(Array.isArray(pages) && pages.length > 0, "Expected paginated GitHub jobs");
+  const jobs = pages.flatMap(page => {
+    assert.ok(Array.isArray(page?.jobs), "Invalid GitHub jobs page");
+    assert.ok(page.jobs.every(job => typeof job?.name === "string"), "Invalid GitHub job entry");
+    return page.jobs;
+  });
+  for (const page of pages) {
+    if (page.total_count !== undefined)
+      assert.equal(jobs.length, page.total_count, "Incomplete GitHub jobs response");
+  }
   return archiveProfile("macos-remaining").partitions.map(shard => {
     const name = `macOS remaining tests (${shard}/2)`;
     const candidates = jobs.filter(job => job.name === name);
+    assert.ok(candidates.length > 0, `Missing jobs for ${name}`);
     const latest = Math.max(...candidates.map(job => job.run_attempt));
     assert.ok(Number.isSafeInteger(latest) && latest >= producer && latest <= current, `Invalid attempt for ${name}`);
     const winners = candidates.filter(job => job.run_attempt === latest);
