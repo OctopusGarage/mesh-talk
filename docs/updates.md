@@ -235,6 +235,8 @@ tracks upstream fixes and publishes the corresponding sources. Measure the
 compressed and installed delta for each candidate. The Noble test build added
 about 27.7 MB compressed and 145 MiB installed for WebKitGTK, JavaScriptCore
 and the GStreamer libraries/plugins. Exercise cold plugin discovery and verify
+that the WebKit media process resolves the same private codec-parser library
+as the plugin scanner after loading distribution plugins. Verify decoded video,
 simultaneous recording, playback, sustained bidirectional packets and device
 release through the installed desktop before accepting a runtime update.
 

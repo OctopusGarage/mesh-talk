@@ -60,6 +60,7 @@ prefix = sys.argv[2]
 dest = root / prefix.lstrip("/")
 app = root / "usr/bin/mesh-talk"
 gst = "/opt/mesh-gst-1.26.11"
+plugin_hosts = {"gst-plugin-scanner", "WebKitWebProcess", "WebKitGPUProcess"}
 for f in [app, *dest.rglob("*"), *(root / gst.lstrip("/")).rglob("*")]:
     if not f.is_file() or f.is_symlink():
         continue
@@ -74,9 +75,9 @@ for f in [app, *dest.rglob("*"), *(root / gst.lstrip("/")).rglob("*")]:
         gst + "/lib",
         *(p for p in rpath.split(":") if p and p.startswith("$ORIGIN")),
     ]
-    # System plugin dependencies also load inside the private scanner. Its
-    # transitive search path must resolve their GStreamer ABI consistently.
-    flags = ["--force-rpath"] if f.name == "gst-plugin-scanner" else []
+    # Distribution plugins load transitive GStreamer dependencies during both
+    # discovery and playback. Keep the private ABI first in each plugin host.
+    flags = ["--force-rpath"] if f.name in plugin_hosts else []
     subprocess.run(
         ["patchelf", *flags, "--set-rpath", ":".join(dict.fromkeys(search)), str(f)],
         check=True,
