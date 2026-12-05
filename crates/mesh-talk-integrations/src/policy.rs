@@ -170,13 +170,19 @@ impl GrantRegistry {
             rate: HashMap::new(),
         })
     }
-    fn persist(&mut self) -> Result<(), IntegrationError> {
-        let snapshot = Snapshot {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
             version: 1,
             account_id: self.account_id.clone(),
             grants: self.grants.clone(),
             audit: self.audit.clone(),
-        };
+        }
+    }
+    #[cfg(test)]
+    fn persist(&mut self) -> Result<(), IntegrationError> {
+        self.commit_snapshot(self.snapshot())
+    }
+    fn commit_snapshot(&mut self, snapshot: Snapshot) -> Result<(), IntegrationError> {
         let encoded = serde_json::to_vec(&snapshot).map_err(|_| storage_error())?;
         // Include record/header overhead so every accepted snapshot can reopen.
         if encoded.len().saturating_add(128) > MAX_STORE_BYTES {
@@ -194,6 +200,8 @@ impl GrantRegistry {
             self.poisoned = true;
             return Err(storage_error());
         }
+        self.grants = snapshot.grants;
+        self.audit = snapshot.audit;
         Ok(())
     }
     pub fn create(&mut self, spec: GrantSpec) -> Result<IssuedGrant, IntegrationError> {
@@ -215,10 +223,11 @@ impl GrantRegistry {
         for destination in &spec.destinations {
             destination.validate()?;
         }
-        self.grants.retain(|grant| grant.expires_at_ms > now_ms());
-        self.rate
-            .retain(|id, _| self.grants.iter().any(|grant| &grant.id == id));
-        if self.grants.len() >= MAX_GRANTS {
+        let mut snapshot = self.snapshot();
+        snapshot
+            .grants
+            .retain(|grant| grant.expires_at_ms > now_ms());
+        if snapshot.grants.len() >= MAX_GRANTS {
             return Err(IntegrationError::new(
                 "CAPACITY_EXCEEDED",
                 "Too many active integration grants",
@@ -233,43 +242,50 @@ impl GrantRegistry {
             expires_at_ms: spec.expires_at_ms,
             token_hash: token_hash(&token),
         };
-        self.grants.push(grant.clone());
-        self.push_audit(AuditEntry {
-            at_ms: now_ms(),
-            action: "grant.create".into(),
-            client_id: grant.client_id.clone(),
-            destination: None,
-            operation_id: None,
-            message_id: None,
-        });
-        if let Err(error) = self.persist() {
-            self.grants.pop();
-            return Err(error);
-        }
+        snapshot.grants.push(grant.clone());
+        Self::push_audit(
+            &mut snapshot.audit,
+            AuditEntry {
+                at_ms: now_ms(),
+                action: "grant.create".into(),
+                client_id: grant.client_id.clone(),
+                destination: None,
+                operation_id: None,
+                message_id: None,
+            },
+        );
+        self.commit_snapshot(snapshot)?;
+        self.rate
+            .retain(|id, _| self.grants.iter().any(|grant| &grant.id == id));
         Ok(IssuedGrant { grant, token })
     }
     pub fn revoke(&mut self, id: &str) -> Result<(), IntegrationError> {
         if self.poisoned {
             return Err(storage_error());
         }
-        let client = self
+        let mut snapshot = self.snapshot();
+        let client = snapshot
             .grants
             .iter()
             .find(|grant| grant.id == id)
             .map(|grant| grant.client_id.clone());
-        self.grants.retain(|grant| grant.id != id);
+        snapshot.grants.retain(|grant| grant.id != id);
         if let Some(client_id) = client {
-            self.push_audit(AuditEntry {
-                at_ms: now_ms(),
-                action: "grant.revoke".into(),
-                client_id,
-                destination: None,
-                operation_id: None,
-                message_id: None,
-            });
+            Self::push_audit(
+                &mut snapshot.audit,
+                AuditEntry {
+                    at_ms: now_ms(),
+                    action: "grant.revoke".into(),
+                    client_id,
+                    destination: None,
+                    operation_id: None,
+                    message_id: None,
+                },
+            );
         }
+        self.commit_snapshot(snapshot)?;
         self.rate.remove(id);
-        self.persist()
+        Ok(())
     }
     pub fn list(&self) -> Result<Vec<Grant>, IntegrationError> {
         if self.poisoned {
@@ -312,12 +328,12 @@ impl GrantRegistry {
         }
         Ok(grant.clone())
     }
-    fn push_audit(&mut self, entry: AuditEntry) {
+    fn push_audit(audit: &mut Vec<AuditEntry>, entry: AuditEntry) {
         let cutoff = now_ms().saturating_sub(7 * 24 * 60 * 60 * 1000);
-        self.audit.retain(|entry| entry.at_ms >= cutoff);
-        self.audit.push(entry);
-        if self.audit.len() > 256 {
-            self.audit.remove(0);
+        audit.retain(|entry| entry.at_ms >= cutoff);
+        audit.push(entry);
+        if audit.len() > 256 {
+            audit.remove(0);
         }
     }
     pub(crate) fn record_send(
@@ -328,20 +344,24 @@ impl GrantRegistry {
         message_id: String,
         duplicate: bool,
     ) -> Result<(), IntegrationError> {
-        self.push_audit(AuditEntry {
-            at_ms: now_ms(),
-            action: if duplicate {
-                "message.retry"
-            } else {
-                "message.accept"
-            }
-            .into(),
-            client_id: client_id.into(),
-            destination: Some(destination.clone()),
-            operation_id: Some(operation_id),
-            message_id: Some(message_id),
-        });
-        self.persist()
+        let mut snapshot = self.snapshot();
+        Self::push_audit(
+            &mut snapshot.audit,
+            AuditEntry {
+                at_ms: now_ms(),
+                action: if duplicate {
+                    "message.retry"
+                } else {
+                    "message.accept"
+                }
+                .into(),
+                client_id: client_id.into(),
+                destination: Some(destination.clone()),
+                operation_id: Some(operation_id),
+                message_id: Some(message_id),
+            },
+        );
+        self.commit_snapshot(snapshot)
     }
     pub(crate) fn audit(&self) -> Result<Vec<AuditEntry>, IntegrationError> {
         if self.poisoned {
@@ -425,27 +445,33 @@ mod tests {
         };
         let mut registry = GrantRegistry::open(&path, "pw", &account).unwrap();
         for index in 0..30 {
-            registry.push_audit(AuditEntry {
-                at_ms: now_ms() + index,
-                action: "message.accept".into(),
-                client_id: "desktop-local-agent".into(),
-                destination: Some(destination.clone()),
-                operation_id: Some("private-retry-id".into()),
-                message_id: Some("private-message-id".into()),
-            });
+            GrantRegistry::push_audit(
+                &mut registry.audit,
+                AuditEntry {
+                    at_ms: now_ms() + index,
+                    action: "message.accept".into(),
+                    client_id: "desktop-local-agent".into(),
+                    destination: Some(destination.clone()),
+                    operation_id: Some("private-retry-id".into()),
+                    message_id: Some("private-message-id".into()),
+                },
+            );
         }
         for (client, action) in [
             ("other-agent", "message.accept"),
             ("desktop-local-agent", "grant.create"),
         ] {
-            registry.push_audit(AuditEntry {
-                at_ms: now_ms(),
-                action: action.into(),
-                client_id: client.into(),
-                destination: Some(destination.clone()),
-                operation_id: None,
-                message_id: None,
-            });
+            GrantRegistry::push_audit(
+                &mut registry.audit,
+                AuditEntry {
+                    at_ms: now_ms(),
+                    action: action.into(),
+                    client_id: client.into(),
+                    destination: Some(destination.clone()),
+                    operation_id: None,
+                    message_id: None,
+                },
+            );
         }
         registry.persist().unwrap();
         drop(registry);
@@ -619,10 +645,28 @@ mod bound_tests {
                 expires_at_ms: now_ms() + 60000,
             })
             .unwrap();
-        let mut oversized = issued.grant.clone();
-        oversized.client_id = "x".repeat(3 * 1024 * 1024);
-        registry.grants.push(oversized);
-        assert_eq!(registry.persist().unwrap_err().code, "CAPACITY_EXCEEDED");
+        let before = serde_json::to_value(registry.audit().unwrap()).unwrap();
+        let error = registry
+            .record_send(
+                &issued.grant.client_id,
+                &issued.grant.destinations[0],
+                "x".repeat(MAX_STORE_BYTES),
+                "message".into(),
+                false,
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "CAPACITY_EXCEEDED");
+        assert_eq!(
+            serde_json::to_value(registry.audit().unwrap()).unwrap(),
+            before
+        );
+        drop(registry);
+        let reopened =
+            GrantRegistry::open(&directory.path().join("grants"), "pw", &"ab".repeat(16)).unwrap();
+        assert_eq!(
+            serde_json::to_value(reopened.audit().unwrap()).unwrap(),
+            before
+        );
     }
     #[test]
     fn creating_a_grant_retires_expired_rate_buckets() {

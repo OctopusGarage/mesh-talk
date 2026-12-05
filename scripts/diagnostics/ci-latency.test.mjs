@@ -261,7 +261,7 @@ test("browser and native dependency installation use the same Linux-only prepara
 test("only auxiliary diagnostic transport is optional; acceptance artifacts stay mandatory", () => {
   const optional = {
     "check-health.yml": ["health-diagnostics-", "frontend-coverage-"],
-    "ci.yml": ["runner-storage-", "native-crash-linux-", "linux-idle-resources-", "test-timing-", "macos-remaining-producer-log-"],
+    "ci.yml": ["runner-storage-", "native-crash-linux-", "test-timing-", "macos-remaining-producer-log-"],
     "linux-workspace-consumer.yml": ["native-crash-linux-", "runner-storage-"],
     "sanitizers.yml": ["runner-storage-", "asan-build-diagnostics-"],
     "mutants.yml": ["runner-storage-"],
@@ -277,17 +277,50 @@ test("only auxiliary diagnostic transport is optional; acceptance artifacts stay
       const artifact = block.match(/^          name: (.+)$/mu)?.[1];
       assert.ok(artifact, `${file}: upload must declare its artifact role`);
       const prefix = optional[file]?.find(prefix => artifact.startsWith(prefix));
-      if (prefix) assert.match(block, /^        continue-on-error: true$/mu, `${file}: ${artifact}`);
+      if (artifact.startsWith("linux-idle-resources-")) {
+        assert.match(block, /id: idle_artifact/);
+        assert.match(block, /continue-on-error: true/);
+        assert.match(block, /if-no-files-found: error/);
+      }
+      else if (prefix) assert.match(block, /^        continue-on-error: true$/mu, `${file}: ${artifact}`);
       else assert.doesNotMatch(block, /^        continue-on-error:/mu, `${file}: ${artifact} is mandatory`);
       if (prefix) seen.push(`${file}:${prefix}`);
     }
   }
   // A declared diagnostic role may appear in both a baseline and its workers.
   assert.deepEqual([...new Set(seen)].sort(), Object.entries(optional).flatMap(([file, prefixes]) => prefixes.map(prefix => `${file}:${prefix}`)).sort());
+  const idle = step(read("ci.yml"), "Measure Linux headless idle resources");
+  assert.match(idle, /python3 -B scripts\/evals\/resource_benchmark.py target\/debug\/mesh-talk-node/);
+  assert.match(idle, /continue-on-error: true/);
+  const producer = workflowJob(read("ci.yml"), "checks");
+  const collector = workflowJob(read("ci.yml"), "checks-linux");
+  const resourceGate = step(collector, "Require Linux idle measurement and evidence");
+  assert.ok(collector.indexOf("Collect exact Linux default and ignored execution") < collector.indexOf("Require Linux idle measurement and evidence"));
+  for (const [metric, output, id] of [
+    ["CALIBRATION", "idleCalibration", "idle_calibration"],
+    ["MEASUREMENT", "idleMeasurement", "idle_resources"],
+    ["ARTIFACT", "idleArtifact", "idle_artifact"],
+  ]) {
+    assert.ok(producer.includes(`${output}: \${{ steps.${id}.outcome }}`));
+    assert.ok(resourceGate.includes(`${metric}: \${{ needs.checks.outputs.${output} }}`));
+    const values = { CALIBRATION: "success", MEASUREMENT: "success", ARTIFACT: "success" };
+    for (const value of ["success", "failure", "cancelled", "skipped", ""]) {
+      assert.equal(runGate("ci.yml", "Require Linux idle measurement and evidence", { ...values, [metric]: value }).status === 0, value === "success");
+    }
+  }
   const diagnostics = step(read("check-health.yml"), "Diagnostic and release gate regressions (all platforms)");
   assert.doesNotMatch(diagnostics, /continue-on-error/u);
   assert.match(diagnostics, /--result tmp\/health-diagnostics\.json/u);
   assert.doesNotMatch(step(read("ci.yml"), "Collect Linux native crash evidence and retire its storage"), /continue-on-error/u);
+});
+
+test("populated relay hour runs outside PR feedback and requires measured evidence", () => {
+  const job = workflowJob(read("e2e-backend.yml"), "relay-idle-hour");
+  assert.match(job, /if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'\n/u);
+  assert.match(job, /--test post_office_offline offline_dm_delivered_via_post_office -- --exact --ignored/u);
+  assert.match(job, /MESH_RELAY_IDLE_HOUR_REPORT: .*relay-idle-hour.json/u);
+  assert.match(job, /if-no-files-found: error/u);
+  assert.doesNotMatch(job, /continue-on-error/u);
 });
 
 test("real compiler contracts do not compete for the native job's Cargo cache", () => {
@@ -447,7 +480,7 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
 function runGate(file, name, env) {
   const gate = step(read(file), name);
   assert.ok(gate, `Missing gate: ${name}`);
-  const script = gate.split("        run: |\n")[1].replace(/^          /gm, "");
+  const script = gate.split("        run: |\n")[1].split(/\n(?=\S| {1,9}\S)/u)[0].replace(/^          /gm, "");
   return spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { ...process.env, ...env } });
 }
 

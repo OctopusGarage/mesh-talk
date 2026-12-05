@@ -147,3 +147,94 @@ it("applies linked appearance tombstones as field defaults", () => {
     pack_wallpaper_ids: "{}",
   });
 });
+
+it("keeps private choices out of native public caches and attributes legacy IDs only from the verified source library", async () => {
+  vi.stubGlobal("isTauri", true);
+  const { legacyPackChoices } = await import("./theme");
+  try {
+    localStorage.setItem("mesh-talk-theme", "previous.private");
+    localStorage.setItem(
+      "mesh-talk-pack-wallpapers",
+      '{"previous.private":"old","other.private":"foreign"}',
+    );
+    useTheme.getState().set("current.private");
+    applyLinkedAppearance(
+      "pack_wallpaper_ids",
+      '{"current.private":"current"}',
+    );
+    expect(localStorage.getItem("mesh-talk-theme")).toBe("previous.private");
+    expect(localStorage.getItem("mesh-talk-public-theme")).toBeNull();
+    expect(savedAppearanceValues()).toEqual({});
+    expect(legacyPackChoices(new Set(["previous.private"]))).toEqual({
+      theme: "previous.private",
+      pack_wallpaper_ids: '{"previous.private":"old"}',
+    });
+    expect(legacyPackChoices(new Set())).toEqual({});
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("starts with a public base when a previous native owner left a custom theme, and keeps denied browser caches optional", async () => {
+  vi.stubGlobal("isTauri", true);
+  vi.stubGlobal("__TAURI_INTERNALS__", {
+    invoke: vi.fn(async () => ({ values: {}, pending: [] })),
+  });
+  localStorage.setItem("mesh-talk-theme", "another.private");
+  vi.resetModules();
+  const theme = await import("./theme");
+  try {
+    expect(theme.useTheme.getState().theme).toBe("dark");
+    expect(theme.useTheme.getState().packWallpaperIds).toEqual({});
+    theme.useTheme.getState().set("light");
+    expect(localStorage.getItem("mesh-talk-public-theme")).toBe("light");
+    const denied = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("denied");
+      });
+    const full = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("full");
+      });
+    try {
+      expect(theme.savedAppearanceValues()).toEqual({});
+      theme.useTheme.getState().setWallpaperEnabled(false);
+      expect(theme.useTheme.getState().wallpaperEnabled).toBe(false);
+    } finally {
+      denied.mockRestore();
+      full.mockRestore();
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("migrates all three legacy wallpaper selections only after caching the replacement", async () => {
+  for (const succeeds of [false, true]) {
+    vi.resetModules();
+    localStorage.setItem("mesh-talk-theme", "user.pack");
+    localStorage.setItem("mesh-talk-pack-wallpaper", "sun");
+    localStorage.setItem("mesh-talk-nature-wallpaper", "lake");
+    localStorage.setItem("mesh-talk-cat-acrylic-wallpaper", "cat");
+    const full = !succeeds
+      ? vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+          throw new Error("full");
+        })
+      : null;
+    try {
+      const theme = await import("./theme");
+      expect(theme.useTheme.getState().packWallpaperIds).toEqual({
+        "user.pack": "sun",
+        nature: "lake",
+        "cat-acrylic": "cat",
+      });
+      expect(localStorage.getItem("mesh-talk-pack-wallpaper")).toBe(
+        succeeds ? null : "sun",
+      );
+    } finally {
+      full?.mockRestore();
+    }
+  }
+});

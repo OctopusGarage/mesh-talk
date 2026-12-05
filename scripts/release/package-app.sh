@@ -2,17 +2,17 @@
 # Own manual installer collection, checksum roles and signed application ZIPs.
 set -euo pipefail
 
-collect_arm64_dmg() (
-  local source="$1" output="$2" staging original_size compressed_size
-  staging=$(mktemp -d release/.arm64-dmg.XXXXXX)
+collect_dmg() (
+  local source="$1" output="$2" format="$3" staging original_size compressed_size
+  staging=$(mktemp -d release/.dmg.XXXXXX)
   trap 'rm -rf -- "$staging"' EXIT
-  hdiutil convert "$source" -format ULMO -o "$staging/installer.dmg"
+  hdiutil convert "$source" -format "$format" -o "$staging/installer.dmg"
   hdiutil verify "$staging/installer.dmg"
   original_size=$(wc -c < "$source")
   compressed_size=$(wc -c < "$staging/installer.dmg")
   if (( compressed_size < original_size )); then
     mv "$staging/installer.dmg" "$output"
-    echo "ARM64 DMG compressed from $original_size to $compressed_size bytes."
+    echo "$format DMG compressed from $original_size to $compressed_size bytes."
   else
     cp "$source" "$output"
   fi
@@ -53,7 +53,10 @@ collect() {
     NEWNAME=$(echo "$BASENAME" | sed -E "s/_[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?/_${TAG}/")
     case "$TARGET" in
       aarch64-apple-darwin)
-        collect_arm64_dmg "$file" "release/$NEWNAME"
+        collect_dmg "$file" "release/$NEWNAME" ULMO
+        ;;
+      x86_64-apple-darwin)
+        collect_dmg "$file" "release/$NEWNAME" UDBZ
         ;;
       *) cp "$file" "release/$NEWNAME" ;;
     esac

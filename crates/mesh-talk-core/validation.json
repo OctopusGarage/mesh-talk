@@ -2,6 +2,100 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-retained-message-requests",
+      "paths": [
+        "crates/mesh-talk-core/src/node/delivery_store/retained_requests.rs",
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
+        "crates/mesh-talk-core/src/node/delivery_store.rs",
+        "crates/mesh-talk-core/src/node/delivery_store_tests.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["request_ledger_", "outgoing_request_retries_are_durable_and_conflicts_are_rejected"]
+        }
+      ],
+      "consumers": ["integration-service"],
+      "capability": {
+        "summary": "Keep durable send receipts queryable through their retention window.",
+        "guide": "docs/bot-integrations.md#send-retry-and-inspect-acceptance",
+        "invariants": [
+          {
+            "name": "Expiration and reuse of a key preserve all other live receipts across restart.",
+            "reference": "docs/bot-integrations.md#send-retry-and-inspect-acceptance"
+          }
+        ]
+      }
+    },
+    {
+      "id": "core-event-repository-replay",
+      "paths": [
+        "crates/mesh-talk-core/src/eventlog/repository/tests.rs",
+        "crates/mesh-talk-core/src/eventlog/repository.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/receiving.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["replay_across_reopen_preserves_exactly_one_copy_per_event"]
+        }
+      ]
+    },
+    {
+      "id": "core-channel-fanout-rehearsal",
+      "paths": [
+        "crates/mesh-talk-core/src/node/session.rs",
+        "crates/mesh-talk-core/src/node/channels.rs",
+        "crates/mesh-talk-core/tests/channel_mixed_version.rs",
+        "scripts/channel-compat-rehearsal.sh"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "group_recovery_reconnect_resets_idle_backoff_immediately",
+            "replica_event_upgrades_before_transfer_and_legacy_peer_closes_safely"
+          ]
+        }
+      ],
+      "escalation": ["Run scripts/channel-compat-rehearsal.sh for real pre-replica CLI compatibility evidence."]
+    },
+    {
+      "id": "core-automatic-file-export",
+      "paths": [
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/files/export.rs",
+        "crates/mesh-talk-core/src/node/files/export/manual.rs",
+        "crates/mesh-talk-core/src/node/favorites/capture_tests.rs",
+        "crates/mesh-talk-core/src/node/favorites/collection.rs",
+        "crates/mesh-talk-core/src/node/files/receipts.rs",
+        "crates/mesh-talk-core/src/node/delivery_runtime_tests.rs",
+        "crates/mesh-talk-core/src/node/node.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "automatic_export_",
+            "manual_export_"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Recover attachment exports across filesystem publication and native receipt commit, preserving one-time manual overwrite authority.",
+        "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
+        "invariants": [
+          {
+            "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage."
+      ]
+    },
+    {
       "id": "core-account-message-actions",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",
@@ -182,6 +276,8 @@
         "crates/mesh-talk-core/src/node/reaction_store.rs",
         "crates/mesh-talk-core/src/node/reactions.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
+        "crates/mesh-talk-core/src/node/account_sync/document_comparisons.rs",
+        "crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs",
         "crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs",
         "crates/mesh-talk-core/src/node/account_session.rs",
         "crates/mesh-talk-core/src/node/delivery_store/group_file.rs",
@@ -193,6 +289,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
             "node::account_group::",
             "node::serving::channel_metadata_wait_tests::",
             "node::account_documents::group_operations::",
@@ -3744,11 +3841,19 @@
     },
     {
       "id": "core-inline-media-preview",
-      "paths": ["crates/mesh-talk-core/src/node/files.rs"],
+      "paths": [
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/files/image_frame.rs",
+        "crates/mesh-talk-core/src/file/manifest.rs"
+      ],
       "rust": [
         {
           "package": "mesh-talk-core",
           "filters": [
+            "media_lands_in_durable_store_survives_prune_and_restart",
+            "two_nodes_transfer_a_file_in_a_channel",
+            "node::files::image_frame::tests::",
+            "file::manifest::tests::image_frame_",
             "node::files::bounded_preview_tests::",
             "node::files::indexed_file_payload_tests::bounded_preview_"
           ]

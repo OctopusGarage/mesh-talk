@@ -120,10 +120,13 @@ test("shell and sidebar meet baseline layout and interaction invariants", async 
     page.getByTestId(`conversation-pin-${BOB.account}`),
   );
   await page.keyboard.press("Escape");
-  await expectVisibleFocus(
-    page,
-    page.getByTestId(`conversation-row-${BOB.account}`),
-  );
+  const conversation = page.getByTestId(`conversation-row-${BOB.account}`);
+  await page.getByTestId(`contact-profile-${BOB.account}`).focus();
+  await page.keyboard.press("Tab");
+  await expect(conversation).toBeFocused();
+  const row = page.locator(".conversation-row").filter({ has: conversation });
+  await expect(row).toHaveCSS("outline-style", "solid");
+  await expect(row).toHaveCSS("outline-width", "2px");
 
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
   await expect(

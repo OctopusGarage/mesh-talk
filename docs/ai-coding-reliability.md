@@ -14,6 +14,25 @@ Link to those owners instead of copying their changing contracts here. When code
 and a contract disagree, resolve the intended behavior rather than documenting
 the regression as the new rule.
 
+## Verify publication across filesystem and database commits
+
+A saved path is evidence of a specific publication. When a confirmed overwrite
+and its database receipt have different commit boundaries, exercise process
+exit on each side of the filesystem operation with an identical file already
+at the destination. Reopen twice. Check object identity, receipt and source
+availability separately. Recovery must preserve external edits and the ordering
+of subsequent user actions. The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
+owns the relevant native regressions.
+
+## Validate the data that authorizes a durable cursor
+
+A native receipt checkpoint accepts the complete bounded ledger before publishing
+its cursor. Perform validation and staging off the runtime executor. Recheck
+session, cursor range and commit authority at publication. Exercise a valid
+in-range cursor paired with an invalid ledger through the registered IPC, then
+reopen the previous checkpoint. The regression lives in
+`native_profile_commits_markers_and_receipt_ledger_across_runtime_reinstallation`.
+
 ## Use on every change
 
 1. **Locate the owner and consumers.** Read the owning implementation, callers,
@@ -68,6 +87,9 @@ correctness rules below; a smaller resource chart does not prove preserved recov
 These are starting points, not permission to ignore another reachable boundary.
 Do not add a global lock, retry loop, timeout or shared abstraction solely to make
 the local symptom disappear.
+
+For changes to frontend stores, caches or native persistence, first
+[choose the storage owner](#choose-the-storage-owner).
 
 A frozen UI may result from a lock cycle, blocked event thread, starvation, lost
 wakeup, unbounded work or stale loading state. Identify the mechanism and the
@@ -1271,6 +1293,13 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+For scoped lookups, capture the result and its authorization scope from the
+same record under one read guard. Release the data lock before checking live
+authority for that scope. The integration service's
+`scoped_group_send_retries_and_narrowed_status_are_enforced` exercises scope
+narrowing and the core's `outgoing_request_retries_are_durable_and_conflicts_are_rejected`
+checks the retained receipt across restart.
+
 When projecting account roles into device-shaped display fields, derive the
 representative from the current validated account membership. A historical
 legacy device owner cannot describe a transferred account role. Keep exact
@@ -1453,6 +1482,43 @@ no overlapping mutation and correct late settlement. See
 
 ## R08: Durable state and failure semantics
 
+### Choose the storage owner
+
+During design and review, trace one write from the user action to its
+acknowledgement and one read from a fresh WebView. Ask what the user would lose,
+what private content could become visible, or what work would repeat if the
+renderer disappeared immediately after reporting success.
+
+| What the value represents | Where it belongs | Review question |
+| --- | --- | --- |
+| A user decision, user-created content, installed asset, or progress needed to resume work | The existing Rust domain owner or native profile store, accessed through scoped IPC | Can the native owner restore the action and its dependent data with browser storage empty and account sync disabled? |
+| A disposable copy, such as a refetchable catalog or thumbnail | A bounded renderer cache when caching has a concrete benefit | Which source rebuilds it, how is a stale copy invalidated, and is eviction safe for privacy and correctness? |
+| A temporary interaction, such as an open menu, selection, or current hover | Component or session memory by default | At what point should it reset? If the user expects it back after restart, reassess its lifetime and owner. |
+
+Choose the scope separately from durability. A “hide on this device” decision
+survives restart in the matching native profile and stays on that device. Use
+the existing account sync path only when other devices should receive the
+change. Credentials and cryptographic keys follow their existing protected
+storage contract. Apply the same classification to a persisted field inside a
+larger store and to bytes referenced by a record, such as an installed pack's
+archive. A durable catalog entry alone cannot restore missing bytes.
+
+Keep one authoritative writer. The native owner validates the scope and full
+record and commits it before the UI reports success. Persist a receipt ledger
+and its cursor before retiring acknowledged work. When moving legacy browser
+data, import only the matching scope. A committed empty value or deletion takes
+precedence. Clear the old copy only after the native commit succeeds.
+
+Exercise the relevant failure through the feature's normal entry point. For
+durable state, reopen the same profile with empty WebView storage and check the
+user-visible result. For a cache, evict it and verify reconstruction. When
+changing scope or migrating data, also cover an owner switch and an interrupted
+write or retry. Record the owner and recovery evidence in the existing feature
+contract when its behavior changes. See the
+[desktop storage decision](decisions.md#keep-recoverable-desktop-business-state-in-its-native-profile).
+
+### Stored data compatibility and recovery
+
 Before replacing an installed application, fetch and compare the intended source
 base with the current integration branch and inspect persisted schema compatibility.
 A locally successful build can still downgrade an installed reader. Never delete
@@ -1509,6 +1575,19 @@ under the owning commit guard. Preserve operation IDs, ordering, atomic replacem
 and existing compatibility rules. Multi-store changes are not automatically one
 transaction; define recovery or compensation for every partial commit boundary.
 Use established error types and distinguish absent, unavailable and corrupt data.
+The [desktop settings owner](../src-tauri/src/settings.rs) exercises first use,
+truncated or unreadable files and repair in
+`unreadable_account_settings_retire_login_and_preserve_recoverable_file`.
+The same [JSON reader](../src-tauri/src/config_store.rs) protects favorites,
+trust, and login transitions. A failed read must precede nickname publication,
+credential application or marker replacement. Optional notification display
+can omit an unavailable alias. The `corrupt_favorites_survive_local_and_linked_edits_with_notification_fallback`
+and `corrupt_login_markers_prevent_credential_and_sync_policy_application` tests
+exercise these boundaries.
+During a storage migration, an existing destination takes precedence on retry.
+Finish attributable source cleanup even when publication succeeded before a
+lost reply. The [message concealment tests](../frontend/src/store/messageConcealment.test.ts)
+cover interrupted cleanup, owner retirement and a later removal at the destination.
 
 Retire successfully handled controls from derived receive work, including controls
 encoded as ordinary Message events. Define recovery across effect and scheduling
@@ -2435,7 +2514,10 @@ preparation can become a swipe or canceled click, so preserve its reading intent
 until activation completes. Preserve wheel and navigation-key anchoring over the
 same control. The viewport unit regressions cover delayed geometry, disclosure
 reveal and insertion/resize pinning under reader intent; real browser delivery
-and media scenarios qualify the virtualizer interaction.
+and media scenarios qualify the virtualizer interaction. For cold variable-height
+rows, track a shared visible message across consecutive frames in the direction
+of the wheel gesture. A constant image height alone misses reversals caused by
+the list correcting its estimate for a newly mounted offscreen row.
 
 ### Fixtures that bypass production paths
 
@@ -2548,6 +2630,12 @@ proof of completion. Preserve bounded owner-phase diagnostics through recovery
 without extending the measured deadline or warming away the required cold work.
 
 ### Test deadlines and workload size
+
+When a maintenance owner derives its next eligible time from measured SQL cost,
+a paused-clock functional test should advance to the deadline the owner armed.
+Bound the number of polls by fixture size and assert the required work occurred.
+The post-office regression `actual_role_gc_supplies_free_pages_for_physical_progress`
+checks two vacuum attempts, page reclamation and pacing between slices.
 
 A progressing serial test partition can exhaust its job watchdog without a hung
 case. Equal case counts do not imply equal cost when a runner groups cases by

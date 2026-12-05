@@ -160,7 +160,7 @@
     "resuming": "Retomando sua sessão…",
     "footer": "Suas chaves nunca saem deste dispositivo. Outros participantes são descobertos na sua rede local.",
     "signingIn": "Entrando…",
-    "creatingIdentity": "Criando identidade…",
+    "creatingIdentity": "Criando conta…",
     "newPasswordPlaceholder": "Escolha uma senha para a conta",
     "passwordGuidance": "Use pelo menos 8 caracteres. Confira a senha com o botão do olho antes de continuar.",
     "signInGuidance": "Digite a senha que você escolheu para esta conta local.",
@@ -468,7 +468,7 @@
   },
   "composer": {
     "expireAfterSend": "Expirar após o envio",
-    "keep": "Manter",
+    "keep": "Sem expiração",
     "oneMinute": "1 min",
     "fiveMinutes": "5 min",
     "oneHour": "1 hora",
@@ -1319,7 +1319,7 @@
     "appNotifications": "Aplicativo e notificações",
     "messagesFiles": "Mensagens e arquivos",
     "advanced": "Avançado",
-    "identityStep": "Crie uma identidade que fica neste dispositivo.",
+    "identityStep": "Escolha um nome de usuário e uma senha para entrar neste dispositivo.",
     "discoveryStep": "Entre no aplicativo e encontre pessoas na mesma rede local."
   },
   "packs": {
@@ -1580,6 +1580,9 @@
     "source": "Origem do backup"
   },
   "protectedMessage": {
+    "localLabel": "Mensagem oculta",
+    "hideLocal": "Ocultar neste dispositivo",
+    "removeLocal": "Desfazer ocultação local",
     "label": "Mensagem protegida",
     "nextSend": "Próxima mensagem",
     "normal": "Normal",
@@ -1844,6 +1847,9 @@
     "capturing": "Capturando…"
   },
   "groupVoice": {
+    "noPeers": "Nenhum dispositivo de outro membro está acessível. Tente novamente quando outro membro estiver online com conexão direta.",
+    "starting": "Iniciando a chamada em grupo…",
+    "waiting": "Aguardando os outros participantes…",
     "title": "Voz em grupo",
     "join": "Entrar na chamada em grupo",
     "start": "Iniciar chamada em grupo",

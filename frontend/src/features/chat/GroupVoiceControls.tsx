@@ -1,4 +1,4 @@
-import { Mic, MicOff, Phone, PhoneIncoming } from "lucide-react";
+import { Headphones, Mic, MicOff, Phone, PhoneIncoming } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -11,6 +11,31 @@ import {
 } from "@/store/groupVoice";
 import { useCalls } from "@/store/calls";
 import { useSettings } from "@/store/settings";
+
+function useLiveInvite(group: string) {
+  const invite = useGroupVoice((state) => state.invites[group]);
+  const [, refreshExpiry] = useState(0);
+  useEffect(() => {
+    if (!invite || invite.expires <= Date.now()) return;
+    const timer = setTimeout(
+      () => refreshExpiry((v) => v + 1),
+      invite.expires - Date.now(),
+    );
+    return () => clearTimeout(timer);
+  }, [invite]);
+  return invite && invite.expires > Date.now() ? invite : null;
+}
+
+export function GroupVoiceInviteIndicator({ group }: { group: string }) {
+  const { t } = useTranslation();
+  const invite = useLiveInvite(group);
+  return invite ? (
+    <span title={t("groupVoice.join")} className="shrink-0 text-signal">
+      <Headphones aria-hidden="true" className="size-4" />
+      <span className="sr-only">{t("groupVoice.join")}</span>
+    </span>
+  ) : null;
+}
 
 export function GroupVoiceEntry({
   group,
@@ -25,27 +50,27 @@ export function GroupVoiceEntry({
 }) {
   const { t } = useTranslation();
   const enabled = useSettings((state) => state.callsEnabled);
-  const invite = useGroupVoice((state) => state.invites[group]);
+  const invite = useLiveInvite(group);
   const active = useGroupVoice((state) => state.active);
   const directCall = useCalls((state) => state.phase !== "idle");
   if (!enabled || active || directCall) return null;
-  const canJoin = invite && invite.expires > Date.now();
+  const canJoin = !!invite;
   const label = t(canJoin ? "groupVoice.join" : "groupVoice.start");
   const Icon = canJoin ? PhoneIncoming : Phone;
   return (
     <Button
       type="button"
-      variant="ghost"
-      size="icon"
+      variant={canJoin ? "default" : "ghost"}
+      size={canJoin ? "sm" : "icon"}
       aria-label={label}
       title={label}
       onClick={() => {
-        if (invite && invite.expires > Date.now())
-          void joinGroupVoice(invite, self, owner);
+        if (canJoin) void joinGroupVoice(invite, self, owner);
         else void startGroupVoice(group, self, owner, memberDevices());
       }}
     >
       <Icon aria-hidden="true" className="h-4 w-4" />
+      {canJoin && label}
     </Button>
   );
 }
@@ -94,23 +119,32 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
 
 export function GroupVoiceControls() {
   const { t } = useTranslation();
-  const { active, audio, muted, error } = useGroupVoice();
+  const { active, audio, connected, muted, error } = useGroupVoice();
   if (!active && !error) return null;
   const muteAction = t(muted ? "groupVoice.unmute" : "groupVoice.mute");
   const MicIcon = muted ? MicOff : Mic;
   return (
     <section
       aria-label={t("groupVoice.title")}
-      className="absolute bottom-6 right-6 z-40 max-w-[calc(100%-3rem)] space-y-2 rounded-lg border bg-popover p-3 text-popover-foreground shadow-elevation"
+      className="absolute bottom-4 right-4 z-40 w-72 max-w-[calc(100%-2rem)] space-y-3 rounded-xl border bg-popover p-4 text-popover-foreground shadow-elevation"
     >
       {active && (
         <div className="flex flex-wrap items-center gap-2">
-          <span role="status">
-            {active.joining ? t("groupVoice.joining") : t("groupVoice.title")}
+          <span role="status" className="w-full text-sm font-semibold">
+            {active.joining
+              ? t(active.host ? "groupVoice.starting" : "groupVoice.joining")
+              : connected
+                ? t("call.inCall")
+                : t(
+                    active.host && !Object.keys(audio).length
+                      ? "groupVoice.waiting"
+                      : "call.connecting",
+                  )}
           </span>
           <Button
             variant="secondary"
             size="icon"
+            aria-pressed={muted}
             onClick={muteGroupVoice}
             aria-label={muteAction}
             title={muteAction}

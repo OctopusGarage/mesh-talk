@@ -3,6 +3,22 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reserve inline image geometry before decoding
+
+Ordinary image messages use orientation-correct dimensions from the authenticated
+manifest when the audience supports them. Legacy messages reserve a stable frame
+across loading, decode, and virtualized remounts. Seed cold virtual-list row
+heights from that geometry. Waiting artwork can animate briefly inside its frame
+while determinate progress continues to reflect verified chunks. [Inline media presentation](module-boundaries.md#inline-media-presentation)
+owns the bounds, compatibility rules and display contract.
+
+## Preserve native installer compatibility when reducing downloads
+
+Use architecture-specific DMG compression and retain standard Deflate for
+headless ZIP consumers. Prefer the signed standalone Windows installer when
+the website knows the architecture. The [package size budgets](updates.md#manual-package-size-budgets)
+own format selection and verification.
+
 ## Find or record a decision
 
 - Before reopening a question, scan the topic headings or search this file for
@@ -17,6 +33,37 @@ verification when they affect future work.
   old rationale still explains earlier work, mark it superseded and link to the
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
+
+## Recover a manual attachment export without repeating an overwrite
+
+A manual save authorizes one publication to the selected destination. Persist
+the operation before publication. After interruption the native host can finish
+a receipt and transfer completion from verified publication evidence. A previous
+file with identical contents cannot establish that the operation took place.
+A later save of the same attachment takes precedence over older pending receipts.
+See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports).
+
+## Keep recoverable desktop business state in its native profile
+
+Desktop receipts, pending file exports, private reminder and visibility markers,
+and user-installed libraries must survive clearing the WebView. Their native
+owner validates the complete record before acknowledging a mutation. Account
+synchronization has a separate scope and may be disabled. Browsers may cache
+refetchable catalogs, bundled artwork and layout hints. During migration the
+native record wins, including an empty list or tombstone. Import the matching
+legacy scope once and retire its copy only after successful native commit.
+Use the [storage ownership rule](ai-coding-reliability.md#choose-the-storage-owner)
+when adding a field, cache or native store.
+[Customization packs](CUSTOMIZATION_PACKS.md) and [privacy controls](privacy-controls.md)
+describe the feature-specific recovery behavior.
+
+## Distinguish group voice invitations from connected calls
+
+Group voice uses a quiet invitation in the conversation list and a visible join
+action in the group. Report waiting only after an announcement succeeds and
+show an active call once a peer connection is connected. Check both independent
+browser participants for advancing inbound audio samples when changing this
+flow. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
 
 ## Recover an accepted account DM when its mailbox becomes available
 
@@ -77,6 +124,9 @@ for maintaining secondary indexes across crashes. Field encryption over ordinary
 SQLite would require separate protection for searchable metadata. A database
 service adds deployment and recovery work to every installation. Legacy import
 exists to preserve earlier profiles and is independent of the engine choice.
+Keep the vendored OpenSSL provider on macOS. In an Apple silicon comparison
+using 600,000 KDF iterations, CommonCrypto reopened the same database but took
+about 56% more median process CPU over ten opens per provider.
 Revisit connection sharing if foreground work queues behind sync, and assess a
 dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the
@@ -328,6 +378,14 @@ in the endpoint lifetime and fall back to a full comparison on uncertain history
 or visibility. A local-only arrival can then avoid durable inventory staging.
 See [federation refreshes](post-office-federation.md#unchanged-federation-refreshes).
 
+## Require fresh-node idle evidence in full-scope Linux CI
+
+Reuse the already-built node and existing smoke budgets to catch gross idle
+regressions before merge. Enforce measurement and evidence outcomes in the final Linux collector so independent archive consumers still execute. Retain the measured values and fail on unavailable
+evidence. Syscall frequency helps investigate repeated work and includes IPC.
+The [benchmark contract](evals/README.md#linux-headless-idle-resource-benchmark)
+defines the workload and the separate native measurements.
+
 ## Measure post-office idle storage over a full hour
 
 Use separate process disk read and write budgets for a populated, converged
@@ -381,3 +439,21 @@ the watch token. The indexed post office adapts its storage to the existing
 mailbox service port. Participant sessions own request policy and response
 validation. Preserve connection-scoped negotiation, resource admission and
 legacy fallback when changing either side.
+
+## Keep local GUI validation off the developer’s foreground desktop
+
+Local automation shares the developer’s keyboard and pointer. Select background-safe
+fixtures and agent-desktop accessibility actions for routine native checks. Run
+focus-dependent acceptance scenarios on a dedicated desktop to preserve their
+coverage. The [platform validation guide](platform-validation.md#run-routine-checks-without-activating-the-desktop) owns the execution rule.
+
+## Viewer-controlled message concealment
+
+Desktop users can mark individual messages for temporary, explicit viewing on
+their current device. The local display marker applies across content types and
+leaves sender protection and synchronized message history intact. The Rust desktop
+host commits these markers in the local user's profile. The renderer holds an
+in-memory projection and imports old WebView markers only when the host has no
+record. Delivery also commits its scoped ledger and cursor in the host before
+acknowledging a new prefix. See
+[Hide a message on this device](privacy-controls.md#hide-a-message-on-this-device).

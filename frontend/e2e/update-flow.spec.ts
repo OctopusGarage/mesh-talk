@@ -197,7 +197,7 @@ test("Nightly choice persists, discards candidates and downloads the same deskto
   ).toBeVisible();
   expect(
     await page.evaluate(() => localStorage.getItem("mesh-talk-update-channel")),
-  ).toBe("nightly");
+  ).toBeNull();
   await page.reload();
   await enterChat(page);
   await page.evaluate(() => {

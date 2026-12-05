@@ -190,21 +190,24 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 ) else {
                     return;
                 };
-                if admission
+                let trust = admission
                     .with_runtime(|runtime| {
                         if let Some(path) =
                             crate::config_store::account_path(&base_dir, &account_id, "trust.json")
                         {
                             runtime.handle().replace_verified_dm_pull_peers(
-                                crate::trust::verified_fingerprints_at(&path),
+                                crate::trust::verified_fingerprints_at(&path)?,
                             );
                         }
                         Ok(())
                     })
-                    .await
-                    .is_err()
-                {
-                    return;
+                    .await;
+                match trust {
+                    Ok(()) => {}
+                    Err(crate::commands::CommandError::Io(_)) => {
+                        log::warn!("Stored trust unavailable during startup")
+                    }
+                    Err(_) => return,
                 }
                 if let Err(error) = crate::settings::apply_startup_settings(
                     admission,
@@ -256,8 +259,31 @@ fn bind_account_profile(
 ) -> Result<(), crate::commands::CommandError> {
     let path = crate::config_store::account_path(base, owner, "profile-binding.json")
         .ok_or_else(|| crate::commands::CommandError::Validation("invalid profile owner".into()))?;
-    let bound: serde_json::Value = crate::config_store::read_account(&path);
-    if bound.get("account_id").and_then(serde_json::Value::as_str) == Some(runtime.account_id()) {
+    let marker = crate::config_store::read_optional_json::<serde_json::Value>(&path, u64::MAX)?;
+    let invalid = || crate::commands::CommandError::Io("Invalid profile binding marker".into());
+    let (previous, legacy) = match &marker {
+        None => (None, false),
+        Some(serde_json::Value::String(account)) => (Some(account.as_str()), true),
+        Some(serde_json::Value::Object(record))
+            if record.get("version").is_none_or(|v| v.as_u64() == Some(1)) =>
+        {
+            (
+                Some(
+                    record
+                        .get("account_id")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(invalid)?,
+                ),
+                false,
+            )
+        }
+        Some(_) => return Err(invalid()),
+    };
+    if previous.is_some_and(|id| id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit())) {
+        return Err(invalid());
+    }
+    let same_account = previous == Some(runtime.account_id());
+    if !legacy && same_account {
         return Ok(());
     }
     // The old marker could mark an already-bound legacy account complete even
@@ -265,15 +291,13 @@ fn bind_account_profile(
     // A fresh adoption never takes this branch: record the new object marker
     // even while its source profile is pending, so restart cannot publish the
     // joining device's unrelated old name ahead of the delayed source card.
-    let recover_bound_legacy = bound.as_str() == Some(runtime.account_id())
+    let recover_bound_legacy = legacy
+        && same_account
         && runtime
             .handle()
             .account_profile(runtime.account_id())?
             .is_none();
-    if recover_bound_legacy
-        || (bound.as_str() != Some(runtime.account_id())
-            && runtime.handle().linked_devices().len() == 1)
-    {
+    if recover_bound_legacy || (!same_account && runtime.handle().linked_devices().len() == 1) {
         runtime.handle().set_profile_display_name(local_name)?;
         runtime.set_display_name(local_name);
     }
@@ -1159,6 +1183,34 @@ mod tests {
             )
             .await
             .unwrap();
+        let marker =
+            crate::config_store::account_path(root.path(), "owner", "profile-binding.json")
+                .unwrap();
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        for invalid in [
+            b"{".as_slice(),
+            b"null",
+            b"[]",
+            br#"{"account_id":"bad"}"#,
+            br#"{"version":2,"account_id":"00000000000000000000000000000000"}"#,
+        ] {
+            std::fs::write(&marker, invalid).unwrap();
+            assert!(matches!(
+                bind_account_profile(root.path(), "owner", &runtime, "Incorrect nickname"),
+                Err(crate::commands::CommandError::Io(_))
+            ));
+            assert_eq!(std::fs::read(&marker).unwrap(), invalid);
+            assert_eq!(
+                runtime
+                    .handle()
+                    .account_profile(runtime.account_id())
+                    .unwrap()
+                    .unwrap()
+                    .display_name,
+                "Old signed name"
+            );
+        }
+        std::fs::remove_file(&marker).unwrap();
         bind_account_profile(root.path(), "owner", &runtime, "Current desktop nickname").unwrap();
         let card = runtime
             .handle()

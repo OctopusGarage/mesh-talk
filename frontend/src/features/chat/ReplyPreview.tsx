@@ -1,3 +1,5 @@
+import { useConcealed } from "@/store/messageConcealment";
+import { useChat, convKey } from "@/store/chat";
 import { useState } from "react";
 import { Image as ImageIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -19,7 +21,12 @@ export function ReplyPreview({
 }) {
   const { t } = useTranslation();
   const packs = usePacks((s) => s.packs);
-  const file = message.file;
+  const conversation = useChat((s) => s.active);
+  const { hidden } = useConcealed(
+    conversation ? convKey(conversation) : undefined,
+    message.id,
+  );
+  const file = hidden ? null : message.file;
   const expired =
     message.expiresAtMs != null && message.expiresAtMs <= Date.now();
   const image =
@@ -42,7 +49,9 @@ export function ReplyPreview({
     image ? blobMime(file.name, file.mime) : undefined,
   );
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const summary = messageSummary(message, t, packs) || t("composer.message");
+  const summary = hidden
+    ? t("protectedMessage.localLabel")
+    : messageSummary(message, t, packs) || t("composer.message");
   const author = authorName ? (
     <span className="max-w-32 shrink-0 truncate font-medium">
       {authorName}:

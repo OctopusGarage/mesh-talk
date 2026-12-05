@@ -164,14 +164,14 @@ mod tests {
         let config =
             crate::config_store::account_path(root.path(), "alice", "settings.json").unwrap();
         // Resolve the platform default without writing to the user's Downloads.
-        settings.activate("alice");
+        settings.activate("alice").unwrap();
         let invalid = invoke("alice", b"invalid").unwrap_err().to_string();
         assert!(
             invalid.contains("invalid whiteboard PNG")
                 || invalid.contains("download folder unavailable")
         );
         crate::config_store::write_account(&config, &json!({ "download_dir": dir })).unwrap();
-        settings.activate("alice");
+        settings.activate("alice").unwrap();
         assert_eq!(invoke("alice", bytes).unwrap_err()["kind"], "io");
         std::fs::create_dir(&dir).unwrap();
         let saved = std::path::PathBuf::from(invoke("alice", bytes).unwrap());

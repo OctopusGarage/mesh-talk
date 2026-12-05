@@ -16,7 +16,7 @@ export function WindowControls() {
   if (!needsCustomWindowControls()) return null;
   const win = getCurrentWindow();
   const btn =
-    "flex h-8 w-12 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none";
+    "flex h-8 w-12 items-center justify-center text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:-outline-offset-2";
   return (
     <div
       data-testid="window-controls"

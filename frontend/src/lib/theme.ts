@@ -1,5 +1,9 @@
+import {
+  nativeAppearance,
+  rememberPublicChoice,
+} from "./appearancePersistence";
 import { create } from "zustand";
-import { installedTheme, usePacks } from "@/store/packs";
+import { installedTheme, usePacks, type PackScope } from "@/store/packs";
 import type { ThemePack } from "@/lib/pack";
 
 // Base modes use the default Ink & Signal look. Football and nature themes apply
@@ -11,6 +15,7 @@ export type Theme = string;
 export const ALL_THEMES: Theme[] = ["dark", "light", "oled"];
 
 const KEY = "mesh-talk-theme";
+const PUBLIC_THEME_KEY = "mesh-talk-public-theme";
 const WALLPAPER_KEY = "mesh-talk-wallpaper";
 const PACK_WALLPAPERS_KEY = "mesh-talk-pack-wallpapers";
 const LEGACY_PACK_WALLPAPER_KEY = "mesh-talk-pack-wallpaper";
@@ -18,9 +23,26 @@ const LEGACY_NATURE_WALLPAPER_KEY = "mesh-talk-nature-wallpaper";
 const LEGACY_CAT_ACRYLIC_WALLPAPER_KEY = "mesh-talk-cat-acrylic-wallpaper";
 let themeTransitionTimer: number | undefined;
 
+// Browser state is an optional first-paint cache.
+function cached(key: string) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function cache(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function readWallpaper(): boolean {
-  if (typeof localStorage === "undefined") return true;
-  return localStorage.getItem(WALLPAPER_KEY) !== "off";
+  return cached(WALLPAPER_KEY) !== "off";
 }
 
 function applyWallpaper(enabled: boolean) {
@@ -30,16 +52,20 @@ function applyWallpaper(enabled: boolean) {
 }
 
 function read(): Theme {
-  if (typeof localStorage === "undefined") return "dark";
-  const v = localStorage.getItem(KEY) as Theme | null;
+  const v =
+    (nativeAppearance() ? cached(PUBLIC_THEME_KEY) : null) ?? cached(KEY);
+  if (nativeAppearance() && v && !ALL_THEMES.includes(v)) return "dark";
   return v && /^[a-z0-9][a-z0-9._-]{2,79}$/.test(v) ? v : "dark";
 }
 
-function readPackWallpapers(activeTheme: string): Record<string, string> {
-  if (typeof localStorage === "undefined") return {};
+function readPackWallpapers(
+  activeTheme: string,
+  readLegacy = false,
+): Record<string, string> {
+  if (nativeAppearance() && !readLegacy) return {};
   let selections: Record<string, string> = {};
   try {
-    const saved = localStorage.getItem(PACK_WALLPAPERS_KEY);
+    const saved = cached(PACK_WALLPAPERS_KEY);
     if (saved) {
       const parsed: unknown = JSON.parse(saved);
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -56,11 +82,10 @@ function readPackWallpapers(activeTheme: string): Record<string, string> {
   } catch {
     // A damaged preference must not prevent the theme picker from loading.
   }
-  const legacy = localStorage.getItem(LEGACY_PACK_WALLPAPER_KEY);
-  const legacyNature = localStorage.getItem(LEGACY_NATURE_WALLPAPER_KEY);
-  const legacyCatAcrylic = localStorage.getItem(
-    LEGACY_CAT_ACRYLIC_WALLPAPER_KEY,
-  );
+  const legacy = cached(LEGACY_PACK_WALLPAPER_KEY);
+  const legacyNature = cached(LEGACY_NATURE_WALLPAPER_KEY);
+  const legacyCatAcrylic = cached(LEGACY_CAT_ACRYLIC_WALLPAPER_KEY);
+  const obsolete: string[] = [];
   let migrated = false;
   if (
     legacy &&
@@ -71,24 +96,28 @@ function readPackWallpapers(activeTheme: string): Record<string, string> {
       selections[activeTheme] = legacy;
       migrated = true;
     }
-    localStorage.removeItem(LEGACY_PACK_WALLPAPER_KEY);
+    obsolete.push(LEGACY_PACK_WALLPAPER_KEY);
   }
   if (legacyNature && /^[a-z0-9-]+$/.test(legacyNature)) {
     if (!selections.nature) {
       selections.nature = legacyNature;
       migrated = true;
     }
-    localStorage.removeItem(LEGACY_NATURE_WALLPAPER_KEY);
+    obsolete.push(LEGACY_NATURE_WALLPAPER_KEY);
   }
   if (legacyCatAcrylic && /^[a-z0-9-]+$/.test(legacyCatAcrylic)) {
     if (!selections["cat-acrylic"]) {
       selections["cat-acrylic"] = legacyCatAcrylic;
       migrated = true;
     }
-    localStorage.removeItem(LEGACY_CAT_ACRYLIC_WALLPAPER_KEY);
+    obsolete.push(LEGACY_CAT_ACRYLIC_WALLPAPER_KEY);
   }
-  if (migrated)
-    localStorage.setItem(PACK_WALLPAPERS_KEY, JSON.stringify(selections));
+  if (
+    !readLegacy &&
+    (!migrated || cache(PACK_WALLPAPERS_KEY, JSON.stringify(selections)))
+  ) {
+    for (const key of obsolete) cache(key, null);
+  }
   return selections;
 }
 
@@ -164,6 +193,7 @@ apply(initial, false, initialPackWallpapers); // before first paint — no anima
 applyWallpaper(initialWallpaper);
 
 interface ThemeState {
+  restoredScope: PackScope | null;
   theme: Theme;
   wallpaperEnabled: boolean;
   packWallpaperIds: Record<string, string>;
@@ -181,11 +211,14 @@ function persist(
   animate: boolean,
   wallpaperSelections: Record<string, string>,
 ) {
-  if (typeof localStorage !== "undefined") localStorage.setItem(KEY, t);
+  if (!nativeAppearance()) cache(KEY, t);
+  else if (ALL_THEMES.includes(t)) cache(PUBLIC_THEME_KEY, t);
+  rememberPublicChoice("theme", t);
   apply(t, animate, wallpaperSelections);
 }
 
 export const useTheme = create<ThemeState>((set, get) => ({
+  restoredScope: null,
   theme: initial,
   wallpaperEnabled: initialWallpaper,
   packWallpaperIds: initialPackWallpapers,
@@ -201,9 +234,8 @@ export const useTheme = create<ThemeState>((set, get) => ({
     if (ALL_THEMES.includes(next)) void usePacks.getState().prepareTheme(next);
   },
   setWallpaperEnabled: (enabled: boolean) => {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(WALLPAPER_KEY, enabled ? "on" : "off");
-    }
+    cache(WALLPAPER_KEY, enabled ? "on" : "off");
+    rememberPublicChoice("wallpaper_enabled", enabled ? "on" : "off");
     applyWallpaper(enabled);
     set({ wallpaperEnabled: enabled });
   },
@@ -212,8 +244,8 @@ export const useTheme = create<ThemeState>((set, get) => ({
     const wallpaper = pack?.wallpapers?.find((item) => item.id === id);
     if (!pack || !wallpaper) return;
     const selections = { ...get().packWallpaperIds, [pack.id]: wallpaper.id };
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(PACK_WALLPAPERS_KEY, JSON.stringify(selections));
+    if (!nativeAppearance()) {
+      cache(PACK_WALLPAPERS_KEY, JSON.stringify(selections));
     }
     apply(get().theme, true, selections);
     set({ packWallpaperIds: selections });
@@ -241,9 +273,25 @@ export function appearanceValues(): Record<string, string> {
   };
 }
 
+/** Only the explicit keep-source linking action can attribute legacy pack choices. */
+export function legacyPackChoices(
+  installed: Set<string>,
+): Record<string, string> {
+  const theme = cached(KEY) ?? "";
+  const wallpaperIds = Object.fromEntries(
+    Object.entries(readPackWallpapers(theme, true)).filter(([pack]) =>
+      installed.has(pack),
+    ),
+  );
+  const result: Record<string, string> = {};
+  if (installed.has(theme)) result.theme = theme;
+  if (Object.keys(wallpaperIds).length)
+    result.pack_wallpaper_ids = JSON.stringify(wallpaperIds);
+  return result;
+}
+
 /** Initial account seeding excludes defaults that have never been saved locally. */
 export function savedAppearanceValues(): Record<string, string> {
-  if (typeof localStorage === "undefined") return {};
   const values = appearanceValues();
   const storageKeys = [
     ["theme", KEY],
@@ -252,7 +300,18 @@ export function savedAppearanceValues(): Record<string, string> {
   ] as const;
   return Object.fromEntries(
     storageKeys
-      .filter(([, storageKey]) => localStorage.getItem(storageKey) !== null)
+      .filter(([key, storageKey]) => {
+        const stored =
+          (nativeAppearance() && key === "theme"
+            ? cached(PUBLIC_THEME_KEY)
+            : null) ?? cached(storageKey);
+        return (
+          stored !== null &&
+          (!nativeAppearance() ||
+            (key !== "pack_wallpaper_ids" &&
+              (key !== "theme" || ALL_THEMES.includes(stored))))
+        );
+      })
       .map(([key]) => [key, values[key]]),
   );
 }
@@ -287,7 +346,8 @@ export function applyLinkedAppearance(key: string, value: string | null): void {
           /^[a-z0-9-]+$/.test(wallpaperId),
       ),
     );
-    localStorage.setItem(PACK_WALLPAPERS_KEY, JSON.stringify(selected));
+    if (!nativeAppearance())
+      cache(PACK_WALLPAPERS_KEY, JSON.stringify(selected));
     apply(state.theme, false, selected);
     useTheme.setState({ packWallpaperIds: selected });
   }

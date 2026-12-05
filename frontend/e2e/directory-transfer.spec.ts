@@ -53,6 +53,7 @@ test("received folder waits until ready and automatically extracts through save-
   await openBobDm(page);
   await page.evaluate(({ account, device }) => {
     const win = window as unknown as Window & {
+      __mockRecordDownload: (id: unknown, path: string) => string;
       __folderReady: boolean;
       __folderSave: { fileConv: string; dir: string } | null;
       __mockEmit: (name: string, payload: unknown) => void;
@@ -79,7 +80,10 @@ test("received folder waits until ready and automatically extracts through save-
           fileConv: String(args.fileConv),
           dir: String(args.dir),
         };
-        return "/home/tester/Downloads/family photos";
+        return win.__mockRecordDownload(
+          args.fileConv,
+          "/home/tester/Downloads/family photos",
+        );
       }
       const result = await original(cmd, args);
       if (cmd === "owner_account_history" && args.account === account)
@@ -132,6 +136,7 @@ test("received folder waits until ready and automatically extracts through save-
   ).toBeNull();
   await page.evaluate(async () => {
     const host = window as unknown as {
+      __mockRecordDownload: (id: unknown, path: string) => string;
       __folderReady: boolean;
       __TAURI_INTERNALS__: {
         invoke(cmd: string, args: Record<string, unknown>): Promise<unknown>;
@@ -165,6 +170,7 @@ test("folders automatically use Downloads and expose Reveal in chat and history"
   await openBobDm(page);
   await page.evaluate(({ account, device }) => {
     const win = window as unknown as Window & {
+      __mockRecordDownload: (id: unknown, path: string) => string;
       __folderSaves: Array<{ fileConv: string; dir: string }>;
       __mockEmit: (name: string, payload: unknown) => void;
       __TAURI_INTERNALS__: {
@@ -190,7 +196,10 @@ test("folders automatically use Downloads and expose Reveal in chat and history"
           fileConv: String(args.fileConv),
           dir: String(args.dir),
         });
-        return `/home/tester/Downloads/${args.fileConv}`;
+        return win.__mockRecordDownload(
+          args.fileConv,
+          `/home/tester/Downloads/${args.fileConv}`,
+        );
       }
       const result = await original(cmd, args);
       if (cmd === "owner_account_history" && args.account === account)

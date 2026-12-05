@@ -17,10 +17,7 @@ import type { PresenceStatus } from "@/lib/presence";
 import { errorMessage } from "@/lib/error";
 import { captureRuntimeOwner } from "./ownership";
 
-import {
-  openContactLastSeen,
-  forgetStoredContactLastSeen,
-} from "@/lib/contactLastSeen";
+import { openContactLastSeen } from "@/lib/contactLastSeen";
 import type { AccountInfo } from "@/lib/types";
 
 type ContactScope = { account: string; contacts: () => readonly AccountInfo[] };
@@ -39,7 +36,6 @@ export function forgetContactLastSeen(
 ) {
   if (activeHistory?.owner === owner && activeHistory.account === account)
     activeHistory.journal.forget(id);
-  else forgetStoredContactLastSeen(owner, account, id);
 }
 
 const POLL_MS = 2000;
@@ -260,7 +256,9 @@ export const usePresence = create<PresenceState>((set, get) => ({
   unavailable: false,
   failure: null,
   clear: () => {
-    activeHistory?.journal.checkpoint(Math.floor(Date.now() / 1000), true);
+    void activeHistory?.journal
+      .checkpoint(Math.floor(Date.now() / 1000), true)
+      ?.catch(() => {});
     activeHistory = undefined;
     epoch++;
     set({ map: EMPTY, unavailable: false, failure: null });
@@ -278,18 +276,31 @@ export const usePresence = create<PresenceState>((set, get) => ({
     let baseline: PresenceMap = {};
     const journal =
       scope && lease.owner && scope.account
-        ? openContactLastSeen(lease.owner, scope.account)
+        ? openContactLastSeen(lease.owner, scope.account, lease.current)
         : undefined;
     if (journal && scope && lease.owner) {
       activeHistory = { owner: lease.owner, account: scope.account, journal };
-      const now = Math.floor(Date.now() / 1000);
-      for (const [id, at] of journal.entries)
-        baseline[id] = {
-          online: false,
-          last_seen_secs: Math.max(0, now - at),
-          devices: [],
-        };
-      set({ map: baseline });
+      void journal
+        .load()
+        .then(() => {
+          if (!current()) return;
+          const now = Math.floor(Date.now() / 1000);
+          const merged = age();
+          for (const [id, at] of journal.entries) {
+            if (merged[id]?.last_seen_secs == null) {
+              merged[id] = {
+                ...(merged[id] ?? { online: false, devices: [] }),
+                last_seen_secs: Math.max(0, now - at),
+              };
+            }
+          }
+          baseline = merged;
+          baselineAt = performance.now();
+          publishAge();
+        })
+        .catch(() => {
+          /* Live presence remains independent of history storage. */
+        });
     }
     let groups: PresenceMap = {};
     let groupsRevision = "";
@@ -461,7 +472,9 @@ export const usePresence = create<PresenceState>((set, get) => ({
                   immediate;
               if (old[id]?.online && !value?.online) immediate = true;
             }
-            journal.checkpoint(now, immediate);
+            void journal.checkpoint(now, immediate)?.catch(() => {
+              /* Retry dirty observations on the next checkpoint. */
+            });
           }
           // A successful empty snapshot withdraws presence immediately, while
           // retaining only bounded, session-local history that was actually observed.

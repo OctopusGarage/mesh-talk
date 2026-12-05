@@ -1,3 +1,7 @@
+import {
+  concealmentKey,
+  useConcealmentLookup,
+} from "@/store/messageConcealment";
 import { HighlightedText } from "./HighlightedText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Hash, Search, SearchX } from "lucide-react";
@@ -26,11 +30,20 @@ import { useContactPolicy } from "@/store/contactPolicy";
 import { visibleSearchHits } from "@/lib/contactVisibility";
 import { rosterProjection } from "@/lib/rosterProjection";
 
+function searchTarget(
+  hit: ReferencedSearchHit,
+  roster: ReturnType<typeof rosterProjection>,
+) {
+  return hit.reference.kind === "legacy-device"
+    ? (hit.account_id ?? roster.accountForDevice(hit.reference.target))
+    : hit.reference.target;
+}
+
 export function SearchDialog() {
   const { t } = useTranslation();
   const open = useChat((s) => s.open);
   const peers = useChat((s) => s.peers);
-  const roster = rosterProjection(peers);
+  const roster = useMemo(() => rosterProjection(peers), [peers]);
   const ready = useChat((s) => s.ready);
   const runEpoch = useChat((s) => s.runEpoch);
   const identityEpoch = useChat((s) => s.identityEpoch);
@@ -41,9 +54,20 @@ export function SearchDialog() {
   const [results, setHits] = useState<ReferencedSearchHit[]>([]);
   const contacts = useContactPolicy((s) => s.contacts);
   const policyLoaded = useContactPolicy((s) => s.loaded);
+  const isConcealed = useConcealmentLookup();
   const hits = useMemo(
-    () => visibleSearchHits(results, peers, contacts, policyLoaded),
-    [results, contacts, peers, policyLoaded],
+    () =>
+      visibleSearchHits(results, peers, contacts, policyLoaded).filter(
+        (hit) => {
+          const r = hit.reference;
+          const target = searchTarget(hit, roster);
+          const kind = r.kind === "channel" ? "channel" : "account";
+          return !isConcealed(
+            concealmentKey(owner, kind + ":" + target, r.message_id),
+          );
+        },
+      ),
+    [results, contacts, peers, policyLoaded, isConcealed, owner, roster],
   );
   const [coverage, setCoverage] = useState<RecentSearch["coverage"] | null>(
     null,
@@ -148,10 +172,7 @@ export function SearchDialog() {
     if (!lease.current()) return;
     const request = ++navigation.current;
     const reference = h.reference;
-    const account =
-      reference.kind === "legacy-device"
-        ? (h.account_id ?? roster.accountForDevice(reference.target))
-        : reference.target;
+    const account = searchTarget(h, roster);
     if (!account) {
       setContextError("search.legacyUnavailable");
       return;
@@ -286,10 +307,14 @@ export function SearchDialog() {
         )}
         <div
           ref={resultsScroll}
+          tabIndex={-1}
           className="min-h-0 max-h-80 flex-1 space-y-1 overflow-y-auto"
         >
           {searching && (
-            <p className="py-8 text-center text-sm text-muted-foreground">
+            <p
+              role="status"
+              className="py-8 text-center text-sm text-muted-foreground"
+            >
               {t("search.searching")}
             </p>
           )}
@@ -311,7 +336,7 @@ export function SearchDialog() {
           {!searching && !searchError && query.trim() && hits.length === 0 && (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <SearchX className="h-7 w-7 text-muted-foreground/60" />
-              <p className="text-sm text-muted-foreground">
+              <p role="status" className="text-sm text-muted-foreground">
                 {t("search.noMatches")}
               </p>
             </div>
@@ -324,7 +349,11 @@ export function SearchDialog() {
               </p>
             </div>
           )}
-          <div id="search-results" role="listbox">
+          <div
+            id="search-results"
+            role="listbox"
+            aria-label={t("search.title")}
+          >
             {!searching &&
               !searchError &&
               hits.map((h, i) => (
@@ -335,6 +364,7 @@ export function SearchDialog() {
                   }}
                   id={`search-result-${i}`}
                   role="option"
+                  tabIndex={-1}
                   data-testid="search-result"
                   disabled={opening}
                   onClick={() => void go(h)}
@@ -366,11 +396,13 @@ export function SearchDialog() {
                         {formatDay(h.wall_clock)}
                       </span>
                     </div>
-                    <div className="truncate text-sm text-muted-foreground">
-                      <span className="text-foreground/70">
+                    <div className="flex min-w-0 items-baseline gap-1 text-sm text-muted-foreground">
+                      <span className="max-w-[30%] shrink-0 truncate text-foreground/70">
                         {h.from_me ? t("common.you") : h.who}:
-                      </span>{" "}
-                      <HighlightedText text={h.text} term={query} />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">
+                        <HighlightedText text={h.text} term={query} preview />
+                      </span>
                     </div>
                   </div>
                 </button>

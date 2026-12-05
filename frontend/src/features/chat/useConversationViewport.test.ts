@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { ChatMessage } from "@/store/chat";
-import { useConversationViewport } from "./useConversationViewport";
+import { encodeStickerMediaName } from "@/lib/stickerMedia";
+import {
+  estimateMessageRowHeights,
+  useConversationViewport,
+} from "./useConversationViewport";
 
 const messages: ChatMessage[] = [
   {
@@ -32,6 +36,56 @@ const messages: ChatMessage[] = [
     replyTo: null,
   },
 ];
+
+it("reserves only visible media geometry in a mixed conversation", () => {
+  const file: NonNullable<ChatMessage["file"]> = {
+    name: "wide.png",
+    mime: "image/png",
+    size: 256,
+    fileConv: "asset",
+    media: true,
+    imageDimensions: [1600, 200],
+  };
+  const image = { ...messages[0], file };
+  const sticker = {
+    ...file,
+    name: encodeStickerMediaName("pack:wave", "👋", "png"),
+  };
+  const hidden = (row: ChatMessage) => row.id === "hidden";
+  expect(estimateMessageRowHeights(messages, hidden)).toBeUndefined();
+  expect(
+    estimateMessageRowHeights(
+      [
+        image,
+        { ...image, id: "hidden" },
+        { ...image, protection: "click", file: sticker },
+        { ...image, file: sticker },
+        { ...image, file: { ...file, name: "video.mp4" } },
+        { ...image, file: { ...file, size: 32 * 1024 * 1024 } },
+        { ...image, recalled: true },
+        { ...image, file: { ...file, imageDimensions: undefined } },
+        {
+          ...image,
+          fromMe: true,
+          file: { ...file, imageDimensions: undefined },
+        },
+        { ...messages[2], who: image.who },
+      ],
+      hidden,
+    ),
+  ).toEqual([
+    44 + 40,
+    36 + 44,
+    36 + 44,
+    36 + 128,
+    36 + 180,
+    36 + 44,
+    44 + 44,
+    44 + 240,
+    44 + 144,
+    36 + 41,
+  ]);
+});
 
 type Search = Parameters<typeof useConversationViewport>[4];
 let viewport: ReturnType<typeof useConversationViewport>;

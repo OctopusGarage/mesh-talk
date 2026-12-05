@@ -4,6 +4,9 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import { usePrivacy } from "@/store/privacy";
+import { useSettings } from "@/store/settings";
+import { useGroupVoice } from "@/store/groupVoice";
 
 const presenceState = vi.hoisted(() => ({
   map: {} as import("@/lib/types").PresenceMap,
@@ -18,7 +21,10 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
     ledger: {},
     messages: {
       "account:alice": [{ text: "See you on the LAN" }],
-    } as Record<string, Array<{ text?: string; file?: { name: string } }>>,
+    } as Record<
+      string,
+      Array<{ id?: string; text?: string; file?: { name: string } }>
+    >,
     open: () => {},
     accounts: [{ account_id: "alice", names: ["Alice"], device_count: 1 }],
     channels: [] as import("@/lib/types").ChannelInfo[],
@@ -90,10 +96,6 @@ vi.mock("@/store/auth", () => {
     ),
   };
 });
-vi.mock("@/store/settings", () => ({
-  useSettings: (selector: (state: unknown) => unknown) =>
-    selector({ callsEnabled: false, mutedGroups: [] }),
-}));
 vi.mock("@/store/presence", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/store/presence")>()),
   usePresence: (selector: (state: typeof presenceState) => unknown) =>
@@ -340,6 +342,49 @@ it("falls back to presence and member count when conversations have no messages"
   expectConversation(html, "group", "Study", "3 members · 0 known online");
 });
 
+it("shows a voice invite only on its group, keeps the local preview concealed, and clears the invite when calls are disabled", async () => {
+  chatState.channels = [
+    { channel_id: "study", name: "Study", owner: "me", member_count: 2 },
+    { channel_id: "work", name: "Work", owner: "me", member_count: 2 },
+  ];
+  chatState.messages = {
+    "channel:study": [{ id: "message", text: "Private meeting notes" }],
+  };
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const settings = useSettings.getState();
+  settings.setCallsEnabled(true);
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    const row = host.querySelector('[data-testid="conversation-row-study"]')!;
+    const joinLabel = i18n.t("groupVoice.join");
+    expect(row.textContent).not.toContain(joinLabel);
+    await act(async () => {
+      useGroupVoice.setState({
+        invites: {
+          study: {
+            group: "study",
+            meeting: "meeting",
+            host: "peer",
+            expires: Date.now() + 120_000,
+          },
+        },
+      });
+    });
+    expect(row.textContent).toContain(joinLabel);
+    expect(row.textContent).toContain(i18n.t("protectedMessage.localLabel"));
+    expect(row.innerHTML).not.toContain("Private meeting notes");
+    const other = host.querySelector('[data-testid="conversation-row-work"]')!;
+    expect(other.textContent).not.toContain(joinLabel);
+    await act(async () => settings.setCallsEnabled(false));
+    expect(row.textContent).not.toContain(joinLabel);
+    expect(row.innerHTML).not.toContain("Private meeting notes");
+  } finally {
+    await act(async () => root.unmount());
+    settings.setCallsEnabled(false);
+  }
+});
+
 it("labels a recovered channel as an archive", () => {
   chatState.messages = {};
   chatState.channels = [
@@ -577,3 +622,38 @@ it.each(["my-account", "alice", "group"])(
     expect(html).not.toContain("screenshot.png");
   },
 );
+
+it("shows own presence only for the current owner's confirmed visibility", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const dot = () =>
+    host.querySelector('[data-testid="open-profile"] [role="status"]');
+  const snapshot = {
+    owner: "owner",
+    version: 2,
+    invisible: false,
+    allowed_accounts: [],
+  };
+  try {
+    usePrivacy.setState({
+      owner: "other",
+      loaded: true,
+      snapshot: { ...snapshot, owner: "other" },
+    });
+    await act(async () => root.render(createElement(Sidebar)));
+    expect(dot()).toBeNull();
+    await act(async () =>
+      usePrivacy.setState({ owner: "owner", loaded: false, snapshot: null }),
+    );
+    expect(dot()).toBeNull();
+    await act(async () => usePrivacy.setState({ loaded: true, snapshot }));
+    expect(dot()?.getAttribute("aria-label")).toBe("online");
+    await act(async () =>
+      usePrivacy.setState({ snapshot: { ...snapshot, invisible: true } }),
+    );
+    expect(dot()?.getAttribute("aria-label")).toBe("offline");
+  } finally {
+    await act(async () => root.unmount());
+    usePrivacy.getState().reset();
+  }
+});

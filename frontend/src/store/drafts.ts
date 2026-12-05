@@ -8,7 +8,7 @@ import { captureRuntimeOwner, currentRuntimeAccountId } from "./ownership";
 type Scope = [owner: string, generation: number, key: string];
 interface DraftAdmissionResult {
   accepted: boolean;
-  cleared: boolean;
+  applyClear?: () => boolean;
 }
 interface DraftState {
   owner: string | null;
@@ -33,7 +33,7 @@ interface DraftState {
   touch: (...args: Scope) => void;
   captureProtection: (...args: Scope) => {
     protection?: MessageProtection;
-    accept: () => boolean;
+    accept: () => (() => boolean) | undefined;
   };
   admit: (
     ...args: [...Scope, text: string, submit: () => Promise<boolean>]
@@ -66,6 +66,22 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
     };
     const touch = (key: string) => {
       revisions[key] = (revisions[key] ?? 0) + 1;
+    };
+    const captureRevision = (
+      owner: string,
+      generation: number,
+      key: string,
+    ) => {
+      const run = epoch;
+      const revision = revisions[key] ?? 0;
+      return () =>
+        epoch === run &&
+        current(owner, generation) &&
+        (revisions[key] ?? 0) === revision;
+    };
+    const clearedDraft = (owner: string, generation: number, key: string) => {
+      const unchanged = captureRevision(owner, generation, key);
+      return () => unchanged() && !get().texts[key] && !get().protections[key];
     };
     const locallyChanged = (key: string) => {
       touch(key);
@@ -231,22 +247,22 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         if (current(owner, generation)) touch(key);
       },
       captureProtection: (owner, generation, key) => {
-        const run = epoch;
-        const revision = revisions[key] ?? 0;
+        const unchanged = captureRevision(owner, generation, key);
         const protection = current(owner, generation)
           ? get().protections[key]
           : undefined;
         return {
           protection,
           accept: () => {
-            if (
-              epoch !== run ||
-              !current(owner, generation) ||
-              (revisions[key] ?? 0) !== revision
-            )
-              return false;
+            if (!unchanged() || get().texts[key]) return undefined;
             get().setProtection(owner, generation, key, undefined);
-            return true;
+            // This completion only resets the mounted protection selection.
+            // Later text edits do not reinstall protection; a new policy or session does.
+            const run = epoch;
+            return () =>
+              epoch === run &&
+              current(owner, generation) &&
+              !get().protections[key];
           },
         };
       },
@@ -262,8 +278,7 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         const revision = revisions[key] ?? 0;
         set({ pending: { ...get().pending, [key]: true } });
         const finish = (accepted: boolean): DraftAdmissionResult => {
-          if (epoch !== run || !current(owner, generation))
-            return { accepted, cleared: false };
+          if (epoch !== run || !current(owner, generation)) return { accepted };
           const pending = { ...get().pending };
           delete pending[key];
           const cleared = accepted && (revisions[key] ?? 0) === revision;
@@ -276,7 +291,12 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
             set({ texts, protections, pending });
             changed(true);
           } else set({ pending });
-          return { accepted, cleared };
+          return {
+            accepted,
+            applyClear: cleared
+              ? clearedDraft(owner, generation, key)
+              : undefined,
+          };
         };
         try {
           return submit().then(finish, () => finish(false));

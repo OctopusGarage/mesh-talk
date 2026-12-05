@@ -13,6 +13,7 @@ import { UpdatePanel } from "./UpdatePanel";
 
 const mocks = vi.hoisted(() => ({
   check: vi.fn(),
+  channelPreference: vi.fn(),
   download: vi.fn(),
   cancel: vi.fn(),
   prepare: vi.fn(),
@@ -62,10 +63,14 @@ async function choose(value: string) {
 beforeEach(async () => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   vi.resetAllMocks();
+  mocks.channelPreference.mockImplementation(
+    async (channel, legacy) => channel ?? legacy ?? "stable",
+  );
   localStorage.clear();
   await i18n.changeLanguage("en");
   useUpdates.setState({
     phase: "idle",
+    channelLoaded: false,
     channel: "stable",
     currentVersion: null,
     release: null,
@@ -91,7 +96,7 @@ it("offers an accessible opt-in channel, persists choice and clears an obsolete 
     "Switching channels never automatically downgrades",
   );
   await choose("nightly");
-  expect(localStorage.getItem("mesh-talk-update-channel")).toBe("nightly");
+  expect(mocks.channelPreference).toHaveBeenLastCalledWith("nightly", null);
   expect(host.textContent).toContain("Experimental builds may contain bugs");
   expect(mocks.check).not.toHaveBeenCalled();
   expect(mocks.download).not.toHaveBeenCalled();
@@ -255,4 +260,27 @@ it("keeps native install failures recoverable with retry and a manual release li
   expect(host.textContent).not.toContain("Show in Downloads");
   await click("Download manually");
   expect(mocks.openUrl).toHaveBeenLastCalledWith(candidate.release_url);
+});
+
+it("keeps update actions disabled until the native channel save settles and allows a retry", async () => {
+  let fail!: (error: Error) => void;
+  mocks.channelPreference.mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  await choose("nightly");
+  expect(select().disabled).toBe(true);
+  expect(button("Check for updates").disabled).toBe(true);
+  await click("Check for updates");
+  expect(mocks.check).not.toHaveBeenCalled();
+
+  await act(async () => fail(new Error("Preferences unavailable")));
+  expect(select().value).toBe("stable");
+  expect(select().disabled).toBe(false);
+  expect(host.textContent).toContain("Preferences unavailable");
+  await choose("nightly");
+  expect(select().value).toBe("nightly");
+  expect(button("Check for updates").disabled).toBe(false);
+  expect(host.textContent).not.toContain("Preferences unavailable");
 });

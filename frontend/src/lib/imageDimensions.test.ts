@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { canPreviewStaticImage, imageDimensions } from "./imageDimensions";
+import {
+  canPreviewStaticImage,
+  imageDimensions,
+  inlineImageFrame,
+} from "./imageDimensions";
 
 function png(width: number, height: number) {
   const bytes = new Uint8Array(24);
@@ -117,4 +121,13 @@ it("defers JPEG end markers, truncated frames and malformed marker streams", () 
     width: 64,
     height: 32,
   });
+});
+
+it("reserves the same bounded geometry for display and cold row estimates", () => {
+  expect(inlineImageFrame([1600, 200])).toEqual({ width: 320, height: 40 });
+  expect(inlineImageFrame([100, 800])).toEqual({ width: 40, height: 320 });
+  expect(inlineImageFrame([96, 64])).toEqual({ width: 96, height: 64 });
+  expect(inlineImageFrame([0, 200])).toBeUndefined();
+  expect(inlineImageFrame([Infinity, 1])).toBeUndefined();
+  expect(inlineImageFrame([8192, 8192])).toBeUndefined();
 });

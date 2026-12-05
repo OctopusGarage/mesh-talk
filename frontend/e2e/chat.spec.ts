@@ -589,6 +589,7 @@ test.describe("Mesh-Talk UI flow", () => {
   test("search opens the selected identical message in bounded older context", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 760, height: 520 });
     await enterChat(page);
     await page.evaluate(() => {
       const inject = (
@@ -601,8 +602,9 @@ test.describe("Mesh-Talk UI flow", () => {
           ) => void;
         }
       ).__mockInject;
+      const message = "Earlier notes. ".repeat(60) + "identical search phrase";
       for (const id of ["exact-one", "exact-two"])
-        inject("acc:acc_bob_bbbb2222", "identical search phrase", "bob", {
+        inject("acc:acc_bob_bbbb2222", message, "bob", {
           id,
           wall_clock: 1_700_000_000_000,
         });
@@ -612,6 +614,9 @@ test.describe("Mesh-Talk UI flow", () => {
     await page.getByTestId("sidebar-action-search").click();
     await page.getByTestId("search-input").fill("identical search phrase");
     await expect(page.getByTestId("search-result")).toHaveCount(2);
+    await expect(
+      page.getByTestId("search-result").first().locator("mark"),
+    ).toBeInViewport({ ratio: 1 });
     await expectMessageHighlight(
       page,
       "exact-two",

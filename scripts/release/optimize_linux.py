@@ -10,7 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from verify_assets import appimage_executable, appimage_payload_offset, require
+from verify_assets import appimage_executable, appimage_payload_offset, elf_fingerprint, require
 
 
 def run(*args, **kwargs):
@@ -89,6 +89,8 @@ def optimize_appimage(source, work):
         output.write(runtime)
         shutil.copyfileobj(payload, output)
     executable = appimage_executable(source)
+    platform = "linux_aarch64" if executable[18:20] == b"\xb7\x00" else "linux_x86_64"
+    elf_fingerprint(executable, platform, require_stripped=True)
     require(appimage_executable(candidate) == executable,
             "AppImage application executable changed")
     if sys.platform == "linux" and candidate.stat().st_size < source.stat().st_size:

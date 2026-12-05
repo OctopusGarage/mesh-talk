@@ -1,3 +1,8 @@
+import { useAuth } from "@/store/auth";
+import {
+  concealmentKey,
+  useConcealmentLookup,
+} from "@/store/messageConcealment";
 import { createAttachmentDecision } from "./attachments/attachmentDecision";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -54,9 +59,16 @@ export function FilesTray({
   // Images sent as media appear inline automatically. Files, folders and videos
   // can require approval, so keep them discoverable in the Received files tray.
   const incoming = useChat((s) => s.incomingFiles);
+  const localUser = useAuth((s) => s.user?.id);
+  const concealed = useConcealmentLookup();
   const files = useMemo(
-    () => incoming.filter((f) => !f.media || !f.mime.startsWith("image/")),
-    [incoming],
+    () =>
+      incoming.filter(
+        (f) =>
+          (!f.media || !f.mime.startsWith("image/")) &&
+          !concealed(concealmentKey(localUser, f.conversationKey, f.messageId)),
+      ),
+    [incoming, localUser, concealed],
   );
   const [query, setQuery] = useState("");
   const automaticSaving = useAutomaticDownloads((s) =>
@@ -359,7 +371,7 @@ export function FilesTray({
                 <div className="flex items-center gap-2">
                   {fileGlyph(f.name, f.mime)}
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-medium">
+                    <div className="text-sm font-medium [overflow-wrap:anywhere]">
                       {attachmentLabel(f.name, f.mime, f, t("message.sticker"))}
                     </div>
                     <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">

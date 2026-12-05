@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { ChevronDown, Grid2X2, Upload, RotateCcw } from "lucide-react";
+import { Logo } from "@/components/Logo";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 
@@ -12,7 +14,7 @@ import { AppIconMarketplace } from "./AppIconMarketplace";
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const buttonClass =
-  "rounded-md border border-border px-2.5 py-1.5 hover:bg-accent disabled:opacity-50";
+  "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45";
 
 function appIconSurface(native: boolean, userAgent: string) {
   if (!native) return null;
@@ -117,42 +119,64 @@ export function AppIconSettings() {
     }
   };
   return (
-    <section className="space-y-2 pb-4" aria-labelledby="app-icon-heading">
-      <h3 id="app-icon-heading" className="text-sm font-medium">
-        {t("settings.appIcon")}
-      </h3>
-      <p className="text-xs text-muted-foreground">
-        {t(
-          surface === "tray"
-            ? "settings.appIconTrayDesc"
-            : surface === "dock"
-              ? "settings.appIconDockDesc"
-              : "settings.appIconShortcutDesc",
-        )}
-      </p>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        {icon && (
-          <img
-            width={48}
-            height={48}
-            className="size-12 object-contain"
-            src={`data:image/png;base64,${icon}`}
-            alt={t("settings.appIconPreview")}
-          />
-        )}
+    <section
+      className="overflow-hidden rounded-xl border bg-card text-card-foreground"
+      aria-labelledby="app-icon-heading"
+    >
+      <div className="flex items-center gap-4 px-4 pb-3 pt-4">
+        <div className="grid size-16 shrink-0 place-items-center rounded-2xl bg-muted/70 ring-1 ring-inset ring-border">
+          {icon ? (
+            <img
+              width={48}
+              height={48}
+              className="size-12 object-contain"
+              src={`data:image/png;base64,${icon}`}
+              alt={t("settings.appIconPreview")}
+            />
+          ) : (
+            <Logo size={48} tile />
+          )}
+        </div>
+        <div className="min-w-0">
+          <h3
+            id="app-icon-heading"
+            className="font-display text-base font-semibold leading-5 tracking-tight"
+          >
+            {t("settings.appIcon")}
+          </h3>
+          <p className="mt-1 max-w-prose text-xs leading-5 text-muted-foreground">
+            {t(
+              surface === "tray"
+                ? "settings.appIconTrayDesc"
+                : surface === "dock"
+                  ? "settings.appIconDockDesc"
+                  : "settings.appIconShortcutDesc",
+            )}
+          </p>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1 px-4 pb-4">
         <button
           type="button"
-          className={buttonClass}
+          className="inline-flex min-h-8 items-center gap-2 rounded-md bg-secondary px-3 text-xs font-semibold text-secondary-foreground hover:bg-accent"
           aria-expanded={marketOpen}
           onClick={() => setMarketOpen(!marketOpen)}
         >
+          <Grid2X2 className="size-3.5" aria-hidden="true" />
           {t(
             marketOpen
               ? "settings.appIconMarketplaceClose"
               : "settings.appIconMarketplaceOpen",
           )}
+          <ChevronDown
+            aria-hidden="true"
+            className={marketOpen ? "size-3.5 rotate-180" : "size-3.5"}
+          />
         </button>
-        <label className={buttonClass}>
+        <label
+          className={`${buttonClass} cursor-pointer focus-within:ring-2 focus-within:ring-ring`}
+        >
+          <Upload aria-hidden="true" className="size-3.5" />
           {t("settings.appIconImport")}
           <input
             className="sr-only"
@@ -173,6 +197,7 @@ export function AppIconSettings() {
           disabled={busy || !presentation?.customized}
           onClick={() => void change()}
         >
+          <RotateCcw aria-hidden="true" className="size-3.5" />
           {t("settings.appIconReset")}
         </button>
         {surface === "shortcut" && (
@@ -192,8 +217,8 @@ export function AppIconSettings() {
           role={feedback.failed ? "alert" : "status"}
           className={
             feedback.failed
-              ? "text-xs text-destructive"
-              : "text-xs text-muted-foreground"
+              ? "px-4 pb-3 text-xs text-destructive"
+              : "px-4 pb-3 text-xs text-muted-foreground"
           }
         >
           {t(feedback.message)}

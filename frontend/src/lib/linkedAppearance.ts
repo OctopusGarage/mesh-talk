@@ -1,3 +1,13 @@
+import {
+  appearanceRequest,
+  nativeAppearance,
+  publicAppearanceReady,
+  publicChoice,
+  restoringPublicAppearance,
+  projectPublicAppearance,
+  savedPublicAppearance,
+} from "./appearancePersistence";
+import { errorMessage } from "./error";
 import { startRecoveryRefresh } from "./recoveryRefresh";
 import {
   startLinkedCustomizationPacks,
@@ -13,6 +23,7 @@ import { usePacks } from "@/store/packs";
 import { privacyFromSettings } from "./privacySettings";
 import { asRingtoneId } from "./ringtones";
 import { captureRuntimeOwner } from "@/store/ownership";
+import { useAppLock } from "@/store/appLock";
 import { useChat } from "@/store/chat";
 import { readWithDeadline } from "./readDeadline";
 import { subscribeDocumentInvalidation } from "./syncInvalidation";
@@ -20,6 +31,7 @@ import { chat } from "@/lib/api/chat";
 import {
   appearanceValues,
   savedAppearanceValues,
+  legacyPackChoices,
   applyLinkedAppearance,
   useTheme,
 } from "@/lib/theme";
@@ -59,9 +71,33 @@ export async function publishAppearanceBeforeLink(
     ),
   );
   requireCurrent();
-  const saved = savedAppearanceValues();
+  let saved = savedAppearanceValues();
   const language = savedLanguage();
   if (language) saved.language = language;
+  if (nativeAppearance()) {
+    await publicAppearanceReady();
+    requireCurrent();
+    const installed = new Set(
+      usePacks
+        .getState()
+        .packs.filter((pack) => pack.kind === "theme")
+        .map((pack) => pack.id),
+    );
+    const local = await appearanceRequest(
+      { owner, account: accountId },
+      { kind: "import", values: legacyPackChoices(installed) },
+    );
+    requireCurrent();
+    saved = {
+      ...Object.fromEntries(
+        Object.entries(saved).filter(([key, value]) =>
+          publicChoice(key, value),
+        ),
+      ),
+      ...savedPublicAppearance(),
+      ...local.values,
+    };
+  }
   for (const [key, value] of Object.entries(saved)) {
     if (!existing.has(key)) {
       if (
@@ -84,6 +120,13 @@ export async function publishAppearanceBeforeLink(
 
 /** Reconcile the signed-in account's appearance with the local theme store. */
 export function startLinkedAppearance(owner: string): () => void {
+  if (nativeAppearance()) {
+    projectPublicAppearance(() => {
+      if (!publicChoice("theme", useTheme.getState().theme))
+        applyLinkedAppearance("theme", savedPublicAppearance().theme ?? "dark");
+      applyLinkedAppearance("pack_wallpaper_ids", "{}");
+    });
+  }
   const stopPacks = startLinkedCustomizationPacks(
     owner,
     useTheme.getState().theme,
@@ -95,6 +138,7 @@ export function startLinkedAppearance(owner: string): () => void {
   const accountId = useChat.getState().myAccountId;
   const current = () =>
     active &&
+    !useAppLock.getState().locked &&
     lease.owner === owner &&
     lease.current() &&
     Boolean(accountId) &&
@@ -102,31 +146,74 @@ export function startLinkedAppearance(owner: string): () => void {
   let polling = false;
   let dirty = false;
   let applying = false;
+  const native = nativeAppearance();
+  const scope = { owner, account: accountId! };
+  const edits = new Set<string>();
+  let writes = Promise.resolve();
+  const save = (operation: Parameters<typeof appearanceRequest>[1]) => {
+    const task = writes.then(async () => {
+      if (!current()) throw new Error("Appearance owner changed");
+      return appearanceRequest(scope, operation);
+    });
+    writes = task.then(
+      () => {},
+      (error) => {
+        if (current()) useChat.setState({ error: errorMessage(error) });
+      },
+    );
+    return task;
+  };
+  const pendingWrites = new Map<string, Promise<unknown>>();
+  const failedWrites = new Map<string, string>();
+  const persistEdit = (key: string, value: string) => {
+    failedWrites.delete(key);
+    const task = save({ kind: "edit", key, value });
+    pendingWrites.set(key, task);
+    void task.catch(() => {
+      if (pendingWrites.get(key) === task) failedWrites.set(key, value);
+    });
+  };
   const publisher = createLinkedPreferencePublisher(
-    (key, value) => {
+    async (key, value) => {
       if (!current())
         return Promise.reject(
           new Error("Account changed during appearance synchronization"),
         );
-      return chat.setAccountPreference(
+      if (native) {
+        await pendingWrites.get(key);
+        if (!current()) throw new Error("Appearance owner changed");
+      }
+      const result = await chat.setAccountPreference(
         "appearance",
         key,
         value,
         owner,
         accountId,
       );
+      if (native && current() && value !== null) {
+        await save({ kind: "acknowledge", key, value });
+      }
+      return result;
     },
     (error) => console.warn("Could not save linked appearance", error),
   );
+  const edit = (key: string, value: string) => {
+    if (native) {
+      edits.add(key);
+      persistEdit(key, value);
+    }
+    publisher.publish(key, value);
+  };
   let previous = appearanceValues();
   const unsubscribeLanguage = subscribeLanguageChanges((language) => {
-    if (current() && !applying) publisher.publish("language", language);
+    if (current() && !applying && !restoringPublicAppearance())
+      edit("language", language);
   });
   const unsubscribe = useTheme.subscribe(() => {
     const next = appearanceValues();
-    if (current() && !applying) {
+    if (current() && !applying && !restoringPublicAppearance()) {
       for (const [key, value] of Object.entries(next)) {
-        if (previous[key] !== value) publisher.publish(key, value);
+        if (previous[key] !== value) edit(key, value);
       }
     }
     previous = next;
@@ -153,6 +240,42 @@ export function startLinkedAppearance(owner: string): () => void {
       previous = appearanceValues();
     }
   });
+  let restored = false;
+  const restore = async () => {
+    await readWithDeadline(publicAppearanceReady);
+    if (!current()) return;
+    const local = await readWithDeadline(() =>
+      appearanceRequest(scope, { kind: "read" }),
+    );
+    for (const [key, value] of Object.entries(local.values)) {
+      if (!current()) return;
+      if (edits.has(key)) continue;
+      if (
+        key === "theme" &&
+        !publicChoice(key, value) &&
+        !(await usePacks.getState().prepareTheme(value))
+      )
+        continue;
+      if (key === "language" && !(await prepareAccountLanguage(value)))
+        continue;
+      if (!current() || edits.has(key)) continue;
+      applying = true;
+      try {
+        projectPublicAppearance(() => {
+          if (key === "language") applyAccountLanguage(value);
+          else applyLinkedAppearance(key, value);
+        });
+        if (local.pending.includes(key)) publisher.publish(key, value);
+      } finally {
+        applying = false;
+        previous = appearanceValues();
+      }
+    }
+    if (current()) {
+      restored = true;
+      useTheme.setState({ restoredScope: installedPackScope });
+    }
+  };
   const reconcile = async () => {
     if (!current()) return;
     if (polling) {
@@ -161,6 +284,11 @@ export function startLinkedAppearance(owner: string): () => void {
     }
     polling = true;
     try {
+      for (const [key, value] of [...failedWrites]) persistEdit(key, value);
+      if (native && !restored) {
+        await restore();
+        if (!current()) return;
+      }
       const [policy, records, settings] = await Promise.all([
         readWithDeadline(() => chat.getDeviceSyncPolicy(owner)),
         readWithDeadline(() => chat.getAccountPreferences("appearance", owner)),
@@ -216,15 +344,20 @@ export function startLinkedAppearance(owner: string): () => void {
           try {
             if (record.key === "language") applyAccountLanguage(record.value);
             else applyLinkedAppearance(record.key, record.value);
-            publisher.markApplied(
-              record.key,
-              record.revision,
-              record.device_id,
-            );
           } finally {
             applying = false;
             previous = appearanceValues();
           }
+          if (native) {
+            const value =
+              record.key === "language"
+                ? (record.value ?? "en")
+                : appearanceValues()[record.key];
+            if (value !== undefined)
+              await save({ kind: "project", key: record.key, value });
+          }
+          if (!current()) return;
+          publisher.markApplied(record.key, record.revision, record.device_id);
         }
       }
     } catch (error) {
@@ -251,7 +384,16 @@ export function startLinkedAppearance(owner: string): () => void {
     stopPacks();
     // The subscriber is already inactive: explicitly revoke private CSS when
     // this lifecycle retires, without clearing a replacement account's theme.
-    if (ownsPackScope) useTheme.getState().refresh(true);
+    if (ownsPackScope) {
+      if (native) {
+        const publicTheme = savedPublicAppearance().theme ?? "dark";
+        projectPublicAppearance(() => {
+          applyLinkedAppearance("theme", publicTheme);
+          applyLinkedAppearance("pack_wallpaper_ids", "{}");
+        });
+      }
+      useTheme.getState().refresh(true);
+    }
     stopAvatars();
     unsubscribe();
     unsubscribeLanguage();

@@ -22,7 +22,10 @@ interface UpdateState {
   phase: UpdatePhase;
   channel: UpdateChannel;
   currentVersion: string | null;
-  setChannel: (channel: UpdateChannel) => void;
+  channelPending: boolean;
+  channelLoaded: boolean;
+  loadChannel: () => Promise<boolean>;
+  setChannel: (channel: UpdateChannel) => Promise<void>;
   release: UpdateCheck | null;
   download: DownloadedUpdate | null;
   progress: DownloadProgress | null;
@@ -39,38 +42,78 @@ const isBusy = (phase: UpdatePhase) =>
   ["checking", "downloading", "installing", "restarting"].includes(phase);
 
 const channelStorageKey = "mesh-talk-update-channel";
-function storedChannel(): UpdateChannel {
+function legacyChannel(): UpdateChannel | null {
   try {
-    return localStorage.getItem(channelStorageKey) === "nightly"
-      ? "nightly"
-      : "stable";
+    const value = localStorage.getItem(channelStorageKey);
+    return value === "stable" || value === "nightly" ? value : null;
   } catch {
-    return "stable";
+    return null;
   }
 }
 
+let loading: Promise<boolean> | null = null;
 let cancelRequested = false;
 
 /** Keep a running download observable when About is closed and reopened. */
 export const useUpdates = create<UpdateState>((set, get) => ({
-  channel: storedChannel(),
+  channel: "stable",
+  channelPending: false,
+  channelLoaded: false,
   currentVersion: null,
-  setChannel: (channel) => {
-    if (get().channel === channel || isBusy(get().phase)) return;
+  loadChannel: () => {
+    if (get().channelLoaded) return Promise.resolve(true);
+    if (loading) return loading;
+    set({ channelPending: true });
+    const legacy = legacyChannel();
+    loading = updates
+      .channelPreference(null, legacy)
+      .then((channel) => {
+        set({ channel, channelLoaded: true });
+        if (legacy) {
+          try {
+            localStorage.removeItem(channelStorageKey);
+          } catch {
+            /* Retry cleanup on next launch. */
+          }
+        }
+        return true;
+      })
+      .catch((cause) => {
+        set({ error: errorMessage(cause) });
+        return false;
+      })
+      .finally(() => {
+        loading = null;
+        set({ channelPending: false });
+      });
+    return loading;
+  },
+  setChannel: async (channel) => {
+    if (get().channelPending || isBusy(get().phase)) return;
+    if (!get().channelLoaded && !(await get().loadChannel())) return;
+    if (
+      get().channelPending ||
+      isBusy(get().phase) ||
+      get().channel === channel
+    )
+      return;
+    set({ channelPending: true });
     try {
-      localStorage.setItem(channelStorageKey, channel);
-    } catch {
-      // Storage can be disabled; keep this session's explicit choice usable.
+      await updates.channelPreference(channel, null);
+      set({
+        channel,
+        phase: "idle",
+        release: null,
+        download: null,
+        progress: null,
+        error: null,
+        canceling: false,
+      });
+    } catch (cause) {
+      set({ error: errorMessage(cause) });
+    } finally {
+      set({ channelPending: false });
     }
-    set({
-      channel,
-      phase: "idle",
-      release: null,
-      download: null,
-      progress: null,
-      error: null,
-      canceling: false,
-    });
   },
   phase: "idle",
   release: null,
@@ -79,9 +122,13 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   error: null,
   canceling: false,
   check: async () => {
-    if (isBusy(get().phase)) return;
+    if (get().channelPending || isBusy(get().phase)) return;
     set({ phase: "checking", error: null, release: null, download: null });
     try {
+      if (!get().channelLoaded && !(await get().loadChannel())) {
+        set({ phase: "idle" });
+        return;
+      }
       const release = await updates.check(get().channel);
       set({ release, currentVersion: release.current_version, phase: "ready" });
     } catch (cause) {
@@ -90,7 +137,12 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   },
   startDownload: async () => {
     const release = get().release;
-    if (!release?.is_newer || !release.package_name || get().phase !== "ready")
+    if (
+      get().channelPending ||
+      !release?.is_newer ||
+      !release.package_name ||
+      get().phase !== "ready"
+    )
       return;
     cancelRequested = false;
     set({
@@ -119,7 +171,13 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   },
   install: async () => {
     const { release, download, phase, channel } = get();
-    if (phase !== "downloaded" || !release || !download?.installable) return;
+    if (
+      get().channelPending ||
+      phase !== "downloaded" ||
+      !release ||
+      !download?.installable
+    )
+      return;
     set({ phase: "installing", error: null });
     try {
       const assertReady = await prepareUpdateRestart();

@@ -92,7 +92,7 @@ fn update_favorites_at(
     config_store::with_account_lease(app, lease, FAVORITES_FILE, |_| {
         app.app_lock().with_unchanged_revision(revision, || Ok(()))
     })?;
-    let mut file: FavoritesFile = config_store::read_account(path);
+    let mut file: FavoritesFile = config_store::read_account(path)?;
     edit(&mut file)?;
     let prepared = config_store::prepare_account_write(path, &file)?;
     config_store::with_account_lease(app, lease, FAVORITES_FILE, |_| {
@@ -129,7 +129,9 @@ pub(crate) fn notification_aliases(app: &AppState, owner: &str) -> HashMap<Strin
     let Ok((lease, revision, path)) = capture_favorites(app, owner) else {
         return HashMap::new();
     };
-    let file: FavoritesFile = config_store::read_account(&path);
+    let Ok(file) = config_store::read_account::<FavoritesFile>(&path) else {
+        return HashMap::new();
+    };
     if config_store::with_account_lease(app, &lease, FAVORITES_FILE, |_| {
         app.app_lock().with_unchanged_revision(revision, || Ok(()))
     })
@@ -161,7 +163,7 @@ pub async fn get_favorites(
         config_store::with_account_lease(&app, &lease, FAVORITES_FILE, |_| {
             app.app_lock().with_unchanged_revision(revision, || Ok(()))
         })?;
-        let file: FavoritesFile = config_store::read_account(&path);
+        let file: FavoritesFile = config_store::read_account(&path)?;
         let rows = file
             .contacts
             .into_iter()
@@ -297,7 +299,7 @@ fn prepare_linked_records(
             "Contact preferences belong to another account".into(),
         ));
     }
-    let mut file: FavoritesFile = config_store::read_account(path);
+    let mut file: FavoritesFile = config_store::read_account(path)?;
     check_expected(&file, &records, expected)?;
     apply_records(&mut file, records)?;
     config_store::prepare_account_write(path, &file)
@@ -456,6 +458,37 @@ mod batch_tests {
     }
 
     #[tokio::test]
+    async fn corrupt_favorites_survive_local_and_linked_edits_with_notification_fallback() {
+        let fixture = command_fixture();
+        let path = fixture.profile.path().join(FAVORITES_FILE);
+        let invalid = br#"{"contacts":{"alice":{"custom_alias":"Keep""#;
+        std::fs::write(&path, invalid).unwrap();
+        let owner = fixture.owner.clone();
+        let host = &fixture.host;
+        assert!(matches!(
+            get_favorites(host.state(), host.state(), owner.clone()).await,
+            Err(CommandError::Io(_))
+        ));
+        assert!(matches!(
+            set_alias(
+                host.state(),
+                host.state(),
+                owner.clone(),
+                "alice".into(),
+                Some("replacement".into())
+            )
+            .await,
+            Err(CommandError::Io(_))
+        ));
+        assert!(matches!(
+            prepare_linked_records(&path, "account", "account", vec![], &HashMap::new()),
+            Err(CommandError::Io(_))
+        ));
+        assert!(notification_aliases(&host.state::<AppState>(), &owner).is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), invalid);
+    }
+
+    #[tokio::test]
     async fn favorite_commands_preserve_independent_fields_and_prune_only_empty_records() {
         let CommandFixture {
             profile,
@@ -491,7 +524,7 @@ mod batch_tests {
         assert_eq!(rows[0].custom_alias.as_deref(), Some("Alice"));
         assert!(rows[0].hidden);
         let stored: FavoritesFile =
-            config_store::read_account(&profile.path().join(FAVORITES_FILE));
+            config_store::read_account(&profile.path().join(FAVORITES_FILE)).unwrap();
         assert_eq!(stored.contacts[&id].custom_alias.as_deref(), Some("Alice"));
 
         set_alias(
@@ -520,7 +553,7 @@ mod batch_tests {
                 .is_empty()
         );
         let stored: FavoritesFile =
-            config_store::read_account(&profile.path().join(FAVORITES_FILE));
+            config_store::read_account(&profile.path().join(FAVORITES_FILE)).unwrap();
         assert!(stored.contacts.is_empty());
     }
 
@@ -653,7 +686,7 @@ mod batch_tests {
             expected.clone(),
         )
         .await;
-        let stored: FavoritesFile = config_store::read_account(&path);
+        let stored: FavoritesFile = config_store::read_account(&path).unwrap();
         let after_import = std::fs::read(&path).unwrap();
         let stale_expected = set_favorite_records(
             host.state(),

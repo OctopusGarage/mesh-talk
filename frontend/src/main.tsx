@@ -5,15 +5,30 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 // Bundle fonts LOCALLY (offline desktop app, CSP-safe — no CDN). Variable packages.
 import "./lib/theme"; // apply the persisted theme before first paint
-import { useTheme } from "./lib/theme";
+import {
+  restorePublicAppearance,
+  reportAppearanceError,
+} from "./lib/appearancePersistence";
+import {
+  savedAppearanceValues,
+  applyLinkedAppearance,
+  useTheme,
+} from "./lib/theme";
 import { usePacks } from "./store/packs";
-import { i18nReady } from "./lib/i18n";
+import { savedLanguage, applyAccountLanguage, i18nReady } from "./lib/i18n";
 import { applyPlatformClass } from "./lib/platform";
 import "./index.css";
 
 // Mark the root with `data-os="macos"` under the overlay title bar so the sidebar header
 // gets traffic-light clearance (macOS only; no-op elsewhere). Runs before first paint.
 applyPlatformClass();
+const savedAppearance = savedAppearanceValues();
+const language = savedLanguage();
+if (language) savedAppearance.language = language;
+void restorePublicAppearance(savedAppearance, (key, value) => {
+  if (key === "language") applyAccountLanguage(value);
+  else applyLinkedAppearance(key, value);
+}).catch(reportAppearanceError);
 void usePacks
   .getState()
   .load()

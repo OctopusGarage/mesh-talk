@@ -22,11 +22,18 @@ that every module or crate is a separate DDD bounded context.
 | Feature modules: `frontend/src/features`    | User interaction and composition                                                              | Stores, typed adapters, shared models and UI primitives | Reimplementation of identity, policy or delivery rules               |
 | UI primitives: `frontend/src/components/ui` | Accessible visual controls                                                                    | React/Radix and styling helpers                         | Session lifecycle and protocol policy                                |
 
+For certified sibling document sync, the [comparison owner](../crates/mesh-talk-core/src/node/account_sync/document_comparisons.rs)
+parks the interrupted checkpoint, selects which comparison resumes after a page,
+and tracks deferred refreshes. The work loop owns authenticated admission,
+the running task and permit, and rechecks identity before restoring its checkpoint.
+
 The bot integration service in `crates/mesh-talk-integrations` depends on the core
 and host-supplied admission ports. It owns grants, bounded metadata audit and
 private IPC and its fixed-route loopback HTTP adapter; `crates/mesh-talk-mcp` owns SDK/stdio translation only. Core
 `node/outgoing_message.rs` owns retry-safe event acceptance and sender-state WAL
-recovery. Desktop `src-tauri/src/integrations.rs` binds exact-session leases and
+recovery. The [retained request ledger](../crates/mesh-talk-core/src/node/delivery_store/retained_requests.rs)
+keeps each installed binding and its expiry index together across admission,
+replay and compaction. Desktop `src-tauri/src/integrations.rs` binds exact-session leases and
 graceful listener retirement. `integrations/local_access.rs` owns serialized
 settings/startup control and the single desktop service handle;
 `integrations/instructions.rs` owns only the marked user-level bootstrap file.
@@ -138,7 +145,7 @@ opening a known Mesh Talk account conversation. A scanned account ID cannot
 create a contact or grant access. Protected image reveals do not use this path.
 Receiving, loading and unsupported states use a responsive provisional frame
 (up to 320 pixels wide, 4:3 for images and 16:9 for video). Unknown outgoing
-photo geometry uses a compact 192px-wide frame with a static glyph and accessible
+photo geometry uses a compact 192px-wide frame with the shared waiting artwork and accessible
 preparation label. Outgoing photo and sticker transport state belongs to the
 ordinary message footer, never a floating file-progress capsule over artwork.
 Conversation rows own attachment sending feedback; `PendingGroupControls` hides
@@ -149,22 +156,40 @@ Resource-backed stickers retain their original stable 128px unframed artwork
 stage across selected previews, version-skew fallbacks and canonical decode.
 Ordinary Unicode emoji remain text; sending feedback must not resize sticker art.
 This presentation choice does not change transport, consent, offer receipts,
-byte completion, retry authority or read-only/protected access. On image decode,
-the frame adopts the original aspect ratio within 320 by 320 pixels without
-upscaling or cropping. Images have no padded text bubble; quoted thumbnails
-fit their original ratio within 64 by 48 pixels. The lightbox retains full-size
-access. Decoded image geometry is cached by live Blob URL (at most 64 entries)
-so virtualized remounts can reserve the known size; initial decode may resize
-a row, with reader anchors and live-edge intent owned by the viewport. Transfer readiness
+byte completion, retry authority or read-only/protected access.
+
+For ordinary image sends, the sender samples the already staged first chunk
+for display dimensions, applies EXIF orientation and limits the hint to
+16 megapixels. A confirmed MFM5 recipient can reserve the appropriate aspect
+ratio before any chunk arrives. The signed encrypted manifest owns the hint
+through history and restart. The foreground capability check admits up to four
+known direct devices concurrently for 350 ms; 64 runtime entries retain
+positive responses for 60 seconds and other outcomes for 10 seconds. There is
+no startup or idle probe. Channels recheck the current member identities at
+commit. A changed audience may receive only the exact embedded legacy manifest
+with the same expiry, file key, checksums, and message intent. Protected media and
+unconfirmed destinations keep their existing manifest formats.
+The conversation virtualizer seeds its first size estimates from the same image
+frame geometry as the renderer. Locally concealed and protected messages use
+the placeholder estimate even when the underlying media has known dimensions.
+Retain normal row measurement for wrapping, receipts, and viewport changes. Cold scrolling through new rows must preserve
+the direction of motion of messages already visible on screen.
+For manifests without image dimensions, receipt, decode and virtualized remount
+use the same reserved frame. Center the image at its original ratio within that frame
+without upscaling or cropping. Quoted thumbnails fit within 64 by 48 pixels and
+the lightbox retains full-size access. A bounded set of 64 decoded Blob URLs
+lets remounted rows skip the preparation surface. Transfer readiness
 must not swap an ordinary preview from a compact file card to an image row.
 
 Image receipt uses an opaque theme surface and the image presentation of
-`ReceiveProgress.tsx`. Waiting is static; a known zero remains accessible without
-a visible percentage. Positive incomplete chunk counts drive a small radial
+`ReceiveProgress.tsx`. Waiting and decode preparation show a photo glyph and a
+low-contrast light sweep. An active app icon pack may supply a bounded 24-unit stroke path, color and duration for its variant. The image wait surface traces that artwork in place of the default sweep and renders it statically under reduced motion. Both surfaces leave progress and terminal states to the transfer owner. The sweep starts after 180 ms, runs twice and settles
+to a static surface. Reduced motion keeps that surface static. A known zero
+remains accessible without a visible percentage. Positive incomplete chunk counts drive a small radial
 indicator, with phase-only live announcements. Complete chunk counts, local reads
 and image loading retain a preparing state; file readiness alone does not reveal
 the image. A current-source load reveals it with a brief opacity transition,
-reduced with the user's motion preference. Cached geometry skips preparation on
+disabled with reduced motion. A cached decoded URL skips preparation on
 remount. Load/error callbacks require current source and session ownership, and
 preview failure belongs to its Blob URL so a replacement can recover. No receive
 speed, stall cause, cancel action or thumbnail is inferred from chunk counts.
@@ -578,7 +603,10 @@ source preparation can attribute known conversations; ambiguous IDs stay untouch
 Pending
 admission and callbacks stay in memory. Success clears only its originating draft
 revision and flushes that removal; rejection retains the draft as the sole retry
-owner. Protected inactive previews and tooltips conceal draft text.
+owner. The store supplies the mounted composer with its clearance check. Text
+clearance follows the accepted revision. An attachment's protection reset can
+survive later typing while the same session still has no replacement protection.
+Protected inactive previews and tooltips conceal draft text.
 See [draft behavior](help/topics/history.md#keep-an-unfinished-message).
 
 Protected text uses durable acceptance before clearing its captured draft, reply

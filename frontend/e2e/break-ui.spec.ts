@@ -161,6 +161,7 @@ test("CJK and emoji search results stay usable with dense history", async ({
 
 test("search keyboard navigation keeps its input visible with many results", async ({
   page,
+  browserName,
 }) => {
   // A 760×520 desktop window at 200% browser zoom has this CSS viewport.
   await page.setViewportSize({ width: 380, height: 260 });
@@ -177,6 +178,15 @@ test("search keyboard navigation keeps its input visible with many results", asy
     dialog.getByRole("heading", { name: "Search" }),
   ).toBeInViewport();
   await expect(dialog.getByRole("option", { selected: true })).toBeInViewport();
+  // macOS WebKit includes buttons in sequential navigation with Option+Tab.
+  const nextControl =
+    browserName === "webkit" && process.platform === "darwin"
+      ? "Alt+Tab"
+      : "Tab";
+  await input.press(nextControl);
+  await expect(
+    dialog.getByRole("button", { name: "Close", exact: true }),
+  ).toBeFocused();
 });
 
 test("a long device name stays inside diagnostics", async ({ page }) => {

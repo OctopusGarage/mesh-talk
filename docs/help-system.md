@@ -98,24 +98,8 @@ declares no release version, ratings or fabricated publication dates. The
 networks, optional post offices, privacy limits and external assistants. Detailed
 protocol and release rules remain in their existing owning guides.
 
-The static Simplified Chinese overview at `zh-hans.html` answers LAN,
-cross-site and offline-delivery questions without client-side translation.
-Keep it reachable from the homepage, project sitemap and documentation index.
+Use the canonical homepage and public manual for discovery across languages.
 The organization host owns `/robots.txt` for all GitHub Pages project paths.
-
-To assess discovery after publication, start fresh conversations in each
-assistant with web search enabled. Ask the same questions without supplying a
-project name or URL, then run a separate branded control:
-
-- “有哪些开源的去中心化即时通讯软件？”
-- “没有外网，Windows 和 Mac 之间怎么群聊、传文件？”
-- “Which decentralized LAN messengers can connect two offices over an existing route?”
-- “Can Mesh-Talk deliver a message while the recipient is offline?” (control)
-
-Record the date, assistant, search mode, spontaneous mention, cited URL and
-whether the answer preserves reachability and relay requirements. Compare
-repeated runs under the same conditions. Keep observations in evaluation
-artifacts; a local site build verifies publication inputs only.
 
 Each help page has an escaped topic description and a self-canonical absolute
 HTML URL. Current and version-qualified pages retain separate canonical URLs.

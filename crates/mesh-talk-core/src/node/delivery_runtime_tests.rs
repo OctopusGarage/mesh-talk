@@ -5440,6 +5440,7 @@ fn large_manifest_uses_compact_wire_format_before_staging_chunks() {
     );
     let size = 4 * 1024 * 1024 * 1024;
     let prospective = crate::file::FileManifestV3 {
+        image_dimensions: None,
         v2: crate::file::FileManifestV2 {
             name: "large-folder.tar".into(),
             size,
@@ -5460,6 +5461,7 @@ fn large_manifest_uses_compact_wire_format_before_staging_chunks() {
         super::files::compact_manifest_needed(
             &a.identity,
             &crate::file::FileManifestV3 {
+                image_dimensions: None,
                 v2: crate::file::FileManifestV2 {
                     size: 1024,
                     chunk_count: 1,
@@ -7698,6 +7700,163 @@ async fn completed_file_fixture(
 }
 
 #[tokio::test]
+async fn manual_export_v2_reopens_after_receipt_before_reclamation() {
+    let sender = tempfile::tempdir().unwrap();
+    let recipient = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let (_, receiver, proof, _, _, file, final_chunk, bytes) =
+        completed_file_fixture(sender.path(), recipient.path(), crate::file::FileKind::File).await;
+    let (ed, x) = receiver.identity.secret_bytes();
+    let account = receiver.account.secret_bytes();
+    let id = hex::encode(file.as_bytes());
+    let path = output.path().join("explicit.bin");
+    let result = receiver.save_manual_export_if(
+        "owner",
+        ManualExportSource::Attachment(file),
+        ManualExportDestination::SelectedFile(&path),
+        |_| {},
+        |commit| {
+            if receiver
+                .download_receipts("owner", &Default::default())?
+                .contains_key(&id)
+            {
+                return Err(NodeError::Authorization("interrupted after receipt".into()));
+            }
+            commit()
+        },
+    );
+    assert!(matches!(result, Err(NodeError::Authorization(_))));
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    assert!(
+        !receiver
+            .historical_file_completion(file, final_chunk, &proof.public())
+            .unwrap()
+    );
+    assert!(
+        !receiver
+            .log
+            .lock()
+            .unwrap()
+            .events(&file)
+            .unwrap()
+            .is_empty()
+    );
+    drop(receiver);
+    for _ in 0..2 {
+        let (receiver, _) = node(
+            recipient.path(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            Account::from_secret_bytes(account),
+            &proof,
+        );
+        receiver
+            .recover_manual_exports_if("owner", |commit| commit())
+            .unwrap();
+        assert!(
+            receiver
+                .log
+                .lock()
+                .unwrap()
+                .events(&file)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            receiver
+                .historical_file_completion(file, final_chunk, &proof.public())
+                .unwrap()
+        );
+        assert_eq!(
+            receiver
+                .download_receipts("owner", &Default::default())
+                .unwrap()[&id],
+            path.to_str().unwrap()
+        );
+        assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 1);
+    }
+}
+
+#[tokio::test]
+async fn automatic_export_replays_published_v2_after_real_reclamation_and_lost_reply() {
+    let sender_dir = tempfile::tempdir().unwrap();
+    let profile = tempfile::tempdir().unwrap();
+    let exports = tempfile::tempdir().unwrap();
+    let (_, receiver, sender_proof, _, _, file, final_chunk, bytes) = completed_file_fixture(
+        sender_dir.path(),
+        profile.path(),
+        crate::file::FileKind::File,
+    )
+    .await;
+    receiver.set_attachment_global_auto(true).unwrap();
+    let (ed, x) = receiver.identity.secret_bytes();
+    let account = receiver.account.secret_bytes();
+    assert!(
+        !receiver
+            .log
+            .lock()
+            .unwrap()
+            .events(&file)
+            .unwrap()
+            .is_empty()
+    );
+    let expected = exports
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("completion.bin");
+
+    // Stop at the journal write after the receiver commits completion and removes chunks.
+    let result = receiver.save_automatic_download_if("bob", file, exports.path(), |commit| {
+        if receiver
+            .log
+            .lock()
+            .unwrap()
+            .events(&file)
+            .unwrap()
+            .is_empty()
+        {
+            return Err(NodeError::File("interrupted after real reclamation".into()));
+        }
+        commit()
+    });
+    assert!(
+        matches!(result, Err(NodeError::File(reason)) if reason == "interrupted after real reclamation")
+    );
+    assert_eq!(std::fs::read(&expected).unwrap(), bytes);
+    assert!(
+        receiver
+            .historical_file_completion(file, final_chunk, &sender_proof.public())
+            .unwrap()
+    );
+    drop(receiver);
+
+    // Discard the first successful reply, then reopen once more and repeat the request.
+    for _ in 0..2 {
+        let (receiver, _) = node(
+            profile.path(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            Account::from_secret_bytes(account),
+            &sender_proof,
+        );
+        assert!(
+            receiver
+                .log
+                .lock()
+                .unwrap()
+                .events(&file)
+                .unwrap()
+                .is_empty()
+        );
+        let path = receiver
+            .save_automatic_download_if("bob", file, exports.path(), |commit| commit())
+            .unwrap();
+        assert_eq!(path, expected);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(std::fs::read_dir(exports.path()).unwrap().count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn generic_save_completion_prunes_and_retires_without_second_transfer_but_keeps_source_fanout()
  {
     let ad = tempfile::tempdir().unwrap();
@@ -7849,6 +8008,7 @@ fn size_mismatch_file_fixture(
     let bytes = b"ab";
     let file = ConversationId::new([83; 32]);
     let manifest = crate::file::FileManifestV3 {
+        image_dimensions: None,
         v2: crate::file::FileManifestV2 {
             name: "size-mismatch.png".into(),
             size: declared_size,
@@ -9826,6 +9986,11 @@ async fn outgoing_request_retries_are_durable_and_conflicts_are_rejected() {
         Account::from_secret_bytes(account.secret_bytes()),
         &peer,
     );
+    assert!(
+        sender
+            .message_request_receipt(&request.request_id)
+            .is_none()
+    );
     let first = sender
         .enqueue_message_once_if(&request, |accept| accept())
         .await
@@ -9848,12 +10013,8 @@ async fn outgoing_request_retries_are_durable_and_conflicts_are_rejected() {
     drop(sender);
     let (sender, _) = node(dir.path(), identity, account, &peer);
     assert_eq!(
-        sender
-            .message_request_status(&request.request_id)
-            .unwrap()
-            .unwrap()
-            .message_id,
-        first.message_id
+        sender.message_request_receipt(&request.request_id),
+        Some((request.destination.clone(), retry))
     );
     assert!(
         sender
@@ -10165,6 +10326,7 @@ async fn received_manifest_stays_saveable_after_reseed_and_restart() {
             chunk_hashes: vec![crate::file::chunk_hash(payload)],
         };
         let manifest = crate::file::FileManifestV3 {
+            image_dimensions: None,
             v2,
             kind: crate::file::FileKind::File,
         };

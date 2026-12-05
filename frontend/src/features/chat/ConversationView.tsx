@@ -1,3 +1,7 @@
+import {
+  concealmentKey,
+  useConcealmentLookup,
+} from "@/store/messageConcealment";
 import { isTauri } from "@tauri-apps/api/core";
 import { LanReviewDialog } from "./LanReviewDialog";
 import type { FavoriteSource } from "@/lib/api/messageFavorites";
@@ -67,6 +71,7 @@ import {
 import { ChannelHeader, DmHeader, PersonalHeader } from "./ConversationHeaders";
 import { ScreenshotEditor } from "./ScreenshotEditor";
 import {
+  estimateMessageRowHeights,
   messageRowKey,
   useConversationViewport,
 } from "./useConversationViewport";
@@ -118,7 +123,7 @@ function ArrivalBubble({
 function DaySeparator({ label }: { label: string }) {
   return (
     <div className="mx-auto flex max-w-[820px] items-center justify-center px-5 py-4">
-      <span className="font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
+      <span className="font-mono text-[11px] uppercase tracking-wide text-muted-foreground">
         {label}
       </span>
     </div>
@@ -163,6 +168,7 @@ export function ConversationView() {
   } | null>(null);
   const packs = usePacks((s) => s.packs);
   const motionOK = useMotionOK();
+  const isConcealed = useConcealmentLookup();
   const active = useChat((s) => s.active);
   const owner = useAuth((s) => s.user?.id ?? null);
   const authGeneration = useAuth((s) => s.generation);
@@ -211,16 +217,14 @@ export function ConversationView() {
       return {
         protection: snapshot.protection,
         onAccepted: (batch) => {
-          if (
-            (useDrafts.getState().texts[key] ?? "") ||
-            (!batch && (attachmentDraftCounts.current.get(draftKey) ?? 0) > 0)
-          )
+          if (!batch && (attachmentDraftCounts.current.get(draftKey) ?? 0) > 0)
             return;
-          if (!snapshot.accept()) return;
+          const applyIf = snapshot.accept();
+          if (!applyIf) return;
           setProtectionReset((previous) => ({
             key: draftKey,
             n: (previous?.n ?? 0) + 1,
-            applyIf: () => !useDrafts.getState().protections[key],
+            applyIf,
           }));
         },
       };
@@ -368,6 +372,13 @@ export function ConversationView() {
   const bootFailed = useChat((s) => s.bootFailed);
   const myName = useAuth((s) => s.user?.display_name || s.user?.username || "");
 
+  const heightEstimates = useMemo(
+    () =>
+      estimateMessageRowHeights(messages, (message) =>
+        isConcealed(concealmentKey(owner ?? undefined, key, message.id)),
+      ),
+    [messages, isConcealed, owner, key],
+  );
   const viewport = useConversationViewport(
     key,
     messages,
@@ -805,6 +816,7 @@ export function ConversationView() {
             onClickCapture={viewport.onClickCapture}
             // A little tolerance so "at bottom" isn't lost to sub-pixel rounding.
             atBottomThreshold={48}
+            heightEstimates={heightEstimates}
             increaseViewportBy={400}
             itemContent={(i, m) => {
               if (m.announcement)
@@ -879,7 +891,11 @@ export function ConversationView() {
                         className="h-4 w-4 accent-[hsl(var(--signal))]"
                       />
                       {t("messageFavorites.selectMessage", {
-                        text: messageSummary(m, t, packs).slice(0, 60),
+                        text: isConcealed(
+                          concealmentKey(owner ?? undefined, key, m.id),
+                        )
+                          ? t("protectedMessage.localLabel")
+                          : messageSummary(m, t, packs).slice(0, 60),
                       })}
                     </label>
                   )}
@@ -1169,13 +1185,12 @@ export function ConversationView() {
                     ),
                   )
                   ?.then((result) => {
-                    if (result.cleared)
+                    const applyIf = result.applyClear;
+                    if (applyIf)
                       setAcceptedClear((previous) => ({
                         key: draftKey,
                         n: (previous?.n ?? 0) + 1,
-                        applyIf: () =>
-                          (useDrafts.getState().texts[key] ?? "") === "" &&
-                          !useDrafts.getState().protections[key],
+                        applyIf,
                       }));
                     return result.accepted;
                   }) ?? false)
