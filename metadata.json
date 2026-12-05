@@ -3,7 +3,7 @@
   "checkpoint_id": "01M92DZRA8ENKCS0K85VH2E9VH",
   "strategy": "manual-commit",
   "branch": "docs/geo-public-discovery",
-  "checkpoints_count": 13,
+  "checkpoints_count": 93,
   "files_touched": [
     "README.md",
     "docs/evals/prompts/public-discovery-review.md",
@@ -11,11 +11,13 @@
     "docs/help/catalog.json",
     "docs/help/topics/about-mesh-talk.md",
     "docs/help/topics/appearance.md",
+    "docs/help/topics/calls.md",
     "docs/help/topics/customization-packs.md",
     "docs/help/topics/delivery.md",
     "docs/help/topics/local-agent-access.md",
     "docs/help/topics/post-offices.md",
     "docs/help/topics/privacy.md",
+    "docs/help/topics/routed-networks.md",
     "docs/help/topics/send-files.md",
     "site/index.html",
     "site/locales/en.json",
@@ -62,14 +64,21 @@
       "compact_transcript": "/4/transcript.jsonl",
       "content_hash": "/4/content_hash.txt",
       "prompt": "/4/prompt.txt"
+    },
+    {
+      "metadata": "/5/metadata.json",
+      "transcript": "/5/full.jsonl",
+      "compact_transcript": "/5/transcript.jsonl",
+      "content_hash": "/5/content_hash.txt",
+      "prompt": "/5/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 365290,
+    "input_tokens": 523522,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 104895232,
-    "output_tokens": 106601,
-    "api_call_count": 661,
+    "cache_read_tokens": 131594112,
+    "output_tokens": 127978,
+    "api_call_count": 876,
     "subagent_tokens": {
       "input_tokens": 0,
       "cache_creation_tokens": 0,
@@ -79,14 +88,14 @@
     }
   },
   "redaction": {
-    "replacements": 10095,
+    "replacements": 13028,
     "layers": {
       "betterleaks": 29,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 22,
       "credentialed_uri": 4,
-      "entropy": 10557,
+      "entropy": 13490,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
