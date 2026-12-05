@@ -1,0 +1,73 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M92RBPKR4CK1BHPD45NG0YYM",
+  "strategy": "manual-commit",
+  "branch": "docs/geo-public-discovery",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "_typos.toml",
+    "docs/DOCUMENTATION_GUIDELINES.md",
+    "docs/decisions.md",
+    "frontend/e2e/site-audit.spec.ts",
+    "frontend/validation.json",
+    "scripts/validation/validation.json",
+    "site/architecture/.gitattributes",
+    "site/architecture/device-linking.html",
+    "site/architecture/device-linking.json",
+    "site/architecture/diagram-theme.css",
+    "site/architecture/file-transfer.html",
+    "site/architecture/file-transfer.json",
+    "site/architecture/gallery.css",
+    "site/architecture/index.html",
+    "site/architecture/live-calls.html",
+    "site/architecture/live-calls.json",
+    "site/architecture/message-delivery.html",
+    "site/architecture/message-delivery.json",
+    "site/architecture/system-overview.html",
+    "site/architecture/system-overview.json",
+    "site/index.html",
+    "site/locales/en.json",
+    "site/locales/es.json",
+    "site/locales/ja.json",
+    "site/locales/ko.json",
+    "site/locales/pt-BR.json",
+    "site/locales/yue.json",
+    "site/locales/zh-Hans.json",
+    "site/locales/zh-Hant.json",
+    "site/theme.css",
+    "tools/help/build-site.mjs",
+    "tools/help/discovery.test.mjs",
+    "tools/help/publish-diagrams.mjs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 93425,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 12809344,
+    "output_tokens": 15593,
+    "api_call_count": 166,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 4361,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 21,
+      "credentialed_uri": 2,
+      "entropy": 4340,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
