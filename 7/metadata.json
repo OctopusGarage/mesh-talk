@@ -1,0 +1,34 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M931X2P150SG9W9SQAR6E2YR",
+  "session_id": "01a24527-e97e-7fa1-bcc3-99ec21db6fe7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T12:12:28.604108Z",
+  "branch": "fix/image-geometry-pr410",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/decisions.md"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "01b75e4fa54d",
+  "compact_transcript_start": 0,
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}

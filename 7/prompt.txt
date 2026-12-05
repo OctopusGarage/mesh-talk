@@ -1,0 +1,3 @@
+Act as the research sub-agent for this task.
+
+Research https://github.com/ai-evals-course/evals-skills from primary source files, especially limitations and workflow. Save a single concise English findings Markdown with links under ignored tmp/evals-skills-research.md in shared mesh-talk (no other changes). Return findings for Chinese user analysis. Do not delegate further.
