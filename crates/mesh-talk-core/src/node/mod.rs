@@ -66,6 +66,7 @@ mod delivery_runtime;
 #[cfg(test)]
 mod delivery_runtime_tests;
 pub(crate) mod delivery_store;
+pub use delivery_store::REQUEST_RETRY_WINDOW_DAYS;
 pub(crate) mod discovery_origin;
 pub(crate) mod dm;
 pub(crate) mod dm_envelope;
@@ -183,7 +184,7 @@ pub use discovery_origin::{OriginConsent, RegistrationOrigin};
 pub use dm_envelope::{DmEnvelope, DmRoute, ReactionEnvelope, RecallEnvelope};
 pub use dm_ratchet::DmRatchet;
 pub use filebook::{FileBook, ReceivedFile};
-pub use files::{FileProgress, OutgoingFileProgress};
+pub use files::{FileProgress, ManualExportDestination, ManualExportSource, OutgoingFileProgress};
 pub use linking::LinkingError;
 pub use message::{MessageBody, MessageProtection};
 pub use node::{

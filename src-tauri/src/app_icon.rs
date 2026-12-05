@@ -53,6 +53,8 @@ mod png {
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IconTheme {
+    #[serde(rename = "imageWait", skip_serializing_if = "Option::is_none")]
+    image_wait: Option<ImageWaitArtwork>,
     desktop: Option<String>,
     tray: Option<String>,
     brand: Option<String>,
@@ -61,8 +63,17 @@ pub struct IconTheme {
     window: Option<String>,
 }
 
+#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
+struct ImageWaitArtwork {
+    path: String,
+    color: String,
+    duration: u16,
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct IconPresentation {
+    #[serde(rename = "imageWait")]
+    image_wait: Option<ImageWaitArtwork>,
     desktop: Option<String>,
     brand: Option<String>,
     #[serde(rename = "brandText")]
@@ -86,7 +97,7 @@ mod desktop {
     use tauri::{AppHandle, Manager, image::Image};
 
     const MAX_STORED_PNG: usize = 2 * 1024 * 1024;
-    const MAX_THEME: usize = 4 * MAX_STORED_PNG.div_ceil(3) * 4 + 512;
+    const MAX_THEME: usize = 4 * MAX_STORED_PNG.div_ceil(3) * 4 + 1024;
     pub(super) static EDIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
     pub(super) fn path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -153,13 +164,32 @@ mod desktop {
         Ok(())
     }
 
-    fn presentation(theme: IconTheme, warning: bool) -> IconPresentation {
+    fn presentation(mut theme: IconTheme, warning: bool) -> IconPresentation {
+        // Earlier packs persisted normalized brand pixels but no variant ID.
+        // Recognize only exact published artwork, including on an offline launch.
+        if let Some(brand) = &theme.brand {
+            use sha2::{Digest, Sha256};
+            let key = hex::encode(Sha256::digest(brand.as_bytes()));
+            let mut known: std::collections::HashMap<String, Vec<super::ImageWaitArtwork>> =
+                serde_json::from_str(include_str!("legacy_icon_wait.json"))
+                    .expect("bundled legacy icon artwork");
+            if let Some(mut previous) = known.remove(&key)
+                && let Some(current) = previous.pop()
+                && theme
+                    .image_wait
+                    .as_ref()
+                    .is_none_or(|saved| previous.contains(saved))
+            {
+                theme.image_wait = Some(current);
+            }
+        }
         IconPresentation {
             customized: theme.desktop.is_some()
                 || theme.tray.is_some()
                 || theme.brand.is_some()
                 || theme.brand_text.is_some()
                 || theme.window.is_some(),
+            image_wait: theme.image_wait,
             desktop: theme.desktop,
             brand: theme.brand,
             brand_text: theme.brand_text,
@@ -289,6 +319,20 @@ mod desktop {
         #[cfg(not(target_os = "windows"))]
         let _ = shortcut;
         let (theme, native, shortcut_warning, _slot) = tokio::task::spawn_blocking(move || {
+            if let Some(art) = &theme.image_wait
+                && (!(2..=255).contains(&art.path.len())
+                    || !art.path.starts_with('M')
+                    || !art
+                        .path
+                        .bytes()
+                        .all(|b| b"MLHQCVZ0123456789 .,-".contains(&b))
+                    || art.color.len() != 7
+                    || !art.color.starts_with('#')
+                    || !art.color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+                    || !(800..=2400).contains(&art.duration))
+            {
+                return Err("Invalid image waiting artwork".into());
+            }
             if let Some(text) = theme.brand_text.take() {
                 let trimmed = text.trim();
                 if text
@@ -390,11 +434,17 @@ mod desktop {
             let path = directory.path().join("custom-app-icon-theme.json");
             let theme = IconTheme {
                 brand_text: Some("弗利萨 Talk".into()),
+                image_wait: Some(super::super::ImageWaitArtwork {
+                    path: "M1 2L2 3".into(),
+                    color: "#a16bc4".into(),
+                    duration: 1500,
+                }),
                 ..IconTheme::default()
             };
             atomic_write(&path, &serde_json::to_vec(&theme).unwrap()).unwrap();
             let restored = presentation(load(&path).unwrap(), false);
             assert!(restored.customized);
+            assert_eq!(restored.image_wait.unwrap().duration, 1500);
             assert_eq!(restored.brand_text.as_deref(), Some("弗利萨 Talk"));
         }
 

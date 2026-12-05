@@ -20,6 +20,15 @@ for (const viewport of [
       await expect(page.getByTestId("login-submit")).toBeInViewport({
         ratio: 1,
       });
+      if (tab === "signin") {
+        for (const action of [
+          page.getByTestId("login-link-device"),
+          page.getByRole("button", { name: "Restore from encrypted backup" }),
+          page.getByTestId("login-help"),
+        ]) {
+          await expect(action).toBeInViewport({ ratio: 1 });
+        }
+      }
     }
   });
 }

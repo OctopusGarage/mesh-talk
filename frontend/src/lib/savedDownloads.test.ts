@@ -301,3 +301,113 @@ it("observes the saved path collection only while its surface is open", () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("publishes native saved paths only after durable acknowledgement and keeps a retired device private", async () => {
+  const { installDownloadPaths, clearDownloadPaths } =
+    await import("./savedDownloads");
+  const { openDownloadProjection } = await import("./downloadProjection");
+  const account = "native-saved";
+  const original = useAuth.getState().user;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const paths = Object.fromEntries(
+    Array.from({ length: 500 }, (_, i) => [`file-${i}`, `/original/${i}`]),
+  );
+  const oldPaths = `mesh-talk-downloads:${account}`;
+  const oldQueue = `mesh-talk-pending-downloads:${account}`;
+  localStorage.setItem(oldPaths, JSON.stringify(paths));
+  localStorage.setItem(oldQueue, "[]");
+  localStorage.setItem("mesh-talk-downloads:foreign", "foreign");
+  let native: {
+    paths: Record<string, string>;
+    scope: string;
+    queue: unknown[];
+    resumable: string[];
+  } | null = null;
+  const invoke = vi.fn(
+    async (
+      _name: string,
+      args: {
+        change: {
+          kind: string;
+          legacy?: { paths: Record<string, string>; queue: unknown[] };
+          paths: Record<string, string>;
+        };
+      },
+    ) => {
+      if (args.change.kind === "open") {
+        if (!native && args.change.legacy)
+          native = { ...args.change.legacy, scope: "device-a", resumable: [] };
+        return native ?? { scope: "device-a", missing: true };
+      }
+      if (!native) throw new Error("missing projection");
+      return native.paths;
+    },
+  );
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  function Observer() {
+    return createElement("span", null, useSavedDownloadPath("new"));
+  }
+  try {
+    useAuth.setState({
+      user: { id: account, username: account, display_name: account },
+    });
+    const restored = await openDownloadProjection(account);
+    expect(restored.paths).toEqual(paths);
+    expect(localStorage.getItem(oldPaths)).toBeNull();
+    expect(localStorage.getItem(oldQueue)).toBeNull();
+    expect(localStorage.getItem("mesh-talk-downloads:foreign")).toBe("foreign");
+    act(() => root.render(createElement(Observer)));
+    act(() => installDownloadPaths(account, restored.scope, restored.paths));
+    invoke.mockRejectedValueOnce(new Error("disk full"));
+    await expect(rememberSavedDownload("new", "/new")).rejects.toThrow(
+      "disk full",
+    );
+    expect(savedDownloadPath("file-0")).toBe("/original/0");
+    expect(host.textContent).toBe("");
+    // The export command stores the path before replying. A delayed renderer
+    // refresh reads the host result and never re-publishes an older destination.
+    const nativeState = await openDownloadProjection(account);
+    delete nativeState.paths["file-0"];
+    nativeState.paths.new = "/new";
+    await act(async () => {
+      await rememberSavedDownload("new", "/new");
+    });
+    expect(host.textContent).toBe("/new");
+    expect(savedDownloadPath("file-0")).toBeUndefined();
+    nativeState.paths.new = "/updated";
+    await act(async () => {
+      await rememberSavedDownload("new", "/older-reply");
+    });
+    let complete!: () => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, string>>((resolve) => {
+          complete = () => resolve({});
+        }),
+    );
+    const retired = rememberSavedDownload("new", "/retired");
+    await vi.waitFor(() => expect(complete).toBeDefined());
+    const queued = rememberSavedDownload("pending", "/stale");
+    act(() => clearDownloadPaths(account, restored.scope));
+    complete();
+    await retired;
+    await expect(queued).rejects.toThrow("changed");
+    await expect(
+      rememberSavedDownloadForOwner(account, "pending", "/stale"),
+    ).rejects.toThrow("unavailable");
+    expect(host.textContent).toBe("");
+    localStorage.setItem(oldPaths, "malformed leftover");
+    const reopened = await openDownloadProjection(account);
+    expect(reopened.paths.new).toBe("/updated");
+    expect(localStorage.getItem(oldPaths)).toBeNull();
+    expect(savedDownloadPath("new")).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    clearDownloadPaths(account, "device-a");
+    useAuth.setState({ user: original });
+    localStorage.removeItem("mesh-talk-downloads:foreign");
+    vi.unstubAllGlobals();
+  }
+});

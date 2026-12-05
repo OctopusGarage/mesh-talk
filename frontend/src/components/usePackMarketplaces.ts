@@ -17,7 +17,7 @@ export function usePackMarketplaces(
   account?: string,
   session?: string,
 ) {
-  const registry = useMarketplaceSources(owner);
+  const registry = useMarketplaceSources(owner, session);
   const scope = JSON.stringify([account, session]);
   const cached = useMemo(
     () =>

@@ -197,19 +197,21 @@ pub async fn owner_save_favorite_file(
 ) -> Result<String, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     let id = crate::chat_commands::parse_channel_id(&file_conv)?;
-    admission
-        .blocking(move |runtime, _| {
-            let node = runtime.handle();
-            let path = std::path::Path::new(&dest);
-            if to_directory {
-                node.save_favorite_file_into_dir(id, path)
-                    .map(|path| path.to_string_lossy().into_owned())
-                    .map_err(CommandError::from)
-            } else {
-                node.save_favorite_file(id, path)
-                    .map(|()| dest)
-                    .map_err(CommandError::from)
-            }
-        })
-        .await
+    use mesh_talk_core::node::{
+        ManualExportDestination::{Directory, SelectedFile},
+        ManualExportSource::Favorite,
+    };
+    let path = std::path::Path::new(&dest);
+    let destination = if to_directory {
+        Directory(path)
+    } else {
+        SelectedFile(path)
+    };
+    crate::chat_commands::downloads::save_manual_export(
+        admission,
+        Favorite(id),
+        destination,
+        |_| {},
+    )
+    .await
 }

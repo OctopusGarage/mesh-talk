@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -56,6 +57,18 @@ def evaluate(start, samples, elapsed, ticks_per_second):
     }
 
 
+def io_activity(start, end, elapsed):
+    activity = {}
+    for key in ("read_bytes", "syscr", "syscw"):
+        delta = end[key] - start[key]
+        if start[key] < 0 or delta < 0:
+            raise ValueError(f"invalid {key} counter")
+        activity[key] = delta
+    activity["read_syscalls_per_second"] = activity["syscr"] / elapsed
+    activity["write_syscalls_per_second"] = activity["syscw"] / elapsed
+    return activity
+
+
 def snapshot(process):
     if process.poll() is not None:
         raise RuntimeError("node exited during measurement")
@@ -64,7 +77,7 @@ def snapshot(process):
     cpu = int(fields[11]) + int(fields[12])
     memory = private_kib((proc / "smaps_rollup").read_text())
     io = dict(line.split(":", 1) for line in (proc / "io").read_text().splitlines())
-    return cpu, memory, int(io["write_bytes"])
+    return (cpu, memory, int(io["write_bytes"])), {key: int(io[key]) for key in ("read_bytes", "syscr", "syscw")}
 
 
 def wait_ready(process, log, timeout):
@@ -103,13 +116,15 @@ def measure(binary):
                 startup = wait_ready(process, stdout, STARTUP_TIMEOUT_SECONDS)
                 time.sleep(WARMUP_SECONDS)
                 started = time.monotonic()
-                start = snapshot(process)
+                start, initial_io = snapshot(process)
                 samples = []
                 for index in range(1, SAMPLES + 1):
                     time.sleep(max(0, started + index * SAMPLE_SECONDS - time.monotonic()))
-                    samples.append(snapshot(process))
+                    sample, final_io = snapshot(process)
+                    samples.append(sample)
                 elapsed = time.monotonic() - started
                 result = evaluate(start, samples, elapsed, os.sysconf("SC_CLK_TCK"))
+                result["io_activity"] = io_activity(initial_io, final_io, elapsed)
                 process.communicate(b"/quit\n", timeout=5)
                 if process.returncode:
                     raise RuntimeError("node failed to shut down")
@@ -120,12 +135,39 @@ def measure(binary):
                     process.wait()
 
 
+def compare_baseline(report, path):
+    if not path or not path.is_file():
+        return {"status": "unavailable"}
+    try:
+        base = json.loads(path.read_text())
+        if report.get("build_profile") == "unspecified":
+            return {"status": "incompatible", "field": "build_profile"}
+        for key in ("schema", "scenario", "kernel", "architecture", "runner_image",
+                    "samples", "warmup_seconds", "sample_seconds", "build_profile", "budgets"):
+            if report.get(key) is None or base.get(key) != report[key]:
+                return {"status": "incompatible", "field": key}
+        if base.get("status") != "pass" or not base.get("source"):
+            return {"status": "invalid"}
+        deltas = {}
+        for key, current in report["metrics"].items():
+            previous = base["metrics"][key]
+            if type(previous) not in (int, float) or not math.isfinite(previous) or previous < 0:
+                return {"status": "invalid"}
+            deltas[key] = {"baseline": previous, "delta": current - previous}
+        return {"status": "compared", "source": base["source"], "metrics": deltas}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return {"status": "invalid"}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("report", type=Path)
+    parser.add_argument("--baseline", type=Path)
+    parser.add_argument("--build-profile", default="unspecified")
     args = parser.parse_args()
     report = {"schema": 1, "scenario": "fresh-headless-idle", "source": os.getenv("GITHUB_SHA"),
+              "build_profile": args.build_profile, "sample_seconds": SAMPLE_SECONDS,
               "warmup_seconds": WARMUP_SECONDS, "kernel": platform.release(),
               "architecture": platform.machine(), "runner_image": os.getenv("ImageVersion")}
     try:
@@ -136,12 +178,25 @@ def main():
         report["status"] = "breach" if report["breaches"] else "pass"
     except (OSError, RuntimeError, ValueError, IndexError, KeyError, subprocess.TimeoutExpired) as error:
         report.update(status="error", error=f"{type(error).__name__}: {error}")
+    if "metrics" in report:
+        report["comparison"] = compare_baseline(report, args.baseline)
     args.report.write_text(json.dumps(report, indent=2) + "\n")
     lines = ["### Linux headless idle resource benchmark", f"Status: **{report['status']}**"]
     if "metrics" in report:
         lines += ["", "| Metric | Observed | Budget |", "| --- | ---: | ---: |"]
         for key, value in report["metrics"].items():
             lines.append(f"| {key} | {value:.2f} | {BUDGETS[key]} |")
+    if comparison := report.get("comparison"):
+        lines += ["", f"Baseline comparison: {comparison['status']}"]
+        if "field" in comparison:
+            lines.append(f"Different or missing measurement field: {comparison['field']}")
+        if comparison["status"] == "compared":
+            lines.append(f"Comparison source: {comparison['source']}")
+            for key, item in comparison["metrics"].items():
+                lines.append(f"- {key}: baseline {item['baseline']:.2f}, delta {item['delta']:+.2f}")
+    if "io_activity" in report:
+        lines += ["", "I/O activity (syscalls include non-storage I/O):"]
+        lines.extend(f"- {key}: {value:.2f}" for key, value in report["io_activity"].items())
     if report["status"] != "pass":
         reason = ", ".join(report.get("breaches", [])) or report.get("error", "unknown error")
         lines += ["", reason]

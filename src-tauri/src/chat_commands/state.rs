@@ -50,6 +50,12 @@ enum StartupPhase {
 }
 
 impl StartupIdentity {
+    pub(crate) fn device_profile_session(&self, account: &str) -> Option<&str> {
+        (self.account_id.as_deref() == Some(account)
+            && matches!(self.phase, StartupPhase::Identity | StartupPhase::Ready))
+        .then_some(self.startup_id.as_str())
+    }
+
     pub(crate) fn installation_result(&self) -> Option<bool> {
         match self.phase {
             StartupPhase::Ready => Some(true),
@@ -182,7 +188,24 @@ impl NodeState {
         lease: &SessionLease,
         app_lock: &crate::app_lock::AppLock,
     ) -> Result<Option<StartupIdentity>, CommandError> {
-        let revision = app_lock.authorization_revision()?;
+        self.with_startup_identity(
+            session,
+            lease,
+            app_lock,
+            app_lock.authorization_revision()?,
+            |identity| Ok(identity.cloned()),
+        )
+    }
+
+    /// Session, lock and startup-ticket authority stay live through publication.
+    pub(crate) fn with_startup_identity<T>(
+        &self,
+        session: &SessionState,
+        lease: &SessionLease,
+        app_lock: &crate::app_lock::AppLock,
+        revision: u64,
+        operation: impl FnOnce(Option<&StartupIdentity>) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
         session
             .matching(lease, |_| {
                 app_lock.with_unchanged_revision(revision, || {
@@ -190,13 +213,14 @@ impl NodeState {
                         .3
                         .lock()
                         .map_err(|_| CommandError::Internal("runtime state unavailable".into()))?;
-                    Ok(state
+                    let identity = state
                         .startup
                         .as_ref()
                         .filter(|startup| {
                             startup.lease == *lease && self.ticket_current(startup.ticket)
                         })
-                        .map(|startup| startup.projection.borrow().clone()))
+                        .map(|startup| startup.projection.borrow());
+                    operation(identity.as_deref())
                 })
             })
             .map_err(CommandError::Authorization)?

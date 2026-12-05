@@ -1,6 +1,20 @@
 import { usePresence } from "./presence";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+// Exercise the delivery controller against a deterministic replacement for the
+// native snapshot commands. Individual tests inject disk failures in this map.
+vi.mock("@/lib/receptionSnapshot", () => {
+  const key = (s: { owner: string; account_id: string; device_id: string }) =>
+    `mesh-talk-reception-commit-v1:${s.owner}:${s.account_id}:${s.device_id}`;
+  return {
+    restoreReceptionSnapshot: async (scope: Parameters<typeof key>[0]) =>
+      JSON.parse(localStorage.getItem(key(scope)) ?? "null"),
+    saveReceptionSnapshot: async (
+      scope: Parameters<typeof key>[0],
+      data: unknown,
+    ) => localStorage.setItem(key(scope), JSON.stringify(data)),
+  };
+});
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
@@ -161,6 +175,10 @@ it("pulls bounded native receipts through the existing unread owner and commits 
     await vi.advanceTimersByTimeAsync(0);
     expect(useChat.getState().unread["account:friend"]).toBe(1);
     expect(pulls).toBe(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(
+      [...values.keys()].some((key) => key.startsWith("mesh-talk-unread-v1:")),
+    ).toBe(false);
     expect(committedSnapshots[0].cursor).toEqual({ ...cursor, sequence: "0" });
     expect(committedSnapshots[0].unread).toEqual({});
     expect(
@@ -259,12 +277,14 @@ it("keeps recovery observations and unchanged empty pages out of durable receipt
         },
       },
     });
+    await vi.advanceTimersByTimeAsync(0);
     expect(commits).toHaveLength(baseline + 1);
     rejectCommit = true;
     useChat.setState({ unread: { "account:friend": 1 } });
     expect(commits).toHaveLength(baseline + 1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(useChat.getState().error).toContain("quota exceeded");
-    captured.current?.onReceptionWake(scope);
+    // A failed native write schedules its own recovery without another message.
     await vi.advanceTimersByTimeAsync(0);
     expect(acknowledgements).toBe(6);
     rejectCommit = false;
@@ -277,7 +297,8 @@ it("keeps recovery observations and unchanged empty pages out of durable receipt
     cursor = { ...cursor, epoch: "fedcba9876543210fedcba9876543210" };
     const beforeEpoch = commits.length;
     captured.current?.onReceptionWake(scope);
-    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(1);
+
     expect(commits).toHaveLength(beforeEpoch + 1);
     expect(acknowledgements).toBe(8);
     // A new delivery owner cannot assume the live store still equals its
@@ -298,82 +319,87 @@ it("keeps recovery observations and unchanged empty pages out of durable receipt
   }
 });
 
-it("retains an applied receipt across a failed atomic commit without acknowledging or double counting", async () => {
-  vi.useFakeTimers();
-  const values = new Map<string, string>();
-  let writes = 0;
-  let failing = true;
-  vi.stubGlobal("localStorage", {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      if (key.startsWith("mesh-talk-reception-commit-v1:")) {
-        writes++;
-        if (writes > 1 && failing) throw new Error("quota exceeded");
-      }
-      values.set(key, value);
-    },
-  });
-  const scope = {
-    owner: "host",
-    account_id: "myacct",
-    device_id: "me",
-    runtime_id: "installed",
-  };
-  const cursor = { epoch: "0123456789abcdef0123456789abcdef", sequence: "1" };
-  invoke.mockImplementation((command: string) => {
-    if (command === "owner_node_identity")
-      return Promise.resolve({ ...scope, supports_bounded_delivery: true });
-    if (command === "owner_reception_page")
-      return Promise.resolve({
-        scope,
-        token: "page",
-        after: { ...cursor, sequence: "0" },
-        next: cursor,
-        through: cursor,
-        complete: true,
-        receipts: [
-          {
-            kind: "dm",
-            event: {
-              message_id: "durable-message",
-              from_account: "friend",
-              from: "peer-device",
-              from_name: "Friend",
-              text: "hello",
+it.each([true, false])(
+  "retries a failed native receipt write without double counting (baseline failure: %s)",
+  async (atBaseline) => {
+    vi.useFakeTimers();
+    const values = new Map<string, string>();
+    let writes = 0;
+    let failing = true;
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (key.startsWith("mesh-talk-reception-commit-v1:")) {
+          writes++;
+          if ((atBaseline || writes > 1) && failing)
+            throw new Error("quota exceeded");
+        }
+        values.set(key, value);
+      },
+    });
+    const scope = {
+      owner: "host",
+      account_id: "myacct",
+      device_id: "me",
+      runtime_id: "installed",
+    };
+    const cursor = { epoch: "0123456789abcdef0123456789abcdef", sequence: "1" };
+    invoke.mockImplementation((command: string) => {
+      if (command === "owner_node_identity")
+        return Promise.resolve({ ...scope, supports_bounded_delivery: true });
+      if (command === "owner_reception_page")
+        return Promise.resolve({
+          scope,
+          token: "page",
+          after: { ...cursor, sequence: "0" },
+          next: cursor,
+          through: cursor,
+          complete: true,
+          receipts: [
+            {
+              kind: "dm",
+              event: {
+                message_id: "durable-message",
+                from_account: "friend",
+                from: "peer-device",
+                from_name: "Friend",
+                text: "hello",
+              },
             },
-          },
-        ],
-      });
-    if (command === "owner_reception_ack") return Promise.resolve(false);
-    return Promise.resolve([]);
-  });
-  const stop = useChat.getState().start();
-  const count = (command: string) =>
-    invoke.mock.calls.filter(([name]) => name === command).length;
-  try {
-    await vi.advanceTimersByTimeAsync(0);
-    expect(useChat.getState().unread["account:friend"]).toBe(1);
-    expect(count("owner_reception_ack")).toBe(0);
-    expect(
-      JSON.parse(values.get("mesh-talk-reception-commit-v1:host:myacct:me")!)
-        .cursor.sequence,
-    ).toBe("0");
-    failing = false;
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(count("owner_reception_ack")).toBe(1);
-    expect(count("owner_reception_page")).toBe(1);
-    expect(useChat.getState().unread["account:friend"]).toBe(1);
-    const saved = JSON.parse(
-      values.get("mesh-talk-reception-commit-v1:host:myacct:me")!,
-    );
-    expect(saved.cursor).toEqual(cursor);
-    expect(saved.unread["account:friend"]).toBe(1);
-  } finally {
-    stop();
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
-  }
-});
+          ],
+        });
+      if (command === "owner_reception_ack") return Promise.resolve(false);
+      return Promise.resolve([]);
+    });
+    const stop = useChat.getState().start();
+    const count = (command: string) =>
+      invoke.mock.calls.filter(([name]) => name === command).length;
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useChat.getState().unread["account:friend"] ?? 0).toBe(
+        atBaseline ? 0 : 1,
+      );
+      expect(count("owner_reception_ack")).toBe(0);
+      const prior = values.get("mesh-talk-reception-commit-v1:host:myacct:me");
+      if (atBaseline) expect(prior).toBeUndefined();
+      else expect(JSON.parse(prior!).cursor.sequence).toBe("0");
+      failing = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(count("owner_reception_ack")).toBe(1);
+      expect(count("owner_reception_page")).toBe(1);
+      expect(useChat.getState().unread["account:friend"]).toBe(1);
+      const saved = JSON.parse(
+        values.get("mesh-talk-reception-commit-v1:host:myacct:me")!,
+      );
+      expect(saved.cursor).toEqual(cursor);
+      expect(saved.unread["account:friend"]).toBe(1);
+    } finally {
+      stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("keeps repeated roster pages out of document and full group refreshes", async () => {
   vi.useFakeTimers();

@@ -12,8 +12,9 @@ export interface ReceptionDeliveryOptions<Receipt> {
     after: ReceptionCursor | null,
     through: ReceptionCursor | null,
   ) => Promise<ReceptionPage<Receipt>>;
+  prepare?: (page: ReceptionPage<Receipt>) => Promise<void>;
   apply: (page: ReceptionPage<Receipt>) => void;
-  persist: (cursor: ReceptionCursor) => void;
+  persist: (cursor: ReceptionCursor) => void | Promise<void>;
   acknowledge: (page: ReceptionPage<Receipt>) => Promise<boolean>;
   failed: (error: unknown) => void;
   yield?: () => Promise<void>;
@@ -68,6 +69,8 @@ export function createReceptionDelivery<Receipt>(
         const work = pending;
         if (!current()) return;
         if (!work.applied) {
+          if (options.prepare) await options.prepare(work.page);
+          if (!current()) return;
           options.apply(work.page);
           work.applied = true;
         }
@@ -75,7 +78,7 @@ export function createReceptionDelivery<Receipt>(
         if (!work.persisted) {
           // The owning store writes its reception state and this cursor in one
           // storage operation. Failure retains this page without replaying it.
-          options.persist(work.page.next);
+          await options.persist(work.page.next);
           work.persisted = true;
         }
         if (!current()) return;

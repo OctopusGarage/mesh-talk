@@ -981,7 +981,7 @@ mod tests {
         let state = ScreenshotShortcutState::default();
         state.inner.lock().unwrap().lease = Some(first);
         let settings = SettingsState::default();
-        settings.activate("sync-owner");
+        settings.activate("sync-owner").unwrap();
         let host = tauri::test::mock_builder()
             .manage(settings)
             .manage(app.clone())
@@ -1043,7 +1043,7 @@ mod tests {
             .publish("capture-session".into(), capture_user(), "pw".into());
         let shortcuts = ScreenshotShortcutState::default();
         let settings = SettingsState::default();
-        settings.activate(lease.owner());
+        settings.activate(lease.owner()).unwrap();
         let host = tauri::test::mock_builder()
             .manage(app.clone())
             .manage(app.app_lock().clone())
@@ -1221,7 +1221,8 @@ mod tests {
         fixture
             .host
             .state::<SettingsState>()
-            .activate("different-settings-owner");
+            .activate("different-settings-owner")
+            .unwrap();
         assert!(
             sync_screenshot_shortcuts_for(handle, fixture.lease.owner())
                 .await

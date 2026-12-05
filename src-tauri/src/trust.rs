@@ -250,8 +250,10 @@ fn verified_fingerprints(file: &TrustFile) -> Vec<String> {
         .collect()
 }
 
-pub(crate) fn verified_fingerprints_at(path: &Path) -> Vec<String> {
-    verified_fingerprints(&config_store::read_account::<TrustFile>(path))
+pub(crate) fn verified_fingerprints_at(path: &Path) -> Result<Vec<String>, CommandError> {
+    Ok(verified_fingerprints(&config_store::read_account::<
+        TrustFile,
+    >(path)?))
 }
 
 /// Observe a certified device/account binding, or read local history when the
@@ -275,7 +277,7 @@ pub async fn get_trust(
                 require_certified_binding(runtime, &account_id, &current_fingerprint)?;
             }
             let _guard = state.0.lock().unwrap();
-            let mut file = read_trust(&path)?;
+            let mut file = config_store::read_account::<TrustFile>(&path)?;
             if current_fingerprint.is_empty() {
                 return Ok(offline_trust_info(&file, account_id));
             }
@@ -304,17 +306,6 @@ fn require_certified_binding(
     Ok(())
 }
 
-/// A failed or corrupt read must not erase private history on the next observation.
-fn read_trust(path: &Path) -> Result<TrustFile, CommandError> {
-    match std::fs::read(path) {
-        Ok(raw) => {
-            serde_json::from_slice(&raw).map_err(|error| CommandError::Io(error.to_string()))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(TrustFile::default()),
-        Err(error) => Err(CommandError::Io(error.to_string())),
-    }
-}
-
 /// Mark a contact verified. The user is asserting they compared the safety number
 /// out-of-band; we update only the current verification pin, so
 /// verifying after a legitimate fingerprint change clears the warning.
@@ -335,7 +326,7 @@ pub async fn mark_verified(
         .blocking(move |runtime, _| {
             require_certified_binding(runtime, &account_id, &fingerprint)?;
             let _guard = state.0.lock().unwrap();
-            let mut file = read_trust(&path)?;
+            let mut file = config_store::read_account::<TrustFile>(&path)?;
             set_verified(&mut file, account_id, fingerprint);
             config_store::write_account(&path, &file)?;
             runtime
@@ -518,12 +509,17 @@ mod tests {
     fn malformed_or_unreadable_history_is_not_treated_as_a_new_installation() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("trust.json");
-        assert!(read_trust(&path).unwrap().contacts.is_empty());
+        assert!(
+            config_store::read_account::<TrustFile>(&path)
+                .unwrap()
+                .contacts
+                .is_empty()
+        );
         let corrupt = b"{incomplete private history";
         std::fs::write(&path, corrupt).unwrap();
-        assert!(read_trust(&path).is_err());
+        assert!(config_store::read_account::<TrustFile>(&path).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), corrupt);
-        assert!(read_trust(root.path()).is_err());
+        assert!(config_store::read_account::<TrustFile>(root.path()).is_err());
     }
 
     #[test]
@@ -535,11 +531,11 @@ mod tests {
             r#"{"contacts":{"acct":{"first_seen_fingerprint":"old","verified":true}}}"#,
         )
         .unwrap();
-        let mut file = read_trust(&path).unwrap();
+        let mut file = config_store::read_account::<TrustFile>(&path).unwrap();
         let (_, changed) = evaluate_at(&mut file, "acct".into(), "new".into(), 500);
         assert!(changed);
         config_store::write_account(&path, &file).unwrap();
-        let mut restored = read_trust(&path).unwrap();
+        let mut restored = config_store::read_account::<TrustFile>(&path).unwrap();
         let (info, changed) = evaluate_at(&mut restored, "acct".into(), "new".into(), 600);
         assert!(!changed);
         assert_eq!(info.first_seen_at_ms, None);
@@ -686,7 +682,7 @@ mod tests {
         ] {
             std::fs::write(&path, raw).unwrap();
             assert!(
-                read_trust(&path).is_err(),
+                config_store::read_account::<TrustFile>(&path).is_err(),
                 "invalid envelope accepted: {raw}"
             );
             assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);

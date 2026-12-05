@@ -238,3 +238,13 @@ it("reports a native reveal failure only to the session that initiated it", asyn
   expect(m.reveal).toHaveBeenCalledTimes(2);
   expect(reportError).toHaveBeenCalledOnce();
 });
+
+it("drops the returned path when the lease retires during receipt persistence", async () => {
+  let active = true;
+  m.remember.mockImplementationOnce(async () => {
+    active = false;
+  });
+  expect(
+    await saveAttachment(file, { current: () => active }, { mode: "as" }),
+  ).toBeNull();
+});

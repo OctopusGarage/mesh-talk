@@ -4,6 +4,8 @@ import {
   execFileSync,
   type ChildProcessWithoutNullStreams,
 } from "node:child_process";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { accessSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -50,6 +52,12 @@ const remote = (script: string) =>
     ],
     { encoding: "utf8", timeout: 30_000 },
   );
+
+async function binaryDigest(path: string) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
 
 class Host {
   process: ChildProcessWithoutNullStreams;
@@ -126,7 +134,10 @@ for (const video of [false, true]) {
         "target/x86_64-pc-windows-gnu/debug/examples/network-acceptance.exe",
       );
     accessSync(windowsBinary);
-    accessSync(resolve(root, "target/debug/examples/network-acceptance"));
+    const localBinary =
+      process.env.MESH_TALK_MEDIA_LOCAL_BINARY ??
+      resolve(root, "target/debug/examples/network-acceptance");
+    accessSync(localBinary);
     const token = `mesh-talk-media-${process.pid}-${Date.now()}`;
     const localDir = mkdtempSync(resolve(tmpdir(), token));
     const remoteDir = `D:\\Temp\\${token}`;
@@ -156,6 +167,12 @@ for (const video of [false, true]) {
         ],
         { timeout: 60_000 },
       );
+      const windowsDigest = remote(
+        `(Get-FileHash -Algorithm SHA256 -LiteralPath '${remoteDir}\\network-acceptance.exe').Hash`,
+      )
+        .trim()
+        .toLowerCase();
+      expect(windowsDigest).toBe(await binaryDigest(windowsBinary));
       remote(
         `New-NetFirewallRule -DisplayName '${rule}-sdk' -Direction Inbound -Action Allow -Program '${remoteDir}\\network-acceptance.exe' -RemoteAddress '${localIp}' | Out-Null; New-NetFirewallRule -DisplayName '${rule}-media' -Direction Inbound -Action Allow -Protocol UDP -Program 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' -RemoteAddress '${localIp}' | Out-Null`,
       );
@@ -198,7 +215,7 @@ for (const video of [false, true]) {
           { timeout: 30_000 },
         )
         .toBe(true);
-      a = new Host(resolve(root, "target/debug/examples/network-acceptance"), [
+      a = new Host(localBinary, [
         "--data",
         resolve(localDir, "node"),
         "--name",
@@ -462,6 +479,25 @@ for (const video of [false, true]) {
         JSON.stringify(
           {
             topology,
+            recordedAt: new Date().toISOString(),
+            checkout: execFileSync("git", ["rev-parse", "HEAD"], {
+              cwd: root,
+              encoding: "utf8",
+            }).trim(),
+            checkoutDirty: Boolean(
+              execFileSync("git", ["status", "--porcelain"], {
+                cwd: root,
+                encoding: "utf8",
+              }).trim(),
+            ),
+            mac: {
+              browser: browser.version(),
+              binarySha256: await binaryDigest(localBinary),
+            },
+            windows: {
+              browser: remoteBrowser!.version(),
+              binarySha256: windowsDigest,
+            },
             mode: video ? "video" : "voice",
             capture: "synthetic browser microphone/camera",
             renderer: "macOS Chromium / Windows Edge; production CallDialog",

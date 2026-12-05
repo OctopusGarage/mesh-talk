@@ -47,7 +47,7 @@ fi
 )
 (
   cd "$temporary"
-  zip -q package.zip release/*
+  zip -9 -q package.zip release/*
 )
 test -s "$temporary/package.zip"
 mv -f "$temporary/package.zip" "$archive"

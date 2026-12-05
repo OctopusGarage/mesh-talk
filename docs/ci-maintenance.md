@@ -35,7 +35,9 @@ immutable binary and metadata artifact IDs. The collector checks each receipt
 against the latest successful execution of that shard and rejects a later
 unsuccessful attempt. GitHub copies unchanged jobs into a partial rerun with
 new job IDs. Match their runner ID and execution interval to the original
-attempt that uploaded the receipt. If the one-day binary artifact has expired, rerun
+attempt that uploaded the receipt. The collector retries the paginated jobs lookup and
+resolution up to three times, waiting 5 and 10 seconds between tries. It exports
+shard attempts only after validating the complete response. If the one-day binary artifact has expired, rerun
 the macOS remaining archive producer and its dependents.
 Release evidence recording and upload retain their verified-draft prerequisite but run
 after final publication failure or cancellation. Keep failure summaries actionable and

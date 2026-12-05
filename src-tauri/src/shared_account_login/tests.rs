@@ -158,7 +158,8 @@ async fn shared_login_source_changes_while_auth_waits_retain_one_noop_followup()
             "account-login-applied.json",
         )
         .unwrap(),
-    );
+    )
+    .unwrap();
     let extra = completions.try_recv();
     let _ = shutdown.send(());
     task.await.unwrap();
@@ -216,12 +217,12 @@ async fn shared_login_locked_source_retries_after_unlock_without_another_event()
         "account-login-applied.json",
     )
     .unwrap();
-    let locked: Applied = crate::config_store::read_account(&stamp_path);
+    let locked: Applied = crate::config_store::read_account(&stamp_path).unwrap();
     // Same production revision-changing unlock state used by existing stale
     // credential tests; no new source event accompanies this recovery.
     fixture.app.app_lock().clear();
     let recovered = tokio::time::timeout(Duration::from_secs(3), completions.recv()).await;
-    let applied: Applied = crate::config_store::read_account(&stamp_path);
+    let applied: Applied = crate::config_store::read_account(&stamp_path).unwrap();
     let _ = shutdown.send(());
     task.await.unwrap();
     fixture.stop().await;
@@ -1192,6 +1193,54 @@ async fn applied_full_sync_record_does_not_override_later_manual_opt_outs() {
 }
 
 #[tokio::test]
+async fn corrupt_login_markers_prevent_credential_and_sync_policy_application() {
+    let fixture = Fixture::new("MarkerOwner", "source-password").await;
+    let guard = fixture.node.0.read().await;
+    let runtime = guard.as_ref().unwrap();
+    let snapshot = runtime
+        .handle()
+        .publish_account_access_if(
+            serde_json::to_vec(&serde_json::json!({
+                "version": 1, "login_name":"MarkerOwner", "password":"replacement", "sync_all":true,
+            }))
+            .unwrap(),
+            |commit| commit(),
+        )
+        .unwrap();
+    let owner = fixture.admission.lease().owner();
+    let stamp = path(fixture.root.path(), owner, "account-login-applied.json").unwrap();
+    let adoption = path(fixture.root.path(), owner, "account-login-adoption.json").unwrap();
+    std::fs::create_dir_all(stamp.parent().unwrap()).unwrap();
+    let before = fixture.app.session().get().unwrap();
+    for file in [&stamp, &adoption] {
+        std::fs::write(file, b"{").unwrap();
+        if file == &stamp {
+            assert!(sync_status(fixture.root.path(), owner, runtime).is_err());
+        }
+        let result = install_with_policy(
+            fixture.root.path(),
+            &fixture.app,
+            &fixture.admission,
+            runtime,
+            &snapshot,
+            |_, _| panic!("corrupt marker admitted a sync policy edit"),
+        );
+        assert!(matches!(result, Err(CommandError::Io(_))));
+        assert_eq!(std::fs::read(file).unwrap(), b"{");
+        assert_eq!(
+            fixture.app.session().get().unwrap().account_login_password,
+            before.account_login_password
+        );
+        if file == &adoption {
+            assert!(!stamp.exists());
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+    drop(guard);
+    fixture.stop().await;
+}
+
+#[tokio::test]
 async fn partial_full_sync_policy_failure_has_no_applied_stamp_and_retries() {
     let fixture = Fixture::new("Federer", "source-password").await;
     let guard = fixture.node.0.read().await;
@@ -1251,7 +1300,7 @@ async fn partial_full_sync_policy_failure_has_no_applied_stamp_and_retries() {
         .unwrap()
         .is_some()
     );
-    let applied: Applied = crate::config_store::read_account(&stamp_path);
+    let applied: Applied = crate::config_store::read_account(&stamp_path).unwrap();
     assert_eq!(applied.revision, snapshot.revision());
     let policy = runtime.handle().device_sync_policy();
     assert!(

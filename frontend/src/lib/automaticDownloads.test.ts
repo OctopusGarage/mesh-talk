@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ chat: { saveFileToDir: mocks.save } }));
 vi.mock("@/lib/download", () => ({ effectiveDownloadDir: mocks.dir }));
 vi.mock("@/lib/savedDownloads", () => ({
+  installDownloadPaths: vi.fn(),
+  clearDownloadPaths: vi.fn(),
   rememberSavedDownloadForOwner: mocks.remember,
   savedDownloadPath: mocks.saved,
 }));
@@ -80,7 +82,12 @@ beforeEach(() => {
 it("saves verified accepted files without a mounted card and remembers the actual path", async () => {
   const stop = startAutomaticDownloads();
   await tick();
-  expect(mocks.save).toHaveBeenCalledWith("file", "/Downloads", "alice");
+  expect(mocks.save).toHaveBeenCalledWith(
+    "file",
+    "/Downloads",
+    "alice",
+    undefined,
+  );
   expect(mocks.remember).toHaveBeenCalledWith(
     "alice",
     "file",
@@ -310,7 +317,12 @@ it("wakes a replacement worker for the next export after the retired export comp
   completeFirst("/Downloads/report.pdf");
   await tick();
   expect(mocks.save).toHaveBeenCalledTimes(2);
-  expect(mocks.save).toHaveBeenLastCalledWith("second", "/Downloads", "alice");
+  expect(mocks.save).toHaveBeenLastCalledWith(
+    "second",
+    "/Downloads",
+    "alice",
+    undefined,
+  );
   expect(useAutomaticDownloads.getState().saving).toBe("second");
   completeSecond("/Downloads/report (1).pdf");
   await tick();
@@ -416,3 +428,172 @@ it("never automatically exports protected images even when mislabeled as generic
   expect(mocks.save).not.toHaveBeenCalled();
   stop();
 });
+
+it("recovers an already journaled export after browser storage loss and chunk reclamation", async () => {
+  const invoke = vi.fn(
+    async (_command: string, { change }: { change: { kind: string } }) => {
+      if (change.kind === "open")
+        return {
+          scope: "account-device",
+          paths: {},
+          queue: [file],
+          resumable: [file.fileConv],
+        };
+      return null;
+    },
+  );
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  vi.stubGlobal("localStorage", { getItem: () => null, removeItem: vi.fn() });
+  useChat.setState({ incomingFiles: [] });
+  useFileAvailability.setState({
+    statuses: { file: { ready: false, unavailable: true } },
+  } as never);
+  const stop = startAutomaticDownloads();
+  try {
+    await vi.waitFor(() =>
+      expect(mocks.remember).toHaveBeenCalledWith(
+        "alice",
+        "file",
+        "/Downloads/report (1).pdf",
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "download_projection",
+        {
+          owner: "alice",
+          change: { kind: "queue", scope: "account-device", queue: [] },
+        },
+        undefined,
+      ),
+    );
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("preserves legacy inputs after failed import and exposes the native import error", async () => {
+  const values = new Map([
+    ["mesh-talk-pending-downloads:alice", JSON.stringify([file])],
+  ]);
+  const invoke = vi.fn(
+    async (_name: string, { change }: { change: { legacy?: unknown } }) => {
+      if (change.legacy) throw new Error("disk full");
+      return { scope: "device", missing: true };
+    },
+  );
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => values.get(k) ?? null,
+    removeItem: (k: string) => values.delete(k),
+  });
+  const stop = startAutomaticDownloads();
+  try {
+    await vi.waitFor(() =>
+      expect(useAutomaticDownloads.getState().persistenceError).toBe(
+        "disk full",
+      ),
+    );
+    expect(values.size).toBe(1);
+    expect(mocks.save).not.toHaveBeenCalled();
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("waits for a durable queue write and retries an unavailable store on explicit demand", async () => {
+  let blocked = true;
+  const invoke = vi.fn(
+    async (_name: string, { change }: { change: { kind: string } }) => {
+      if (change.kind === "open")
+        return { scope: "device", paths: {}, queue: [], resumable: [] };
+      if (blocked) throw new Error("no space");
+      return null;
+    },
+  );
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  vi.stubGlobal("localStorage", { removeItem: vi.fn() });
+  const stop = startAutomaticDownloads();
+  try {
+    await vi.waitFor(() =>
+      expect(useAutomaticDownloads.getState().persistenceError).toBe(
+        "no space",
+      ),
+    );
+    expect(mocks.save).not.toHaveBeenCalled();
+    blocked = false;
+    retryAutomaticDownload(file.fileConv);
+    await vi.waitFor(() => expect(mocks.remember).toHaveBeenCalledTimes(1));
+    expect(mocks.save).toHaveBeenCalledWith(
+      "file",
+      "/Downloads",
+      "alice",
+      "device",
+    );
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["original", "replacement"])(
+  "rechecks a late receipt against the %s device restoring its queue",
+  async (device) => {
+    const first = {
+      scope: "original",
+      paths: {},
+      queue: [file],
+      resumable: [],
+    };
+    let resumeOpen!: (result: typeof first) => void;
+    let opens = 0;
+    const invoke = vi.fn(
+      async (_name: string, { change }: { change: { kind: string } }) => {
+        if (change.kind === "open") {
+          if (++opens === 1) return first;
+          return new Promise<typeof first>((resolve) => {
+            resumeOpen = resolve;
+          });
+        }
+        return null;
+      },
+    );
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+    vi.stubGlobal("localStorage", { removeItem: vi.fn() });
+    let publish!: (path: string) => void;
+    mocks.save.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          publish = resolve;
+        }),
+    );
+    let stop = startAutomaticDownloads();
+    try {
+      await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+      stop();
+      useFileAvailability.setState({
+        statuses: { file: { ready: false, unavailable: true } },
+      } as never);
+      stop = startAutomaticDownloads();
+      await vi.waitFor(() => expect(opens).toBe(2));
+      publish("/original/export");
+      await tick();
+      resumeOpen({ ...first, scope: device });
+      await tick();
+      await tick();
+      if (device === "original") {
+        await vi.waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
+        expect(mocks.remember).toHaveBeenCalledTimes(1);
+      } else {
+        expect(mocks.save).toHaveBeenCalledTimes(1);
+        expect(mocks.remember).not.toHaveBeenCalled();
+      }
+    } finally {
+      stop();
+      vi.unstubAllGlobals();
+    }
+  },
+);

@@ -79,6 +79,7 @@ test("legacy media availability recovery preserves the stable fileConv and full-
           "plugin:opener|reveal_item_in_dir",
         ].includes(cmd)
       ) {
+        if (cmd === "save_file") await original(cmd, args);
         d.actions.push({ cmd, args });
         return cmd === "plugin:dialog|save" ? "/tmp/image-menu-test.png" : null;
       }
@@ -276,13 +277,14 @@ test("legacy media availability recovery preserves the stable fileConv and full-
     await menu.getByRole("menuitem", { name: "Reveal", exact: true }).click();
     await expect
       .poll(() =>
-        page.evaluate(() =>
-          (window as unknown as MediaWindow).__mediaDiagnostic.actions.some(
-            (action) => action.cmd === "plugin:opener|reveal_item_in_dir",
-          ),
+        page.evaluate(
+          () =>
+            (window as unknown as MediaWindow).__mediaDiagnostic.actions.find(
+              (action) => action.cmd === "plugin:opener|reveal_item_in_dir",
+            )?.args.paths,
         ),
       )
-      .toBe(true);
+      .toEqual(["/tmp/image-menu-test.png"]);
     await lightbox.getByRole("button", { name: "Fit to window" }).click();
     // Releasing a text-selection drag on the backdrop must keep the preview open.
     await enlargedImage.hover();

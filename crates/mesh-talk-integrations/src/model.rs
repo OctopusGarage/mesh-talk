@@ -4,6 +4,8 @@ use mesh_talk_core::node::{MessageDestination, NodeError};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub(crate) const STORAGE_RECOVERY: &str = "Local operation failed. For a send, query get_send_result with the original key before retrying.";
+
 pub const MAX_TEXT_BYTES: usize = 8192;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,10 +56,11 @@ impl From<NodeError> for IntegrationError {
                 "DESTINATION_UNAVAILABLE",
                 "Channel unavailable or invitation not accepted",
             ),
-            _ => Self::new(
-                "STORAGE_FAILURE",
-                "The operation could not be completed; retry using the same key",
-            ),
+            NodeError::Log(_)
+            | NodeError::Session(_)
+            | NodeError::File(_)
+            | NodeError::Linking(_)
+            | NodeError::Seal(_) => Self::new("STORAGE_FAILURE", STORAGE_RECOVERY),
         }
     }
 }
@@ -70,26 +73,23 @@ pub enum Destination {
 }
 impl Destination {
     pub fn validate(&self) -> Result<(), IntegrationError> {
-        let (id, length) = match self {
-            Self::Account { id } => (id, 32),
-            Self::Channel { id } => (id, 64),
-        };
-        if exact_hex(id, length) {
-            Ok(())
-        } else {
-            Err(IntegrationError::new(
-                "INVALID_INPUT",
-                "Use a full lowercase destination fingerprint",
-            ))
-        }
+        self.core().map(|_| ())
     }
     pub fn core(&self) -> Result<MessageDestination, IntegrationError> {
-        self.validate()?;
+        let invalid = || {
+            IntegrationError::new(
+                "INVALID_INPUT",
+                "Use a full lowercase destination fingerprint",
+            )
+        };
         match self {
-            Self::Account { id } => Ok(MessageDestination::Account(id.clone())),
-            Self::Channel { id } => Ok(MessageDestination::Channel(ConversationId::new(
-                decode_id(id)?,
-            ))),
+            Self::Account { id } if exact_hex(id, 32) => {
+                Ok(MessageDestination::Account(id.clone()))
+            }
+            Self::Channel { id } => decode_id(id)
+                .map(|bytes| MessageDestination::Channel(ConversationId::new(bytes)))
+                .map_err(|_| invalid()),
+            Self::Account { .. } => Err(invalid()),
         }
     }
 }
@@ -114,42 +114,59 @@ pub(crate) fn decode_id(value: &str) -> Result<[u8; 32], IntegrationError> {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendMessage {
+    /// Destination with a full hexadecimal account or channel identifier.
     pub destination: Destination,
+    /// Plain text message to send. This action has an external effect.
     pub text: String,
-    #[serde(default)]
+    /// Optional event identifier being replied to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
-    #[serde(default)]
+    /// Optional absolute message expiry, in Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<u64>,
+    /// Unique logical request key. Reuse exactly this key and payload on retry.
     pub idempotency_key: String,
 }
 /// The retry receipt query shared by all integration adapters.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct StatusRequest {
+pub struct StatusRequest {
+    /// Logical request key previously used by this integration client.
     pub idempotency_key: String,
+}
+
+pub(crate) fn validate_retry_key(key: &str) -> Result<(), IntegrationError> {
+    if key.is_empty() || key.len() > 256 || key.chars().any(char::is_control) {
+        return Err(IntegrationError::new(
+            "INVALID_INPUT",
+            "Retry key must contain 1–256 bytes without control characters",
+        ));
+    }
+    Ok(())
 }
 
 impl SendMessage {
     pub fn validate(&self) -> Result<(), IntegrationError> {
-        self.destination.validate()?;
+        self.validated_target().map(|_| ())
+    }
+    pub(crate) fn validated_target(
+        &self,
+    ) -> Result<(MessageDestination, Option<EventId>), IntegrationError> {
+        let destination = self.destination.core()?;
         if self.text.len() > MAX_TEXT_BYTES {
             return Err(IntegrationError::new(
                 "PAYLOAD_TOO_LARGE",
                 "Message text exceeds 8192 UTF-8 bytes",
             ));
         }
-        if self.text.trim().is_empty()
-            || self.idempotency_key.is_empty()
-            || self.idempotency_key.len() > 256
-            || self.idempotency_key.chars().any(char::is_control)
-        {
+        if self.text.trim().is_empty() {
             return Err(IntegrationError::new(
                 "INVALID_INPUT",
-                "Nonblank text and a retry key of 1–256 bytes are required",
+                "Nonblank text is required",
             ));
         }
-        self.reply()?;
-        Ok(())
+        validate_retry_key(&self.idempotency_key)?;
+        Ok((destination, self.reply()?))
     }
     pub fn reply(&self) -> Result<Option<EventId>, IntegrationError> {
         self.reply_to

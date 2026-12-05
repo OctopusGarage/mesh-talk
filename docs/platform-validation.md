@@ -129,16 +129,27 @@ retain focus diagnostics and rerun on an unlocked desktop or hosted runner.
 
 ### Run routine checks without activating the desktop
 
+Apply this rule from fixture startup through teardown. Run browser tests headless.
+Start native fixtures on the shared desktop only when their launch, interactions
+and cleanup can all run without raising a window, displaying a permission prompt
+or taking keyboard or pointer input. Otherwise use a dedicated desktop session
+or hosted runner. A separate test profile isolates data but shares desktop focus.
+
 Use the owner-scoped IPC and core tests for search, storage and session
 behavior. For real WebView IPC sampling, pass `--hidden` after the three
 fixture arguments to `native-contact-eval`. This selects the app's existing
 hidden-start path. On macOS this mode leaves out the evaluation keyboard
 plugin, whose Focus event activates the app. Use direct WebDriver DOM or IPC
-calls for assertions that can run in a hidden WebView.
+calls for assertions that can run in a hidden WebView. Give each concurrent
+fixture a distinct parent directory, for example `sender-UUID/app` and
+`receiver-UUID/app`. The example derives its single-instance identifier from
+that parent. A collision can restore the first window even during hidden launch.
 
-For native accessibility smoke checks on an already running test window,
-`agent-desktop` can snapshot an exact app and window ID and use semantic
-element actions. Record the foreground app before and after the smoke check.
+For native accessibility smoke checks, use [agent-desktop](https://github.com/vercel-labs/agent-desktop)
+in its default headless mode against an already running test fixture. Check
+capabilities with `agent-desktop status`, then scope the snapshot to the test
+app and window ID and act on refs from that snapshot. Keep physical input,
+clipboard writes, permission setup and `--headed` runs on the dedicated desktop. Record the foreground app before and after the smoke check.
 If the hidden window is unavailable to Accessibility or the action needs an
 active window, run the scenario in a dedicated desktop session. See
 [agent-desktop macOS capabilities](https://agent-browser.dev/desktop/platforms/macos#what-works-headless).
@@ -231,7 +242,10 @@ HOME=/tmp/mesh-po cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 2. **Roster + presence.** Within a few seconds each instance lists the other in the
    **Sidebar** conversation list, with an identity glyph or received account photo and a
    presence dot. Use Up/Down/Home/End to move through conversations; selection and focus
-   should remain visible. A running post office is tagged in Connection → Peers.
+   should remain visible. Clicking a conversation shows its selected background and leading
+   stripe. Keyboard focus on its main action outlines the row once. Tab to the avatar or
+   actions button and verify that only that control carries the focus indicator, including
+   in forced colors. A running post office is tagged in Connection → Peers.
 3. **DM.** Select the peer to open the **ConversationView** (crest header). Type in the
    **Composer** and send: the bubble appears immediately on the sender (optimistic) and
    shortly after on the recipient (live). Reply back the other way.

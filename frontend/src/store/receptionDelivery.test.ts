@@ -287,3 +287,57 @@ it("caps automatic reception retries and cancels the deadline on owner retiremen
     vi.useRealTimers();
   }
 });
+
+it("withholds acknowledgement when the runtime retires during a disk commit", async () => {
+  const commit = deferred<void>();
+  const writing = deferred<void>();
+  const acknowledge = vi.fn();
+  const delivery = createReceptionDelivery({
+    scope,
+    cursor: null,
+    current: () => true,
+    pull: async () => page(1),
+    apply: vi.fn(),
+    persist: () => {
+      writing.resolve();
+      return commit.promise;
+    },
+    acknowledge,
+    failed: vi.fn(),
+  });
+  const work = delivery.wake();
+  await writing.promise;
+  expect(acknowledge).not.toHaveBeenCalled();
+  delivery.stop();
+  commit.resolve();
+  await work;
+  expect(acknowledge).not.toHaveBeenCalled();
+});
+
+it("never applies an incoming receipt if its owner retires during baseline preparation", async () => {
+  const ready = deferred<void>(),
+    entered = deferred<void>();
+  const apply = vi.fn(),
+    acknowledge = vi.fn();
+  const delivery = createReceptionDelivery({
+    scope,
+    cursor: null,
+    current: () => true,
+    pull: async () => page(1),
+    prepare: () => {
+      entered.resolve();
+      return ready.promise;
+    },
+    apply,
+    persist: vi.fn(),
+    acknowledge,
+    failed: vi.fn(),
+  });
+  const work = delivery.wake();
+  await entered.promise;
+  delivery.stop();
+  ready.resolve();
+  await work;
+  expect(apply).not.toHaveBeenCalled();
+  expect(acknowledge).not.toHaveBeenCalled();
+});

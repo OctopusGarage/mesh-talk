@@ -317,3 +317,26 @@ it("a replacement session of the same owner establishes fresh activity", async (
   expect(callsFor("note_activity")).toHaveLength(activity + 1);
   expect(callsFor("set_call_active")).toHaveLength(callState + 1);
 });
+
+it("holds native presentation until the matching device profile restores its selection", async () => {
+  vi.stubGlobal("isTauri", true);
+  const scope = usePacks.getState().scope!;
+  await act(async () => useTheme.setState({ restoredScope: { ...scope } }));
+  const old = probes.tasks[0];
+  await act(async () => {
+    old.decode.resolve();
+    old.commit.resolve();
+    await old.pending;
+  });
+  expect(acknowledgements()).toHaveLength(0);
+  expect(probes.tasks).toHaveLength(1);
+  await act(async () => useTheme.setState({ restoredScope: scope }));
+  const current = probes.tasks[1];
+  expect(current.wallpaper).toBe("fixture:wallpaper");
+  await act(async () => {
+    current.decode.resolve();
+    current.commit.resolve();
+    await current.pending;
+  });
+  expect(acknowledgements()).toHaveLength(1);
+});

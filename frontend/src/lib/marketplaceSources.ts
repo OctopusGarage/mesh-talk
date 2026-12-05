@@ -1,7 +1,8 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { errorMessage } from "./error";
 import {
   catalogEntries,
-  marketplaceUrl,
   officialMarketplace,
   MAX_CUSTOM_MARKETS,
   type CatalogEntry,
@@ -10,70 +11,132 @@ import {
 
 const EVENT = "mesh-talk-marketplace-sources";
 
-function subscribe(listener: () => void) {
-  window.addEventListener(EVENT, listener);
-  window.addEventListener("storage", listener);
-  return () => {
-    window.removeEventListener(EVENT, listener);
-    window.removeEventListener("storage", listener);
-  };
-}
+const EMPTY: MarketplaceSource[] = [];
+type Operation =
+  | { kind: "load" }
+  | { kind: "import"; sources: MarketplaceSource[] }
+  | {
+      kind: "replace";
+      expected: MarketplaceSource[];
+      sources: MarketplaceSource[];
+    };
 
-function readSources(value: string): MarketplaceSource[] {
-  try {
-    const data: unknown = JSON.parse(value);
-    if (!Array.isArray(data) || data.length > MAX_CUSTOM_MARKETS) return [];
-    const urls = new Set([officialMarketplace.url]);
-    const ids = new Set([officialMarketplace.id]);
-    return data.filter((row): row is MarketplaceSource => {
-      if (!row || typeof row.id !== "string" || typeof row.url !== "string")
-        return false;
-      if (
-        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(
-          row.id,
-        ) ||
-        marketplaceUrl(row.url) !== row.url ||
-        urls.has(row.url) ||
-        ids.has(row.id)
-      )
-        return false;
-      urls.add(row.url);
-      ids.add(row.id);
-      return true;
-    });
-  } catch {
-    return [];
-  }
-}
+const request = (owner: string, operation: Operation) =>
+  invoke<MarketplaceSource[] | null>("marketplace_sources", {
+    owner,
+    operation,
+  });
 
-export function useMarketplaceSources(owner?: string) {
+export function useMarketplaceSources(owner?: string, session?: string) {
   const key = owner ? `mesh-talk:marketplaces:${owner}` : null;
-  const snapshot = () => (key ? (localStorage.getItem(key) ?? "[]") : "[]");
-  const value = useSyncExternalStore(subscribe, snapshot);
+  const registry = useMemo(
+    () => ({
+      owner,
+      session,
+      rows: null as MarketplaceSource[] | null,
+      active: false,
+    }),
+    [owner, session],
+  );
+  const [view, setView] = useState<{
+    registry: typeof registry;
+    rows: MarketplaceSource[];
+    error?: string;
+  }>();
+  useEffect(() => {
+    if (!key || !owner) return;
+    registry.active = true;
+    let active = true;
+    const publish = (rows: MarketplaceSource[]) => {
+      registry.rows = rows;
+      setView({ registry, rows });
+    };
+    const receive = (event: Event) => {
+      const update = (
+        event as CustomEvent<{ owner: string; rows: MarketplaceSource[] }>
+      ).detail;
+      if (update.owner === owner) publish(update.rows);
+    };
+    window.addEventListener(EVENT, receive);
+    void (async () => {
+      let rows = await request(owner, { kind: "load" });
+      if (!active) return;
+      if (rows === null) {
+        const legacy = localStorage.getItem(key);
+        rows = await request(owner, {
+          kind: "import",
+          sources: legacy === null ? [] : JSON.parse(legacy),
+        });
+        if (!active) return;
+        if (!rows) throw new Error("Marketplace sources could not be imported");
+      }
+      if (!registry.rows) publish(rows);
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        /* Retry cleanup on next open. */
+      }
+    })().catch((error) => {
+      if (active)
+        setView({
+          registry,
+          rows: registry.rows ?? EMPTY,
+          error: errorMessage(error),
+        });
+    });
+    return () => {
+      active = false;
+      registry.active = false;
+      registry.rows = null;
+      window.removeEventListener(EVENT, receive);
+    };
+  }, [key, owner, registry]);
+  const rows = view?.registry === registry ? view.rows : EMPTY;
+  const error = view?.registry === registry ? view.error : undefined;
   return useMemo(() => {
-    const snapshot = () => (key ? (localStorage.getItem(key) ?? "[]") : "[]");
-    const sources = [officialMarketplace, ...readSources(value)];
+    const sources = [officialMarketplace, ...rows];
     const cacheKey = (source: MarketplaceSource) =>
       `${key}:catalog:${source.id}:${encodeURIComponent(source.url)}`;
     const current = (source: MarketplaceSource) =>
       source.id === officialMarketplace.id ||
-      readSources(snapshot()).some(
-        ({ id, url }) => id === source.id && url === source.url,
+      (registry.active &&
+        Boolean(
+          registry.rows?.some(
+            ({ id, url }) => id === source.id && url === source.url,
+          ),
+        ));
+    const write = async (
+      expected: MarketplaceSource[],
+      next: MarketplaceSource[],
+    ) => {
+      if (!owner || !registry.active || !registry.rows)
+        throw new Error("Marketplace sources unavailable");
+      const updated = await request(owner, {
+        kind: "replace",
+        expected,
+        sources: next,
+      });
+      if (!updated || !registry.active)
+        throw new Error("Marketplace session changed");
+      window.dispatchEvent(
+        new CustomEvent(EVENT, { detail: { owner, rows: updated } }),
       );
-    const write = (next: MarketplaceSource[]) => {
-      if (!key) throw new Error("Marketplace requires an active user");
-      localStorage.setItem(key, JSON.stringify(next));
-      window.dispatchEvent(new Event(EVENT));
+    };
+    const dropCache = (source: MarketplaceSource) => {
+      try {
+        localStorage.removeItem(cacheKey(source));
+      } catch {
+        /* Disposable response cache. */
+      }
     };
     return {
       sources,
+      error,
       current,
-      find: (url: string) =>
-        [officialMarketplace, ...readSources(snapshot())].find(
-          (item) => item.url === url,
-        ),
-      save(source: MarketplaceSource, replacing?: MarketplaceSource) {
-        const existing = readSources(snapshot());
+      find: (url: string) => sources.find((item) => item.url === url),
+      async save(source: MarketplaceSource, replacing?: MarketplaceSource) {
+        const existing = registry.rows;
+        if (!existing) throw new Error("Marketplace sources unavailable");
         if (replacing && !current(replacing))
           throw new Error("Marketplace changed. Preview the link again.");
         if (!replacing && existing.length >= MAX_CUSTOM_MARKETS)
@@ -84,17 +147,22 @@ export function useMarketplaceSources(owner?: string) {
           )
         )
           throw new Error("Marketplace already added");
-        write(
+        await write(
+          existing,
           replacing
             ? existing.map((item) => (item.id === replacing.id ? source : item))
             : [...existing, source],
         );
-        if (replacing) localStorage.removeItem(cacheKey(replacing));
+        if (replacing) dropCache(replacing);
       },
-      remove(source: MarketplaceSource) {
-        if (!current(source)) return;
-        write(readSources(snapshot()).filter(({ id }) => id !== source.id));
-        localStorage.removeItem(cacheKey(source));
+      async remove(source: MarketplaceSource) {
+        const existing = registry.rows;
+        if (!existing || !current(source)) return;
+        await write(
+          existing,
+          existing.filter(({ id }) => id !== source.id),
+        );
+        dropCache(source);
       },
       cached(source: MarketplaceSource): {
         entries: CatalogEntry[];
@@ -135,5 +203,5 @@ export function useMarketplaceSources(owner?: string) {
         }
       },
     };
-  }, [key, value]);
+  }, [key, rows, registry, owner, error]);
 }

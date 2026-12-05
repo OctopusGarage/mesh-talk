@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
     setChannelCover: vi.fn(),
   },
   current: true,
+  setChatState: vi.fn(),
+  invoke: vi.fn(),
   state: {
     myAccountId: "account",
     refreshChannels: vi.fn(),
@@ -21,14 +23,23 @@ vi.mock("@/lib/api", () => ({ chat: mocks.api, auth: {} }));
 vi.mock("@/store/chat", () => ({
   useChat: Object.assign(
     (select: (s: typeof mocks.state) => unknown) => select(mocks.state),
-    { getState: () => mocks.state },
+    { getState: () => mocks.state, setState: mocks.setChatState },
   ),
 }));
 vi.mock("@/store/ownership", () => ({
+  currentRuntimeAccountId: () => mocks.state.myAccountId,
   captureRuntimeOwner: () => ({ owner: "owner", current: () => mocks.current }),
 }));
 import { useAuth } from "@/store/auth";
 import { ChannelMetadataSettings } from "./ChannelMetadataSettings";
+import {
+  ChannelAnnouncementStrip,
+  AnnouncementPublication,
+} from "./ChannelAnnouncement";
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: mocks.invoke,
+}));
 let host: HTMLDivElement;
 let root: Root;
 const empty = () => ({
@@ -297,4 +308,68 @@ it("coalesces invalidations while the original metadata request is still running
   expect(mocks.api.channelMetadata).toHaveBeenCalledTimes(2);
   expect(host.textContent).toContain("Current notice");
   expect(host.textContent).not.toContain("Stale notice");
+});
+
+it("reports a failed native dismissal and lets opening a publication acknowledge the current revision", async () => {
+  vi.stubGlobal("isTauri", true);
+  const value = {
+    content: "Current notice",
+    author: "another-account",
+    revision: "second",
+    authored_at: 2,
+  };
+  mocks.state.channels = [
+    {
+      channel_id: "group",
+      name: "Group",
+      owner: "someone",
+      member_count: 1,
+      metadata: { ...empty(), announcement: value },
+    },
+  ];
+  const transport = mocks.invoke
+    .mockRejectedValueOnce(new Error("could not read"))
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("disk full"))
+    .mockResolvedValueOnce([["group", "second"]]);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement(ChannelAnnouncementStrip, { channelId: "group" }),
+          createElement(AnnouncementPublication, {
+            channelId: "group",
+            value: { ...value, revision: "first" },
+          }),
+        ),
+      ),
+    );
+    const remind = () =>
+      host.querySelector('[data-testid="group-announcement-reminder"]');
+    expect(remind()).toBeTruthy();
+    await act(async () => remind()!.querySelectorAll("button")[1].click());
+    expect(mocks.setChatState).toHaveBeenCalledWith({
+      error: expect.stringContaining("disk full"),
+    });
+    expect(remind()).toBeTruthy();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="announcement-publication"] button',
+        )!
+        .click(),
+    );
+    expect(transport).toHaveBeenLastCalledWith(
+      "local_announcement_reminders",
+      expect.objectContaining({
+        request: { kind: "dismiss", channel: "group", revision: "second" },
+      }),
+    );
+    expect(remind()).toBeNull();
+  } finally {
+    transport.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });

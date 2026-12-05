@@ -2497,7 +2497,8 @@ to be stopped.
 - `frontend/e2e/call-media-physical.spec.ts`: build the `network-acceptance`
   example for native macOS and Windows GNU, then run
   `MESH_TALK_PHYSICAL_MEDIA=1 npx playwright test e2e/call-media-physical.spec.ts`
-  from `frontend/`. Override `MESH_TALK_MEDIA_LOCAL_IP` and
+  from `frontend/`. Select prebuilt executables with `MESH_TALK_MEDIA_LOCAL_BINARY`
+  and `MESH_TALK_MEDIA_WINDOWS_BINARY` as needed. Override `MESH_TALK_MEDIA_LOCAL_IP` and
   `MESH_TALK_MEDIA_REMOTE_IP` with the actual directly reachable Tailscale IPs.
   For two machines on one physical LAN, also set
   `MESH_TALK_MEDIA_TOPOLOGY=lan` and supply their private LAN addresses instead.
@@ -2506,7 +2507,10 @@ to be stopped.
   ICE pair between Chromium and Windows Edge. It verifies decoded audio with
   nonzero energy, video frames where applicable, the shipped call dialog's
   unmuted playback, and capture/connection cleanup on both machines. Screenshots
-  and JSON evidence persist under the selected Playwright output directory.
+  and JSON evidence persist under the selected Playwright output directory. Link
+  the report for each claimed mode and topology in the PR or release evidence.
+  The report records its UTC timestamp, checkout commit, browser versions and
+  SHA-256 digests of the two prepared SDK binaries.
   Synthetic capture verifies transport/decode and cleanup, not native WKWebView,
   physical microphone/camera quality or acoustic speaker output.
 
