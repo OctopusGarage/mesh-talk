@@ -72,6 +72,8 @@ export function useConversationViewport(
 ) {
   const [showJump, setShowJump] = useState(false);
   const [isScrolling, setIsScrolling] = useState(false);
+  const [userGestureActive, setUserGestureActive] = useState(false);
+  const gestureDeadline = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [searchMiss, setSearchMiss] = useState(false);
   const exactSearch = searchTarget?.key === key && "reference" in searchTarget;
@@ -202,6 +204,9 @@ export function useConversationViewport(
     [key, loading, historyError],
   );
 
+  const latestMeasureRows = useRef(measureRows);
+  latestMeasureRows.current = measureRows;
+
   // Restore by identity after any insertion, including rows inserted in the middle.
   // DOM geometry includes variable-height messages and date separators.
   useLayoutEffect(() => {
@@ -324,8 +329,14 @@ export function useConversationViewport(
     userInteractionUntil.current = 0;
     setShowJump(false);
     setIsScrolling(false);
+    setUserGestureActive(false);
     setSearchMiss(false);
     setHighlightedKey(null);
+    return () => {
+      if (gestureDeadline.current !== null)
+        clearTimeout(gestureDeadline.current);
+      gestureDeadline.current = null;
+    };
   }, [key]);
 
   useEffect(() => {
@@ -485,7 +496,7 @@ export function useConversationViewport(
   }
 
   return {
-    isScrolling,
+    isScrolling: isScrolling || userGestureActive,
     onScrollingChange(scrolling: boolean) {
       // A delayed stop notification may follow a virtualizer correction.
       // Preserve the reader's anchor instead of adopting the shifted layout.
@@ -509,6 +520,20 @@ export function useConversationViewport(
       scrollerRef.current = element instanceof HTMLElement ? element : null;
     },
     stopRestoring() {
+      // Input arrives before the virtualizer's scrolling notification. Keep
+      // decode deferred across that gap and short pauses within one gesture.
+      setUserGestureActive(true);
+      if (gestureDeadline.current !== null)
+        clearTimeout(gestureDeadline.current);
+      gestureDeadline.current = setTimeout(() => {
+        gestureDeadline.current = null;
+        if (anchors.current.has(key) && !pendingScrollIntent.current) {
+          stationaryMediaAnchor.current = true;
+          restoreVisibleAnchor();
+          latestMeasureRows.current();
+        }
+        setUserGestureActive(false);
+      }, 250);
       stationaryMediaAnchor.current = false;
       userInteractionUntil.current = performance.now() + 250;
       pendingUserAnchor.current = true;

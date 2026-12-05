@@ -2515,7 +2515,15 @@ corrections inside the old gesture window. A virtualized predecessor can mount
 after scrolling stops; image load capture must restore the existing position and
 select the current first visible row before decode, even after an earlier stop
 capture. The late-predecessor regression rejects anchoring a later row while the
-first visible image grows. Completed disclosure
+first visible image grows. Decode readiness does not imply that deferred display
+geometry has committed: virtualized remounts during a gesture must retain the
+last displayed frame in the existing bounded decode owner, then settle to the
+actual ratio after scrolling. MediaPreview remount regressions cover both pending
+and already-settled geometry. Start geometry deferral at input admission, before
+the virtualizer's movement notification, and retain it through the owning quiet
+deadline. Keep one replaceable deadline, use current read-visibility rules at
+settlement, and prove zero retained timers after idle, conversation change and
+unmount. Completed disclosure
 activation must cancel a retained reading anchor before the child expands,
 without recording expansion-induced scroll as fresh reading intent; otherwise a
 later browser reveal can be undone after the input window expires. Pointer/touch

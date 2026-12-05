@@ -1372,6 +1372,30 @@ it("keeps already resolved legacy geometry through another scroll gesture", asyn
   ).toBe("320 / 40");
 });
 
+it.each([false, true])(
+  "preserves legacy presentation across a scrolling remount (settled=%s)",
+  async (settled) => {
+    await renderImage();
+    state.scrolling = !settled;
+    await renderImage();
+    await loadImage(
+      host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+      1600,
+      200,
+    );
+    const frameRatio = () =>
+      host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio;
+    const before = frameRatio();
+    state.scrolling = true;
+    await act(async () => root.render(null));
+    await renderImage();
+    expect(frameRatio()).toBe(before);
+    state.scrolling = false;
+    await renderImage();
+    expect(frameRatio()).toBe("320 / 40");
+  },
+);
+
 it("applies supplied dimensions immediately during active scrolling", async () => {
   const render = (imageDimensions?: [number, number]) =>
     act(async () =>

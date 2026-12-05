@@ -1360,3 +1360,67 @@ it("does not manufacture a reader anchor when scrolling or media loads at the li
   );
   expect(scroller.scrollTop).toBe(700);
 });
+
+it.each([false, true])(
+  "defers image geometry through its quiet deadline and clears it on unmount (reading=%s)",
+  async (reading) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await render("account:images");
+      const scroller = container.firstElementChild as HTMLElement;
+      let rowTop = 150;
+      if (reading) {
+        Object.defineProperties(scroller, {
+          scrollHeight: { value: 1500, configurable: true },
+          clientHeight: { value: 300, configurable: true },
+        });
+        scroller.getBoundingClientRect = () =>
+          ({ top: 0, bottom: 300 }) as DOMRect;
+        const row = document.createElement("div");
+        row.dataset.messageId = "target";
+        row.getBoundingClientRect = () =>
+          ({
+            top: rowTop - scroller.scrollTop,
+            bottom: rowTop + 300 - scroller.scrollTop,
+          }) as DOMRect;
+        scroller.append(row);
+      }
+      await act(async () => viewport.stopRestoring());
+      if (reading)
+        await act(async () => {
+          scroller.scrollTop = 100;
+          viewport.onScroll({
+            currentTarget: scroller,
+          } as React.UIEvent<HTMLElement>);
+        });
+      expect(viewport.isScrolling).toBe(true);
+      await act(async () => viewport.onScrollingChange(false));
+      expect(viewport.isScrolling).toBe(true);
+      await act(async () => vi.advanceTimersByTime(200));
+      await act(async () => viewport.stopRestoring());
+      if (reading)
+        await act(async () => {
+          scroller.scrollTop = 80;
+          viewport.onScroll({
+            currentTarget: scroller,
+          } as React.UIEvent<HTMLElement>);
+        });
+      await act(async () => vi.advanceTimersByTime(200));
+      rowTop += 80;
+      expect(viewport.isScrolling).toBe(true);
+      await act(async () => vi.advanceTimersByTime(50));
+      expect(viewport.isScrolling).toBe(false);
+      if (reading) expect(scroller.scrollTop).toBe(160);
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => viewport.stopRestoring());
+      await render("account:other");
+      expect(viewport.isScrolling).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      await act(async () => viewport.stopRestoring());
+      await act(async () => root.render(null));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

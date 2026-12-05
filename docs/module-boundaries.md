@@ -187,7 +187,12 @@ image at its original ratio without upscaling or cropping. Later authenticated
 geometry must update an already mounted row. Owned decoded pixels correct a
 stale source ratio, allowing for thumbnail rounding, so source replacement
 cannot leave permanent padding. Bounded, session-owned decoded
-geometry supports virtualized remounts. The conversation viewport owns reader
+geometry supports virtualized remounts. Each retained decode also records its
+last committed display frame: a remount during active scrolling must retain that
+frame, even if decoding has already discovered a different ratio. The same
+64-entry, session-owned URL cache owns both values; scroll settlement publishes
+the decoded ratio without another cache or background task.
+The conversation viewport owns reader
 anchor and live-edge correction when a previously unknown image changes height.
 Its existing observer tracks both the scroller and current item list; image load
 capture preserves the stationary reader anchor before geometry publication. Active
@@ -199,7 +204,12 @@ the retained position before selecting the current first visible row, including
 a predecessor mounted after scrolling stops. Each image load rechecks this before
 decode; a previous stop capture cannot suppress it. Layout-owned corrections end
 the previous gesture window so their scroll events cannot replace that anchor;
-pending new reader input retains priority.
+pending new reader input retains priority. Input immediately defers legacy
+geometry before the virtualizer reports movement. One replaceable 250ms quiet
+deadline keeps that deferral across short pauses; virtualizer activity can extend
+it. The deadline restores the current anchor before publishing deferred sizes,
+uses current loading/read-visibility rules, cancels on conversation change or
+unmount, and leaves no timer after settlement.
 Known metadata continues to define the first frame. Quoted thumbnails fit within 64 by 48 pixels and
 the lightbox retains full-size access. A bounded set of 64 decoded Blob URLs
 lets remounted rows skip the preparation surface. Transfer readiness

@@ -55,6 +55,7 @@ import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 type DecodedImage = {
   fileConv: string;
   dimensions: [number, number];
+  presentation?: { frame: ReturnType<typeof inlineImageFrame> };
   current: () => boolean;
 };
 const decodedImages = new Map<string, DecodedImage>();
@@ -165,6 +166,7 @@ function useInlineImageDecode(
   return {
     imageReady,
     decodedDimensions: canonicalImage?.dimensions ?? selectedImage?.dimensions,
+    decodedImage: canonicalImage ?? selectedImage,
     rememberSelectedImage,
     selectedPreview,
     replacedSelectedPreview: decoded?.url === url && decoded.selected,
@@ -322,6 +324,7 @@ export function MediaPreview({
   const {
     imageReady,
     decodedDimensions,
+    decodedImage,
     rememberSelectedImage,
     selectedPreview,
     replacedSelectedPreview,
@@ -355,7 +358,10 @@ export function MediaPreview({
   const scrolling = useContext(InlineMediaScrollingContext);
   const [settledGeometry, setSettledGeometry] = useState({
     fileConv,
-    frame: resolvedFrame,
+    frame:
+      scrolling && !suppliedFrame && decodedImage?.presentation
+        ? decodedImage.presentation.frame
+        : resolvedFrame,
   });
   const deferGeometry =
     !suppliedFrame && scrolling && settledGeometry.fileConv === fileConv;
@@ -370,6 +376,11 @@ export function MediaPreview({
   // The viewport publishes scrolling=false only after capturing its reading anchor.
   // Legacy decode can then settle without moving rows against the active gesture.
   const frame = deferGeometry ? settledGeometry.frame : resolvedFrame;
+  useLayoutEffect(() => {
+    // Decode readiness and displayed geometry have different commit points.
+    // Virtualized remounts must retain deferred geometry during the same gesture.
+    if (decodedImage) decodedImage.presentation = { frame };
+  }, [decodedImage, frame]);
   const frameStyle: CSSProperties | undefined = frame && {
     width: frame.width,
     aspectRatio: `${frame.width} / ${frame.height}`,
