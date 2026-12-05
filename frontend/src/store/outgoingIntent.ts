@@ -347,6 +347,16 @@ export function settleGroupSendIntents(
       if (!canonical && !source) continue;
       next = {
         ...(canonical ?? { ...intent.message, who: source!.device_id }),
+        ...(canonical?.file &&
+        !canonical.file.imageDimensions &&
+        intent.message.file?.imageDimensions
+          ? {
+              file: {
+                ...canonical.file,
+                imageDimensions: intent.message.file.imageDimensions,
+              },
+            }
+          : {}),
         id: status.primary_event,
         clientId,
         pending: false,
@@ -463,6 +473,7 @@ export function beginSendIntent(
             mime: payload.stickerMedia?.mime ?? "",
             fileConv: "",
             media: payload.media,
+            imageDimensions: payload.imageDimensions,
           }
         : null,
   };

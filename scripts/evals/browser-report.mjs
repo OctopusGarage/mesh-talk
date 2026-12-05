@@ -55,11 +55,12 @@ export function requiredBrowserPaths(tier) {
     ["media-lifecycle.spec.ts", "ordinary media survives remount and is revoked on relogin and idle logout"],
     ["media-scroll.spec.ts", "image rows reserve their final geometry before bytes load"],
     ["media-scroll.spec.ts", "scrolling away and returning to latest reuses media without changing row height"],
-    ["media-scroll.spec.ts", "scrolling upward through cold mixed image rows keeps visible messages moving in the gesture direction"],
-    ["media-scroll.spec.ts", "portrait images fit their original proportions in a short window"],
-    ["media-scroll.spec.ts", "panorama images fit their original proportions in a short window"],
-    ["media-scroll.spec.ts", "square images fit their original proportions in a short window"],
-    ["media-scroll.spec.ts", "small images fit their original proportions in a short window"],
+    ...["dimensioned", "legacy"].flatMap(metadata => [
+      ["media-scroll.spec.ts", `scrolling upward through cold mixed ${metadata} image rows keeps visible messages moving in the gesture direction`],
+      ...["portrait", "panorama", "square", "small"].map(shape =>
+        ["media-scroll.spec.ts", `${shape} ${metadata} images fit their original proportions without padding in a short window`]),
+    ]),
+    ["media-scroll.spec.ts", "legacy decode preserves the first visible message while reading history"],
     ["media-scroll.spec.ts", "unsupported image retains its loading geometry"],
     ["media-scroll.spec.ts", "unsupported video retains its loading geometry"],
     ["screenshot-portable.spec.ts", "Enter sends a staged screenshot after capture loses input focus"],

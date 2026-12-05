@@ -751,6 +751,13 @@ export const chat = {
   defaultDownloadDir: () => invoke<string | null>("default_download_dir"),
   openDownloadDir: (owner: string) =>
     invoke<void>("open_download_dir", { owner }),
+  localImageDimensions: (owner: string, path: string) =>
+    invoke<[number, number] | null>("local_image_dimensions", {
+      owner,
+      path,
+    }).then((dimensions) =>
+      dimensions?.length === 2 ? dimensions : undefined,
+    ),
   readFile: (fileConv: string) =>
     invoke<ArrayBuffer | number[]>("read_file", { fileConv }).then(mediaBytes),
   /** Read DURABLE media bytes (image/screenshot/video) from the chat-media store. Survives

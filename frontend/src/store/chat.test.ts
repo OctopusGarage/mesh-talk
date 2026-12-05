@@ -3232,6 +3232,56 @@ describe("send", () => {
     expect(rows.find((m) => m.id === "second")?.delivery).toBe("delivered");
   });
 
+  it("reads source dimensions before publishing the first optimistic image row", async () => {
+    let resolveDimensions!: (value: number[]) => void;
+    const observed: unknown[] = [];
+    invoke.mockImplementation((cmd: string) => {
+      if (cmd === "local_image_dimensions")
+        return new Promise((resolve) => {
+          resolveDimensions = resolve;
+        });
+      if (cmd === "owner_enqueue_file") return new Promise(() => {});
+      return Promise.resolve([]);
+    });
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    const unsubscribe = useChat.subscribe((state) => {
+      const row = state.messages["account:target"]?.[0];
+      if (row) observed.push(row.file?.imageDimensions);
+    });
+    void useChat.getState().sendFile("/tmp/photo.jpg", true);
+    expect(observed).toEqual([]);
+    resolveDimensions([10, 20]);
+    await vi.waitFor(() => expect(observed.length).toBeGreaterThan(0));
+    expect(
+      observed.every((dimensions) => JSON.stringify(dimensions) === "[10,20]"),
+    ).toBe(true);
+    unsubscribe();
+  });
+
+  it("retires image preparation when its session is replaced", async () => {
+    let resolveDimensions!: (value: number[]) => void;
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "local_image_dimensions"
+        ? new Promise((resolve) => {
+            resolveDimensions = resolve;
+          })
+        : Promise.resolve([]),
+    );
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    const sending = useChat.getState().sendFile("/tmp/photo.jpg", true);
+    useChat.setState({ runEpoch: useChat.getState().runEpoch + 1 });
+    resolveDimensions([10, 20]);
+    await sending;
+    expect(useChat.getState().messages["account:target"] ?? []).toEqual([]);
+    expect(
+      invoke.mock.calls.some(([cmd]) => cmd === "owner_enqueue_file"),
+    ).toBe(false);
+  });
+
   it("accepted file metadata is unknown until exact-ID history, and accepted sends cannot retry", async () => {
     let history: unknown[] = [];
     invoke.mockImplementation((cmd: string) => {
@@ -3286,6 +3336,7 @@ describe("send", () => {
     let accept!: (result: { id: string; fileConv: string }) => void;
     let historyAvailable = true;
     invoke.mockImplementation((cmd: string) => {
+      if (cmd === "local_image_dimensions") return Promise.resolve([30, 15]);
       if (cmd === "owner_enqueue_file")
         return new Promise((resolve) => {
           accept = resolve;
@@ -3319,6 +3370,9 @@ describe("send", () => {
     historyAvailable = false;
     accept({ id: "file-id", fileConv: "fc" });
     await sending;
+    expect(
+      useChat.getState().messages["account:target"][0].file?.imageDimensions,
+    ).toEqual([30, 15]);
     expect(useChat.getState().messages["account:target"]).toEqual([
       expect.objectContaining({
         id: "file-id",

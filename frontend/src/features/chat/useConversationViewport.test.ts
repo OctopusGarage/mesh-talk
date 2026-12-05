@@ -125,6 +125,7 @@ function Harness({
     onKeyDown: viewport.stopRestoring,
     onWheel: viewport.stopRestoring,
     onClickCapture: viewport.onClickCapture,
+    onLoadCapture: viewport.onLoadCapture,
   });
 }
 
@@ -1124,3 +1125,126 @@ it.each([
     }
   },
 );
+
+it.each(["decode", "scroll stop"])(
+  "observes a late media list and preserves its %s anchor until new input",
+  async (boundary) => {
+    let resized!: ResizeObserverCallback;
+    const observe = vi.fn(),
+      unobserve = vi.fn(),
+      disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          resized = callback;
+        }
+        observe = observe;
+        unobserve = unobserve;
+        disconnect = disconnect;
+      },
+    );
+    let now = 1000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      await render("account:images");
+      const scroller = container.firstElementChild as HTMLElement;
+      Object.defineProperties(scroller, {
+        scrollHeight: { value: 1500, configurable: true },
+        clientHeight: { value: 300, configurable: true },
+      });
+      scroller.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 300 }) as DOMRect;
+      const list = document.createElement("div");
+      list.dataset.testid = "virtuoso-item-list";
+      const row = document.createElement("div");
+      row.dataset.messageId = "target";
+      let rowTop = 150;
+      row.getBoundingClientRect = () =>
+        ({
+          top: rowTop - scroller.scrollTop,
+          bottom: rowTop + 300 - scroller.scrollTop,
+        }) as DOMRect;
+      const image = document.createElement("img");
+      row.append(image);
+      list.append(row);
+      await act(async () => scroller.append(list));
+      expect(observe).toHaveBeenCalledWith(list);
+      viewport.stopRestoring();
+      scroller.scrollTop = 100;
+      await act(async () =>
+        viewport.onScroll({
+          currentTarget: scroller,
+        } as React.UIEvent<HTMLElement>),
+      );
+      now += 300;
+      // A settled measurement changed the visible offset since the wheel event.
+      rowTop += 20;
+      await act(async () => {
+        if (boundary === "decode") image.dispatchEvent(new Event("load"));
+        else viewport.onScrollingChange(false);
+      });
+      rowTop += 80;
+      await act(async () => resized([], {} as ResizeObserver));
+      expect(scroller.scrollTop).toBe(180);
+      viewport.stopRestoring();
+      await act(async () =>
+        viewport.onScroll({
+          currentTarget: scroller,
+        } as React.UIEvent<HTMLElement>),
+      );
+      rowTop += 80;
+      await act(async () =>
+        resized(
+          [
+            {
+              target: list,
+              contentRect: list.getBoundingClientRect(),
+              borderBoxSize: [],
+              contentBoxSize: [],
+              devicePixelContentBoxSize: [],
+            },
+          ],
+          {} as ResizeObserver,
+        ),
+      );
+      expect(scroller.scrollTop).toBe(180);
+      await act(async () => list.remove());
+      expect(unobserve).toHaveBeenCalledWith(list);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+
+it("does not manufacture a reader anchor when scrolling or media loads at the live edge", async () => {
+  await render("account:images");
+  const scroller = container.firstElementChild as HTMLElement;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 1000, configurable: true },
+    clientHeight: { value: 300, configurable: true },
+  });
+  scroller.scrollTop = 700;
+  await act(async () => viewport.onScrollingChange(true));
+  expect(viewport.isScrolling).toBe(true);
+  await act(async () => viewport.onScrollingChange(false));
+  expect(viewport.isScrolling).toBe(false);
+  await act(async () =>
+    viewport.onLoadCapture({
+      target: document.createElement("img"),
+    } as unknown as React.SyntheticEvent),
+  );
+  await act(async () =>
+    viewport.onLoadCapture({
+      target: document.createElement("video"),
+    } as unknown as React.SyntheticEvent),
+  );
+  expect(scroller.scrollTop).toBe(700);
+  viewport.stopRestoring();
+  await act(async () =>
+    viewport.onLoadCapture({
+      target: document.createElement("img"),
+    } as unknown as React.SyntheticEvent),
+  );
+  expect(scroller.scrollTop).toBe(700);
+});

@@ -1655,3 +1655,45 @@ it("never dispatches a file whose row retires during optional preview creation",
   expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:cancelled-preview");
   vi.unstubAllGlobals();
 });
+
+it("retains exact outgoing geometry through legacy history without overriding canonical geometry", () => {
+  const previous = {
+    ...row("image"),
+    file: {
+      name: "photo.jpg",
+      mime: "image/jpeg",
+      size: 0,
+      media: true,
+      fileConv: "file",
+      imageDimensions: [10, 20] as [number, number],
+    },
+  };
+  const canonical = {
+    ...previous,
+    file: { ...previous.file, imageDimensions: undefined },
+  };
+  expect(
+    reconcileMessages([canonical], [previous], [], [])[0].file?.imageDimensions,
+  ).toEqual([10, 20]);
+  expect(
+    reconcileMessages(
+      [
+        {
+          ...canonical,
+          file: { ...canonical.file, imageDimensions: [30, 40] },
+        },
+      ],
+      [previous],
+      [],
+      [],
+    )[0].file?.imageDimensions,
+  ).toEqual([30, 40]);
+  expect(
+    reconcileMessages(
+      [{ ...canonical, file: { ...canonical.file, fileConv: "other" } }],
+      [previous],
+      [],
+      [],
+    )[0].file?.imageDimensions,
+  ).toBeUndefined();
+});

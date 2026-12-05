@@ -13,9 +13,10 @@ own diagram maintenance.
 ## Reserve inline image geometry before decoding
 
 Ordinary image messages use orientation-correct dimensions from the authenticated
-manifest when the audience supports them. Legacy messages reserve a stable frame
-across loading, decode, and virtualized remounts. Seed cold virtual-list row
-heights from that geometry. Waiting artwork can animate briefly inside its frame
+manifest when the audience supports them. Local image sends read source geometry before publishing the optimistic row.
+Legacy images adopt their decoded proportions when metadata is unavailable;
+owned cached geometry is reused on virtualized remounts. Seed cold virtual-list
+row heights from available geometry and preserve the reader position during corrections. Waiting artwork can animate briefly inside its frame
 while determinate progress continues to reflect verified chunks. [Inline media presentation](module-boundaries.md#inline-media-presentation)
 owns the bounds, compatibility rules and display contract.
 
