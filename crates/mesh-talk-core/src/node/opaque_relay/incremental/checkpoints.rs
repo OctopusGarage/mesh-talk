@@ -1328,27 +1328,29 @@ mod tests {
 
     #[tokio::test]
     async fn validated_cold_receipt_warms_existing_owner_without_writes() {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        use crate::eventlog::{Event, EventKind};
+
         let root = tempfile::tempdir().unwrap();
         let relay_root = tempfile::tempdir().unwrap();
         let remote = DeviceIdentity::generate();
-        let proof = crate::discovery::Announce::new_with_account(
-            &remote,
-            &Account::generate(),
-            "Remote",
-            47475,
-        );
+        let remote_account = Account::generate();
+        let proof =
+            crate::discovery::Announce::new_with_account(&remote, &remote_account, "Remote", 47475);
         let (node, _, _) = crate::node::test_support::node_with_files(
             root.path(),
             DeviceIdentity::generate(),
             Account::generate(),
             &proof,
         );
+        node.cached_peer_snapshot_async().await.unwrap();
+        node.set_post_office_permissions(true, true);
         let conversation = crate::node::conversation::dm_conversation_id(
             &node.identity.public(),
             &remote.public(),
         );
         let relay = DeviceIdentity::generate();
-        let office = IndexedPostOffice::open_with_lease(
+        let mut office = IndexedPostOffice::open_with_lease(
             ProfileStorageLease::acquire(relay_root.path()).unwrap(),
             &relay_root.path().join("relay.log"),
             "pw",
@@ -1400,11 +1402,20 @@ mod tests {
                 Some(false)
             );
             assert!(state(&progress).receipt == receipt);
-            // Equal durable state must stay a no-op even with a new adapter.
-            node.save_mailbox_receipt(&mut progress).unwrap();
+            if round < 2 {
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+                assert!(
+                    node.advance_incremental_mailbox(&mut channel, &mut progress, &|| true)
+                        .await
+                        .is_err()
+                );
+            } else {
+                node.save_mailbox_receipt(&mut progress).unwrap();
+                drop(channel);
+                assert_eq!(task.await.unwrap(), 0);
+            }
             drop(progress);
-            drop(channel);
-            assert_eq!(task.await.unwrap(), 0);
             assert_eq!(
                 HINT_OPEN_ATTEMPTS.with(|count| count.get()),
                 1,
@@ -1493,6 +1504,39 @@ mod tests {
                 "quiet complete round {round} must not commit changed local rows"
             );
         }
+        let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+        let profile = crate::node::profile::ProfilePayload::new(&remote_account, None, 1);
+        let event = Event::new(
+            &remote,
+            conversation,
+            1,
+            vec![],
+            1,
+            0,
+            EventKind::Profile,
+            crate::dm::seal(
+                &remote,
+                &node.identity.public().x25519_pub,
+                &profile.encode(),
+            )
+            .unwrap(),
+        );
+        office.ingest(mailbox.wrap(&event).unwrap()).unwrap();
+        assert!(!node.log.lock().unwrap().has(&event.id).unwrap());
+        let (mut channel, server) = connection(&node, office, &relay).await;
+        node.opaque_mailbox_round_confirmed(
+            &mut channel,
+            &remote.public(),
+            Some(conversation),
+            mailbox,
+            None,
+            MailboxIntent::Duplex,
+        )
+        .await
+        .unwrap();
+        drop(channel);
+        server.await.unwrap();
+        assert!(node.log.lock().unwrap().has(&event.id).unwrap());
     }
 
     #[tokio::test]
