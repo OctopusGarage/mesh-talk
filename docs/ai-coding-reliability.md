@@ -2512,7 +2512,24 @@ prove geometry is ready: retain the conversation-owned target and resume on
 geometry changes, cancelling observers on cleanup and reader intent. Keep one
 owner for automatic scroll correction, including library subscriptions that can
 retain navigation across later measurements; a second writer can override valid
-reader input even when the application owner rejects it. Completed disclosure
+reader input even when the application owner rejects it. A delayed scrolling-stop
+callback must preserve the last reader-owned anchor instead of sampling shifted
+geometry. Layout restoration must retire the preceding gesture window, so its
+own delayed scroll events cannot become fresh reader intent. Pending new input
+still takes priority. The viewport regressions exercise stop and insertion
+corrections inside the old gesture window. A virtualized predecessor can mount
+after scrolling stops; image load capture must restore the existing position and
+select the current first visible row before decode, even after an earlier stop
+capture. The late-predecessor regression rejects anchoring a later row while the
+first visible image grows. Decode readiness does not imply that deferred display
+geometry has committed: virtualized remounts during a gesture must retain the
+last displayed frame in the existing bounded decode owner, then settle to the
+actual ratio after scrolling. MediaPreview remount regressions cover both pending
+and already-settled geometry. Start geometry deferral at input admission, before
+the virtualizer's movement notification, and retain it through the owning quiet
+deadline. Keep one replaceable deadline, use current read-visibility rules at
+settlement, and prove zero retained timers after idle, conversation change and
+unmount. Completed disclosure
 activation must cancel a retained reading anchor before the child expands,
 without recording expansion-induced scroll as fresh reading intent; otherwise a
 later browser reveal can be undone after the input window expires. Pointer/touch
@@ -2523,7 +2540,11 @@ reveal and insertion/resize pinning under reader intent; real browser delivery
 and media scenarios qualify the virtualizer interaction. For cold variable-height
 rows, track a shared visible message across consecutive frames in the direction
 of the wheel gesture. A constant image height alone misses reversals caused by
-the list correcting its estimate for a newly mounted offscreen row.
+the list correcting its estimate for a newly mounted offscreen row. Image layout
+acceptance must also compare the visible image bounds with its frame. Preserving
+a guessed placeholder height after dimensions arrive can hide a padding defect
+behind passing stability assertions. Exercise local optimistic sends, late
+metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 

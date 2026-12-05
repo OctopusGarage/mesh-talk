@@ -1,0 +1,175 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mesh-Talk messaging architecture",
+    "locale": "en",
+    "output": "site/architecture/system-overview.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "label": "Desktop UI",
+      "sublabel": "Compose and read",
+      "sources": [
+        {
+          "path": "frontend/src/lib/api/chat.ts",
+          "line": 243,
+          "end_line": 258,
+          "label": "Desktop enqueue API"
+        }
+      ]
+    },
+    {
+      "id": "host",
+      "type": "backend",
+      "label": "Tauri host",
+      "sublabel": "Owner-scoped IPC",
+      "sources": [
+        {
+          "path": "src-tauri/src/owner_commands.rs",
+          "line": 264,
+          "end_line": 305,
+          "label": "Admission and enqueue"
+        }
+      ]
+    },
+    {
+      "id": "node",
+      "type": "backend",
+      "label": "Local node",
+      "sublabel": "Policy and delivery",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 89,
+          "end_line": 110,
+          "label": "Runtime ownership"
+        }
+      ]
+    },
+    {
+      "id": "discovery",
+      "type": "backend",
+      "label": "Discovery",
+      "sublabel": "Signed route candidates",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 152,
+          "end_line": 157,
+          "label": "Discovery and route authority"
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "Local storage",
+      "sublabel": "Durable outgoing work",
+      "sources": [
+        {
+          "path": "crates/mesh-talk-core/src/node/dm.rs",
+          "line": 674,
+          "end_line": 706,
+          "label": "Outgoing transaction"
+        }
+      ]
+    },
+    {
+      "id": "peer",
+      "type": "backend",
+      "label": "Peer node",
+      "sublabel": "Recipient device",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 803,
+          "end_line": 824,
+          "label": "Direct transfer and confirmation"
+        }
+      ]
+    },
+    {
+      "id": "office",
+      "type": "messagebus",
+      "label": "Post Office",
+      "sublabel": "Optional opaque custody",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 801,
+          "end_line": 836,
+          "label": "Eligible custody and pull"
+        }
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "submit",
+      "from": "desktop",
+      "to": "host",
+      "label": "Enqueue text",
+      "variant": "emphasis"
+    },
+    {
+      "id": "admit",
+      "from": "host",
+      "to": "node",
+      "label": "Authorize owner",
+      "variant": "emphasis"
+    },
+    {
+      "id": "routes",
+      "from": "node",
+      "to": "discovery",
+      "label": "Read routes"
+    },
+    { "id": "persist", "from": "node", "to": "store", "label": "Commit work" },
+    {
+      "id": "direct",
+      "from": "node",
+      "to": "peer",
+      "label": "Noise sync",
+      "variant": "emphasis"
+    },
+    {
+      "id": "deposit",
+      "from": "node",
+      "to": "office",
+      "label": "Deposit envelope",
+      "variant": "dashed"
+    },
+    {
+      "id": "pull",
+      "from": "peer",
+      "to": "office",
+      "label": "Pull mailbox",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Direct routes",
+      "items": [
+        "Discovery supplies candidates. Transport authenticates the device and account before an authorized exchange."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Optional offline custody",
+      "items": [
+        "Eligible Post Offices can retain opaque envelopes for a recipient. The recipient later pulls its mailbox through a permitted route."
+      ]
+    }
+  ]
+}

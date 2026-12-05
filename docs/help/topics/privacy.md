@@ -15,6 +15,10 @@ only after **Apply preset** succeeds. Weakening protections requires
 
 Use **More → Lock now** to hide chat content while background delivery continues. Unlock with the account password or supported configured device authentication.
 
+## Use an authenticator app
+
+Optional account two-factor authentication (TOTP) uses a six-digit authenticator code or a recovery code when prompted. Verify your identity to start enrollment, save the recovery codes and confirm setup. Trusted linked devices receive the account policy when they synchronize; an offline device can still have the earlier policy. See the [account authentication policy](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/decisions.md#optional-account-authentication-policy-uses-private-account-access).
+
 ## Send a message with concealed content
 
 1. Write a text message or text reply, or prepare an image.
@@ -42,11 +46,15 @@ visible again. This also works for files, videos and stickers.
 
 **Invisible mode** is under **Settings → Network & delivery**, together with **Reply permissions**. Invisible mode suppresses public announcements; authorized contacts and existing groups have separate admission rules. It does not provide IP anonymity.
 
+## Restrict private messages, calls and files to approved contacts
+
+In **Settings → Network & delivery**, enable **Approved contacts only** to restrict unsolicited personal messages, calls and file invitations. You can manually allow an account; starting a direct conversation also grants reply permission. A local account block overrides those permissions, including for devices verified as belonging to the blocked account. Rejected attempts do not create contact requests. Your existing history stays available. These settings apply on this device; joined groups and certified linked devices have separate access rules.
+
 ## Hide or delete a contact
 
 **Privacy & security → Hidden contacts** changes your local lists and direct-message search. It does not block messages or remove shared groups.
 
-Deleting an offline contact is a separate, confirmed action in its context menu. It erases local message history on this device and cannot restore it later. Fresh online discovery can add the person back without restoring that history.
+**Delete contact** removes a contact across your linked devices as they synchronize. You choose separately whether to delete the chat history. The contact can be online or offline. To stop future direct contact, use **Block**. See [Delete a chat or its history](history.md).
 
 ## Further reference
 

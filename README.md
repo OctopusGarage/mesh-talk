@@ -2,11 +2,12 @@
 
 **Encrypted conversations across the networks you control.**
 
-Mesh-Talk is a local-first, decentralized desktop messenger for macOS, Windows and
-Linux. Discover peers on a LAN and exchange end-to-end-encrypted messages and files
-without a cloud account, internet connection or central messaging server. Connect
-other LANs and sites through existing routed networks or optional, trusted
-peer-operated post offices.
+Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and
+Linux. On a reachable office network, local accounts can use end-to-end-encrypted
+direct messages, group chat and file sharing without internet or a central server.
+If the original sender goes offline, a returning group member can recover missed
+messages from another reachable, authorized member that shares the retained
+history and holds the required keys. [How group recovery works](docs/help/topics/channels.md#share-retained-history).
 
 [![Release](https://img.shields.io/github/v/release/OctopusGarage/mesh-talk?sort=semver)](https://github.com/OctopusGarage/mesh-talk/releases)
 [![CI](https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml)
@@ -35,13 +36,17 @@ Your own assistant can query the same public manual through the
 
 - **Start on the LAN.** Signed discovery finds nearby devices. Authenticated,
   encrypted peer connections work without a vendor-operated service.
-- **Connect LANs and sites.** Use reachable routed paths, or opt into trusted
-  post-office bridges and federation. Mesh-Talk does not create a VPN or merge subnets.
-- **Deliver while a recipient is offline.** An available post office can temporarily
-  hold recipient-encrypted events, subject to capacity and a maximum age of 30 days.
-- **Catch up through group members.** Authorized members with sharing enabled can
-  supply missing retained messages and eligible file chunks. The sender need not
-  remain online; the supplying member must be reachable and still hold the data.
+- **Chat between offices and leave messages for offline colleagues.** Connect
+  sites over an existing reachable route or configured, trusted post-office
+  bridges. When the recipient is offline, an eligible post office can hold
+  encrypted messages until pickup, subject to capacity and a 30-day maximum age.
+  See [cross-site setup](docs/help/topics/routed-networks.md) and
+  [offline delivery](docs/help/topics/post-offices.md).
+- **Sync missed group messages after the sender goes offline.** A returning
+  member can catch up directly from another reachable, authorized group member
+  that permits sharing and still holds the required messages and keys. That
+  member can also supply retained file chunks. See [group history
+  sharing](docs/help/topics/channels.md#share-retained-history).
 - **Continue after reconnection.** Peers reconcile missing events and approved file
   transfers can resume from available content. A message or file card, complete file
   contents and recipient confirmation remain distinct outcomes.
@@ -49,10 +54,17 @@ Your own assistant can query the same public manual through the
   which history, file cards and attachment contents synchronize. This needs a reachable
   eligible device and retained source data; a relay does not replace direct account sync.
 
-The desktop app also offers replies, reactions, mentions, search, identity verification,
-privacy controls, local history, encrypted manual backups and optional visual packs.
-[Experimental calls](docs/help/topics/calls.md) require their own live signaling and
-media paths. [Bots and local agents](docs/bot-integrations.md) use explicitly scoped
+For technical discussions, send a [multiline code snippet](docs/help/topics/delivery.md#send-a-code-snippet)
+that preserves indentation and lets recipients copy the code. Conversations also
+support replies, reactions, mentions and local search. Send a short
+[encrypted voice note](docs/help/topics/send-files.md#send-a-voice-message)
+when a live call is inconvenient. On macOS, [extract text from a chat
+image](docs/help/topics/send-files.md#copy-text-from-an-image) using Apple Vision.
+For sensitive text or images, [require verification to reveal the
+message](docs/help/topics/privacy.md#send-a-message-with-concealed-content).
+[Experimental calls](docs/help/topics/calls.md) support direct voice and video calls
+and [LAN group voice meetings](docs/help/topics/calls.md#group-voice-meetings)
+for up to four participating devices. Calls require live signaling and media paths. [Bots and local agents](docs/bot-integrations.md) use explicitly scoped
 local permissions. These features share the same communication and trust boundaries.
 
 <table>
@@ -68,12 +80,23 @@ local permissions. These features share the same communication and trust boundar
 
 ## Marketplace
 
-Make the app your own with optional themes, avatar libraries and sticker packs from
-[Marketplace](https://octopusgarage.github.io/marketplace/), or import a local ZIP.
-The app starts without any packs; installed packs remain available offline.
-Sticker artwork appears when recipients have the same pack; otherwise they see its
-text fallback. See [customization packs](docs/CUSTOMIZATION_PACKS.md) for installation,
-Pack Studio and sharing your own creations.
+Choose light, dark or OLED, or install a theme with custom colors and chat
+wallpapers. Browse the [Marketplace](https://octopusgarage.github.io/marketplace/),
+subscribe to a third-party HTTPS catalog, or import a local ZIP. Installed themes,
+avatar libraries and sticker packs work offline. New stickers travel as encrypted
+images, so the recipient can view the delivered artwork without installing the pack.
+[Pack Studio](https://octopusgarage.github.io/marketplace/studio/) builds and
+validates ZIPs locally in the browser. See [creating packs and hosting a
+marketplace](docs/CUSTOMIZATION_PACKS.md).
+
+## Connect an AI assistant or automation
+
+An external assistant can search the [public manual over MCP](tools/help/README.md).
+For messaging, a [separate local MCP server or CLI](docs/bot-integrations.md)
+lets a script or headless bot post text and replies to explicitly granted chats
+and check send acceptance. The [desktop loopback HTTP API](docs/help/topics/local-agent-access.md)
+lets an assistant send through your running, unlocked account to selected contacts
+or groups. These messaging grants do not expose chat history.
 
 ## Install and start talking
 

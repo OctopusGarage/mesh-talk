@@ -88,6 +88,33 @@ them self-contained under GitHub Pages project paths. Edit these sources rather
 than generated CSS or HTML. Application surfaces remain governed by
 [the desktop visual system](../frontend/DESIGN.md).
 
+The [Architecture gallery](../site/architecture/index.html) owns public,
+interactive explanations of the implementation. Lead with the system overview,
+follow it with a curated set of core and distinctive features, and keep feature
+diagrams discoverable by series in the catalog. Featured links reuse catalog
+pages. The network design reference
+and owning feature guides remain the behavior sources. Keep diagram definitions
+beside their standalone Archify output so the Pages build can publish the gallery
+without installing the authoring tool. Refresh a diagram when its cited behavior
+changes. Update the pinned repository revision and cited lines, then run Archify
+`finalize` for the diagram type with `--repo-root` and `--quality showcase`.
+Use a checkout whose origin resolves to the public GitHub repository for source
+links. After Archify verifies the generated file, run
+\`node tools/help/prepare-diagram.mjs site/architecture/<diagram>.html\` to remove
+unused drilldown navigation. The gallery and diagram header own navigation.
+Retain the prepared HTML and definition in the repository and
+keep local verification receipts outside `site/`.
+
+The public build applies the shared site palette and diagram navigation to a
+copy of each viewer. The gallery and fresh viewer visits start in dark mode.
+Viewer theme links and saved explicit choices take precedence. The build removes promotional and local authoring controls,
+retains source evidence and export controls, and publishes a readable copy of
+the embedded software notices alongside the gallery. Use the built site to
+preview the public presentation.
+
+Use the [recurring diagram maintenance goal](evals/prompts/recurring-optimization-goals.md#architecture-diagram-maintenance)
+to review coverage, correct misleading diagrams, and refresh source evidence.
+
 The public site uses a deep blue-green ground, mint actions and generous spacing.
 Keep product imagery ahead of implementation detail: a centered introduction,
 real app previews, then communication, recovery and privacy explanations. The

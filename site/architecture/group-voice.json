@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How LAN group voice connects members",
+    "locale": "en",
+    "output": "site/architecture/group-voice.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "label": "Meeting starter",
+      "sublabel": "Existing group member",
+      "type": "frontend",
+      "sources": [
+        {
+          "path": "docs/help/topics/calls.md",
+          "line": 12,
+          "end_line": 23,
+          "label": "Meeting invitations and waiting"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "label": "Joining member",
+      "sublabel": "Joins explicitly",
+      "type": "frontend",
+      "sources": [
+        {
+          "path": "docs/help/topics/calls.md",
+          "line": 14,
+          "end_line": 29,
+          "label": "Explicit join before microphone access"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "label": "Other participant",
+      "sublabel": "Direct audio peer",
+      "type": "frontend",
+      "sources": [
+        {
+          "path": "docs/help/topics/calls.md",
+          "line": 25,
+          "end_line": 32,
+          "label": "Participant cap and peer media"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 345,
+      "label": "Invite and join"
+    },
+    {
+      "from": 374,
+      "to": 514,
+      "label": "Direct audio mesh"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "p0",
+      "to": "p1",
+      "label": "Send a live group invitation",
+      "variant": "default",
+      "y": 183
+    },
+    {
+      "id": "step-2",
+      "from": "p0",
+      "to": "p2",
+      "label": "Invite another reachable member",
+      "variant": "default",
+      "y": 228
+    },
+    {
+      "id": "step-3",
+      "from": "p1",
+      "to": "p0",
+      "label": "Join the existing meeting",
+      "variant": "emphasis",
+      "y": 273
+    },
+    {
+      "id": "step-4",
+      "from": "p2",
+      "to": "p0",
+      "label": "Join the existing meeting",
+      "variant": "emphasis",
+      "y": 318
+    },
+    {
+      "id": "step-5",
+      "from": "p0",
+      "to": "p1",
+      "label": "Exchange peer audio",
+      "variant": "security",
+      "y": 397
+    },
+    {
+      "id": "step-6",
+      "from": "p0",
+      "to": "p2",
+      "label": "Exchange peer audio",
+      "variant": "security",
+      "y": 442
+    },
+    {
+      "id": "step-7",
+      "from": "p1",
+      "to": "p2",
+      "label": "Exchange peer audio",
+      "variant": "security",
+      "y": 487
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Experimental and opt-in",
+      "items": [
+        "Each device enables calling and explicitly joins before microphone access is requested. Up to four participating devices exchange audio directly."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Separate LAN reachability",
+      "items": [
+        "Invitations expire after two minutes. An existing group chat can work even when client isolation blocks direct meeting audio."
+      ]
+    }
+  ]
+}

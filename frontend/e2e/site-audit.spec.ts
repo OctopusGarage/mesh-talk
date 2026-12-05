@@ -378,3 +378,84 @@ test("mobile previews avoid unnecessarily fetching desktop-size images", async (
     await context.close();
   }
 });
+
+test("architecture diagrams open from the public gallery", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(site);
+  await page
+    .locator(".foot__links")
+    .getByRole("link", { name: "Architecture" })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Architecture", exact: true }),
+  ).toBeVisible();
+  const gallery = page.getByRole("list", { name: "Network and delivery" });
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 2 })).toHaveText([
+    "Project overview",
+    "Core and distinctive features",
+    "Diagram catalog",
+  ]);
+  await expect(page.locator(".highlight-grid").getByRole("link")).toHaveCount(
+    8,
+  );
+  await expect(page.locator(".diagram-grid").getByRole("link")).toHaveCount(22);
+  await expect(page.locator("body")).toHaveCSS(
+    "background-color",
+    "rgb(9, 15, 18)",
+  );
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(391);
+
+  await main.getByRole("link", { name: /Open system diagram/ }).click();
+  await expect(page).toHaveTitle(/Mesh-Talk messaging architecture/);
+  await expect(
+    page.getByRole("img", { name: /Mesh-Talk messaging architecture/ }),
+  ).toBeVisible();
+  const navigation = page.getByRole("navigation", {
+    name: "Diagram navigation",
+  });
+  await expect(
+    navigation.getByRole("link", { name: "Architecture" }),
+  ).toBeVisible();
+  await expect(page.locator(".page-feedback, #code-analysis-info")).toHaveCount(
+    0,
+  );
+  const theme = page.locator("html");
+  await expect(theme).toHaveAttribute("data-theme", "dark");
+  await page.locator("#btn-theme").click();
+  await expect(theme).toHaveAttribute("data-theme", "light");
+  await expect(page.locator("body")).toHaveCSS(
+    "background-color",
+    "rgb(246, 248, 246)",
+  );
+  await page.locator("#btn-export").click();
+  await expect(page.locator("#btn-export")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Focus Desktop UI/ }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#focus-evidence-links a")).toHaveAttribute(
+    "href",
+    /github\.com.*\/blob\//,
+  );
+  await navigation.getByRole("link", { name: "Architecture" }).click();
+  await expect(gallery).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Diagram categories" })
+    .getByRole("link", { name: "Files and live collaboration" })
+    .click();
+  await expect(page).toHaveURL(/#media$/);
+  await page
+    .getByRole("list", { name: "Files and live collaboration" })
+    .getByRole("link", { name: "Interrupted file transfer recovery" })
+    .click();
+  await expect(page).toHaveTitle(
+    /How file transfers resume from retained chunks/,
+  );
+  await expect(page.locator("svg").first()).toBeVisible();
+});

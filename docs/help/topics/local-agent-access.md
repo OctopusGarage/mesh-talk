@@ -34,6 +34,10 @@ stops new local requests and removes only Mesh-Talk's instructions section. It d
 not recall messages already accepted for sending. Unavailable status or a file
 update error offers a retry; a saved switch alone does not prove the service is ready.
 
+## Connect through MCP instead
+
+For build alerts from a separate bot identity, configure the [messaging MCP server or CLI](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/bot-integrations.md) with a scoped client grant. Clients can inspect their allowed destinations, send text or replies and check a prior send result. They cannot read the conversation history. For questions about the software itself, use the [read-only documentation MCP](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md) to search and retrieve public help.
+
 ## Further reference
 
 [Desktop local agent access](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/bot-integrations.md#desktop-local-agent-access)

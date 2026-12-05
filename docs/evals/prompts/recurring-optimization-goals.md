@@ -10,6 +10,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
 | [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
+| [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
 
 ## Post-office performance
 
@@ -130,6 +131,43 @@ Set a goal to bring Mesh Talk's documentation and implementation into agreement 
 6. Commit verified, task-owned changes on requirements-work. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
 ```
 
+## Architecture diagram maintenance
+
+```text
+Set a goal to keep the Mesh-Talk architecture gallery aligned with the current implementation
+and maintained documentation. Review the project overview, the featured core
+and distinctive capabilities, and the categorized diagram catalog.
+
+1. Record the revision under review. If the previous reviewed revision is
+   available, use the intervening source and documentation changes to prioritize
+   the review. If it is unavailable, compare the current capability index and
+   owning guides with the gallery inventory.
+2. Check relevant diagrams against the current code and owning guides. Verify
+   who performs each action, arrow direction and order, permissions, prerequisites,
+   alternate paths, and what counts as completion. Distinguish confirmed issues
+   from intentional simplifications and open questions.
+3. Use Archify to fix misleading diagrams, update changed behavior or stale
+   evidence, and add diagrams for important uncovered capabilities. Reuse
+   existing pages for related explanations when that keeps the diagram clear.
+   Leave accurate diagrams in place. If there are no material gaps or errors,
+   record that outcome and finish without changing files.
+4. For each changed diagram, update the definition and its verified source
+   references, regenerate the standalone HTML, and apply the gallery maintenance
+   instructions in docs/DOCUMENTATION_GUIDELINES.md. Check the overview, featured links and catalog
+   when adding, renaming or moving a diagram. Build the public site and run the
+   applicable discovery and browser checks. Verify that changed diagrams render
+   clearly on desktop and mobile and that cited sources remain accessible.
+5. Finish with a brief summary of the reviewed revision, diagrams added or
+   corrected, validation run and any remaining gaps. Keep review evidence in
+   ignored output or the associated PR, and use the existing review and
+   publication workflow for any release.
+```
+
+Start with the [capability index](../../../specifications/TODO.md), the
+[network design reference](../../network-design-reference.md), and the
+[architecture guide](../../ARCHITECTURE.md). Follow each diagram's references
+to the implementation or guide that owns the behavior being checked.
+
 ## Improve discovery in AI assistants (GEO)
 
 Suggested cadence: monthly and after a material change to the public site or
@@ -139,13 +177,13 @@ and the [publication contract](../../help-system.md#public-discovery-and-factual
 for content ownership.
 
 ```text
-Set a goal to improve how accurately people discover Mesh-Talk when asking AI assistants for decentralized instant messaging or offline LAN chat. Complete one measurement and improvement cycle.
+Set a goal to improve discovery of Mesh-Talk for open-source LAN messaging and factual accuracy about its capabilities. Complete one evidence-backed cycle using docs/evals/prompts/public-discovery-review.md.
 
-1. Identify the live site revision if known and the previous comparable run. Follow docs/evals/prompts/public-discovery-review.md. Select assistants and query languages representative of the audience for this run. Record provider, search mode, language, exact prompts and unavailable coverage. On the first run, establish the baseline.
-2. Run unbranded selection questions first, in fresh sessions. Cover decentralized messaging, LAN chat and file sharing without internet access, and an unsupported use case. Reuse the exact prompts from the baseline for comparable samples. Use separate branded and direct-retrieval controls to locate where discovery or factual accuracy breaks down.
-3. Compare like-for-like samples using the review rubric. Report counts and denominators by provider and language. Trace the most consequential repeatable gap to a public source: inspect the cited passage, the deployed page available without JavaScript, its incoming links and the authoritative product behavior. An omission alone is insufficient grounds for a content edit.
-4. Where the evidence identifies a fix, update the owning README, site copy, manual topic or publication generator. Verify the affected publishing tests and inspect the built artifact for the original gap. If the sources are already accurate and reachable, record the observation and a specific follow-up hypothesis.
-5. Save dated evidence under target/geo/ or in a retained evaluation artifact. Finish with the baseline, change and validation evidence, remaining gaps and a pointer for the next run. After deployment and recrawl, repeat the same prompts and conditions. If publication or recrawl is pending, carry the live comparison into the next run.
+1. Resume from the previous artifact. Fetch the public homepage and overview and inspect the specific passage changed last time. Record the public URL, observed content, revision if known, and the local candidate separately. If the change is still unpublished, carry the deployment follow-up forward. Reuse compatible baseline evidence and investigate a different gap only when the evidence warrants it.
+2. Start unbranded in fresh sessions with both core questions in the review: offline office group chat and group history recovery after the sender goes offline. Rotate a secondary scenario according to recent product changes or a previous miss. Include an unsupported-fit control. Preserve exact wording and settings across comparable runs. Keep languages and providers separate; prioritize a user-reported prompt on its reported product when access is available.
+3. For each usable answer, record whether an official page surfaced, whether the answer cited a passage supporting the requested behavior, and whether it recommended the project for that behavior. Use branded search or direct retrieval to investigate a miss. Record candidate-text reading separately. Report missing search traces, quota errors and empty answers explicitly.
+4. Fix the highest-priority supported gap at its owner. Check the implementation or maintained guide, then the public entry point and its link to the evidence. Use the shared canonical pages across query languages. Compare the candidate and generated links with the publication contract on main. Run the affected publication checks and inspect the rendered artifact. If accurate material is already public and reachable, record the observed retrieval gap and the next evidence needed. A cycle can finish without a content edit.
+5. Keep dated prompts, answers, citations and counts under target/geo/ or in a retained artifact. End with the public baseline, candidate evidence, outstanding provider coverage and the exact next comparison. After deployment, confirm the changed passage is served and repeat the same discovery prompts. Record provider recrawl as unknown unless observed.
 ```
 
 ## CI feedback time and reliability
