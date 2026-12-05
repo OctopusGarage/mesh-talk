@@ -878,6 +878,75 @@ describe("multi-device fan-out", () => {
     expect(useCalls.getState().peerAccountId).toBe("late");
   });
 
+  it("delivers a live invitation to a sibling discovered while the original device is ringing", async () => {
+    let devices = ["windows"];
+    const offers = () =>
+      invoke.mock.calls
+        .filter(
+          ([command, args]) =>
+            command === "send_call_signal" &&
+            JSON.parse(args.payload).kind === "offer",
+        )
+        .map(([, args]) => args.target);
+    await useCalls
+      .getState()
+      .startCall({ ...target, deviceIds: devices }, false, () => devices);
+    const callId = useCalls.getState().callId!;
+    devices = ["windows", "mac"];
+    observeCallPeerRoster([]);
+    observeCallPeerRoster([]);
+    expect(offers()).toEqual(["windows", "mac"]);
+    useCalls.getState().onSignal({
+      from: "mac",
+      payload: JSON.stringify({ kind: "ringing", callId, pickup: "request" }),
+    });
+    devices.push("later");
+    observeCallPeerRoster([]);
+    expect(offers()).toEqual(["windows", "mac"]);
+    expect(useCalls.getState().peerId).toBe("mac");
+  });
+
+  it("retries only unacknowledged offers once after a directory renewal", async () => {
+    vi.useFakeTimers();
+    try {
+      const devices = ["ringing", "renewing", "declined"];
+      let first = true;
+      invoke.mockImplementation(async (command, args) => {
+        if (
+          command === "send_call_signal" &&
+          args.target === "renewing" &&
+          first
+        ) {
+          first = false;
+          throw { kind: "relay-unreachable", message: "lease unavailable" };
+        }
+      });
+      await useCalls
+        .getState()
+        .startCall({ ...target, deviceIds: devices }, false, () => devices);
+      const callId = useCalls.getState().callId!;
+      const signal = (from: string, fields: object) =>
+        useCalls
+          .getState()
+          .onSignal({ from, payload: JSON.stringify({ callId, ...fields }) });
+      signal("ringing", { kind: "ringing" });
+      signal("declined", { kind: "bye", reason: "decline" });
+      await vi.advanceTimersByTimeAsync(13_000);
+      const offers = invoke.mock.calls
+        .filter(
+          ([cmd, args]) =>
+            cmd === "send_call_signal" &&
+            JSON.parse(args.payload).kind === "offer",
+        )
+        .map(([, args]) => args.target);
+      expect(offers).toEqual([...devices, "renewing"]);
+      expect(useCalls.getState().phase).toBe("outgoing");
+    } finally {
+      useCalls.getState().teardown();
+      vi.useRealTimers();
+    }
+  });
+
   it("rings EVERY device of the account", async () => {
     await useCalls.getState().startCall(target, true);
     const rung = invoke.mock.calls

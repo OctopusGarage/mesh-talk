@@ -169,9 +169,11 @@ let connectTimer: ReturnType<typeof setTimeout> | null = null;
  * ends. Always empty for an incoming call. */
 let ringingPeers: string[] = [];
 let outgoingOffered = false;
+let refreshRingingDevices: (() => void) | null = null;
 
 /** Called only when the chat runtime publishes a changed, owner-checked roster. */
 export function observeCallPeerRoster(peers: readonly PeerInfo[]) {
+  refreshRingingDevices?.();
   for (const peer of [pendingOffer?.peer, boardPeer]) {
     if (!peer || peer.accountId) continue;
     const account = rosterProjection(peers).accountForDevice(peer.deviceId);
@@ -190,6 +192,10 @@ const PICKUP_TIMEOUT_MS = 45_000;
 // Two bounded relay submissions with one directory renewal between them.
 const ANSWER_PUBLICATION_TIMEOUT_MS = 30_000;
 const PICKUP_RETRY_MS = 6_000;
+// Allow one office directory renewal before retrying an unacknowledged offer.
+const OFFER_RETRY_MS = 6_000;
+// Same enrollment budget as the node account device index.
+const MAX_RINGING_DEVICES = 64;
 const MAX_PICKUP_ATTEMPTS = 3;
 
 function send(target: string, msg: Signal): Promise<void> {
@@ -404,8 +410,15 @@ export const useCalls = create<CallState>((set, get) => {
     });
   }
   let selectBeforeMedia = false;
+  let offerRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  function stopOffering() {
+    refreshRingingDevices = null;
+    if (offerRetryTimer !== null) clearTimeout(offerRetryTimer);
+    offerRetryTimer = null;
+  }
 
   function selectDevice(device: string, callId: string) {
+    stopOffering();
     selectedDevice = device;
     const others = ringingPeers.filter((id) => id !== device);
     ringingPeers = [device];
@@ -442,6 +455,7 @@ export const useCalls = create<CallState>((set, get) => {
   }
 
   function cleanup() {
+    stopOffering();
     pickupDecision?.(false);
     pickupDecision = null;
     selectedDevice = null;
@@ -566,6 +580,7 @@ export const useCalls = create<CallState>((set, get) => {
       const owner = useAuth.getState().user?.id;
       if (!owner) return;
       beginWhiteboardOwner();
+      const ownerGeneration = useAuth.getState().generation;
       const callId = crypto.randomUUID();
       ringingPeers = [];
       set({
@@ -646,7 +661,8 @@ export const useCalls = create<CallState>((set, get) => {
           return;
         }
         set({ peerId: ringingPeers[0] });
-        selectBeforeMedia = ringingPeers.length > 1;
+        // A second device can become reachable after the first offer.
+        selectBeforeMedia = !!currentDeviceIds || ringingPeers.length > 1;
         const payload = JSON.stringify({
           callId,
           kind: "offer",
@@ -656,26 +672,62 @@ export const useCalls = create<CallState>((set, get) => {
           name: myName,
           video,
         });
-        // Ring every device of the account. NOT best-effort: if EVERY device is unreachable
-        // the node errors on all of them, and we surface that at once rather than waiting out
-        // the 20s timeout. As long as one offer is delivered, the call proceeds.
+        // The ringing deadline covers the first delivery and any directory renewal.
         outgoingOffered = true;
         armConnectTimeout("outgoing ringing");
-        await Promise.all(
-          ringingPeers.map(async (device) => {
-            try {
-              await calls.signal(device, payload);
-            } catch {
-              if (
-                !signal.aborted &&
-                get().callId === callId &&
-                get().phase === "outgoing" &&
-                !acknowledged.has(device)
-              )
-                finishBranch(device, "failed");
+        const offered = new Set(ringingPeers);
+        const publishing = new Set<string>();
+        const stillRinging = () =>
+          !signal.aborted &&
+          useAuth.getState().generation === ownerGeneration &&
+          useAuth.getState().user?.id === owner &&
+          get().callId === callId &&
+          get().phase === "outgoing";
+        const publish = async (device: string, mayRetry: boolean) => {
+          publishing.add(device);
+          try {
+            await calls.signal(device, payload);
+          } catch (error) {
+            const transient =
+              errorKind(error) === "relay-unreachable" ||
+              errorKind(error) === "peer-unknown";
+            if (
+              stillRinging() &&
+              !acknowledged.has(device) &&
+              !(mayRetry && transient)
+            )
+              finishBranch(device, "failed");
+          } finally {
+            publishing.delete(device);
+          }
+        };
+        if (currentDeviceIds) {
+          refreshRingingDevices = () => {
+            if (!stillRinging()) return;
+            for (const device of currentDeviceIds(target.accountId)) {
+              if (offered.size >= MAX_RINGING_DEVICES) break;
+              if (offered.has(device)) continue;
+              offered.add(device);
+              ringingPeers.push(device);
+              void publish(device, false);
             }
-          }),
+          };
+        }
+        await Promise.all(
+          ringingPeers.map((device) => publish(device, !!currentDeviceIds)),
         );
+        if (currentDeviceIds && stillRinging()) {
+          offerRetryTimer = setTimeout(() => {
+            offerRetryTimer = null;
+            if (!stillRinging()) return;
+            const eligible = new Set(currentDeviceIds(target.accountId));
+            for (const device of [...ringingPeers]) {
+              if (acknowledged.has(device) || publishing.has(device)) continue;
+              if (eligible.has(device)) void publish(device, false);
+              else finishBranch(device, "failed");
+            }
+          }, OFFER_RETRY_MS);
+        }
       } catch (e) {
         // A cancelled operation can fail after another call owns the shared
         // media/connection. Never tear down that newer call with a stale error.

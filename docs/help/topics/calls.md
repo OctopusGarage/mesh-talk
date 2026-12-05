@@ -21,7 +21,7 @@ receives confirmation and starts capture on supported versions. The other device
 ringing when the cancellation arrives and show **Answered on another device**
 on supported versions. **Decline** dismisses the invitation on that device.
 Other devices can still answer. An offline device receives no queued call
-when it signs back in.
+when it signs back in after the call ends. While the caller is still ringing, a newly discovered reachable device on the same account can join the invitation.
 
 ## Group voice meetings
 
