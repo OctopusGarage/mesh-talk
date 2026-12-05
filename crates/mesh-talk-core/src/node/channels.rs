@@ -6089,22 +6089,26 @@ mod fanout_tests {
         control_metadata_setup_value::<()>(Err(NodeError::RequestConflict));
     }
 
+    fn fixture_accept_ids(node: &Node, group: ConversationId) -> Result<Vec<EventId>, NodeError> {
+        Ok(node
+            .log
+            .lock()
+            .unwrap()
+            .events(&group)?
+            .into_iter()
+            .filter(|event| {
+                event.kind == EventKind::ChannelAccept
+                    && event.author.ed25519_pub() == &node.identity.public().ed25519_pub
+            })
+            .map(|event| event.id)
+            .collect())
+    }
+
     async fn accept_fixture_invitation(node: &Arc<Node>, group: ConversationId) {
         retry_control_metadata_setup(|| async {
             // Acceptance can return StaleCursor during the read after commit.
             // Recover that exact signed event before considering another write.
-            let accepts = node
-                .log
-                .lock()
-                .unwrap()
-                .events(&group)?
-                .into_iter()
-                .filter(|event| {
-                    event.kind == EventKind::ChannelAccept
-                        && event.author.ed25519_pub() == &node.identity.public().ed25519_pub
-                })
-                .map(|event| event.id)
-                .collect::<Vec<_>>();
+            let accepts = fixture_accept_ids(node, group)?;
             match accepts.as_slice() {
                 [] => node.accept_channel_invite(group).await?,
                 [event] => {
@@ -6165,7 +6169,7 @@ mod fanout_tests {
         ];
         let phase = std::cell::Cell::new("invitation setup");
         let outcome = std::panic::AssertUnwindSafe(async {
-            tokio::time::timeout(Duration::from_secs(20), async {
+            let group = tokio::time::timeout(Duration::from_secs(20), async {
                 let group = nodes[0].create_channel_invited("settled duplex controls", vec![nodes[1].identity.public()]).await.unwrap();
                 settle_group_metadata(&nodes[1], group);
                 accept_fixture_invitation(&nodes[1], group).await;
@@ -6271,10 +6275,17 @@ mod fanout_tests {
                 assert_eq!(before.iter().map(|row| row.0).collect::<Vec<_>>(), after.iter().map(|row| row.0).collect::<Vec<_>>(), "source movement indicates unfinished catch-up rather than a qualified unchanged-source replay regression");
                 let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
                 assert_eq!(after, before, "successful retained controls must settle across two full authenticated parents before sparse repair: wake_reasons={wake_reasons:?}");
+                group
             }).await.unwrap_or_else(|_| {
                 let wake_reasons: Vec<_> = probes.iter().map(|probe| probe.wake_reasons.lock().unwrap().clone()).collect();
                 panic!("real two-parent control fixture must finish within its bounded protocol window: phase={} wake_reasons={wake_reasons:?}", phase.get());
             });
+            // Re-enter setup after the quiet-window oracle with a committed accept.
+            let signed = fixture_accept_ids(&nodes[1], group).unwrap();
+            assert_eq!(signed.len(), 1);
+            tokio::time::timeout(Duration::from_secs(10), accept_fixture_invitation(&nodes[1], group))
+                .await.expect("committed invitation recovery must finish");
+            assert_eq!(fixture_accept_ids(&nodes[1], group).unwrap(), signed);
         }).catch_unwind().await;
         for (node, worker) in nodes.iter().zip(workers) {
             stop_control_retry_owner(node, worker).await;
