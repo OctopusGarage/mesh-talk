@@ -3,7 +3,7 @@
   "checkpoint_id": "01M92DZRA8ENKCS0K85VH2E9VH",
   "strategy": "manual-commit",
   "branch": "docs/geo-public-discovery",
-  "checkpoints_count": 5,
+  "checkpoints_count": 9,
   "files_touched": [
     "README.md",
     "docs/evals/prompts/public-discovery-review.md",
@@ -41,25 +41,31 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 127026,
+    "input_tokens": 137712,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 45465088,
-    "output_tokens": 49875,
-    "api_call_count": 283,
-    "subagent_tokens_complete": true
+    "cache_read_tokens": 46015232,
+    "output_tokens": 51696,
+    "api_call_count": 294
   },
   "redaction": {
-    "replacements": 4332,
+    "replacements": 4400,
     "layers": {
-      "betterleaks": 7,
+      "betterleaks": 9,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 21,
-      "credentialed_uri": 2,
-      "entropy": 4311,
+      "credential_value": 22,
+      "credentialed_uri": 4,
+      "entropy": 4382,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
