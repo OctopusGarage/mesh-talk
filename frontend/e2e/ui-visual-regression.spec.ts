@@ -175,7 +175,7 @@ for (const viewport of VIEWPORTS) {
         // reviewed platform references; keep the same strict comparison threshold.
         const profile =
           process.platform === "win32" &&
-          theme === "oled" &&
+          ["light", "dark", "oled"].includes(theme) &&
           viewport.width === 760
             ? await windowsSnapshotProfile(
                 page.getByText("hey, welcome to the mesh", { exact: true }),
@@ -254,8 +254,14 @@ for (const theme of ["light", "dark"] as const) {
         viewport.width,
         viewport.height,
       );
+      const profile =
+        process.platform === "win32"
+          ? await windowsSnapshotProfile(
+              review.getByText("Waiting to identify sender", { exact: true }),
+            )
+          : process.platform;
       const reference = ["linux", "win32"].includes(process.platform)
-        ? name.replace(".png", `-${process.platform}.png`)
+        ? name.replace(".png", `-${profile}.png`)
         : name;
       await expect(review).toHaveScreenshot(reference);
       await page.keyboard.press("Escape");

@@ -25,6 +25,7 @@ export function NearbyDialog({ ready }: { ready: boolean }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [attempt, retry] = useState(0);
+  if (!ready && open) setOpen(false);
   return (
     <Dialog open={open && ready} onOpenChange={setOpen}>
       <DialogTrigger asChild>
@@ -136,6 +137,12 @@ function NearbyContents({ onRetry }: { onRetry: () => void }) {
               data.peers.includes(key),
             ),
           ),
+        );
+        setDraft((previous) =>
+          previous?.revision &&
+          !data.posts.some((post) => post.owned && post.id === previous.id)
+            ? null
+            : previous,
         );
         setSelected((previous) => {
           if (!previous) return null;

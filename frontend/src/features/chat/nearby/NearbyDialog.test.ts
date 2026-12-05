@@ -361,3 +361,33 @@ it("keeps an empty draft local and cancels it without a write", async () => {
   expect(invoke).not.toHaveBeenCalledWith("nearby_write", expect.anything());
   expect(document.body.textContent).toContain("Latest preview");
 });
+
+it("requires a new open after the runtime becomes ready again", async () => {
+  await click("Nearby posts");
+  await act(async () =>
+    root.render(createElement(NearbyDialog, { ready: false })),
+  );
+  expect(document.querySelector("[role=dialog]")).toBeNull();
+  vi.mocked(invoke).mockClear();
+  await act(async () =>
+    root.render(createElement(NearbyDialog, { ready: true })),
+  );
+  expect(invoke).not.toHaveBeenCalled();
+  await click("Nearby posts");
+  expect(document.body.textContent).toContain("Latest preview");
+});
+
+it("discards an edit when the post leaves the current page", async () => {
+  board.posts = [{ ...post, owned: true }];
+  await click("Nearby posts");
+  await click("Latest preview");
+  await click("Edit");
+  board = {
+    ...board,
+    posts: [{ ...post, device: "other-device", preview: "Another post" }],
+  };
+  await act(async () => useContactPolicy.setState({ contacts: {} }));
+  await click("Another post");
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.body.textContent).toContain("Last verified copy");
+});
