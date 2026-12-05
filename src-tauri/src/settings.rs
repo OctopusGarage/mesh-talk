@@ -805,33 +805,34 @@ async fn apply_relay_settings(
     Ok(())
 }
 
-/// A saved origin-sharing change invalidates every channel from the previous
-/// privacy generation. Finish its authorized startup application before a
-/// pinned-office call opens a Noise channel for its TURN request.
-pub(crate) async fn prepare_call_relay(
-    admission: &RuntimeAdmission,
+/// Install the saved disclosure setting on the still-private runtime. Publishing
+/// it first lets another command open a channel under the startup default.
+pub(crate) async fn prepare_origin_for_publication(
+    node: &mesh_talk_core::node::Node,
+    authority: &crate::chat_commands::RuntimeAuthority,
+    app: &crate::state::AppState,
     state: &SettingsState,
-    node: &Arc<mesh_talk_core::node::Node>,
 ) -> Result<(), CommandError> {
-    let current = |runtime: &mesh_talk_core::node::NodeRuntime| {
-        let settings = state.get_for_owner(admission.lease().owner())?;
-        if !Arc::ptr_eq(node, &runtime.handle())
-            || !settings.calls_enabled
-            || settings.physical_lan_only
-        {
-            return Err(CommandError::Authorization(
-                "Call configuration is unavailable".into(),
-            ));
-        }
-        Ok(node.origin_sharing_enabled() == settings.origin_sharing_enabled)
-    };
-    if !admission.with_runtime(current).await? {
-        apply_startup_settings(admission.clone(), state.clone()).await?;
-        if !admission.with_runtime(current).await? {
-            return Err(CommandError::Authorization("Call settings changed".into()));
-        }
+    let owner = authority.lease.owner();
+    let (revision, settings) = state.snapshot(owner)?;
+    if node.origin_sharing_enabled() == settings.origin_sharing_enabled {
+        return Ok(());
     }
-    Ok(())
+    let lock_revision = app.app_lock().authorization_revision()?;
+    node.set_origin_sharing_enabled_if(settings.origin_sharing_enabled, |commit| {
+        authority
+            .current(|_| {
+                app.app_lock().with_unchanged_revision(lock_revision, || {
+                    state.commit_current(owner, revision, || Ok(commit()))
+                })
+            })
+            .map_err(std::io::Error::other)?
+            .map_err(|error| {
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string())
+            })?
+    })
+    .await
+    .map_err(|error| CommandError::Authorization(error.to_string()))
 }
 
 /// Startup shares the same application serialization and commit authority as saves.
@@ -2382,25 +2383,18 @@ mod tests {
                 change == "current",
                 "origin disclosure policy for {change}"
             );
-            if change == "current" {
-                // A newly published runtime still has the conservative default
-                // when the owner starts their first call.
-                state
-                    .update_for_owner(
-                        "settings-owner",
-                        AppSettings {
-                            calls_enabled: true,
-                            origin_sharing_enabled: true,
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap();
+            if change == "current" || change == "lock" {
+                let authority = crate::chat_commands::RuntimeAuthority::request(
+                    app.session().clone(),
+                    admission.lease().clone(),
+                    node.clone(),
+                )
+                .unwrap();
                 handle.set_origin_sharing_enabled(false).await;
-                prepare_call_relay(&admission, &state, &handle)
-                    .await
-                    .unwrap();
-                assert!(handle.origin_sharing_enabled());
-                assert!(!handle.physical_lan_only());
+                let prepared =
+                    prepare_origin_for_publication(&handle, &authority, &app, &state).await;
+                assert_eq!(prepared.is_ok(), change == "current");
+                assert_eq!(handle.origin_sharing_enabled(), change == "current");
             }
             node.0.write().await.take().unwrap().stop().await;
         }

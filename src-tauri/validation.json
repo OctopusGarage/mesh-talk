@@ -16,6 +16,7 @@
     {
       "id": "desktop-site-call-configuration",
       "paths": [
+        "src-tauri/src/runtime_bootstrap.rs",
         "src-tauri/src/chat_commands/messaging.rs",
         "src-tauri/src/chat_commands/models.rs"
       ],
