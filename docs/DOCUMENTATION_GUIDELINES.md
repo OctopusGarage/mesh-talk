@@ -104,6 +104,9 @@ links. After Archify verifies the generated file, run
 unused drilldown navigation. The gallery and diagram header own navigation.
 Retain the prepared HTML and definition in the repository and
 keep local verification receipts outside `site/`.
+The gallery's `.gitattributes` marks standalone diagram HTML as generated for
+GitHub language statistics. Preserve the exception for the hand-authored gallery
+index and add an exception for any new hand-authored HTML page in this directory.
 
 The public build applies the shared site palette and diagram navigation to a
 copy of each viewer. The gallery and fresh viewer visits start in dark mode.
