@@ -1,0 +1,128 @@
+https://github.com/tt-a1i/archify
+
+这个项目干嘛的，怎么使用的。analyze analyzed  analyze
+
+---
+
+安装这个skill 并在这个仓库使用看看效果，analyze analyze analyze analyze analyze
+
+---
+
+能不能使用这个skill 做一些清晰专业优雅高级感的各种功能的核心原理图，放到GitHub page 可以在里面单独一个分类，专门放这些原理图架构图之类的，analyze analyze analyze analyze analyze analyze analyze analyze
+
+---
+
+官网改动已接入本地 Pages 构建。当前分支已有开放的 PR #409，直接推送会把图集加入该 PR。你希望图集单独开 PR，还是加入 #409 一起走审核和部署？
+单独开 PR（推荐）
+
+---
+
+但是我想现在本地看看效果，continue continue continue continue
+
+---
+
+Background command completed (exit 1): /bin/zsh -lc "cat frontend/playwright.site.config.ts | head -75
+sed -i '' 's/<ul class=\"diagram-grid\" aria-label=/<ul class=\"diagram-grid\" role=\"list\" aria-label=/' site/architecture/index.html
+...
+
+Output tail:
+...rs/kingsonwu/programming/OctopusGarage/mesh-talk/frontend/e2e/site-audit.spec.ts:394:20
+
+    Error Context: ../tmp/architecture-gallery/playwright/site-audit-architecture-di-7eed3-pen-from-the-public-gallery-firefox/error-context.md
+
+    Error Context: ../tmp/architecture-gallery/playwright/site-audit-architecture-di-7eed3-pen-from-the-public-gallery-firefox/error-context.md
+
+    attachment #3: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../tmp/architecture-gallery/playwright/site-audit-architecture-di-7eed3-pen-from-the-public-gallery-firefox/trace.zip
+    Usage:
+
+        npx playwright show-trace ../tmp/architecture-gallery/playwright/site-audit-architecture-di-7eed3-pen-from-the-public-gallery-firefox/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+  1 failed
+    [firefox] › e2e/site-audit.spec.ts:382:1 › architecture diagrams open from the public gallery ──
+  131 passed (5.0m)
+
+---
+
+Background command completed (exit 2): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('.gitattributes')
+s=p.read_text()
+a=s.index(\"# Archify's standalone\")
+b=s.index('# Exclude dev-only',a)
+p.write_text(s[:a]+s[b:])
+Path(...
+
+Output tail:
+site/architecture/system-overview.html: whitespace: -blank-at-eol
+site/architecture/index.html: whitespace: unspecified
+
+---
+
+1、页面一定要带上
+Archify 项目相关的链接在底部吗？或其他Archify相关的东西吗？
+2、生成的页面和图的样式能默认更贴合元github page的风格吗？
+
+analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你全面优化改造和清理一下吧，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+默认页面色调不能变是吧，感觉还是很浅的色调，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+根据项目的支持的所有功能和原理等，补充更多核心功能以及特色功能的原理图吧，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+全面检查一下还有没有核心功能或特色功能遗漏的，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那就继续补充，continue, continue,
+
+---
+
+没其他重要的遗漏了吧
+
+---
+
+没其他重要的遗漏了吧，analyze analyze analyze
+
+---
+
+那你收尾补全吧，analyze analyze
+
+---
+
+我觉得页面应该分三层，你一部分是整个项目分全局总览图，第二部分是项目的核心功能以及特色功能的图，第三部分才是各种分类和功能系列的图，analyze analyze analyze analyze analyze analyze analyze analyze
+
+---
+
+复核全面检查一下这些图有没有错误，是否需要优化，客观判断就行，没必要不用强来，analyze analyze analyze analyze analyze
+
+---
+
+那你逐个优化收尾，analyze analyze
+
+---
+
+增加一个可后续复用的goal到docs对应的文档中，用于后续周期性执行，来补充对齐各种原理图以及修正各种图，更新图等等的时候使用，continue continue continue continue continue continue continue
+
+---
+
+没其他要修改的就提交推送合并部署，continue continue continue
+
+---
+
+Continue where you left off.
+
+---
+
+你刚刚的goal是不是加错文档位置了啊，continue continue continue

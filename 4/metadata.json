@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M92RE74GTBJHF7VYJP3S39AC",
+  "session_id": "01a24517-7c6c-7cb1-8477-aede8c30e7b9",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T09:27:00.867623Z",
+  "branch": "docs/geo-public-discovery",
+  "checkpoints_count": 1,
+  "save_step_count": 15,
+  "files_touched": [
+    "docs/DOCUMENTATION_GUIDELINES.md"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "82b8f68bbaf0",
+  "checkpoint_transcript_start": 1505,
+  "transcript_lines_at_start": 1505,
+  "compact_transcript_start": 228,
+  "token_usage": {
+    "input_tokens": 15652,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 4263424,
+    "output_tokens": 2678,
+    "api_call_count": 13,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 13575,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 13879,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 17
+  }
+}
