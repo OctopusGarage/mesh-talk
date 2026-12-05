@@ -183,6 +183,8 @@ export function observeCallPeerRoster(peers: readonly PeerInfo[]) {
 const CONNECT_TIMEOUT_MS = 20_000;
 // Selection crosses the return route twice before the answer can start ICE.
 const PICKUP_TIMEOUT_MS = 45_000;
+// Two bounded relay submissions with one directory renewal between them.
+const ANSWER_PUBLICATION_TIMEOUT_MS = 30_000;
 const PICKUP_RETRY_MS = 6_000;
 const MAX_PICKUP_ATTEMPTS = 3;
 
@@ -404,6 +406,7 @@ export const useCalls = create<CallState>((set, get) => {
     const others = ringingPeers.filter((id) => id !== device);
     ringingPeers = [device];
     armConnectTimeout(
+      "waiting for the selected device’s answer",
       selectBeforeMedia ? PICKUP_TIMEOUT_MS : CONNECT_TIMEOUT_MS,
     );
     set({ peerId: device, phase: "connecting" });
@@ -517,12 +520,15 @@ export const useCalls = create<CallState>((set, get) => {
     return false;
   }
 
-  function armConnectTimeout(timeout = CONNECT_TIMEOUT_MS) {
+  function armConnectTimeout(stage: string, timeout = CONNECT_TIMEOUT_MS) {
     if (connectTimer) clearTimeout(connectTimer);
     const callId = get().callId;
     connectTimer = setTimeout(() => {
       if (get().callId !== callId) return;
       if (["connecting", "outgoing", "incoming"].includes(get().phase)) {
+        set({
+          error: `Timed out during ${stage}.${pc ? ` ICE: ${pc.iceConnectionState}, gathering: ${pc.iceGatheringState}.` : ""}`,
+        });
         end("failed", "failed", "timeout");
       }
     }, timeout);
@@ -593,7 +599,7 @@ export const useCalls = create<CallState>((set, get) => {
         set({ localStream: stream, hasVideo, camOn: hasVideo });
         // Preparation has the same bounded owner as ringing. Its retirement
         // aborts an unfinished native ICE wait and releases captured media.
-        armConnectTimeout();
+        armConnectTimeout("offer preparation");
         // Use a local handle for negotiation so a concurrent cleanup() (which nulls the
         // module `pc`) can't turn these awaits into a null deref.
         const iceServers = await calls.iceServers(owner);
@@ -635,7 +641,7 @@ export const useCalls = create<CallState>((set, get) => {
         // the node errors on all of them, and we surface that at once rather than waiting out
         // the 20s timeout. As long as one offer is delivered, the call proceeds.
         outgoingOffered = true;
-        armConnectTimeout();
+        armConnectTimeout("outgoing ringing");
         await Promise.all(
           ringingPeers.map(async (device) => {
             try {
@@ -672,6 +678,7 @@ export const useCalls = create<CallState>((set, get) => {
       beginWhiteboardOwner();
       const offer = pendingOffer;
       armConnectTimeout(
+        offer.selectBeforeMedia ? "pickup confirmation" : "answer preparation",
         offer.selectBeforeMedia ? PICKUP_TIMEOUT_MS : CONNECT_TIMEOUT_MS,
       );
       boardPeer = offer.peer;
@@ -681,7 +688,7 @@ export const useCalls = create<CallState>((set, get) => {
         set({ phase: "connecting" });
         if (!(await requestPickup(peerId, callId)) || get().callId !== callId)
           return;
-        armConnectTimeout();
+        armConnectTimeout("answer preparation");
       }
       let captured = false;
       let preparation: AbortSignal | null = null;
@@ -714,6 +721,7 @@ export const useCalls = create<CallState>((set, get) => {
         await conn.setLocalDescription(answer);
         const sdp = await gatherComplete(conn, signal);
         if (signal.aborted || get().callId !== callId) return;
+        armConnectTimeout("answer delivery", ANSWER_PUBLICATION_TIMEOUT_MS);
         const payload = JSON.stringify({ callId, kind: "answer", sdp });
         try {
           await calls.signal(peerId, payload);
@@ -735,7 +743,7 @@ export const useCalls = create<CallState>((set, get) => {
           await calls.signal(peerId, payload);
         }
         if (signal.aborted || get().phase !== "connecting") return;
-        armConnectTimeout();
+        armConnectTimeout("media connection");
       } catch (e) {
         if (preparation?.aborted || get().callId !== callId) return;
         set({ error: errorMessage(e) });
@@ -903,7 +911,7 @@ export const useCalls = create<CallState>((set, get) => {
         if (msg.acknowledgeRing === true) {
           void send(e.from, { callId: msg.callId, kind: "ringing" });
         }
-        armConnectTimeout();
+        armConnectTimeout("incoming ringing");
         return;
       }
 
@@ -928,7 +936,7 @@ export const useCalls = create<CallState>((set, get) => {
           return;
         }
         if (phase === "outgoing" && ringingPeers.includes(e.from)) {
-          if (acknowledged.size === 0) armConnectTimeout();
+          if (acknowledged.size === 0) armConnectTimeout("outgoing ringing");
           acknowledged.add(e.from);
           set({ remoteRinging: true });
         }
@@ -948,7 +956,7 @@ export const useCalls = create<CallState>((set, get) => {
         if (!ringingPeers.includes(e.from)) return;
         if (!selectedDevice) selectDevice(e.from, callId);
         ringingPeers = [];
-        armConnectTimeout();
+        armConnectTimeout("media connection");
         void pc
           .setRemoteDescription({ type: "answer", sdp: msg.sdp })
           .catch(() => {

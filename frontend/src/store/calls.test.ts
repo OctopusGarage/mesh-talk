@@ -1147,6 +1147,26 @@ describe("non-trickle ICE preparation ownership", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  it("leaves time for answer publication after slow native ICE gathering", async () => {
+    let attempts = 0;
+    invoke.mockImplementation(async (cmd, args) => {
+      if (
+        cmd === "send_call_signal" &&
+        JSON.parse(args.payload).kind === "answer" &&
+        ++attempts === 1
+      ) {
+        throw { kind: "relay-unreachable", message: "lease unavailable" };
+      }
+    });
+    const pending = begin("answer");
+    await vi.advanceTimersByTimeAsync(17_000);
+    peers[0].complete();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await pending;
+    expect(attempts).toBe(2);
+    expect(useCalls.getState().phase).toBe("connecting");
+  });
+
   const replaceCurrentCall = () => {
     const callId = useCalls.getState().callId!;
     useCalls.getState().hangup();

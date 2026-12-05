@@ -138,8 +138,8 @@ export function ChatApp() {
     error?.startsWith("This attachment ");
   useEffect(() => {
     useSettings.getState().setOwner(owner ?? null);
-    if (owner) void loadSettings();
-  }, [loadSettings, owner, generation]);
+    if (owner && ready) void loadSettings();
+  }, [loadSettings, owner, generation, ready, presenceRun, presenceIdentity]);
 
   useEffect(() => {
     if (!ready) return;
