@@ -1,4 +1,4 @@
-# Enable experimental voice and video calls
+# Experimental direct calls and LAN group voice meetings
 
 Experimental calling is off by default. Enable it in settings to use direct voice and video calls or group voice meetings.
 

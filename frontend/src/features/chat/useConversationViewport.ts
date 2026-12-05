@@ -71,6 +71,9 @@ export function useConversationViewport(
   onViewed?: (key: string, ids: string[]) => void,
 ) {
   const [showJump, setShowJump] = useState(false);
+  const [isScrolling, setIsScrolling] = useState(false);
+  const [userGestureActive, setUserGestureActive] = useState(false);
+  const gestureDeadline = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [searchMiss, setSearchMiss] = useState(false);
   const exactSearch = searchTarget?.key === key && "reference" in searchTarget;
@@ -95,6 +98,7 @@ export function useConversationViewport(
   const userInteractionUntil = useRef(0);
   const pendingUserAnchor = useRef(false);
   const pendingScrollIntent = useRef(false);
+  const stationaryMediaAnchor = useRef(false);
   const initialList = useRef<{
     key: string;
     index: number;
@@ -142,7 +146,12 @@ export function useConversationViewport(
     ].find((element) => element.dataset.messageId === anchor.id);
     if (!row) return;
     const delta = row.getBoundingClientRect().top - bounds.top - anchor.offset;
-    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+    if (Math.abs(delta) > 0.5) {
+      // This movement belongs to layout restoration, not the previous gesture.
+      // Its delayed scroll event must not replace the retained reader anchor.
+      userInteractionUntil.current = 0;
+      scroller.scrollTop += delta;
+    }
     anchor.viewportTop = bounds.top;
     anchor.viewportHeight = bounds.bottom - bounds.top;
     exactScrollPositions.current.set(key, scroller.scrollTop);
@@ -195,6 +204,9 @@ export function useConversationViewport(
     [key, loading, historyError],
   );
 
+  const latestMeasureRows = useRef(measureRows);
+  latestMeasureRows.current = measureRows;
+
   // Restore by identity after any insertion, including rows inserted in the middle.
   // DOM geometry includes variable-height messages and date separators.
   useLayoutEffect(() => {
@@ -218,12 +230,7 @@ export function useConversationViewport(
         ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
       ].find((element) => element.dataset.messageId === anchor.id);
       if (row) {
-        const delta =
-          row.getBoundingClientRect().top -
-          scroller.getBoundingClientRect().top -
-          anchor.offset;
-        scroller.scrollTop += delta;
-        exactScrollPositions.current.set(key, scroller.scrollTop);
+        restoreVisibleAnchor();
       } else if (attempts++ < 12) {
         const index = messages.findIndex(
           (m, i) => messageRowKey(m, i) === anchor.id,
@@ -242,13 +249,31 @@ export function useConversationViewport(
     };
     restoreAnchor();
     return () => cancelAnimationFrame(frame);
-  }, [key, messages, loading, historyError, searchTarget]);
+  }, [
+    key,
+    messages,
+    loading,
+    historyError,
+    searchTarget,
+    restoreVisibleAnchor,
+  ]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
     let frame = 0;
+    // The scroller stays the same size when decoded media resizes a row.
+    // Observe its list too, including a list mounted after history arrives.
+    let observedList: HTMLElement | null = null;
     const check = () => {
+      const list = scroller.querySelector<HTMLElement>(
+        '[data-testid="virtuoso-item-list"]',
+      );
+      if (list !== observedList) {
+        if (observedList) resize?.unobserve(observedList);
+        observedList = list;
+        if (list) resize?.observe(list);
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         pinLiveEdge();
@@ -262,8 +287,14 @@ export function useConversationViewport(
     const resize =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(() => {
-            restoreVisibleAnchor();
+        : new ResizeObserver((entries) => {
+            const onlyListChanged =
+              entries.length > 0 &&
+              entries.every((entry) => entry.target === observedList);
+            // The virtualizer owns compensation during a wheel/touch gesture.
+            // Retain our stationary anchor only after that input window ends.
+            if (!onlyListChanged || stationaryMediaAnchor.current)
+              restoreVisibleAnchor();
             check();
           });
     resize?.observe(scroller);
@@ -294,10 +325,18 @@ export function useConversationViewport(
   useEffect(() => {
     pendingUserAnchor.current = false;
     pendingScrollIntent.current = false;
+    stationaryMediaAnchor.current = false;
     userInteractionUntil.current = 0;
     setShowJump(false);
+    setIsScrolling(false);
+    setUserGestureActive(false);
     setSearchMiss(false);
     setHighlightedKey(null);
+    return () => {
+      if (gestureDeadline.current !== null)
+        clearTimeout(gestureDeadline.current);
+      gestureDeadline.current = null;
+    };
   }, [key]);
 
   useEffect(() => {
@@ -457,6 +496,22 @@ export function useConversationViewport(
   }
 
   return {
+    isScrolling: isScrolling || userGestureActive,
+    onScrollingChange(scrolling: boolean) {
+      // A delayed stop notification may follow a virtualizer correction.
+      // Preserve the reader's anchor instead of adopting the shifted layout.
+      if (
+        !scrolling &&
+        anchors.current.has(key) &&
+        !pendingScrollIntent.current
+      ) {
+        userInteractionUntil.current = 0;
+        stationaryMediaAnchor.current = true;
+        restoreVisibleAnchor();
+        measureRows();
+      }
+      setIsScrolling(scrolling);
+    },
     virtuosoRef,
     highlightedKey,
     searchMiss,
@@ -465,10 +520,39 @@ export function useConversationViewport(
       scrollerRef.current = element instanceof HTMLElement ? element : null;
     },
     stopRestoring() {
+      // Input arrives before the virtualizer's scrolling notification. Keep
+      // decode deferred across that gap and short pauses within one gesture.
+      setUserGestureActive(true);
+      if (gestureDeadline.current !== null)
+        clearTimeout(gestureDeadline.current);
+      gestureDeadline.current = setTimeout(() => {
+        gestureDeadline.current = null;
+        if (anchors.current.has(key) && !pendingScrollIntent.current) {
+          stationaryMediaAnchor.current = true;
+          restoreVisibleAnchor();
+          latestMeasureRows.current();
+        }
+        setUserGestureActive(false);
+      }, 250);
+      stationaryMediaAnchor.current = false;
       userInteractionUntil.current = performance.now() + 250;
       pendingUserAnchor.current = true;
       pendingScrollIntent.current = true;
       if (restoringScroll.current === key) restoringScroll.current = null;
+    },
+    onLoadCapture(event: React.SyntheticEvent) {
+      // Preserve the stationary reader anchor before child decode handlers
+      // publish natural dimensions. Active gestures retain their own anchor.
+      if (
+        event.target instanceof HTMLImageElement &&
+        anchors.current.has(key) &&
+        !pendingScrollIntent.current &&
+        performance.now() >= userInteractionUntil.current
+      ) {
+        stationaryMediaAnchor.current = true;
+        restoreVisibleAnchor();
+        measureRows();
+      }
     },
     onClickCapture(event: React.MouseEvent) {
       if (

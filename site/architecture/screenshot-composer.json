@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How an edited screenshot becomes an attachment",
+    "locale": "en",
+    "output": "site/architecture/screenshot-composer.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "external",
+      "label": "User",
+      "sublabel": "Controls capture and send",
+      "sources": [
+        {
+          "path": "docs/help/topics/screenshots.md",
+          "line": 5,
+          "end_line": 15,
+          "label": "User capture and review"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "frontend",
+      "label": "Screenshot editor",
+      "sublabel": "Crop and annotation",
+      "sources": [
+        {
+          "path": "docs/help/topics/screenshots.md",
+          "line": 8,
+          "end_line": 15,
+          "label": "Capture and editor confirmation"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "frontend",
+      "label": "Composer",
+      "sublabel": "Staged attachment",
+      "sources": [
+        {
+          "path": "docs/help/topics/screenshots.md",
+          "line": 10,
+          "end_line": 15,
+          "label": "Review and send"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 298,
+      "label": "Capture and stage"
+    },
+    {
+      "from": 328,
+      "to": 376,
+      "label": "Review and send"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Open capture and grant permission",
+      "variant": "security",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Confirm crop and annotations",
+      "variant": "default",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-3",
+      "y": 272,
+      "label": "Stage the edited image",
+      "variant": "emphasis",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-4",
+      "y": 350,
+      "label": "Review draft and select Send",
+      "variant": "emphasis",
+      "from": "p0",
+      "to": "p2"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Two separate actions",
+      "items": [
+        "Editor confirmation copies the edited image and stages it. The user then reviews the intended conversation and sends."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Recoverable errors",
+      "items": [
+        "Clipboard failure keeps the edit. A failed send leaves the draft available for review and retry."
+      ]
+    }
+  ]
+}

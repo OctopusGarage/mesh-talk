@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How a call whiteboard converges",
+    "locale": "en",
+    "output": "site/architecture/call-whiteboard.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "frontend",
+      "label": "Drawing peer",
+      "sublabel": "Local edits",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1702,
+          "end_line": 1711,
+          "label": "Both peers opt in"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "messagebus",
+      "label": "WebRTC channel",
+      "sublabel": "Ordered data",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1702,
+          "end_line": 1709,
+          "label": "Preview and committed edits"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "frontend",
+      "label": "Other peer",
+      "sublabel": "Local board view",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1705,
+          "end_line": 1711,
+          "label": "Drain and local retention"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 343,
+      "label": "After both peers opt in"
+    },
+    {
+      "from": 373,
+      "to": 466,
+      "label": "Clean completion"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Send bounded previews",
+      "variant": "dashed",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Apply available previews",
+      "variant": "dashed",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-3",
+      "y": 272,
+      "label": "Commit final object",
+      "variant": "emphasis",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-4",
+      "y": 317,
+      "label": "Apply ordered edit",
+      "variant": "emphasis",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Request completion",
+      "variant": "default",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-6",
+      "y": 440,
+      "label": "Drain preceding edits",
+      "variant": "return",
+      "from": "p1",
+      "to": "p2"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Previews yield",
+      "items": [
+        "Congested previews yield to final objects and control frames. Connection loss retains the local committed view."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Sending the board",
+      "items": [
+        "An explicitly sent PNG enters the ordinary attachment path."
+      ]
+    }
+  ]
+}

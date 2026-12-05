@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How certified devices sync selected account data",
+    "locale": "en",
+    "output": "site/architecture/account-sync.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "label": "Linked device",
+      "sublabel": "Applies local choices",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/help/topics/link-devices.md",
+          "line": 46,
+          "end_line": 68,
+          "label": "Categories and attachment availability"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "label": "Certified sibling",
+      "sublabel": "Retains authorized data",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/help/topics/link-devices.md",
+          "line": 55,
+          "end_line": 68,
+          "label": "Reachable and eligible source"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "label": "Local history",
+      "sublabel": "Cards and contents",
+      "type": "database",
+      "sources": [
+        {
+          "path": "docs/help/topics/link-devices.md",
+          "line": 55,
+          "end_line": 68,
+          "label": "Distinct file availability"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 345,
+      "label": "Selective synchronization"
+    },
+    {
+      "from": 374,
+      "to": 514,
+      "label": "Attachment contents"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "p0",
+      "to": "p1",
+      "label": "Open certified sibling exchange",
+      "variant": "security",
+      "y": 183
+    },
+    {
+      "id": "step-2",
+      "from": "p0",
+      "to": "p1",
+      "label": "Request enabled categories",
+      "variant": "default",
+      "y": 228
+    },
+    {
+      "id": "step-3",
+      "from": "p1",
+      "to": "p0",
+      "label": "Return eligible retained records",
+      "variant": "return",
+      "y": 273
+    },
+    {
+      "id": "step-4",
+      "from": "p0",
+      "to": "p2",
+      "label": "Apply history and file cards",
+      "variant": "emphasis",
+      "y": 318
+    },
+    {
+      "id": "step-5",
+      "from": "p0",
+      "to": "p1",
+      "label": "Recover bytes when available",
+      "variant": "default",
+      "y": 397
+    },
+    {
+      "id": "step-6",
+      "from": "p1",
+      "to": "p0",
+      "label": "Return available file contents",
+      "variant": "return",
+      "y": 442
+    },
+    {
+      "id": "step-7",
+      "from": "p0",
+      "to": "p2",
+      "label": "Commit verified contents",
+      "variant": "emphasis",
+      "y": 487
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Five category controls",
+      "items": [
+        "History, attachment contents, profile, appearance and contact preferences each have a separate choice."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "A file card can arrive first",
+      "items": [
+        "Metadata can sync while bytes are still waiting. Recovery needs a reachable eligible device that retains a usable copy."
+      ]
+    }
+  ]
+}

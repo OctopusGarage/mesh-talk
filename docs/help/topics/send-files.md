@@ -10,6 +10,14 @@ Attach a file in a conversation and control whether incoming transfers require a
 
 An attachment card and completed local file bytes are separate things. A file can be visible in history while its contents are not available locally.
 
+## Attach a folder
+
+Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
+
+## Read a QR code in an image
+
+Open an ordinary chat image and choose **Recognize QR code** from its image actions. Review the decoded text. A recognized web address offers a separate action to open it; scanning the image alone does not visit the address.
+
 ## Keep files across your devices
 
 Open **Message Yourself** to keep a file for yourself, even before another device is linked. In **Your devices**, choose whether linked devices synchronize history, file cards and attachment contents. Contents require an eligible trusted device that still retains them and is reachable. Synchronizing a card alone does not copy the file bytes.

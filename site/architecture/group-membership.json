@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How account membership grants group access",
+    "locale": "en",
+    "output": "site/architecture/group-membership.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "label": "Group owner",
+      "sublabel": "Creates and invites",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/help/topics/channels.md",
+          "line": 56,
+          "end_line": 71,
+          "label": "Account invitation and creation"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "label": "Invited device",
+      "sublabel": "Accepts for its account",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/help/topics/channels.md",
+          "line": 63,
+          "end_line": 80,
+          "label": "Account membership and role"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "label": "Certified sibling",
+      "sublabel": "Independent sending key",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/help/topics/channels.md",
+          "line": 75,
+          "end_line": 84,
+          "label": "Sibling state and receiving keys"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 255,
+      "label": "Create and accept"
+    },
+    {
+      "from": 284,
+      "to": 379,
+      "label": "Synchronize a linked device"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "p0",
+      "to": "p1",
+      "label": "Invite eligible account",
+      "variant": "security",
+      "y": 183
+    },
+    {
+      "id": "step-2",
+      "from": "p1",
+      "to": "p0",
+      "label": "Accept account invitation",
+      "variant": "return",
+      "y": 228
+    },
+    {
+      "id": "step-3",
+      "from": "p2",
+      "to": "p1",
+      "label": "Request authorized group state",
+      "variant": "security",
+      "y": 307
+    },
+    {
+      "id": "step-4",
+      "from": "p1",
+      "to": "p2",
+      "label": "Send verified state and receiving keys",
+      "variant": "emphasis",
+      "y": 352
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Account membership, device keys",
+      "items": [
+        "A certified linked device can inherit the account role via a reachable accepted sibling. Each device keeps independent sending keys."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Historical access",
+      "items": [
+        "Current membership and key exchange establish group access. Reading older history still requires an authorized retained copy."
+      ]
+    }
+  ]
+}

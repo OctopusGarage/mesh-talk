@@ -3248,9 +3248,31 @@ mod bounded_preview_tests {
             super::image_frame::display_dimensions(&bytes, "image/jpeg"),
             Some([10, 20])
         );
+        let source = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(source.path(), &bytes).unwrap();
+        assert_eq!(
+            super::Node::local_image_dimensions(source.path()),
+            Some([10, 20])
+        );
         let preview = super::bounded_static_preview(&bytes).unwrap();
         let image = image::load_from_memory(&preview).unwrap();
         assert_eq!((image.width(), image.height()), (10, 20));
+    }
+
+    #[test]
+    fn local_image_dimensions_handles_png_and_invalid_sources() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source");
+        assert_eq!(super::Node::local_image_dimensions(&source), None);
+        assert_eq!(super::Node::local_image_dimensions(directory.path()), None);
+        std::fs::write(&source, b"not an image").unwrap();
+        assert_eq!(super::Node::local_image_dimensions(&source), None);
+        std::fs::write(&source, b"\x89PNG\r\n\x1a\n").unwrap();
+        assert_eq!(super::Node::local_image_dimensions(&source), None);
+        image::DynamicImage::new_rgba8(30, 15)
+            .save_with_format(&source, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(super::Node::local_image_dimensions(&source), Some([30, 15]));
     }
 
     #[test]

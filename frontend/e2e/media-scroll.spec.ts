@@ -275,89 +275,95 @@ test("scrolling away and returning to latest reuses media without changing row h
   }
 });
 
-for (const [label, width, height] of [
-  ["portrait", 300, 900],
-  ["panorama", 1600, 200],
-  ["square", 640, 640],
-  ["small", 48, 32],
-] as const) {
-  test(`${label} images fit their original proportions in a short window`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 820, height: 620 });
-    await seedImages(
+for (const withDimensions of [true, false]) {
+  for (const [label, width, height] of [
+    ["portrait", 300, 900],
+    ["panorama", 1600, 200],
+    ["square", 640, 640],
+    ["small", 48, 32],
+  ] as const) {
+    test(`${label} ${withDimensions ? "dimensioned" : "legacy"} images fit their original proportions without padding in a short window`, async ({
       page,
-      1,
-      { width, height, video: false, invalid: false },
-      true,
-    );
-    const row = page.locator('[data-message-id="scroll-message-0"]');
-    await expect(row.getByRole("status")).toBeVisible();
-    const waitingFrame = row.locator("[data-media-frame]");
-    await expect
-      .poll(async () => {
-        const box = await waitingFrame.boundingBox();
-        return box && box.width / box.height;
-      })
-      .toBeCloseTo(width / height, 1);
-    const waitingHeight = (await row.boundingBox())!.height;
-    await releaseImages(page);
-    const image = row.getByTestId("file-image");
-    await expect
-      .poll(() =>
-        image.evaluate((element) => (element as HTMLImageElement).naturalWidth),
-      )
-      .toBe(width);
-    const measurement = {
-      current: null as {
-        image: { width: number; height: number };
-        frame: { width: number; height: number };
-      } | null,
-    };
-    await expect
-      .poll(async () => {
-        // Keep image and frame geometry from the same visible, decoded instance.
-        measurement.current = await image.evaluate(
-          (element: HTMLImageElement, expectedWidth) => {
-            const box = element.getBoundingClientRect();
-            const frame = element.parentElement?.getBoundingClientRect();
-            if (
-              getComputedStyle(element).visibility !== "visible" ||
-              element.naturalWidth !== expectedWidth ||
-              box.width === 0 ||
-              box.height === 0 ||
-              !frame ||
-              frame.width === 0 ||
-              frame.height === 0
-            )
-              return null;
-            return {
-              image: { width: box.width, height: box.height },
-              frame: { width: frame.width, height: frame.height },
-            };
-          },
-          width,
-        );
-        const box = measurement.current?.image;
-        return box ? box.width / box.height : undefined;
-      })
-      .toBeCloseTo(width / height, 1);
-    const { image: box, frame } = measurement.current!;
-    expect(box.width).toBeLessThanOrEqual(Math.min(width, 320));
-    expect(box.height).toBeLessThanOrEqual(Math.min(height, 320));
-    expect(frame.width + 1).toBeGreaterThanOrEqual(box.width);
-    expect(frame.height + 1).toBeGreaterThanOrEqual(box.height);
-    expect(
-      Math.abs((await row.boundingBox())!.height - waitingHeight),
-    ).toBeLessThanOrEqual(1);
-    await expect(image).toHaveCSS("object-fit", "contain");
-    await page.screenshot({ path: test.info().outputPath(`${label}.png`) });
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth,
-      ),
-    ).toBe(true);
-  });
+    }) => {
+      await page.setViewportSize({ width: 820, height: 620 });
+      await seedImages(
+        page,
+        1,
+        { width, height, video: false, invalid: false },
+        withDimensions,
+      );
+      const row = page.locator('[data-message-id="scroll-message-0"]');
+      await expect(row.getByRole("status")).toBeVisible();
+      const waitingFrame = row.locator("[data-media-frame]");
+      if (withDimensions)
+        await expect
+          .poll(async () => {
+            const box = await waitingFrame.boundingBox();
+            return box && box.width / box.height;
+          })
+          .toBeCloseTo(width / height, 1);
+      const waitingHeight = (await row.boundingBox())!.height;
+      await releaseImages(page);
+      const image = row.getByTestId("file-image");
+      await expect
+        .poll(() =>
+          image.evaluate(
+            (element) => (element as HTMLImageElement).naturalWidth,
+          ),
+        )
+        .toBe(width);
+      const measurement = {
+        current: null as {
+          image: { width: number; height: number };
+          frame: { width: number; height: number };
+        } | null,
+      };
+      await expect
+        .poll(async () => {
+          // Keep image and frame geometry from the same visible, decoded instance.
+          measurement.current = await image.evaluate(
+            (element: HTMLImageElement, expectedWidth) => {
+              const box = element.getBoundingClientRect();
+              const frame = element.parentElement?.getBoundingClientRect();
+              if (
+                getComputedStyle(element).visibility !== "visible" ||
+                element.naturalWidth !== expectedWidth ||
+                box.width === 0 ||
+                box.height === 0 ||
+                !frame ||
+                frame.width === 0 ||
+                frame.height === 0
+              )
+                return null;
+              return {
+                image: { width: box.width, height: box.height },
+                frame: { width: frame.width, height: frame.height },
+              };
+            },
+            width,
+          );
+          const box = measurement.current?.image;
+          return box ? box.width / box.height : undefined;
+        })
+        .toBeCloseTo(width / height, 1);
+      const { image: box, frame } = measurement.current!;
+      expect(box.width).toBeLessThanOrEqual(Math.min(width, 320));
+      expect(box.height).toBeLessThanOrEqual(Math.min(height, 320));
+      expect(Math.abs(frame.width - box.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(frame.height - box.height)).toBeLessThanOrEqual(1);
+      if (withDimensions)
+        expect(
+          Math.abs((await row.boundingBox())!.height - waitingHeight),
+        ).toBeLessThanOrEqual(1);
+      await expect(image).toHaveCSS("object-fit", "contain");
+      await page.screenshot({ path: test.info().outputPath(`${label}.png`) });
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+    });
+  }
 }
 for (const video of [false, true]) {
   test(`unsupported ${video ? "video" : "image"} retains its loading geometry`, async ({
@@ -387,74 +393,195 @@ for (const video of [false, true]) {
   });
 }
 
-test("scrolling upward through cold mixed image rows keeps visible messages moving in the gesture direction", async ({
+for (const withDimensions of [true, false]) {
+  test(`scrolling upward through cold mixed ${withDimensions ? "dimensioned" : "legacy"} image rows keeps visible messages moving in the gesture direction`, async ({
+    page,
+  }) => {
+    await seedImages(
+      page,
+      60,
+      { width: 200, height: 900, video: false, invalid: false },
+      withDimensions,
+      true,
+    );
+    const log = page.getByRole("log");
+    await expect
+      .poll(() =>
+        log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
+      )
+      .toBeLessThanOrEqual(1);
+    await expect(
+      log.locator('[data-message-id="scroll-message-59"]'),
+    ).toBeInViewport();
+    await log.hover();
+    const sample = () =>
+      log.evaluate((el) => {
+        const bounds = el.getBoundingClientRect();
+        const positions: Record<string, number> = {};
+        for (const row of el.querySelectorAll<HTMLElement>(
+          "[data-message-id]",
+        )) {
+          const r = row.getBoundingClientRect();
+          if (r.bottom > bounds.top && r.top < bounds.bottom)
+            positions[row.dataset.messageId!] = r.top;
+        }
+        return positions;
+      });
+    let previous = await sample();
+    const movements: Array<{
+      frame: number;
+      id: string;
+      before: number;
+      after: number;
+    }> = [];
+    let sharedSamples = 0,
+      greatestReversal = 0,
+      distance = 0;
+    for (let i = 0; i < 30; i++) {
+      await page.mouse.wheel(0, -60);
+      if (i === 6) await releaseImages(page);
+      await page.evaluate(
+        () =>
+          new Promise<void>((ok) =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => setTimeout(ok, 0)),
+            ),
+          ),
+      );
+      const next = await sample();
+
+      for (const [id, top] of Object.entries(next)) {
+        if (previous[id] === undefined) continue;
+        // Legacy decode may grow another visible row. The reader anchor is
+        // the first visible message; dimensioned rows retain the stronger
+        // all-row direction contract because their sizes are already known.
+        if (!withDimensions && id !== Object.keys(previous)[0]) continue;
+        const delta = top - previous[id];
+        movements.push({ frame: i, id, before: previous[id], after: top });
+        greatestReversal = Math.max(greatestReversal, -delta);
+        distance = Math.max(distance, delta);
+        sharedSamples++;
+      }
+      previous = next;
+    }
+    await test.info().attach("visible-row-movements", {
+      body: JSON.stringify(movements),
+      contentType: "application/json",
+    });
+    expect(sharedSamples).toBeGreaterThan(20);
+    expect(distance).toBeGreaterThan(10);
+    expect(greatestReversal).toBeLessThanOrEqual(1);
+    // Opening at the newest message must not hydrate the oldest image as a
+    // stepping stone. This gesture stays in the newest part of the history.
+    expect(
+      await page.evaluate(
+        () =>
+          (window as unknown as ProbeWindow).__mediaScroll.reads[
+            "scroll-image-1"
+          ] ?? 0,
+      ),
+    ).toBe(0);
+    await expect(
+      log.locator('[data-message-id="scroll-message-59"]'),
+    ).not.toBeInViewport();
+    // Deferred legacy geometry must settle as soon as the gesture ends.
+    await expect
+      .poll(() =>
+        log.evaluate((el) => {
+          const bounds = el.getBoundingClientRect();
+          const visible = [
+            ...el.querySelectorAll<HTMLImageElement>(
+              '[data-testid="file-image"]',
+            ),
+          ].filter((image) => {
+            const box = image.getBoundingClientRect();
+            return box.bottom > bounds.top && box.top < bounds.bottom;
+          });
+          return (
+            visible.length > 0 &&
+            visible.every((image) => {
+              const box = image.getBoundingClientRect();
+              const frame = image
+                .closest("[data-media-frame]")!
+                .getBoundingClientRect();
+              return (
+                image.naturalWidth === 200 &&
+                Math.abs(frame.width - box.width) <= 1 &&
+                Math.abs(frame.height - box.height) <= 1
+              );
+            })
+          );
+        }),
+      )
+      .toBe(true);
+  });
+}
+
+test("legacy decode preserves the first visible message while reading history", async ({
   page,
 }) => {
   await seedImages(
     page,
     60,
     { width: 200, height: 900, video: false, invalid: false },
-    true,
+    false,
     true,
   );
   const log = page.getByRole("log");
+  await expect(
+    log.locator('[data-message-id="scroll-message-59"]'),
+  ).toBeInViewport();
   await expect
     .poll(() =>
       log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
     )
     .toBeLessThanOrEqual(1);
-  await expect(
-    log.locator('[data-message-id="scroll-message-59"]'),
-  ).toBeInViewport();
   await log.hover();
-  const sample = () =>
-    log.evaluate((el) => {
-      const bounds = el.getBoundingClientRect();
-      const positions: Record<string, number> = {};
-      for (const row of el.querySelectorAll<HTMLElement>("[data-message-id]")) {
-        const r = row.getBoundingClientRect();
-        if (r.bottom > bounds.top && r.top < bounds.bottom)
-          positions[row.dataset.messageId!] = r.top;
-      }
-      return positions;
-    });
-  let previous = await sample();
-  let sharedSamples = 0,
-    greatestReversal = 0,
-    distance = 0;
-  for (let i = 0; i < 30; i++) {
-    await page.mouse.wheel(0, -60);
-    if (i === 6) await releaseImages(page);
-    await page.evaluate(
-      () =>
-        new Promise<void>((ok) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => ok())),
-        ),
+  await page.mouse.wheel(0, -500);
+  await expect(page.getByTestId("jump-to-latest")).toBeVisible();
+  // Exercise decode after the viewport owner's 250ms gesture window expires.
+  await page.waitForTimeout(300);
+  const anchor = await log.evaluate((el) => {
+    const bounds = el.getBoundingClientRect();
+    const row = [...el.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+      (row) => row.getBoundingClientRect().bottom > bounds.top,
     );
-    const next = await sample();
-    for (const [id, top] of Object.entries(next)) {
-      if (previous[id] === undefined) continue;
-      const delta = top - previous[id];
-      greatestReversal = Math.max(greatestReversal, -delta);
-      distance = Math.max(distance, delta);
-      sharedSamples++;
+    if (!row) throw new Error("No visible reading anchor");
+    return {
+      id: row.dataset.messageId!,
+      offset: row.getBoundingClientRect().top - bounds.top,
+    };
+  });
+  await releaseImages(page);
+  await expect
+    .poll(() =>
+      log
+        .locator('[data-testid="file-image"]')
+        .evaluateAll((images) =>
+          images.some(
+            (image) => (image as HTMLImageElement).naturalWidth === 200,
+          ),
+        ),
+    )
+    .toBe(true);
+  const offsets = await log.evaluate(async (el, anchor) => {
+    const samples: number[] = [];
+    for (let frame = 0; frame < 12; frame++) {
+      // ResizeObserver runs after animation callbacks but before paint. Sample
+      // the completed frame rather than its intermediate layout.
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => setTimeout(resolve, 0)),
+      );
+      const row = [
+        ...el.querySelectorAll<HTMLElement>("[data-message-id]"),
+      ].find((row) => row.dataset.messageId === anchor.id);
+      if (!row) throw new Error("Reading anchor disappeared during decode");
+      samples.push(
+        row.getBoundingClientRect().top - el.getBoundingClientRect().top,
+      );
     }
-    previous = next;
-  }
-  expect(sharedSamples).toBeGreaterThan(20);
-  expect(distance).toBeGreaterThan(10);
-  expect(greatestReversal).toBeLessThanOrEqual(1);
-  // Opening at the newest message must not hydrate the oldest image as a
-  // stepping stone. This gesture stays in the newest part of the history.
-  expect(
-    await page.evaluate(
-      () =>
-        (window as unknown as ProbeWindow).__mediaScroll.reads[
-          "scroll-image-1"
-        ] ?? 0,
-    ),
-  ).toBe(0);
-  await expect(
-    log.locator('[data-message-id="scroll-message-59"]'),
-  ).not.toBeInViewport();
+    return samples;
+  }, anchor);
+  for (const offset of offsets)
+    expect(Math.abs(offset - anchor.offset)).toBeLessThanOrEqual(1);
 });

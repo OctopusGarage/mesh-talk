@@ -6,6 +6,35 @@ use mesh_talk_core::node::{
 };
 use tauri::Manager;
 
+/// Inspect only the selected source header before an optimistic image is published.
+#[tauri::command]
+pub async fn local_image_dimensions(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    path: String,
+) -> Result<Option<[u32; 2]>, CommandError> {
+    static QUEUE: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(16)));
+    static READ: std::sync::LazyLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::LazyLock::new(|| std::sync::Arc::new(tokio::sync::Semaphore::new(1)));
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let revision = app.app_lock().authorization_revision()?;
+    media_preview_query(
+        admission,
+        revision,
+        std::time::Instant::now() + std::time::Duration::from_secs(5),
+        QUEUE.clone(),
+        READ.clone(),
+        move |_| {
+            Ok(mesh_talk_core::node::Node::local_image_dimensions(
+                std::path::Path::new(&path),
+            ))
+        },
+    )
+    .await
+}
+
 fn file_kind(media: bool) -> mesh_talk_core::file::FileKind {
     if media {
         mesh_talk_core::file::FileKind::Media
@@ -1092,6 +1121,71 @@ mod tests {
             result
                 .err()
                 .unwrap()
+                .to_string()
+                .contains("session owner mismatch")
+        );
+    }
+
+    #[tokio::test]
+    async fn local_image_dimensions_requires_current_owner_and_reads_selected_source() {
+        let (root, app) = sticker_app();
+        let runtime = mesh_talk_core::node::NodeRuntime::start(
+            root.path(),
+            "alice",
+            "Alice",
+            "pw",
+            0,
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let state = app.state::<NodeState>();
+        *state.0.write().await = Some(runtime);
+        let source = root.path().join("selected.png");
+        image::DynamicImage::new_rgba8(30, 15)
+            .save_with_format(&source, image::ImageFormat::Png)
+            .unwrap();
+        let dimensions = local_image_dimensions(
+            app.state(),
+            app.state(),
+            "alice".into(),
+            source.to_string_lossy().into_owned(),
+        )
+        .await;
+        let missing = local_image_dimensions(
+            app.state(),
+            app.state(),
+            "alice".into(),
+            root.path()
+                .join("missing.png")
+                .to_string_lossy()
+                .into_owned(),
+        )
+        .await;
+        let held = state.0.write().await;
+        let wrong_owner = tokio::time::timeout(
+            std::time::Duration::from_millis(200),
+            local_image_dimensions(
+                app.state(),
+                app.state(),
+                "bob".into(),
+                source.to_string_lossy().into_owned(),
+            ),
+        )
+        .await;
+        drop(held);
+        let runtime = state.0.write().await.take().unwrap();
+        runtime.stop().await;
+        assert_eq!(dimensions.unwrap(), Some([30, 15]));
+        assert_eq!(missing.unwrap(), None);
+        assert!(
+            wrong_owner
+                .expect("wrong owner must not wait for runtime")
+                .unwrap_err()
                 .to_string()
                 .contains("session owner mismatch")
         );

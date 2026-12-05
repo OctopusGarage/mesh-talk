@@ -178,6 +178,34 @@ IP-dependent bootstrap, unverified gateway identity and plaintext session
 password persistence. Its LAN roster check leaves two-way physical-phone DM
 delivery unverified.
 
+## Built-in Tailscale for cross-network connectivity
+
+**Status:** Deferred for evaluation. Revisit when deployment evidence shows
+that installing or managing a separate VPN client blocks cross-network use.
+
+Evaluate an optional, app-managed Tailscale node for users on different
+networks who can join an approved tailnet. The intended outcome is that two
+Mesh Talk installations can discover each other, authenticate and exchange a
+message with a recipient receipt without a separately installed VPN client.
+
+- **Baseline.** [Routed discovery](routed-network-discovery.md) already uses
+  reachable endpoints from an existing Tailscale or EasyTier client. A
+  reachable post office can provide encrypted delivery and offline custody.
+  Compare the built-in option against those paths and identify where users
+  lose time or fail during first delivery.
+- **Network ownership.** Decide who enrolls and revokes embedded nodes, which
+  tailnet and access policies apply, and who operates coordination and relay
+  infrastructure. Keep enrollment opt-in and retain Mesh Talk's own peer
+  authentication. Evaluate direct UDP connectivity and relay fallback under
+  restrictive NAT or blocked UDP. Tailscale relays live traffic. Post offices
+  provide offline custody. See [Tailscale connection types](https://tailscale.com/docs/reference/connection-types).
+- **Evidence for a decision.** Compare time and setup steps to first confirmed
+  delivery on clean devices across separate networks. If an opt-in prototype
+  is warranted, test network changes, sleep and resume, revocation, and relay
+  fallback. Measure installer size, startup and idle resource use. Evaluate
+  WebRTC call media and large-file throughput separately if either motivates
+  the requirement.
+
 ## Remote computer control
 
 **Status:** Future exploration. Explore whether Mesh Talk should let users
