@@ -163,18 +163,15 @@ test("scrolling away and returning to latest reuses media without changing row h
   // assertion's budget begins; initial virtualizer layout is still pending here.
   await expect(row.getByRole("status")).toBeVisible();
   await releaseImages(page);
+  // Decode and layout belong to the same mounted row. The virtualizer can
+  // retire it between two successful browser observations.
   await expect
-    .poll(
-      async () => (await readMediaRow(page, "scroll-message-59"))?.naturalWidth,
-    )
-    .toBe(1600);
+    .poll(() => readMediaRow(page, "scroll-message-59"))
+    .toMatchObject({
+      naturalWidth: 1600,
+      imageAspectRatio: expect.closeTo(8, 1),
+    });
   await expect(row).toBeVisible();
-  await expect
-    .poll(
-      async () =>
-        (await readMediaRow(page, "scroll-message-59"))?.imageAspectRatio,
-    )
-    .toBeCloseTo(8, 1);
   const log = page.getByRole("log");
   // The newest row can render before the virtualizer finishes its initial
   // scroll. Establish the actual live-edge position before navigating history.
