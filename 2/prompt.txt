@@ -1,0 +1,90 @@
+现在已经有了app的负载的监控和优化，虽然现在已经达标了，但是感觉整个app启动后，空闲时间的CPU指标还不是比较平缓，波动较大，虽然平均指标达标，你全面检查监控定位一下，是否还可以优化，波动的时候都在做什么，为什么波动这么大，仔细全面监控和分析清楚，空闲时间CPU等各项指标是否高性能低消耗，包括是否负载平缓，
+
+analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+全面仔细分析和复核清楚，看看是否可以优化，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+继续全面仔细定位查清楚分析清楚，没做完别停下来，continue；continue；continue；continue；continue；continue；continue；continue；continue；continue；
+
+---
+
+那你继续优化并验证，analyze；analyze；analyze；analyze；
+
+---
+
+部署更新安装和测试，continue；continue；continue；continue；continue；continue；continue；continue；
+
+---
+
+那是不是优化完了，还有什么需要继续优化的？？analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那就继续定位和优化，continue continue continue
+
+---
+
+部署更新测试和验证，continue；continue；continue；continue；continue；continue；
+
+---
+
+所有的改动都先提交推送一下，continue；continue；continue；continue；
+
+---
+
+继续下一步，continue；continue；
+
+---
+
+继续下一步，continue；continue；
+
+---
+
+所以呢，结论是什么，要怎么排查或者修复优化？？？analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那你倒是做啊，别停啊，我操你！！！analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+继续下一步，continue；continue；
+
+---
+
+继续下一步，continue；continue；
+
+---
+
+继续下一步，continue；continue；
+
+---
+
+合并一下最新的origin/main , 然后继续任务，continue；continue；continue；
+
+---
+
+另一个工作区的 Mesh Talk 测试版仍占用同一个本机账号。要保留它的测试，还是优先切回已安装的性能版，完成连续 5 分钟的 CPU 采样？切换会中断另一边的桌面测试。
+保留并行测试，等它释放
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc 'set -e
+d=$(cat tmp/current-receipt-merge)
+cd "$d/tree"
+python3 - "$d" <<'"'PY'
+from pathlib import Path
+import sys,subprocess,time,os
+d=Path(sys.argv[1]);log=d/'receipt-tests.log';deadli...
+
+---
+
+全面检查一下还有没有核心功能或特色功能遗漏的，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+发错了忽略，continue；continue；
