@@ -130,6 +130,10 @@ See [Backup and restore](backup.md) before replacing or losing access to a devic
 The command-line node can certify a phone's locally generated device keys.
 The mobile preview supports two-way text with a reachable native recipient running the browser forwarding protocol.
 Use the account and node that should authorize the new device.
+The browser needs IndexedDB, Web Locks, and native Web Crypto support for
+Ed25519 and X25519. Safari 17.6 on macOS Monterey lacks X25519. On that
+system, use a browser with both algorithms. Browser device identities are
+specific to the browser and site where you linked them.
 
 1. Publish the PWA build at a stable, trusted HTTPS origin. Use a reverse proxy with a certificate trusted by the phone to forward the gateway's HTTPS endpoint to a loopback port on the node host.
 2. Start the interactive node with its usual keystore, password and name options. Add `--pwa-port 8877 --pwa-url https://mesh.example.org` if the reverse proxy targets port 8877. Set `--pwa-origin` to the exact PWA origin when hosting outside `https://octopusgarage.github.io`.

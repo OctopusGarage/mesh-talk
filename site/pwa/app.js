@@ -49,9 +49,11 @@ try {
     identity.textContent = await deviceId(await loadDevice());
     deviceReady = true;
   }
-} catch {
+} catch (error) {
   message.textContent =
-    "Device keys unavailable. Check browser storage and Ed25519/X25519 support, then reload.";
+    error.name === "NotSupportedError"
+      ? "This browser lacks a required encryption feature. Use a browser with native Ed25519 and X25519 support to link this device."
+      : "Device keys unavailable. Check browser storage and reload.";
 }
 if (!deviceReady) {
   identity.textContent = "Unavailable";

@@ -106,8 +106,12 @@ The personal feed helps people share updates with selected contacts. The [forum]
 
 ## Mobile PWA and paired communication nodes
 
-**Status:** Proposed for further discussion and physical-device feasibility testing.
-The first milestone covers linked devices and two-way text DMs.
+**Status:** Available for development testing on Cloudflare. The first milestone
+covers phone enrollment through a same-account node, two-way text DMs, offline
+queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
+and [public office setup](post-office-federation.md). The development PWA and
+its public office have separate origins and identities. Verify the installed
+macOS Safari app in its default configuration before promoting the Pages build.
 
 Host the installable shell on GitHub Pages at `/mesh-talk/pwa/`. Cache it for
 offline launch and keep the app origin stable across gateway changes. Review

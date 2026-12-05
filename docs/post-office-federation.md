@@ -422,6 +422,12 @@ the destination device. Public forwarding is explicit in the mobile UI.
    and `npm run build`. The Worker uses a SQLite-backed Durable Object per
    admitted account. The static GitHub Pages application and the Worker have
    separate deployment lifecycles.
+   For the Cloudflare development PWA, set `MESH_TALK_OFFICE_DEVELOPMENT=1`
+   when building or deploying. This selects `mesh-talk-public-post-office-dev`
+   for both the Worker and its Durable Object binding. Use a separate office
+   identity, administrator token, account allowlist and the development PWA’s
+   exact HTTPS origin in `PWA_ORIGIN`. Run `cf deploy --dry-run --secrets-file
+   /private/path/dev-bindings.json` before deploying with the same settings.
 4. Run `node office-cli.mjs keygen /private/directory/office-key.json` on
    the operator host. Copy its printed Ed25519 public key to the phone through
    a trusted channel. Configure the Worker secrets or bindings below before

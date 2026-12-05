@@ -144,6 +144,28 @@ try {
       await restricted.close();
     }
   }
+  const legacy = await browser.newContext(contextOptions);
+  try {
+    await legacy.addInitScript(() => {
+      const original = SubtleCrypto.prototype.generateKey;
+      SubtleCrypto.prototype.generateKey = function (algorithm, ...args) {
+        if ((algorithm.name ?? algorithm) === "X25519")
+          return Promise.reject(
+            new DOMException("Unsupported", "NotSupportedError"),
+          );
+        return original.call(this, algorithm, ...args);
+      };
+    });
+    const page = await legacy.newPage();
+    await page.goto(origin + "/mesh-talk/pwa/");
+    await page
+      .getByText(/Use a browser with native Ed25519 and X25519/)
+      .waitFor();
+    assert.equal(await page.locator("#pair").isVisible(), false);
+    assert.equal(await page.locator("#device-id").innerText(), "Unavailable");
+  } finally {
+    await legacy.close();
+  }
   const damaged = await browser.newContext(contextOptions);
   try {
     const page = await damaged.newPage();
