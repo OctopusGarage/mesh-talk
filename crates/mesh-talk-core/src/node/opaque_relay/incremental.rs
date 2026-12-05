@@ -103,6 +103,7 @@ type UploadEntryOwner = Arc<Mutex<UploadEntry>>;
 #[derive(Default)]
 pub(in crate::node) struct UploadCache {
     history_wrappers: HistoryWrappers,
+    verified_receipts: Vec<Option<[u8; 32]>>,
     entries: BTreeMap<Vec<u8>, UploadEntryOwner>,
     receive_entries: BTreeMap<Vec<u8>, UploadEntryOwner>,
     // Optional selected-membership absence only; no custody/permission state.
@@ -320,6 +321,7 @@ impl UploadCache {
 
     #[cfg(test)]
     fn clear(&mut self) {
+        self.verified_receipts.clear();
         self.entries.clear();
         self.receive_entries.clear();
         self.unselected.clear();
