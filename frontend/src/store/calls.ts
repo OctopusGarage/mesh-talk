@@ -103,6 +103,7 @@ interface CallState {
   phase: CallPhase;
   remoteRinging: boolean;
   peerId: string | null;
+  peerAccountId: string | null;
   peerName: string;
   callId: string | null;
   /** Whether this call was placed as a VIDEO call (vs a voice-only call). */
@@ -172,6 +173,9 @@ export function observeCallPeerRoster(peers: readonly PeerInfo[]) {
     const account = rosterProjection(peers).accountForDevice(peer.deviceId);
     if (!account) continue;
     peer.accountId = account;
+    if (useCalls.getState().peerId === peer.deviceId) {
+      useCalls.setState({ peerAccountId: account });
+    }
     if (peer === boardPeer) callWhiteboard.bindPeerAccount(account);
   }
 }
@@ -451,6 +455,7 @@ export const useCalls = create<CallState>((set, get) => {
       phase: "idle",
       remoteRinging: false,
       peerId: null,
+      peerAccountId: null,
       peerName: "",
       callId: null,
       video: true,
@@ -493,6 +498,7 @@ export const useCalls = create<CallState>((set, get) => {
     phase: "idle",
     remoteRinging: false,
     peerId: null,
+    peerAccountId: null,
     peerName: "",
     callId: null,
     video: true,
@@ -520,8 +526,9 @@ export const useCalls = create<CallState>((set, get) => {
       ringingPeers = [];
       set({
         phase: "outgoing",
-        // A representative device for the glyph/roster lookup until one answers and locks in.
+        // Use a representative device until the recipient answers on one device.
         peerId: target.deviceIds[0],
+        peerAccountId: target.accountId,
         peerName: target.name,
         callId,
         video,
@@ -847,6 +854,7 @@ export const useCalls = create<CallState>((set, get) => {
         set({
           phase: "incoming",
           peerId: e.from,
+          peerAccountId,
           peerName: msg.name || "",
           callId: msg.callId,
           video: msg.video,

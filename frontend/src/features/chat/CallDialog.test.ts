@@ -8,6 +8,7 @@ import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { useChat } from "@/store/chat";
 import { usePresence } from "@/store/presence";
 import { useSettings } from "@/store/settings";
+import { useAvatars } from "@/store/avatars";
 import { useAuth } from "@/store/auth";
 import type { PeerInfo } from "@/lib/types";
 
@@ -15,7 +16,9 @@ vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn().mockResolvedValue(undefined),
+}));
 
 function remoteStream(video: boolean) {
   const audioTrack = { kind: "audio" } as MediaStreamTrack;
@@ -53,6 +56,7 @@ beforeEach(() => {
   });
   useSettings.setState({ callsEnabled: true });
   useChat.setState({ peers: [] });
+  useAvatars.setState({ owner: "alice", local: {}, received: {} });
   usePresence.setState({ map: { bob: { online: true, last_seen_secs: 0 } } });
   useCalls.setState({
     phase: "connected",
@@ -80,6 +84,23 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+it.each(["incoming", "outgoing", "connected"] as const)(
+  "shows the account photo during the %s phase even after the device leaves the roster",
+  async (phase) => {
+    const photo = "data:image/png;base64,cGhvdG8=";
+    useAvatars.setState({
+      owner: "alice",
+      local: {},
+      received: { bob: photo },
+    });
+    useCalls.setState({ phase, peerId: "bob-laptop", peerAccountId: "bob" });
+    await act(async () => root.render(createElement(CallDialog)));
+    expect(document.querySelector('img[alt="Bob"]')?.getAttribute("src")).toBe(
+      photo,
+    );
+  },
+);
 
 it("explains relay-only connectivity before starting capture or signaling", async () => {
   const startCall = vi.fn();

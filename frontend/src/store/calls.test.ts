@@ -818,6 +818,31 @@ describe("multi-device fan-out", () => {
     deviceIds: ["d1", "d2"],
   };
 
+  it("takes the incoming avatar identity from the authenticated device mapping", () => {
+    const event = offer("d1", "incoming-avatar");
+    const payload = JSON.stringify({
+      ...JSON.parse(event.payload),
+      accountId: "pretender",
+    });
+    useCalls.getState().onSignal({ ...event, payload }, target.accountId);
+    expect(useCalls.getState().peerAccountId).toBe(target.accountId);
+    useCalls.getState().teardown();
+    expect(useCalls.getState().peerAccountId).toBeNull();
+    useCalls.getState().onSignal(offer("unknown", "next-call"));
+    expect(useCalls.getState().peerAccountId).toBeNull();
+    const linked = {
+      user_id: "unknown",
+      account_id: "late",
+      name: "Bob",
+      addr: "",
+      post_office: false,
+    };
+    observeCallPeerRoster([linked]);
+    expect(useCalls.getState().peerAccountId).toBe("late");
+    observeCallPeerRoster([{ ...linked, account_id: "changed" }]);
+    expect(useCalls.getState().peerAccountId).toBe("late");
+  });
+
   it("rings EVERY device of the account", async () => {
     await useCalls.getState().startCall(target, true);
     const rung = invoke.mock.calls
@@ -838,7 +863,10 @@ describe("multi-device fan-out", () => {
     });
     await flush();
     expect(useCalls.getState().phase).toBe("connecting");
-    expect(useCalls.getState().peerId).toBe("d2"); // locked to the answerer
+    expect(useCalls.getState()).toMatchObject({
+      peerId: "d2",
+      peerAccountId: target.accountId,
+    });
     expect(invoke).toHaveBeenCalledWith("send_call_signal", {
       target: "d1", // the losing device is told to stop ringing
       payload: JSON.stringify({

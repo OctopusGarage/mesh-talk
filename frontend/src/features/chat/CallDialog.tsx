@@ -178,6 +178,7 @@ export function CallDialog() {
   const remoteRinging = useCalls((s) => s.remoteRinging);
   const peerName = useCalls((s) => s.peerName);
   const peerId = useCalls((s) => s.peerId);
+  const peerAccountId = useCalls((s) => s.peerAccountId);
   // Prefer the name from our own roster (keyed by the AUTHENTICATED device id) over the
   // caller's self-asserted offer name. Select the derived NAME (a stable string), not the
   // roster array, so the always-mounted overlay doesn't re-render on every ~4s roster poll.
@@ -346,7 +347,11 @@ export function CallDialog() {
                 {!(phase === "connected" && remoteHasVideo) && (
                   <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white">
                     {peerId && (
-                      <IdentityGlyph seed={peerId} size={84} title={who} />
+                      <IdentityGlyph
+                        seed={peerAccountId ?? peerId}
+                        size={84}
+                        title={who}
+                      />
                     )}
                     <p className="font-display text-lg font-semibold">{who}</p>
                     {unverifiedCaller && peerId && (

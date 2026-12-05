@@ -2437,7 +2437,7 @@
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
           {
-            "name": "Account calls select one authenticated answering device. Unreachable or declined branches retire independently, and sibling pickup releases losing devices' capture.",
+            "name": "Account calls display the authenticated account’s avatar across device selection and select one authenticated answering device. Unreachable or declined branches retire independently, and sibling pickup releases losing devices' capture.",
             "reference": "docs/help/topics/calls.md#answer-on-any-device"
           },
           {

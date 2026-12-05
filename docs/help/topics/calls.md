@@ -12,6 +12,8 @@ Experimental calling is off by default. Enable it in settings to use direct voic
 ## Answer on any device
 
 Calling a contact rings their known, reachable devices with calling enabled.
+The call shows the same account photo as the conversation when a photo is
+available. It stays with the contact whichever device answers.
 Choose **Accept** on the device you want to use. The first answer received by
 the caller selects that device for the conversation. The other devices stop
 ringing when the cancellation arrives and show **Answered on another device**
