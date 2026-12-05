@@ -6,11 +6,12 @@ export type Harness = {
   waitForConnection: () => Promise<void>;
   connectionWaiters: () => number;
   signal: (from: string, payload: string) => void;
-  start: (target: string, video?: boolean) => Promise<void>;
+  start: (target: string, video?: boolean, devices?: string[]) => Promise<void>;
   accept: () => Promise<void>;
   hangup: () => void;
   stats: () => Promise<Record<string, number | boolean | string>>;
   cleaned: () => boolean;
+  neverCaptured: () => boolean;
   playback: () => { playing: boolean; videoTracks: number; players: number };
 };
 declare global {
@@ -105,7 +106,7 @@ export async function prepareCallMedia(
         phase: () => useCalls.getState().phase,
         everConnected: () => everConnected,
         signal: (from, payload) => useCalls.getState().onSignal({ from, payload }),
-        start: (target, video = true) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: [target] }, video),
+        start: (target, video = true, devices = [target]) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: devices }, video),
         accept: () => useCalls.getState().accept(),
         hangup: () => useCalls.getState().hangup(),
         stats: async () => {
@@ -145,6 +146,7 @@ export async function prepareCallMedia(
             players: players.length,
           };
         },
+        neverCaptured: () => !tracks.length && !connections.length,
         cleaned: () => tracks.length > 0 && tracks.every(track => track.readyState === 'ended') &&
           connections.every(connection => connection.connectionState === 'closed') &&
           useCalls.getState().localStream === null && useCalls.getState().remoteStream === null &&

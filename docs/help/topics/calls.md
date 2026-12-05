@@ -9,6 +9,16 @@ Experimental calling is off by default. Enable it in settings to use direct voic
 3. Open a direct conversation and use its call control.
 4. Grant microphone or camera access when the operating system asks.
 
+## Answer on any device
+
+Calling a contact rings their known, reachable devices with calling enabled.
+Choose **Accept** on the device you want to use. The first answer received by
+the caller selects that device for the conversation. The other devices stop
+ringing when the cancellation arrives and show **Answered on another device**
+on supported versions. **Decline** dismisses the invitation on that device.
+Other devices can still answer. An offline device receives no queued call
+when it signs back in.
+
 ## Group voice meetings
 
 Open an existing group with reachable devices on the same LAN. Start a voice

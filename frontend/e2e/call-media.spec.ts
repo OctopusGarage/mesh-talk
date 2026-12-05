@@ -563,3 +563,81 @@ declare global {
     >;
   }
 }
+
+test("two devices answer one account call and only the winner keeps media", async ({
+  browser,
+  baseURL,
+}) => {
+  const ids = ["caller", "desktop", "laptop"];
+  const contexts = await Promise.all(
+    ids.map(() =>
+      browser.newContext({ permissions: ["microphone", "camera"] }),
+    ),
+  );
+  try {
+    const pages = await Promise.all(
+      contexts.map((context) => context.newPage()),
+    );
+    const [caller, desktop, laptop] = pages;
+    const requests = new Map<string, string>();
+    await Promise.all(
+      pages.map(async (page, i) => {
+        await page.exposeFunction(
+          "__deliverCallSignal",
+          async ({ target, payload }: Signal) => {
+            const from = ids[i];
+            if (JSON.parse(payload).pickup === "request") {
+              requests.set(from, payload);
+              return;
+            }
+            const destination = pages[ids.indexOf(target)];
+            await destination.evaluate(
+              ({ from, payload }) =>
+                window.__callMediaHarness.signal(from, payload),
+              { from, payload },
+            );
+          },
+        );
+        await prepareCallMedia(page, baseURL!, ids[i]);
+      }),
+    );
+    await caller.evaluate(() =>
+      window.__callMediaHarness.start("recipient-account", false, [
+        "desktop",
+        "laptop",
+      ]),
+    );
+    await Promise.all(
+      [desktop, laptop].map((page) => page.getByTestId("call-accept").click()),
+    );
+    await expect.poll(() => requests.size).toBe(2);
+    for (const from of ["laptop", "desktop"]) {
+      await caller.evaluate(
+        ({ from, payload }) => window.__callMediaHarness.signal(from, payload),
+        { from, payload: requests.get(from)! },
+      );
+    }
+    await expect(desktop.getByText("Answered on another device")).toBeVisible();
+    await expect
+      .poll(() =>
+        desktop.evaluate(() => window.__callMediaHarness.neverCaptured()),
+      )
+      .toBe(true);
+    for (const page of [caller, laptop]) {
+      await expect
+        .poll(() =>
+          page.evaluate(async () =>
+            Number((await window.__callMediaHarness.stats()).audioSamples),
+          ),
+        )
+        .toBeGreaterThan(0);
+    }
+    await laptop.evaluate(() => window.__callMediaHarness.hangup());
+    for (const page of [caller, laptop])
+      await expect
+        .poll(() => page.evaluate(() => window.__callMediaHarness.cleaned()))
+        .toBe(true);
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});

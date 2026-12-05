@@ -961,6 +961,7 @@
     "cameraOn": "Encender cámara",
     "audioOnly": "Solo audio",
     "unknown": "Desconocido",
+    "answeredElsewhere": "Respondida en otro dispositivo",
     "declined": "Llamada rechazada",
     "busy": "El contacto está ocupado",
     "failed": "La llamada falló",

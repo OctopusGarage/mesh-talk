@@ -2437,6 +2437,10 @@
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
           {
+            "name": "Account calls select one authenticated answering device. Unreachable or declined branches retire independently, and sibling pickup releases losing devices' capture.",
+            "reference": "docs/help/topics/calls.md#answer-on-any-device"
+          },
+          {
             "name": "Ringtone preview plays one local cycle and stops on replacement, view retirement, account change or calls being disabled.",
             "reference": "docs/settings.md#ringtone-preview"
           },

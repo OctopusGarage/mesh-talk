@@ -241,11 +241,13 @@ export function CallDialog() {
 
   const note = error
     ? error
-    : endedReason === "decline"
-      ? t("call.declined")
-      : endedReason === "busy"
-        ? t("call.busy")
-        : t("call.failed");
+    : endedReason === "answeredElsewhere"
+      ? t("call.answeredElsewhere")
+      : endedReason === "decline"
+        ? t("call.declined")
+        : endedReason === "busy"
+          ? t("call.busy")
+          : t("call.failed");
 
   const boardPhase = useCallWhiteboard((s) => s.phase);
   const boardId = useCallWhiteboard((s) => s.boardId);

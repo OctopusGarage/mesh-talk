@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Ring the account and select one answering device
+
+Fan out one call invitation to the account’s known live device routes. The
+caller grants the first authenticated pickup request before the selected device
+opens capture or negotiates media. Older clients may supply an SDP answer directly.
+Selection cancels outstanding branches.
+Decline and busy apply to the responding device. Preserve the legacy hangup
+signal when adding the sibling pickup explanation. See [one-to-one calls](help/topics/calls.md#answer-on-any-device).
+
 ## Reserve inline image geometry before decoding
 
 Ordinary image messages use orientation-correct dimensions from the authenticated

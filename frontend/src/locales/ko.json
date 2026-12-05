@@ -961,6 +961,7 @@
     "cameraOn": "카메라 켜기",
     "audioOnly": "음성만",
     "unknown": "알 수 없음",
+    "answeredElsewhere": "다른 기기에서 받았습니다",
     "declined": "통화가 거절됨",
     "busy": "상대방이 통화 중입니다",
     "failed": "통화 실패",

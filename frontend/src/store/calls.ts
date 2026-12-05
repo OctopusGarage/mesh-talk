@@ -32,10 +32,16 @@ type Signal =
       name: string;
       video: boolean;
       acknowledgeRing?: boolean;
+      selectBeforeMedia?: boolean;
     }
-  | { callId: string; kind: "ringing" }
+  | { callId: string; kind: "ringing"; pickup?: "request" | "grant" }
   | { callId: string; kind: "answer"; sdp: string }
-  | { callId: string; kind: "bye"; reason: ByeReason };
+  | {
+      callId: string;
+      kind: "bye";
+      reason: ByeReason;
+      answeredElsewhere?: boolean;
+    };
 
 function parseSignal(payload: string): Signal | null {
   let value: unknown;
@@ -60,7 +66,13 @@ function parseSignal(payload: string): Signal | null {
       ? (msg as unknown as Signal)
       : null;
   }
-  if (msg.kind === "ringing") return { kind: "ringing", callId: msg.callId };
+  if (
+    msg.kind === "ringing" &&
+    (msg.pickup === undefined ||
+      msg.pickup === "request" ||
+      msg.pickup === "grant")
+  )
+    return msg as unknown as Signal;
   if (msg.kind === "answer")
     return typeof msg.sdp === "string" ? (msg as unknown as Signal) : null;
   if (msg.kind === "bye")
@@ -144,6 +156,7 @@ let pendingOffer: {
   sdp: string;
   video: boolean;
   peer: IncomingPeer;
+  selectBeforeMedia: boolean;
 } | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 /** While an OUTGOING call is ringing, the devices still being rung (we offered to all of the
@@ -347,7 +360,49 @@ export const useCalls = create<CallState>((set, get) => {
     if (retired.size > 256) retired.delete(retired.keys().next().value!);
   }
 
+  let pickupDecision: ((selected: boolean) => void) | null = null;
+  let selectedDevice: string | null = null;
+  let selectBeforeMedia = false;
+
+  function selectDevice(device: string, callId: string) {
+    selectedDevice = device;
+    const others = ringingPeers.filter((id) => id !== device);
+    ringingPeers = [device];
+    armConnectTimeout();
+    set({ peerId: device, phase: "connecting" });
+    for (const other of others)
+      void send(other, {
+        callId,
+        kind: "bye",
+        reason: "hangup",
+        answeredElsewhere: true,
+      });
+  }
+
+  let branchOutcome: ByeReason | null = null;
+  function finishBranch(device: string, reason: ByeReason) {
+    if (!ringingPeers.includes(device)) return;
+    ringingPeers = ringingPeers.filter((id) => id !== device);
+    acknowledged.delete(device);
+    // Prefer an explicit user decision over busy or unreachable siblings,
+    // regardless of the order in which the transport reports their outcomes.
+    if (
+      reason === "decline" ||
+      !branchOutcome ||
+      (reason === "busy" && branchOutcome !== "decline")
+    )
+      branchOutcome = reason;
+    set({ remoteRinging: acknowledged.size > 0 });
+    if (!ringingPeers.length)
+      end(branchOutcome === "hangup" ? null : branchOutcome);
+  }
+
   function cleanup() {
+    pickupDecision?.(false);
+    pickupDecision = null;
+    selectedDevice = null;
+    selectBeforeMedia = false;
+    branchOutcome = null;
     acknowledged.clear();
     callWhiteboard.close(true);
     if (callWhiteboard.store.getState().phase !== "ended") {
@@ -524,10 +579,13 @@ export const useCalls = create<CallState>((set, get) => {
           return;
         }
         const myName = useAuth.getState().user?.display_name ?? "";
+        ringingPeers = [...new Set(target.deviceIds)];
+        selectBeforeMedia = ringingPeers.length > 1;
         const payload = JSON.stringify({
           callId,
           kind: "offer",
           acknowledgeRing: true,
+          ...(selectBeforeMedia && { selectBeforeMedia: true }),
           sdp,
           name: myName,
           video,
@@ -535,17 +593,23 @@ export const useCalls = create<CallState>((set, get) => {
         // Ring every device of the account. NOT best-effort: if EVERY device is unreachable
         // the node errors on all of them, and we surface that at once rather than waiting out
         // the 20s timeout. As long as one offer is delivered, the call proceeds.
-        ringingPeers = [...target.deviceIds];
         outgoingOffered = true;
         armConnectTimeout();
-        const results = await Promise.allSettled(
-          target.deviceIds.map((d) => calls.signal(d, payload)),
+        await Promise.all(
+          ringingPeers.map(async (device) => {
+            try {
+              await calls.signal(device, payload);
+            } catch {
+              if (
+                !signal.aborted &&
+                get().callId === callId &&
+                get().phase === "outgoing" &&
+                !acknowledged.has(device)
+              )
+                finishBranch(device, "failed");
+            }
+          }),
         );
-        if (signal.aborted || get().callId !== callId) return;
-        if (results.every((r) => r.status === "rejected")) {
-          end("failed", "failed");
-          return;
-        }
       } catch (e) {
         // A cancelled operation can fail after another call owns the shared
         // media/connection. Never tear down that newer call with a stale error.
@@ -570,6 +634,23 @@ export const useCalls = create<CallState>((set, get) => {
       boardPeer = offer.peer;
       pendingOffer = null;
       if (!canPrepareMedia()) return;
+      if (offer.selectBeforeMedia) {
+        set({ phase: "connecting" });
+        const decision = new Promise<boolean>((resolve) => {
+          pickupDecision = resolve;
+        });
+        void calls
+          .signal(
+            peerId,
+            JSON.stringify({ callId, kind: "ringing", pickup: "request" }),
+          )
+          .catch(() => {
+            if (get().callId === callId && pickupDecision)
+              end("failed", "failed");
+          });
+        if (!(await decision) || get().callId !== callId) return;
+        armConnectTimeout();
+      }
       let captured = false;
       let preparation: AbortSignal | null = null;
       try {
@@ -760,6 +841,7 @@ export const useCalls = create<CallState>((set, get) => {
         pendingOffer = {
           sdp: msg.sdp,
           video: msg.video,
+          selectBeforeMedia: msg.selectBeforeMedia === true,
           peer: { deviceId: e.from, accountId: peerAccountId },
         };
         set({
@@ -784,6 +866,36 @@ export const useCalls = create<CallState>((set, get) => {
       if (msg.callId !== callId) return;
 
       if (msg.kind === "ringing") {
+        if (msg.pickup === "grant") {
+          if (phase === "connecting" && peerId === e.from) {
+            pickupDecision?.(true);
+            pickupDecision = null;
+          }
+          return;
+        }
+        if (msg.pickup === "request") {
+          if (
+            selectBeforeMedia &&
+            phase === "outgoing" &&
+            ringingPeers.includes(e.from)
+          ) {
+            selectDevice(e.from, callId);
+            void calls
+              .signal(
+                e.from,
+                JSON.stringify({ callId, kind: "ringing", pickup: "grant" }),
+              )
+              .catch(() => {
+                if (
+                  get().callId === callId &&
+                  selectedDevice === e.from &&
+                  ringingPeers.length
+                )
+                  end("failed", "failed");
+              });
+          }
+          return;
+        }
         if (phase === "outgoing" && ringingPeers.includes(e.from)) {
           if (acknowledged.size === 0) armConnectTimeout();
           acknowledged.add(e.from);
@@ -792,18 +904,20 @@ export const useCalls = create<CallState>((set, get) => {
         return;
       }
       if (msg.kind === "answer") {
-        if (phase !== "outgoing" || !pc) return;
+        if (
+          !pc ||
+          (phase !== "outgoing" &&
+            !(phase === "connecting" && selectedDevice === e.from))
+        )
+          return;
         // First device to answer wins. Accept an answer only from a device we're ringing
         // (authenticated `from`), lock the call to it, and cancel the other devices so they
         // stop ringing. The SDP's DTLS fingerprint is trustworthy because `from` is the
         // backend-authenticated peer, so applying it pins the media leg to the real device.
         if (!ringingPeers.includes(e.from)) return;
-        const losers = ringingPeers.filter((d) => d !== e.from);
+        if (!selectedDevice) selectDevice(e.from, callId);
         ringingPeers = [];
         armConnectTimeout();
-        set({ peerId: e.from, phase: "connecting" }); // lock before asynchronous SDP work
-        for (const d of losers)
-          void send(d, { callId, kind: "bye", reason: "hangup" });
         void pc
           .setRemoteDescription({ type: "answer", sdp: msg.sdp })
           .catch(() => {
@@ -819,17 +933,19 @@ export const useCalls = create<CallState>((set, get) => {
         // A still-ringing device declined / was busy / unreachable: drop just that device,
         // and only end the call once NONE remain (the others may still pick up).
         if (phase === "outgoing") {
-          if (!ringingPeers.includes(e.from)) return;
-          ringingPeers = ringingPeers.filter((d) => d !== e.from);
-          set({
-            remoteRinging: ringingPeers.some((id) => acknowledged.has(id)),
-          });
-          if (ringingPeers.length === 0) end(note);
+          finishBranch(e.from, msg.reason);
           return;
         }
         // Otherwise it's the connected / locked peer (or the caller, for an incoming call)
         // hanging up — end the call.
-        if (e.from === peerId) end(note);
+        if (e.from === peerId) {
+          const siblingPickedUp =
+            msg.reason === "hangup" &&
+            msg.answeredElsewhere === true &&
+            !outgoingOffered &&
+            (phase === "incoming" || phase === "connecting");
+          end(siblingPickedUp ? "answeredElsewhere" : note);
+        }
       }
     },
 

@@ -841,7 +841,12 @@ describe("multi-device fan-out", () => {
     expect(useCalls.getState().peerId).toBe("d2"); // locked to the answerer
     expect(invoke).toHaveBeenCalledWith("send_call_signal", {
       target: "d1", // the losing device is told to stop ringing
-      payload: JSON.stringify({ callId, kind: "bye", reason: "hangup" }),
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "hangup",
+        answeredElsewhere: true,
+      }),
     });
   });
 
@@ -858,7 +863,69 @@ describe("multi-device fan-out", () => {
       payload: JSON.stringify({ callId, kind: "bye", reason: "busy" }),
     });
     expect(useCalls.getState().phase).toBe("idle"); // all devices gone
-    expect(useCalls.getState().endedReason).toBe("busy");
+    expect(useCalls.getState().endedReason).toBe("decline");
+  });
+
+  it("finishes immediately when the only reachable device declines", async () => {
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "send_call_signal" && args.target === "d1")
+        throw new Error("No live route");
+    });
+    await useCalls.getState().startCall(target, false);
+    const callId = useCalls.getState().callId;
+    useCalls.getState().onSignal({
+      from: "d2",
+      payload: JSON.stringify({ callId, kind: "bye", reason: "decline" }),
+    });
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      endedReason: "decline",
+    });
+  });
+
+  it("explains sibling pickup only for a cancellation by the original caller", () => {
+    useCalls.getState().onSignal(offer("caller", "c"));
+    const payload = JSON.stringify({
+      callId: "c",
+      kind: "bye",
+      reason: "hangup",
+      answeredElsewhere: true,
+    });
+    useCalls.getState().onSignal({ from: "stranger", payload });
+    expect(useCalls.getState().phase).toBe("incoming");
+    useCalls.getState().onSignal({ from: "caller", payload });
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      endedReason: "answeredElsewhere",
+    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it("a cancelled pickup cannot capture after a delayed or unrelated grant", async () => {
+    const callId = "pickup";
+    const invitation = offer("caller", callId);
+    invitation.payload = JSON.stringify({
+      ...JSON.parse(invitation.payload),
+      selectBeforeMedia: true,
+    });
+    useCalls.getState().onSignal(invitation);
+    const pickup = useCalls.getState().accept();
+    const grant = JSON.stringify({ callId, kind: "ringing", pickup: "grant" });
+    useCalls.getState().onSignal({ from: "other", payload: grant });
+    expect(getUserMedia).not.toHaveBeenCalled();
+    useCalls.getState().onSignal({
+      from: "caller",
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "hangup",
+        answeredElsewhere: true,
+      }),
+    });
+    useCalls.getState().onSignal({ from: "caller", payload: grant });
+    await pickup;
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(useCalls.getState().endedReason).toBe("answeredElsewhere");
   });
 
   it("a duplicate decline from a removed device cannot cancel the remaining ring", async () => {
@@ -1335,7 +1402,12 @@ describe("terminal negotiation and timer ownership", () => {
     await flush();
     expect(invoke).toHaveBeenCalledWith("send_call_signal", {
       target: "d2",
-      payload: JSON.stringify({ callId, kind: "bye", reason: "hangup" }),
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "hangup",
+        answeredElsewhere: true,
+      }),
     });
     expect(invoke).toHaveBeenCalledWith("send_call_signal", {
       target: "d1",

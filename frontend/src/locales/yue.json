@@ -961,6 +961,7 @@
     "cameraOn": "開鏡頭",
     "audioOnly": "凈係語音",
     "unknown": "唔知邊個",
+    "answeredElsewhere": "已喺其他裝置接聽",
     "declined": "對方唔聽",
     "busy": "對方講緊電話",
     "failed": "通話失敗",

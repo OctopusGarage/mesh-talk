@@ -961,6 +961,7 @@
     "cameraOn": "打开摄像头",
     "audioOnly": "仅语音",
     "unknown": "未知",
+    "answeredElsewhere": "已在其他设备接听",
     "declined": "对方已拒绝",
     "busy": "对方忙线中",
     "failed": "通话失败",
