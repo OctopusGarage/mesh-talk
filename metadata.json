@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M92RE74GTBJHF7VYJP3S39AC",
+  "strategy": "manual-commit",
+  "branch": "docs/geo-public-discovery",
+  "checkpoints_count": 11,
+  "files_touched": [
+    "docs/DOCUMENTATION_GUIDELINES.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 155978,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 5985152,
+    "output_tokens": 10920,
+    "api_call_count": 70,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 68,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 2,
+      "entropy": 71,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
