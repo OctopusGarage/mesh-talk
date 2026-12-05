@@ -109,6 +109,35 @@ it("uses the site ICE configuration for the actual peer connection", async () =>
   expect(options).toEqual([{ iceServers: servers }]);
 });
 
+it("rings the currently reachable devices after native offer preparation", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  invoke.mockImplementation((command) =>
+    command === "call_ice_servers" ? gate : Promise.resolve(),
+  );
+  let devices = ["old"];
+  const starting = useCalls
+    .getState()
+    .startCall(
+      { accountId: "bob", name: "Bob", deviceIds: devices },
+      false,
+      () => devices,
+    );
+  await flush();
+  devices = ["mac", "windows"];
+  release();
+  await starting;
+  const offers = invoke.mock.calls
+    .filter(([command]) => command === "send_call_signal")
+    .map(([, args]) => args as { target: string; payload: string });
+  expect(offers.map((o) => o.target)).toEqual(devices);
+  expect(offers.every((o) => JSON.parse(o.payload).selectBeforeMedia)).toBe(
+    true,
+  );
+});
+
 it("cancelling while site credentials are pending releases capture and suppresses the offer", async () => {
   let resolve!: (servers: RTCIceServer[]) => void;
   invoke.mockImplementation((command) =>

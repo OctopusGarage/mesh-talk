@@ -150,6 +150,7 @@ for (const direct of [true, undefined, false]) {
     expect(startCall).toHaveBeenCalledWith(
       { name: "Bob", accountId: "bob", deviceIds: ["candidate"] },
       true,
+      expect.any(Function),
     );
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
@@ -229,6 +230,7 @@ it("retries the original call kind using fresh routes", async () => {
   expect(startCall).toHaveBeenCalledWith(
     { accountId: "bob", name: "Bob", deviceIds: ["new-device"] },
     false,
+    expect.any(Function),
   );
 });
 

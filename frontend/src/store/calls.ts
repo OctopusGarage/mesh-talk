@@ -130,7 +130,11 @@ interface CallState {
     generation: number;
   } | null;
 
-  startCall: (target: CallTarget, video: boolean) => Promise<void>;
+  startCall: (
+    target: CallTarget,
+    video: boolean,
+    currentDeviceIds?: (accountId: string) => string[],
+  ) => Promise<void>;
   accept: () => Promise<void>;
   decline: () => void;
   hangup: () => void;
@@ -556,7 +560,7 @@ export const useCalls = create<CallState>((set, get) => {
     failureKind: null,
     retryTarget: null,
 
-    startCall: async (target, video) => {
+    startCall: async (target, video, currentDeviceIds) => {
       if (get().phase !== "idle" || useGroupVoice.getState().active) return;
       if (target.deviceIds.length === 0) return;
       const owner = useAuth.getState().user?.id;
@@ -629,7 +633,19 @@ export const useCalls = create<CallState>((set, get) => {
           return;
         }
         const myName = useAuth.getState().user?.display_name ?? "";
-        ringingPeers = [...new Set(target.deviceIds)];
+        // Camera permission and ICE gathering may outlive the click-time roster.
+        ringingPeers = [
+          ...new Set(
+            currentDeviceIds
+              ? currentDeviceIds(target.accountId)
+              : target.deviceIds,
+          ),
+        ];
+        if (!ringingPeers.length) {
+          end("failed");
+          return;
+        }
+        set({ peerId: ringingPeers[0] });
         selectBeforeMedia = ringingPeers.length > 1;
         const payload = JSON.stringify({
           callId,

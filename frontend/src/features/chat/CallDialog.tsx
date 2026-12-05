@@ -76,7 +76,9 @@ export function CallButtons({
       setUnavailable(true);
       return;
     }
-    void useCalls.getState().startCall({ name, accountId, deviceIds }, video);
+    void useCalls
+      .getState()
+      .startCall({ name, accountId, deviceIds }, video, callDeviceIds);
   };
   return (
     <>
@@ -227,7 +229,9 @@ export function CallDialog() {
       return;
     }
     setRetryUnavailable(false);
-    void useCalls.getState().startCall({ ...target, deviceIds }, video);
+    void useCalls
+      .getState()
+      .startCall({ ...target, deviceIds }, video, callDeviceIds);
   };
 
   useCallTone(phase);
