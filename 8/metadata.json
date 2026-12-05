@@ -1,0 +1,76 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M931X2P150SG9W9SQAR6E2YR",
+  "session_id": "01a245b5-22a3-78e2-a552-f5101a0403c6",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T12:12:32.763112Z",
+  "branch": "fix/image-geometry-pr410",
+  "checkpoints_count": 4,
+  "save_step_count": 1,
+  "files_touched": [
+    "crates/mesh-talk-core/src/node/files.rs",
+    "crates/mesh-talk-core/src/node/files/image_frame.rs",
+    "docs/ai-coding-reliability.md",
+    "docs/decisions.md",
+    "docs/module-boundaries.md",
+    "frontend/e2e/media-recovery.spec.ts",
+    "frontend/e2e/media-scroll.spec.ts",
+    "frontend/package-lock.json",
+    "frontend/package.json",
+    "frontend/src/features/chat/ConversationView.tsx",
+    "frontend/src/features/chat/ConversationViewIdle.test.ts",
+    "frontend/src/features/chat/MediaPreview.test.ts",
+    "frontend/src/features/chat/MediaPreview.tsx",
+    "frontend/src/features/chat/useConversationViewport.test.ts",
+    "frontend/src/features/chat/useConversationViewport.ts",
+    "frontend/src/lib/api/chat.ts",
+    "frontend/src/store/chat.test.ts",
+    "frontend/src/store/chat.ts",
+    "frontend/src/store/conversationModel.ts",
+    "frontend/src/store/conversationState.ts",
+    "frontend/src/store/outgoingIntent.test.ts",
+    "frontend/src/store/outgoingIntent.ts",
+    "frontend/validation.json",
+    "scripts/diagnostics/browser-eval-report.test.mjs",
+    "scripts/evals/browser-report.mjs",
+    "src-tauri/src/chat_commands/files.rs",
+    "src-tauri/src/lib.rs",
+    "src-tauri/validation.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6-astra",
+  "turn_id": "c6296ae606b2",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 442658,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 57363968,
+    "output_tokens": 37889,
+    "api_call_count": 393,
+    "subagent_tokens": {
+      "input_tokens": 617550,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 49898112,
+      "output_tokens": 68050,
+      "api_call_count": 488
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 8352,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 8353,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}

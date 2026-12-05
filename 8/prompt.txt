@@ -1,0 +1,43 @@
+看下这个是什么bug。为啥图片会有上下空白： [Image: 55555.jpg; ref=image_d2ca5195-6752-42f2-b2d1-9ac74583e584] 
+analyze;analyze;analyze;analyze;analyze;analyze;analyze;
+
+<t3_context version="1">
+<context kind="image" id="image_d2ca5195-6752-42f2-b2d1-9ac74583e584">
+name: 55555.jpg
+mimeType: image/jpeg
+sizeBytes: 360415
+attachmentId: f0708fd6-fe7f-44f3-b101-28487bd2fec2-5a8b1c48-1c05-4646-98a4-65056baa7898
+</context>
+</t3_context>
+
+[Attached image "55555.jpg" is saved at: /Users/kingsonwu/.t3/userdata/attachments/f0708fd6-fe7f-44f3-b101-28487bd2fec2-5a8b1c48-1c05-4646-98a4-65056baa7898.jpg]
+
+---
+
+这样不好吧，这是bug吧，要看看怎么专业优化和修复掉吧，仔细考虑下吧，人家微信根本不会有这么低级的问题，不应该做不到啊，充分调研清楚，看看怎么解决，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+Delegated task node:delegated-task:command%3Amcp%3A36ba1bc5-0e7d-4319-a9a0-51e84e463915%3Adelegate-task%3A14f41851-3b7a-49fd-9a1b-ff40be341209 (Research image geometry and scroll anchoring) [completed]:
+Wrote the sourced findings to [inline-image-layout-research.md](/Users/kingsonwu/programming/OctopusGarage/mesh-talk/tmp/inline-image-layout-research.md). The file is git-ignored. No product files changed.
+
+- **Image layout.** HTML `width` and `height` can reserve space before the natural ratio is available. A guessed ratio can still cause a layout shift when the natural ratio takes over. Mesh Talk’s existing 4:3 wrapper for legacy images keeps the row height stable when the image appears. [HTML Standard](https://html.spec.whatwg.org/multipage/rendering.html#attributes-for-embedded-content-and-images) · [CSS Sizing](https://drafts.csswg.org/css-sizing-4/#aspect-ratio)
+- **Scroll anchoring.** Virtuoso 4.18.22 measures resized rows automatically, but its upward scroll compensation is conditional. Changing a legacy row’s height after decode can still move the reader’s position or leave a gap at the live edge. Version 4.18.23 fixes one specific jump after a row shrinks. [4.18.22 source](https://github.com/petyosi/react-virtuoso/blob/6527af8/packages/react-virtuoso/src/upwardScrollFixSystem.ts#L30-L95) · [Upstream fix](https://github.com/petyosi/react-virtuoso/pull/1572)
+
+The Mesh Talk findings are based on source inspection. I did not run a WebView test.
+
+---
+
+没明白为什么要加载占位，发送端是我自己，我自己发送的还加载个屁啊，会不知道尺寸吗，就算要加载，最终也要恢复原来尺寸啊，而且原来就说了，发送图片要有尺寸元数据，收到消息就自然知道尺寸，为啥还要默认尺寸占位，你是不是在乱说乱搞乱指挥啊草，analyze，analyze，analyze，analyze，analyze，analyze，analyze，analyze，analyze，analyze，analyze，analyze，
+
+---
+
+全面复核问题和修复掉验证完，analyze，analyze，analyze，analyze，analyze，analyze，
+
+---
+
+对比一下测试覆盖率，避免后续有pr合并问题，continue continue continue
+
+---
+
+所有改动提交推送到pr410, pr410合并一下p409分支，一起推进合并，continue continue continue continue continue
