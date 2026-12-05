@@ -509,6 +509,7 @@
         "frontend/src/lib/api/chat.ts",
         "frontend/src/store/chat.ts",
         "frontend/e2e/ui-visual-regression.spec.ts",
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/",
         "frontend/src/App.tsx",
         "frontend/src/index.css",
         "frontend/src/lib/initialPresentation.ts",
@@ -3281,6 +3282,7 @@
     {
       "id": "frontend-visual",
       "paths": [
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/",
         "frontend/src/App.tsx",
         "frontend/src/index.css",
         "frontend/src/components/",
