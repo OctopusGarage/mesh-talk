@@ -2,7 +2,7 @@ import { callWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { useGroupVoice } from "./groupVoice";
 import { create } from "zustand";
 import { calls, privacy } from "@/lib/api";
-import { errorMessage } from "@/lib/error";
+import { errorKind, errorMessage } from "@/lib/error";
 import { useAuth } from "@/store/auth";
 import { useSettings } from "@/store/settings";
 import { rosterProjection } from "@/lib/rosterProjection";
@@ -714,15 +714,27 @@ export const useCalls = create<CallState>((set, get) => {
         await conn.setLocalDescription(answer);
         const sdp = await gatherComplete(conn, signal);
         if (signal.aborted || get().callId !== callId) return;
-        await calls.signal(
-          peerId,
-          JSON.stringify({
-            callId,
-            kind: "answer",
-            sdp,
-          }),
-        );
-        if (signal.aborted || get().callId !== callId) return;
+        const payload = JSON.stringify({ callId, kind: "answer", sdp });
+        try {
+          await calls.signal(peerId, payload);
+        } catch (error) {
+          if (signal.aborted || get().phase === "connected") return;
+          if (errorKind(error) !== "relay-unreachable") throw error;
+          // Allow one directory renewal before resubmitting the same answer.
+          // The call's existing deadline and teardown both abort this wait.
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              clearTimeout(timer);
+              signal.removeEventListener("abort", finish);
+              resolve();
+            };
+            const timer = setTimeout(finish, 5_000);
+            signal.addEventListener("abort", finish, { once: true });
+          });
+          if (signal.aborted || get().phase !== "connecting") return;
+          await calls.signal(peerId, payload);
+        }
+        if (signal.aborted || get().phase !== "connecting") return;
         armConnectTimeout();
       } catch (e) {
         if (preparation?.aborted || get().callId !== callId) return;

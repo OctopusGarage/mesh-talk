@@ -230,6 +230,8 @@ pub enum NodeError {
     /// Caller-supplied local data cannot be accepted.
     InvalidInput(String),
     RequestConflict,
+    /// No eligible live route accepted an ephemeral call signal.
+    CallRouteUnavailable,
     /// The host rejected a local operation under its owner guard.
     Authorization(String),
     /// `send_dm` to a `user_id` not in the roster.
@@ -251,6 +253,9 @@ impl std::fmt::Display for NodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NodeError::Linking(error) => write!(f, "device linking: {error}"),
+            NodeError::CallRouteUnavailable => {
+                write!(f, "no live call signaling route accepted the signal")
+            }
             NodeError::RequestConflict => {
                 write!(f, "message request conflicts with prior acceptance")
             }

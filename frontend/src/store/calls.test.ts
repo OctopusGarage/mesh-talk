@@ -934,6 +934,42 @@ describe("multi-device fan-out", () => {
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
+  it.each(["renewed", "cancelled"] as const)(
+    "keeps the prepared answer scoped to its call when the relay is %s",
+    async (outcome) => {
+      vi.useFakeTimers();
+      try {
+        const answers: string[] = [];
+        invoke.mockImplementation(async (cmd, args) => {
+          if (
+            cmd === "send_call_signal" &&
+            JSON.parse(args.payload).kind === "answer"
+          ) {
+            answers.push(args.payload);
+            if (answers.length === 1)
+              throw { kind: "relay-unreachable", message: "lease unavailable" };
+          }
+        });
+        useCalls.getState().onSignal(offer("caller", "renewal"));
+        const accepting = useCalls.getState().accept();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(answers).toHaveLength(1);
+        if (outcome === "cancelled") useCalls.getState().hangup();
+        await vi.advanceTimersByTimeAsync(6_000);
+        await accepting;
+        expect(answers).toEqual(
+          outcome === "cancelled" ? [answers[0]] : [answers[0], answers[0]],
+        );
+        expect(getUserMedia).toHaveBeenCalledTimes(1);
+        expect(useCalls.getState().phase).toBe(
+          outcome === "cancelled" ? "idle" : "connecting",
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("recovers a lost pickup request without capturing before the grant", async () => {
     vi.useFakeTimers();
     try {

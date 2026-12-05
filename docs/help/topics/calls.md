@@ -78,7 +78,9 @@ signaling requires current directory participation and permission to send and
 receive through the offices. A mailbox-only or legacy route cannot ring a
 device. **Check connection** opens the connection troubleshooting view. The
 caller sees **Ringing** after a supporting destination device acknowledges the
-invitation. Media connectivity is checked separately.
+invitation. If the return route is temporarily unavailable during pickup, the
+answering device can resend its prepared answer once while the call is active.
+Hanging up cancels the retry. Media connectivity is checked separately.
 
 Capture, connection and unanswered/connection-timeout failures remain visible
 until dismissed. **Retry** is offered for an outgoing call in the same signed-in

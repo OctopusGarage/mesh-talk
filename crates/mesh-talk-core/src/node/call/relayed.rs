@@ -304,9 +304,7 @@ impl Node {
             }
             authorize(&mut || Ok(()))?;
         }
-        Err(NodeError::InvalidInput(
-            "no live call signaling relay accepted the signal".into(),
-        ))
+        Err(NodeError::CallRouteUnavailable)
     }
 
     pub(in crate::node) async fn drain_relay_calls(

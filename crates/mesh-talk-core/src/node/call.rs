@@ -146,9 +146,7 @@ impl Node {
                 self.send_relay_call(&peer, payload, directory, &mut authorize)
                     .await
             } else {
-                Err(NodeError::InvalidInput(
-                    "no live call signaling route".into(),
-                ))
+                Err(NodeError::CallRouteUnavailable)
             };
         }
         let dial = self.privacy_dial_interactive(peer.addr, &peer.public);
