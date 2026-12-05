@@ -564,6 +564,7 @@ describe("outgoing call (engine happy path)", () => {
       );
     await flush();
     expect(invoke).toHaveBeenCalledWith("initiate_privacy_contact", {
+      forCall: true,
       owner: "alice",
       account: "b".repeat(32),
     });
@@ -627,6 +628,7 @@ describe("outgoing call (engine happy path)", () => {
       );
     await flush();
     expect(invoke).toHaveBeenCalledWith("initiate_privacy_contact", {
+      forCall: true,
       owner: "alice",
       account: "b".repeat(32),
     });
@@ -659,6 +661,7 @@ describe("outgoing call (engine happy path)", () => {
         true,
       );
     expect(invoke).toHaveBeenCalledWith("initiate_privacy_contact", {
+      forCall: true,
       owner: "alice",
       account: "b".repeat(32),
     });
@@ -1265,6 +1268,24 @@ describe("non-trickle ICE preparation ownership", () => {
       expect(signals(kind)).toHaveLength(1);
     });
   }
+
+  it("gives local contact authorization its own budget after ICE completes", async () => {
+    let allow!: () => void;
+    invoke.mockImplementation((cmd) =>
+      cmd === "initiate_privacy_contact"
+        ? new Promise<void>((resolve) => {
+            allow = resolve;
+          })
+        : Promise.resolve(),
+    );
+    const pending = begin("offer");
+    await vi.advanceTimersByTimeAsync(12_000);
+    peers[0].complete();
+    await vi.advanceTimersByTimeAsync(9_000);
+    allow();
+    await pending;
+    expect(signals("offer")).toHaveLength(1);
+  });
 
   it("leaves time for answer publication after slow native ICE gathering", async () => {
     let attempts = 0;

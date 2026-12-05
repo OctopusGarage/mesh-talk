@@ -644,7 +644,8 @@ export const useCalls = create<CallState>((set, get) => {
         }
         // Only an explicit outgoing call grants permission. Answer/ICE/bye and
         // background signals never reach this path. Persist before any offer.
-        await privacy.initiateContact(owner, target.accountId);
+        armConnectTimeout("contact authorization");
+        await privacy.initiateCallContact(owner, target.accountId);
         if (signal.aborted || get().callId !== callId) return;
         if (useAuth.getState().user?.id !== owner) {
           end("failed", "failed");
