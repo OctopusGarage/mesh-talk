@@ -448,7 +448,7 @@ least 32 bytes) and the exact 32-character lowercase device IDs at deployment.
 ```
 
 Set `MESH_TALK_CALL_TURN_OFFICE` on each desktop process to its local office's
-verified device ID. At call setup the unlocked client requests credentials
+verified device ID. At call setup the unlocked client waits up to 15 seconds for discovery of the pinned office’s direct route, then requests credentials
 over a pinned Noise connection. The office issues a credential to an enrolled
 device with 30–60 minutes of validity. At most two grant usernames overlap per device. A configuration change takes
 effect on office restart. Revoking a device stops new grants after restart;

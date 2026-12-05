@@ -1246,6 +1246,26 @@ describe("non-trickle ICE preparation ownership", () => {
   });
   afterEach(() => vi.useRealTimers());
 
+  for (const kind of ["offer", "answer"] as const) {
+    it(`gives ${kind} ICE gathering its own budget after a cold issuer lookup`, async () => {
+      let grant!: (servers: RTCIceServer[]) => void;
+      invoke.mockImplementation((cmd) =>
+        cmd === "call_ice_servers"
+          ? new Promise<RTCIceServer[]>((done) => {
+              grant = done;
+            })
+          : Promise.resolve(),
+      );
+      const pending = begin(kind);
+      await vi.advanceTimersByTimeAsync(14_000);
+      grant([]);
+      await vi.advanceTimersByTimeAsync(9_000);
+      peers[0].complete();
+      await pending;
+      expect(signals(kind)).toHaveLength(1);
+    });
+  }
+
   it("leaves time for answer publication after slow native ICE gathering", async () => {
     let attempts = 0;
     invoke.mockImplementation(async (cmd, args) => {

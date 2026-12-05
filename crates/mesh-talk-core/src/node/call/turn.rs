@@ -9,14 +9,43 @@ impl Node {
         if self.physical_lan_only() {
             return None;
         }
-        let peer = self.routing_peer(office)?;
-        if !peer.post_office || !peer.has_direct_route() || !self.relay_send_allowed(&peer.public) {
-            return None;
-        }
         let generation = self
             .privacy
             .generation
             .load(std::sync::atomic::Ordering::Acquire);
+        // Cached identities alone do not establish a directly reachable office.
+        // Subscribe before the first read so a cold-start announcement cannot be lost.
+        let mut changes = self.subscribe_roster_changes();
+        let peer = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+            loop {
+                if self.physical_lan_only()
+                    || self
+                        .privacy
+                        .generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        != generation
+                {
+                    return None;
+                }
+                let candidate = self
+                    .roster
+                    .lock()
+                    .expect("roster lock not poisoned")
+                    .get(office)
+                    .cloned();
+                if let Some(peer) = candidate {
+                    if !peer.post_office || !self.relay_send_allowed(&peer.public) {
+                        return None;
+                    }
+                    if peer.has_direct_route() {
+                        return Some(peer);
+                    }
+                }
+                changes.changed().await.ok()?;
+            }
+        })
+        .await
+        .ok()??;
         let permitted = || {
             !self.physical_lan_only()
                 && self.relay_send_allowed(&peer.public)

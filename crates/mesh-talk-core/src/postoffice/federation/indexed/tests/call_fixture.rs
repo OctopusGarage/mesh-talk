@@ -91,6 +91,49 @@ fn participant(
     (node, roster, office_proof)
 }
 
+#[tokio::test]
+async fn turn_issuer_discovered_during_call_setup_can_issue_the_first_credential() {
+    let issuer = Arc::new(DeviceIdentity::generate());
+    let device = DeviceIdentity::generate();
+    let (root, store) = office(DeviceIdentity::generate());
+    let site = TurnSite {
+        url: "turn:127.0.0.1:3478?transport=udp".into(),
+        secret: "test-site-credential-secret-at-least-32-bytes".into(),
+    };
+    let endpoint = site.install(
+        IndexedRelayEndpoint::new(store, None, None),
+        root.path(),
+        &device,
+    );
+    let (addr, server) = listen(endpoint, issuer.clone()).await;
+    let client = tempfile::tempdir().unwrap();
+    let (node, roster, _) = participant(client.path(), device, &DeviceIdentity::generate(), addr);
+    let office_id = issuer.user_id();
+    let grant = node.call_turn_credentials(&office_id);
+    tokio::pin!(grant);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(10), &mut grant)
+            .await
+            .is_err()
+    );
+    let proof = Announce::new_post_office_with_account(
+        &issuer,
+        &Account::generate(),
+        "issuer",
+        addr.port(),
+    );
+    roster
+        .lock()
+        .unwrap()
+        .update(&proof, addr.ip(), &node.user_id());
+    let credential = tokio::time::timeout(Duration::from_secs(3), grant)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(credential.contains("turn:127.0.0.1:3478"));
+    server.abort();
+}
+
 pub(super) async fn with_sites(
     network_mode: bool,
     turn: Option<[TurnSite; 2]>,

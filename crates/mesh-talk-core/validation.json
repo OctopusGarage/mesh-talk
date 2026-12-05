@@ -34,7 +34,7 @@
             "reference": "docs/post-office-federation.md#one-to-one-call-deployment"
           },
           {
-            "name": "Only an authenticated device can redeem its own invitation or provisioned media credential.",
+            "name": "Only an authenticated device can redeem its own invitation or provisioned media credential. An active setup can observe a late direct route to its pinned issuer before gathering ICE.",
             "reference": "docs/network-design-reference.md"
           }
         ]

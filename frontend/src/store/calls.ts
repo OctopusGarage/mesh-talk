@@ -620,11 +620,12 @@ export const useCalls = create<CallState>((set, get) => {
         set({ localStream: stream, hasVideo, camOn: hasVideo });
         // Preparation has the same bounded owner as ringing. Its retirement
         // aborts an unfinished native ICE wait and releases captured media.
-        armConnectTimeout("offer preparation");
+        armConnectTimeout("site media configuration");
         // Use a local handle for negotiation so a concurrent cleanup() (which nulls the
         // module `pc`) can't turn these awaits into a null deref.
         const iceServers = await calls.iceServers(owner);
         if (get().callId !== callId || get().localStream !== stream) return;
+        armConnectTimeout("offer preparation");
         const { conn, signal } = newPc(iceServers);
         preparation = signal;
         pc = conn;
@@ -785,8 +786,10 @@ export const useCalls = create<CallState>((set, get) => {
           camOn: hasVideo,
           phase: "connecting",
         });
+        armConnectTimeout("site media configuration");
         const iceServers = await calls.iceServers(owner);
         if (get().callId !== callId || get().localStream !== stream) return;
+        armConnectTimeout("answer preparation");
         const { conn, signal } = newPc(iceServers);
         preparation = signal;
         pc = conn;
