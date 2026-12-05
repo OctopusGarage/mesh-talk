@@ -15,7 +15,9 @@ Calling a contact rings their known, reachable devices with calling enabled.
 The call shows the same account photo as the conversation when a photo is
 available. It stays with the contact whichever device answers.
 Choose **Accept** on the device you want to use. The first answer received by
-the caller selects that device for the conversation. The other devices stop
+the caller selects that device for the conversation. During pickup, a device
+can repeat its request if confirmation is delayed. Only the selected device
+receives confirmation and starts capture on supported versions. The other devices stop
 ringing when the cancellation arrives and show **Answered on another device**
 on supported versions. **Decline** dismisses the invitation on that device.
 Other devices can still answer. An offline device receives no queued call

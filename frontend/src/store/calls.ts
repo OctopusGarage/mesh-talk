@@ -181,6 +181,10 @@ export function observeCallPeerRoster(peers: readonly PeerInfo[]) {
 }
 
 const CONNECT_TIMEOUT_MS = 20_000;
+// Selection crosses the return route twice before the answer can start ICE.
+const PICKUP_TIMEOUT_MS = 45_000;
+const PICKUP_RETRY_MS = 6_000;
+const MAX_PICKUP_ATTEMPTS = 3;
 
 function send(target: string, msg: Signal): Promise<void> {
   return calls.signal(target, JSON.stringify(msg)).catch(() => {});
@@ -366,13 +370,42 @@ export const useCalls = create<CallState>((set, get) => {
 
   let pickupDecision: ((selected: boolean) => void) | null = null;
   let selectedDevice: string | null = null;
+  let grantsSent = 0;
+
+  function requestPickup(device: string, callId: string): Promise<boolean> {
+    const session = useAuth.getState().generation;
+    return new Promise((resolve) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let attempts = 0;
+      const finish = (selected: boolean) => {
+        clearTimeout(timer);
+        resolve(selected);
+      };
+      pickupDecision = finish;
+      const request = async () => {
+        if (
+          pickupDecision !== finish ||
+          useAuth.getState().generation !== session
+        )
+          return;
+        attempts++;
+        await send(device, { callId, kind: "ringing", pickup: "request" });
+        if (pickupDecision === finish && attempts < MAX_PICKUP_ATTEMPTS) {
+          timer = setTimeout(() => void request(), PICKUP_RETRY_MS);
+        }
+      };
+      void request();
+    });
+  }
   let selectBeforeMedia = false;
 
   function selectDevice(device: string, callId: string) {
     selectedDevice = device;
     const others = ringingPeers.filter((id) => id !== device);
     ringingPeers = [device];
-    armConnectTimeout();
+    armConnectTimeout(
+      selectBeforeMedia ? PICKUP_TIMEOUT_MS : CONNECT_TIMEOUT_MS,
+    );
     set({ peerId: device, phase: "connecting" });
     for (const other of others)
       void send(other, {
@@ -405,6 +438,7 @@ export const useCalls = create<CallState>((set, get) => {
     pickupDecision?.(false);
     pickupDecision = null;
     selectedDevice = null;
+    grantsSent = 0;
     selectBeforeMedia = false;
     branchOutcome = null;
     acknowledged.clear();
@@ -483,7 +517,7 @@ export const useCalls = create<CallState>((set, get) => {
     return false;
   }
 
-  function armConnectTimeout() {
+  function armConnectTimeout(timeout = CONNECT_TIMEOUT_MS) {
     if (connectTimer) clearTimeout(connectTimer);
     const callId = get().callId;
     connectTimer = setTimeout(() => {
@@ -491,7 +525,7 @@ export const useCalls = create<CallState>((set, get) => {
       if (["connecting", "outgoing", "incoming"].includes(get().phase)) {
         end("failed", "failed", "timeout");
       }
-    }, CONNECT_TIMEOUT_MS);
+    }, timeout);
   }
 
   return {
@@ -636,26 +670,17 @@ export const useCalls = create<CallState>((set, get) => {
       if (!owner || phase !== "incoming" || !pendingOffer || !peerId || !callId)
         return;
       beginWhiteboardOwner();
-      armConnectTimeout();
       const offer = pendingOffer;
+      armConnectTimeout(
+        offer.selectBeforeMedia ? PICKUP_TIMEOUT_MS : CONNECT_TIMEOUT_MS,
+      );
       boardPeer = offer.peer;
       pendingOffer = null;
       if (!canPrepareMedia()) return;
       if (offer.selectBeforeMedia) {
         set({ phase: "connecting" });
-        const decision = new Promise<boolean>((resolve) => {
-          pickupDecision = resolve;
-        });
-        void calls
-          .signal(
-            peerId,
-            JSON.stringify({ callId, kind: "ringing", pickup: "request" }),
-          )
-          .catch(() => {
-            if (get().callId === callId && pickupDecision)
-              end("failed", "failed");
-          });
-        if (!(await decision) || get().callId !== callId) return;
+        if (!(await requestPickup(peerId, callId)) || get().callId !== callId)
+          return;
         armConnectTimeout();
       }
       let captured = false;
@@ -882,25 +907,11 @@ export const useCalls = create<CallState>((set, get) => {
           return;
         }
         if (msg.pickup === "request") {
-          if (
-            selectBeforeMedia &&
-            phase === "outgoing" &&
-            ringingPeers.includes(e.from)
-          ) {
-            selectDevice(e.from, callId);
-            void calls
-              .signal(
-                e.from,
-                JSON.stringify({ callId, kind: "ringing", pickup: "grant" }),
-              )
-              .catch(() => {
-                if (
-                  get().callId === callId &&
-                  selectedDevice === e.from &&
-                  ringingPeers.length
-                )
-                  end("failed", "failed");
-              });
+          if (!selectBeforeMedia || !ringingPeers.includes(e.from)) return;
+          if (phase === "outgoing") selectDevice(e.from, callId);
+          if (selectedDevice === e.from && grantsSent < MAX_PICKUP_ATTEMPTS) {
+            grantsSent++;
+            void send(e.from, { callId, kind: "ringing", pickup: "grant" });
           }
           return;
         }

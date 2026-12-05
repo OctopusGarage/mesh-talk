@@ -811,6 +811,11 @@ describe("voice vs video are distinct call kinds", () => {
   });
 });
 
+const signals = (kind: string) =>
+  invoke.mock.calls.filter(
+    ([command, args]) =>
+      command === "send_call_signal" && JSON.parse(args.payload).kind === kind,
+  );
 describe("multi-device fan-out", () => {
   const target = {
     name: "Bob",
@@ -929,6 +934,82 @@ describe("multi-device fan-out", () => {
     expect(getUserMedia).not.toHaveBeenCalled();
   });
 
+  it("recovers a lost pickup request without capturing before the grant", async () => {
+    vi.useFakeTimers();
+    try {
+      const invitation = offer("caller", "lost-request");
+      invitation.payload = JSON.stringify({
+        ...JSON.parse(invitation.payload),
+        selectBeforeMedia: true,
+      });
+      useCalls.getState().onSignal(invitation);
+      const accepting = useCalls.getState().accept();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(
+        signals("ringing").filter(
+          ([, args]) => JSON.parse(args.payload).pickup === "request",
+        ),
+      ).toHaveLength(2);
+      expect(getUserMedia).not.toHaveBeenCalled();
+      useCalls.getState().onSignal({
+        from: "caller",
+        payload: JSON.stringify({
+          callId: "lost-request",
+          kind: "ringing",
+          pickup: "grant",
+        }),
+      });
+      await accepting;
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(
+        signals("ringing").filter(
+          ([, args]) => JSON.parse(args.payload).pickup === "request",
+        ),
+      ).toHaveLength(2);
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds unanswered pickup retries and releases the call without opening capture", async () => {
+    vi.useFakeTimers();
+    try {
+      const invitation = offer("caller", "unconfirmed");
+      invitation.payload = JSON.stringify({
+        ...JSON.parse(invitation.payload),
+        selectBeforeMedia: true,
+      });
+      useCalls.getState().onSignal(invitation);
+      const accepting = useCalls.getState().accept();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await accepting;
+      expect(signals("ringing")).toHaveLength(3);
+      expect(useCalls.getState().phase).toBe("idle");
+      expect(getUserMedia).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("repeats a lost grant only for the selected device", async () => {
+    await useCalls.getState().startCall(target, false);
+    const payload = JSON.stringify({
+      callId: useCalls.getState().callId,
+      kind: "ringing",
+      pickup: "request",
+    });
+    for (const from of ["d1", "d2", "d1"])
+      useCalls.getState().onSignal({ from, payload });
+    expect(
+      signals("ringing").filter(
+        ([, args]) => JSON.parse(args.payload).pickup === "grant",
+      ),
+    ).toHaveLength(2);
+    expect(useCalls.getState().peerId).toBe("d1");
+    expect(signals("bye")).toHaveLength(1);
+  });
+
   it("a cancelled pickup cannot capture after a delayed or unrelated grant", async () => {
     const callId = "pickup";
     const invitation = offer("caller", callId);
@@ -1013,12 +1094,6 @@ describe("non-trickle ICE preparation ownership", () => {
       this.dispatchEvent(new Event("icegatheringstatechange"));
     }
   }
-  const signals = (kind: string) =>
-    invoke.mock.calls.filter(
-      ([command, args]) =>
-        command === "send_call_signal" &&
-        JSON.parse(args.payload).kind === kind,
-    );
   const begin = (kind: "offer" | "answer") => {
     if (kind === "answer") {
       useCalls.getState().onSignal(offer("bob", "gathering-call"));

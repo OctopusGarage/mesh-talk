@@ -580,13 +580,19 @@ test("two devices answer one account call and only the winner keeps media", asyn
     );
     const [caller, desktop, laptop] = pages;
     const requests = new Map<string, string>();
+    let droppedGrant = false;
     await Promise.all(
       pages.map(async (page, i) => {
         await page.exposeFunction(
           "__deliverCallSignal",
           async ({ target, payload }: Signal) => {
             const from = ids[i];
-            if (JSON.parse(payload).pickup === "request") {
+            const pickup = JSON.parse(payload).pickup;
+            if (pickup === "grant" && !droppedGrant) {
+              droppedGrant = true;
+              return;
+            }
+            if (pickup === "request" && !requests.has(from)) {
               requests.set(from, payload);
               return;
             }
@@ -625,10 +631,12 @@ test("two devices answer one account call and only the winner keeps media", asyn
       .toBe(true);
     for (const page of [caller, laptop]) {
       await expect
-        .poll(() =>
-          page.evaluate(async () =>
-            Number((await window.__callMediaHarness.stats()).audioSamples),
-          ),
+        .poll(
+          () =>
+            page.evaluate(async () =>
+              Number((await window.__callMediaHarness.stats()).audioSamples),
+            ),
+          { timeout: 15_000 },
         )
         .toBeGreaterThan(0);
     }
