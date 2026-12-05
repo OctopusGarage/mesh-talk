@@ -3,8 +3,10 @@
   "checkpoint_id": "01M928PKP6E2RA9GE2GX2JY958",
   "strategy": "manual-commit",
   "branch": "docs/clarify-dm-relay-custody",
-  "checkpoints_count": 1,
-  "files_touched": null,
+  "checkpoints_count": 5,
+  "files_touched": [
+    ".gitignore"
+  ],
   "sessions": [
     {
       "metadata": "/0/metadata.json",
@@ -12,24 +14,31 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 28612,
+    "input_tokens": 231417,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 12009472,
-    "output_tokens": 11160,
-    "api_call_count": 54
+    "cache_read_tokens": 20539136,
+    "output_tokens": 22175,
+    "api_call_count": 100
   },
   "redaction": {
-    "replacements": 62,
+    "replacements": 73,
     "layers": {
-      "betterleaks": 7,
+      "betterleaks": 9,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 19,
-      "credentialed_uri": 2,
-      "entropy": 43,
+      "credential_value": 20,
+      "credentialed_uri": 4,
+      "entropy": 55,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
