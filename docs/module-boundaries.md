@@ -190,10 +190,16 @@ cannot leave permanent padding. Bounded, session-owned decoded
 geometry supports virtualized remounts. The conversation viewport owns reader
 anchor and live-edge correction when a previously unknown image changes height.
 Its existing observer tracks both the scroller and current item list; image load
-capture refreshes a stationary reader anchor before geometry publication. Active
+capture preserves the stationary reader anchor before geometry publication. Active
 wheel/touch gestures retain virtualizer compensation authority. The virtualizer
 scrolling context defers corrections to provisional legacy frames until the
-gesture ends, when the viewport captures the reader anchor before publication.
+gesture ends, when the viewport restores the retained reader anchor before publication.
+A delayed stop notification must not adopt an already shifted layout. Restore
+the retained position before selecting the current first visible row, including
+a predecessor mounted after scrolling stops. Each image load rechecks this before
+decode; a previous stop capture cannot suppress it. Layout-owned corrections end
+the previous gesture window so their scroll events cannot replace that anchor;
+pending new reader input retains priority.
 Known metadata continues to define the first frame. Quoted thumbnails fit within 64 by 48 pixels and
 the lightbox retains full-size access. A bounded set of 64 decoded Blob URLs
 lets remounted rows skip the preparation surface. Transfer readiness

@@ -2506,7 +2506,16 @@ prove geometry is ready: retain the conversation-owned target and resume on
 geometry changes, cancelling observers on cleanup and reader intent. Keep one
 owner for automatic scroll correction, including library subscriptions that can
 retain navigation across later measurements; a second writer can override valid
-reader input even when the application owner rejects it. Completed disclosure
+reader input even when the application owner rejects it. A delayed scrolling-stop
+callback must preserve the last reader-owned anchor instead of sampling shifted
+geometry. Layout restoration must retire the preceding gesture window, so its
+own delayed scroll events cannot become fresh reader intent. Pending new input
+still takes priority. The viewport regressions exercise stop and insertion
+corrections inside the old gesture window. A virtualized predecessor can mount
+after scrolling stops; image load capture must restore the existing position and
+select the current first visible row before decode, even after an earlier stop
+capture. The late-predecessor regression rejects anchoring a later row while the
+first visible image grows. Completed disclosure
 activation must cancel a retained reading anchor before the child expands,
 without recording expansion-induced scroll as fresh reading intent; otherwise a
 later browser reveal can be undone after the input window expires. Pointer/touch

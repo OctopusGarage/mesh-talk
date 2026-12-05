@@ -144,7 +144,12 @@ export function useConversationViewport(
     ].find((element) => element.dataset.messageId === anchor.id);
     if (!row) return;
     const delta = row.getBoundingClientRect().top - bounds.top - anchor.offset;
-    if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
+    if (Math.abs(delta) > 0.5) {
+      // This movement belongs to layout restoration, not the previous gesture.
+      // Its delayed scroll event must not replace the retained reader anchor.
+      userInteractionUntil.current = 0;
+      scroller.scrollTop += delta;
+    }
     anchor.viewportTop = bounds.top;
     anchor.viewportHeight = bounds.bottom - bounds.top;
     exactScrollPositions.current.set(key, scroller.scrollTop);
@@ -220,12 +225,7 @@ export function useConversationViewport(
         ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
       ].find((element) => element.dataset.messageId === anchor.id);
       if (row) {
-        const delta =
-          row.getBoundingClientRect().top -
-          scroller.getBoundingClientRect().top -
-          anchor.offset;
-        scroller.scrollTop += delta;
-        exactScrollPositions.current.set(key, scroller.scrollTop);
+        restoreVisibleAnchor();
       } else if (attempts++ < 12) {
         const index = messages.findIndex(
           (m, i) => messageRowKey(m, i) === anchor.id,
@@ -244,7 +244,14 @@ export function useConversationViewport(
     };
     restoreAnchor();
     return () => cancelAnimationFrame(frame);
-  }, [key, messages, loading, historyError, searchTarget]);
+  }, [
+    key,
+    messages,
+    loading,
+    historyError,
+    searchTarget,
+    restoreVisibleAnchor,
+  ]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -480,9 +487,16 @@ export function useConversationViewport(
   return {
     isScrolling,
     onScrollingChange(scrolling: boolean) {
-      // Snapshot before descendants publish deferred legacy dimensions.
-      if (!scrolling && anchors.current.has(key)) {
+      // A delayed stop notification may follow a virtualizer correction.
+      // Preserve the reader's anchor instead of adopting the shifted layout.
+      if (
+        !scrolling &&
+        anchors.current.has(key) &&
+        !pendingScrollIntent.current
+      ) {
+        userInteractionUntil.current = 0;
         stationaryMediaAnchor.current = true;
+        restoreVisibleAnchor();
         measureRows();
       }
       setIsScrolling(scrolling);
@@ -502,16 +516,16 @@ export function useConversationViewport(
       if (restoringScroll.current === key) restoringScroll.current = null;
     },
     onLoadCapture(event: React.SyntheticEvent) {
-      // Refresh the stationary reader anchor before child decode handlers
+      // Preserve the stationary reader anchor before child decode handlers
       // publish natural dimensions. Active gestures retain their own anchor.
       if (
         event.target instanceof HTMLImageElement &&
         anchors.current.has(key) &&
-        !stationaryMediaAnchor.current &&
         !pendingScrollIntent.current &&
         performance.now() >= userInteractionUntil.current
       ) {
         stationaryMediaAnchor.current = true;
+        restoreVisibleAnchor();
         measureRows();
       }
     },

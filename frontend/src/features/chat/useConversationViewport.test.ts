@@ -788,6 +788,7 @@ it("does not restore a stale anchor on an insertion while a user scroll event is
   );
   // Input has arrived, but the browser has not delivered its new scroll event.
   viewport.stopRestoring();
+  await act(async () => viewport.onScrollingChange(false));
   rowTop += 80;
   await act(async () =>
     root.render(
@@ -799,6 +800,64 @@ it("does not restore a stale anchor on an insertion while a user scroll event is
   );
   expect(scroller.scrollTop).toBe(100);
 });
+
+it.each(["scroll stop", "history insertion"])(
+  "retains the reader anchor through a delayed %s correction inside the gesture window",
+  async (boundary) => {
+    let now = 1000;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    try {
+      await render("account:alice");
+      const scroller = container.firstElementChild as HTMLElement;
+      Object.defineProperties(scroller, {
+        scrollHeight: { value: 1500, configurable: true },
+        clientHeight: { value: 300, configurable: true },
+      });
+      scroller.getBoundingClientRect = () =>
+        ({ top: 0, bottom: 300 }) as DOMRect;
+      let rowTop = 150;
+      const row = document.createElement("div");
+      row.dataset.messageId = "target";
+      row.getBoundingClientRect = () =>
+        ({
+          top: rowTop - scroller.scrollTop,
+          bottom: rowTop + 300 - scroller.scrollTop,
+        }) as DOMRect;
+      scroller.append(row);
+      viewport.stopRestoring();
+      scroller.scrollTop = 100;
+      await act(async () =>
+        viewport.onScroll({
+          currentTarget: scroller,
+        } as React.UIEvent<HTMLElement>),
+      );
+      now += 160;
+      rowTop += 80;
+      await act(async () => {
+        if (boundary === "scroll stop") viewport.onScrollingChange(false);
+        else
+          root.render(
+            createElement(Harness, {
+              conversation: "account:alice",
+              rows: [...messages, { ...messages[2], id: "appended" }],
+            }),
+          );
+      });
+      expect(scroller.scrollTop).toBe(180);
+      // The virtualizer measures another row before the old 250ms window ends.
+      rowTop += 80;
+      await act(async () =>
+        viewport.onScroll({
+          currentTarget: scroller,
+        } as React.UIEvent<HTMLElement>),
+      );
+      expect(scroller.scrollTop).toBe(260);
+      expect(row.getBoundingClientRect().top).toBe(50);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
 
 it("keeps explicit jump-to-latest intent through delayed row measurements after recent input", async () => {
   await render("account:images");
@@ -1178,7 +1237,7 @@ it.each(["decode", "scroll stop"])(
         } as React.UIEvent<HTMLElement>),
       );
       now += 300;
-      // A settled measurement changed the visible offset since the wheel event.
+      // A late measurement must not become a new reader position.
       rowTop += 20;
       await act(async () => {
         if (boundary === "decode") image.dispatchEvent(new Event("load"));
@@ -1186,7 +1245,7 @@ it.each(["decode", "scroll stop"])(
       });
       rowTop += 80;
       await act(async () => resized([], {} as ResizeObserver));
-      expect(scroller.scrollTop).toBe(180);
+      expect(scroller.scrollTop).toBe(200);
       viewport.stopRestoring();
       await act(async () =>
         viewport.onScroll({
@@ -1208,7 +1267,7 @@ it.each(["decode", "scroll stop"])(
           {} as ResizeObserver,
         ),
       );
-      expect(scroller.scrollTop).toBe(180);
+      expect(scroller.scrollTop).toBe(200);
       await act(async () => list.remove());
       expect(unobserve).toHaveBeenCalledWith(list);
     } finally {
@@ -1216,6 +1275,59 @@ it.each(["decode", "scroll stop"])(
     }
   },
 );
+
+it("anchors decode to a newly mounted earlier visible row after scrolling stops", async () => {
+  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  try {
+    await render("account:images");
+    const scroller = container.firstElementChild as HTMLElement;
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 1500, configurable: true },
+      clientHeight: { value: 300, configurable: true },
+    });
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+    let laterTop = 150;
+    const later = document.createElement("div");
+    later.dataset.messageId = "later";
+    later.getBoundingClientRect = () =>
+      ({
+        top: laterTop - scroller.scrollTop,
+        bottom: laterTop + 300 - scroller.scrollTop,
+      }) as DOMRect;
+    scroller.append(later);
+    viewport.stopRestoring();
+    scroller.scrollTop = 100;
+    await act(async () =>
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>),
+    );
+    await act(async () => viewport.onScrollingChange(false));
+    // Virtualization fills in the partially visible predecessor after its stop notification.
+    const earlier = document.createElement("div");
+    earlier.dataset.messageId = "earlier";
+    earlier.getBoundingClientRect = () =>
+      ({
+        top: -scroller.scrollTop,
+        bottom: laterTop - scroller.scrollTop,
+      }) as DOMRect;
+    const image = document.createElement("img");
+    earlier.append(image);
+    scroller.prepend(earlier);
+    await act(async () => image.dispatchEvent(new Event("load")));
+    // Decoding the predecessor grows it without moving its own top edge.
+    laterTop += 80;
+    await act(async () =>
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>),
+    );
+    expect(scroller.scrollTop).toBe(100);
+    expect(earlier.getBoundingClientRect().top).toBe(-100);
+  } finally {
+    clock.mockRestore();
+  }
+});
 
 it("does not manufacture a reader anchor when scrolling or media loads at the live edge", async () => {
   await render("account:images");
