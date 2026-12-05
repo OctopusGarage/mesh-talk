@@ -137,8 +137,9 @@ specific to the browser and site where you linked them.
 
 1. Publish the PWA build at a stable, trusted HTTPS origin. Use a reverse proxy with a certificate trusted by the phone to forward the gateway's HTTPS endpoint to a loopback port on the node host.
 2. Start the interactive node with its usual keystore, password and name options. Add `--pwa-port 8877 --pwa-url https://mesh.example.org` if the reverse proxy targets port 8877. Set `--pwa-origin` to the exact PWA origin when hosting outside `https://octopusgarage.github.io`.
-3. Enter `/pwa-invite` at the node prompt. Transfer the complete invitation privately to the phone, paste it into **Desktop invitation**, and choose **Link this phone** within two minutes. An accepted invitation is consumed. If the response is lost, request a fresh invitation and retry on the same phone.
-4. Reopen the installed PWA to see the saved gateway. Clearing browser storage removes the local device keys and requires a new enrollment.
+3. On iPhone or iPad, choose **Share → Add to Home Screen** in Safari, then open Mesh Talk from its icon. The Home Screen app can have its own device ID and pairing. If you intend to use a browser tab instead, complete the pairing in that browser.
+4. Enter `/pwa-invite` at the node prompt. Transfer the complete invitation privately to the phone, paste it into **Desktop invitation**, and choose **Link this phone** within two minutes. An accepted invitation is consumed. If the response is lost, request a fresh invitation and retry on the same phone.
+5. Reopen Mesh Talk from the same icon or browser where you linked it to see the saved gateway. Clearing browser storage removes the local device keys and requires a new enrollment.
 
 For a home LAN gateway, choose a stable hostname that the phone can resolve
 on Wi-Fi. A multicast DNS name such as `desktop.local` requires both devices

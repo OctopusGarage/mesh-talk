@@ -18,6 +18,11 @@
         color: #173833;
         background: #f4f7f5;
       }
+      @media (display-mode: standalone) {
+        .install-before-link {
+          display: none;
+        }
+      }
       [hidden] {
         display: none !important;
       }
@@ -125,6 +130,10 @@
       <img src="./icon-192.png" alt="" width="72" height="72" />
       <h1>Mesh Talk</h1>
       <p id="pair-intro">
+        <span class="install-before-link"
+          >For Home Screen use, install Mesh Talk and open its icon before
+          linking.</span
+        >
         Link this phone using a two-minute invitation from your Mesh Talk node.
       </p>
       <p>Device ID<br /><code id="device-id">Loading…</code></p>
