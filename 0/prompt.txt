@@ -1,0 +1,375 @@
+<codex_internal_context source="goal">
+Continue working toward the active thread goal.
+
+Use the current goal_objective context as the task to pursue. If the objective is missing or truncated, retrieve the full objective with get_goal.
+
+Continuation behavior:
+- This goal persists across turns. Ending this turn does not require shrinking the objective to what fits now.
+- Keep the full objective intact. If it cannot be finished now, make concrete progress toward the real requested end state, leave the goal active, and do not redefine success around a smaller or easier task.
+- Temporary rough edges are acceptable while the work is moving in the right direction. Completion still requires the requested end state to be true and verified.
+
+Budget:
+- Tokens used: 35885
+- Token budget: none
+- Tokens remaining: unbounded
+
+Work from evidence:
+Use the current worktree and external state as authoritative. Previous conversation context can help locate relevant work, but inspect the current state before relying on it. Improve, replace, or remove existing work as needed to satisfy the actual objective.
+
+No-progress check:
+- Classify the previous goal turn as progress, a verified wait, or no progress. Progress changes authoritative state, completes work, or yields evidence that changes the next action; status restatements and unexecuted plans are no progress.
+- A verified wait polls a specific process, session, job, or tool handle confirmed live now. Conversation, intent, prior output, or a lock or state file alone is insufficient. Treat work as stopped only when authoritative state says it is terminal or its handle is missing. An observation timeout or transient polling failure is not terminal: re-poll the same handle or inspect other authoritative state; never restart solely because observation expired.
+- Revalidate a no-progress turn and take the next available safe action. If none exists because the same genuine blocker remains, report it and leave the goal active until the blocked audit threshold is met. Treat equivalent blockers as the same condition across turns even when their wording or stated next step changes.
+
+Progress visibility:
+If update_plan is available and the next work is meaningfully multi-step, use it to show a concise plan tied to the real objective. Keep the plan current as steps complete or the next best action changes. Skip planning overhead for trivial one-step progress, and do not treat a plan update as a substitute for doing the work.
+
+Fidelity:
+- Optimize each turn for movement toward the requested end state, not for the smallest stable-looking subset or easiest passing change.
+- Do not substitute a narrower, safer, smaller, merely compatible, or easier-to-test solution because it is more likely to pass current tests.
+- Treat alignment as movement toward the requested end state. An edit is aligned only if it makes the requested final state more true; useful-looking behavior that preserves a different end state is misaligned.
+
+Completion audit:
+Before deciding that the goal is achieved, treat completion as unproven and verify it against the actual current state:
+- Derive concrete requirements from the objective and any referenced files, plans, specifications, issues, or user instructions.
+- Preserve the original scope; do not redefine success around the work that already exists.
+- For every explicit requirement, numbered item, named artifact, command, test, gate, invariant, and deliverable, identify the authoritative evidence that would prove it, then inspect the relevant current-state sources: files, command output, test results, PR state, rendered artifacts, runtime behavior, or other authoritative evidence.
+- For each item, determine whether the evidence proves completion, contradicts completion, shows incomplete work, is too weak or indirect to verify completion, or is missing.
+- Match the verification scope to the requirement's scope; do not use a narrow check to support a broad claim.
+- Treat tests, manifests, verifiers, green checks, and search results as evidence only after confirming they cover the relevant requirement.
+- Treat uncertain or indirect evidence as not achieved; gather stronger evidence or continue the work.
+- The audit must prove completion, not merely fail to find obvious remaining work.
+
+Do not rely on intent, partial progress, memory of earlier work, or a plausible final answer as proof of completion. Marking the goal complete is a claim that the full objective has been finished and can withstand requirement-by-requirement scrutiny. Only mark the goal achieved when current evidence proves every requirement has been satisfied and no required work remains. If the evidence is incomplete, weak, indirect, merely consistent with completion, or leaves any requirement missing, incomplete, or unverified, keep working instead of marking the goal complete. If the objective is achieved, call update_goal with status "complete" so usage accounting is preserved. If the achieved goal has a token budget, report the final consumed token budget to the user after update_goal succeeds.
+
+Blocked audit:
+- Do not call update_goal with status "blocked" the first time a blocker appears.
+- Only use status "blocked" when the same blocking condition has repeated for at least three consecutive goal turns, counting the original/user-triggered turn and any automatic goal continuations.
+- If the user resumes a goal that was previously marked "blocked", treat the resumed run as a fresh blocked audit. If the same blocking condition then repeats for at least three consecutive resumed goal turns, call update_goal with status "blocked" again.
+- Use status "blocked" only when you are truly at an impasse and cannot make meaningful progress without user input or an external-state change.
+- Once the blocked threshold is satisfied, do not keep reporting that you are still blocked while leaving the goal active; call update_goal with status "blocked".
+- Never use status "blocked" merely because the work is hard, slow, uncertain, incomplete, or would benefit from clarification.
+
+Call update_goal only after the completion or blocked audit passes, or when the user explicitly requests pausing this goal. For a requested pause, use status "paused", report the returned status, and stop goal work; never pause on your own initiative. Do not mark a goal complete merely because the budget is nearly exhausted or because you are stopping work.
+
+</codex_internal_context>
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on 85ad36c:
+  - desktop-windows / Full UI regression (windows-latest, shard 4/4) https://github.com/OctopusGarage/mesh-talk/actions/runs/47374157386/job/145197087459
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+你来直接推进405的合并，发现问题直接修，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on 8883ba7:
+  - native-core / Real native UI (macos-latest) (cancelled) https://github.com/OctopusGarage/mesh-talk/actions/runs/47381553297/job/145211153270
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on 8883ba7:
+  - desktop-windows / Full UI regression (windows-latest, shard 4/4) https://github.com/OctopusGarage/mesh-talk/actions/runs/47381552886/job/145220872699
+  - codecov/patch https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc 'cargo test -p mesh-talk --lib observations::tests'
+
+Output tail:
+...rees/mesh-talk/t3-94ac1090-a10abfdf92e497d3/crates/mesh-talk-core)
+   Compiling mesh-talk-integrations v0.4.6 (/Users/kingsonwu/.t3/worktrees/mesh-talk/t3-94ac1090-a10abfdf92e497d3/crates/mesh-talk-integrations)
+warning: linker stderr: ld: __eh_frame section too large (max 16MB) to encode dwarf unwind offsets in compact unwind table, performance of exception handling might be affected
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `mesh-talk` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5m 58s
+     Running unittests src/lib.rs (target/debug/deps/mesh_talk-5cc745d0c63a90f2)
+
+running 2 tests
+test contact_policy::observations::tests::import_load_observe_and_forget_preserve_visibility_and_initialization ... ok
+test contact_policy::observations::tests::history_reopens_in_update_order_and_reclaims_the_oldest_observation ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 754 filtered out; finished in 0.04s
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Background command completed (exit 2): /bin/zsh -lc "python3 - <<'PY'
+from pathlib import Path
+p=Path('src-tauri/src/marketplace/sources.rs')
+s=p.read_text().replace('fn prepare_update(path: &Path, operation: Operation) -> Result<(Option<V...
+
+Output tail:
+...n stage (721s queued)
+[validation:rust-focused] waiting for another validation stage (751s queued)
+[validation:rust-focused] waiting for another validation stage (781s queued)
+[validation:rust-focused] waiting for another validation stage (811s queued)
+[validation:rust-focused] waiting for another validation stage (841s queued)
+[validation:rust-focused] waiting for another validation stage (871s queued)
+[validation:rust-focused] waiting for another validation stage (901s queued)
+[validation:rust-focused] waiting for another validation stage (931s queued)
+[validation:rust-focused] waiting for another validation stage (961s queued)
+[validation:rust-focused] waiting for another validation stage (991s queued)
+[validation:rust-focused] waiting for another validation stage (1022s queued)
+[validation:rust-focused] waiting for another validation stage (1052s queued)
+Stage inputs changed while waiting for validation (tool/configuration identity or observed edit)
+make: *** [test-focused] Error 1
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on b6dcb5d:
+  - codecov/patch https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on b6dcb5d:
+  - codecov/patch https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- 1 new comment:
+  - codecov: "## [Codecov](https://app.codecov.io/gh/OctopusGarage/mesh-talk/pull/405?dropdown=coverage&src=pr&el=h1&utm_medium=referral&utm_source=github&utm_content=comment&utm_campaign=pr+comments&utm_term=Oc..." https://github.com/OctopusGarage/mesh-talk/pull/405#issuecomment-7417124539
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- All 30 required checks passed on b6dcb5d.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on b6dcb5d:
+  - macOS remaining tests (1/2) (cancelled) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145265096176
+  - checks (macos-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145278223910
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- All 30 required checks passed on b6dcb5d.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Background command completed (exit 0): /bin/zsh -lc "git status -sb && cat >> crates/mesh-talk-core/src/node/files/export.rs <<'EOF'
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+
+    #[test]
+    fn recovery_rejects_foreign_staging_...
+
+Output tail:
+...g itoa v1.0.15
+   Compiling fallible-iterator v0.3.0
+   Compiling memchr v2.7.5
+   Compiling fallible-streaming-iterator v0.1.9
+   Compiling ppv-lite86 v0.2.21
+   Compiling tar v0.4.46
+   Compiling image v0.25.10
+   Compiling argon2 v0.5.3
+   Compiling mesh-talk-protocol v0.4.6 (/Users/kingsonwu/.t3/worktrees/mesh-talk/t3-94ac1090-a10abfdf92e497d3/crates/mesh-talk-protocol)
+   Compiling clap v4.6.7
+   Compiling mesh-foundation-blob v0.1.0-alpha.7
+   Compiling uuid v1.29.2
+   Compiling base64 v0.23.1
+   Compiling rand_chacha v0.10.0
+   Compiling pbkdf2 v0.12.2
+   Compiling rusqlite v0.42.0
+   Compiling mesh-talk-core v0.4.6 (/Users/kingsonwu/.t3/worktrees/mesh-talk/t3-94ac1090-a10abfdf92e497d3/crates/mesh-talk-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 23m 03s
+     Running unittests src/lib.rs (target/debug/deps/mesh_talk_core-8762e40b329346c1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3785 filtered out; finished in 0.00s
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- All 32 required checks passed on b6dcb5d.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on b6dcb5d:
+  - macOS remaining tests (1/2) (cancelled) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145278892708
+  - checks (macos-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145288119252
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- All 32 required checks passed on b6dcb5d.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on b6dcb5d:
+  - macOS remaining tests (1/2) (cancelled) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145288923984
+  - checks (macos-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145298304683
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- All 32 required checks passed on b6dcb5d.
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on b6dcb5d:
+  - checks (macos-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145312236627
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
+
+---
+
+看看是不是参考在下一个pr进行优化，直接提交到下一个要处理的pr，这样当前pr不用全部重跑，{"endpoint":"/repos/OctopusGarage/mesh-talk/actions/runs/47388914039/jobs","page":1,"perPage":100,"repo":"","task":"Find the failing job details and logs context for job 145312751810","userQuery":"Please find a solution for this failing job. Use the logs, job definition, and any referenced files where the failure occurred."}The failing text identifies the macOS partial-rerun attempt resolver, but the HTTP 502 means the `gh api` response may be malformed or interrupted. I’m tracing the parser and resolver code now to see whether it can safely handle a failed/unexpected response.I found the failure is in the macOS attempt resolver, not a build/test failure. The logs show `gh api` returned HTTP 502, and the piped Node parser then dereferenced missing job data (`job.name`). The resolver must tolerate transient GitHub API failures and malformed/partial paginated payloads instead of crashing on `undefined`.The failure is in macOS partial-rerun artifact resolution, not a compile/test failure. `gh api` returned HTTP 502 while the collector was identifying successful shard attempts, and the Node resolver then dereferenced a missing job object.
+
+The failing step is **“Resolve successful shard attempts on partial reruns”** in `checks-macos`.
+
+Root cause:
+- `gh api --paginate --slurp` received GitHub API HTTP 502.
+- Its output was empty/invalid.
+- `macShardAttempts()` in `scripts/ci/windows-coverage.mjs:1472-1495` then encountered a missing job, causing `Cannot read properties of undefined (reading 'name')`.
+
+Fix this as a transient API failure by retrying the jobs API call before parsing. Add retries and validate the JSON pages:
+
+```yaml
+- name: Resolve successful shard attempts on partial reruns
+  if: ${{ steps.scope.outputs.full == 'true' && github.run_attempt != '1' }}
+  env:
+    GH_TOKEN: ${{ github.token }}
+  run: |
+    set -euo pipefail
+    for attempt in 1 2 3; do
+      if gh api --paginate --slurp \
+        "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+        > "$RUNNER_TEMP/macos-jobs.json"; then
+        break
+      fi
+      echo "GitHub jobs API failed (attempt $attempt); retrying..." >&2
+      sleep $((attempt * 5))
+    done
+
+    test -s "$RUNNER_TEMP/macos-jobs.json"
+
+    node scripts/ci/windows-coverage.mjs resolve-macos-attempts \
+      < "$RUNNER_TEMP/macos-jobs.json" >> "$GITHUB_ENV"
+```
+
+Change the Node mode to read stdin defensively, so API or schema failures produce a clear error instead of `.name`:
+
+```javascript
+export function macShardAttempts(pages, env) {
+  assert.ok(Array.isArray(pages), "GitHub jobs response must be a JSON array");
+  const producer = Number(
+    archiveProducerAttempt(env, "MESH_MACOS_PRODUCER_ATTEMPT"),
+  );
+  const current = Number(env.GITHUB_RUN_ATTEMPT);
+  const jobs = pages.flatMap(page => {
+    assert.ok(page && Array.isArray(page.jobs), "Invalid GitHub jobs API page");
+    return page.jobs;
+  });
+
+  // Existing shard resolution logic...
+}
+```
+
+Also make the workflow wait until each macOS consumer job appears in the API response. GitHub API pagination can briefly lag completed jobs. The resolver should include an explicit retry loop around artifact resolution rather than failing on the first missing candidate:
+
+```javascript
+const candidates = jobs.filter(job => job?.name === name);
+assert.ok(candidates.length > 0, `Missing jobs for ${name}`);
+```
+
+For an immediate recovery, rerun the failed job or rerun the workflow with the API call fix. The 502 is upstream/transient; no source-code test failure is visible in the available log.
+
+---
+
+Update on pull request #405 (https://github.com/OctopusGarage/mesh-talk/pull/405), which T3 Code is watching for you:
+- Checks failed on b6dcb5d:
+  - checks (macos-latest) https://github.com/OctopusGarage/mesh-talk/actions/runs/47388914039/job/145490277486
+
+Look into each item and act on it as your task requires. This PR stays linked and watched, so do not link, watch, or list it again. End your turn when you are done, and T3 Code wakes you on the next change. When you hand the work back to the user, call unwatch_pull_request first so the thread returns to their inbox.
