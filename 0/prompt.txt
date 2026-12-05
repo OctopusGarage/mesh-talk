@@ -1,0 +1,95 @@
+基于origin/main， 对整个app进行以下评估和优化：
+
+/impeccable layout 调间距和排版
+/impeccable typeset 改字体和层级
+/impeccable distill 把多余的东西砍掉
+/impeccable polish 上线前最后打磨
+/impeccable critique 打分挑毛病
+
+analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+Impeccable 的 critique 流程要求先征得同意，才能让两个子代理独立评审视觉设计和测试证据。可以使用两个子代理吗？
+可以，独立评审
+
+---
+
+continue
+
+---
+
+Background command completed (exit 1): /bin/zsh -lc 'taskdir=$(cat /tmp/mesh-design-verify-dir)
+git ls-tree -r --name-only origin/main docs/help | while IFS= read -r item; do mkdir -p "$taskdir/$(dirname "$item")" && git show "origin/main:...
+
+---
+
+全面仔细复核和优化一下，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+这个也很丑，优化一下UI吧，太粗糙了，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+[Attached image "Screenshot 2026-12-04 at 14.03.55.png" is saved at: /Users/kingsonwu/.t3/userdata/attachments/908ebee8-dea8-4768-8318-57a679a55561-927be32e-f307-4633-9c4d-de1618f58514.png]
+
+---
+
+特别是appicon那里，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+参考以下，针对整个app看看是否还有什么可以优化的：
+
+## Recommended UI/UX & Design Skills
+
+For building polished, professional products across **Web, Desktop, and Mobile**, these open-source projects are worth considering. Only projects with **1,000+ GitHub Stars** are included.
+
+| Project | Stars | Focus |
+|---|---:|---|
+| [Impeccable](https://github.com/pbakaus/impeccable) | 77.7k+ | Design, critique, audit, polish, accessibility, responsive UI |
+| [Taste-Skill](https://github.com/Leonxlnx/taste-skill) | 87.8k+ | Visual taste, design direction, typography, spacing, anti-AI-slop |
+| [Emil Kowalski / skills](https://github.com/emilkowalski/skills) | 44k+ | Interaction, animation, motion, prototyping, Apple design |
+| [gstack](https://github.com/garrytan/gstack) | 130k+ | Design consultation, design review, visual QA, iterative verification |
+| [UI/UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) | 133k+ | UI/UX, design systems, typography, color, accessibility |
+| [ibelick / ui-skills](https://github.com/ibelick/ui-skills) | 9.4k+ | Design engineering, UI audit, motion, accessibility, interface quality |
+| [Make Interfaces Feel Better](https://github.com/jakubkrehel/make-interfaces-feel-better) | 3.6k+ | Micro-interactions, typography, icons, alignment, shadows, hit areas |
+| [Claude Code](https://github.com/anthropics/claude-code) — `frontend-design` | 149k+ | Distinctive frontend design, typography, visual direction, animation |
+
+### Suggested combination
+
+```text
+UI/UX Pro Max
+    → UX / Design System / Design Patterns
+
+Taste-Skill
+    → Visual Direction / Anti-AI-Slop
+
+Emil Kowalski
+    → Motion / Interaction / Animation
+
+Impeccable
+    → Design Critique / Audit / Polish
+
+ibelick/ui-skills
+    → Design Engineering / UI Quality / Accessibility
+
+gstack
+    → Design Review / Visual QA / Iterative Verification
+
+Make Interfaces Feel Better
+    → Micro-level Visual Polish
+
+Claude Code / frontend-design
+    → Distinctive Frontend Visual Design
+
+---
+
+看看docs下的周期性执行的goal的文档，整理一下我们做的事情，同样整理一个专业可靠的提示词，新增在里面，用于后续周期性优化app的UI，UX等等，打磨优化等等，analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+看看当前还是否需要继续优化，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+验证完，没其他问题就提交推送，analyze；analyze；analyze；analyze；analyze；
