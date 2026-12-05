@@ -192,6 +192,8 @@ const PICKUP_TIMEOUT_MS = 45_000;
 // Two bounded relay submissions with one directory renewal between them.
 const ANSWER_PUBLICATION_TIMEOUT_MS = 30_000;
 const PICKUP_RETRY_MS = 6_000;
+// Two bounded submissions, directory renewal and a return receipt on a cold route.
+const OFFER_DELIVERY_TIMEOUT_MS = 45_000;
 // Allow one office directory renewal before retrying an unacknowledged offer.
 const OFFER_RETRY_MS = 6_000;
 // Same enrollment budget as the node account device index.
@@ -674,7 +676,10 @@ export const useCalls = create<CallState>((set, get) => {
         });
         // The ringing deadline covers the first delivery and any directory renewal.
         outgoingOffered = true;
-        armConnectTimeout("outgoing ringing");
+        armConnectTimeout(
+          "offer delivery",
+          currentDeviceIds ? OFFER_DELIVERY_TIMEOUT_MS : CONNECT_TIMEOUT_MS,
+        );
         const offered = new Set(ringingPeers);
         const publishing = new Set<string>();
         const stillRinging = () =>

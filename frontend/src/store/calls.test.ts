@@ -1461,6 +1461,44 @@ describe("call deadlines cancel remote ringing", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(useCalls.getState().phase).toBe("idle");
   });
+  it("allows a cold directory retry and its return receipt before starting the ring deadline", async () => {
+    const devices = ["mac", "windows"];
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: devices },
+        false,
+        () => devices,
+      );
+    const callId = useCalls.getState().callId;
+    await vi.advanceTimersByTimeAsync(26_000);
+    useCalls.getState().onSignal({
+      from: "mac",
+      payload: JSON.stringify({ callId, kind: "ringing" }),
+    });
+    expect(useCalls.getState()).toMatchObject({
+      phase: "outgoing",
+      remoteRinging: true,
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(useCalls.getState().phase).toBe("idle");
+  });
+  it("retires an unacknowledged account invitation at its delivery deadline", async () => {
+    const devices = ["mac"];
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: devices },
+        false,
+        () => devices,
+      );
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      failureKind: "timeout",
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("outgoing timeout cancels every still-ringing device", async () => {
     await useCalls
       .getState()

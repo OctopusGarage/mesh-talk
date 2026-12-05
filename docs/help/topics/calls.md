@@ -78,7 +78,7 @@ signaling requires current directory participation and permission to send and
 receive through the offices. A mailbox-only or legacy route cannot ring a
 device. **Check connection** opens the connection troubleshooting view. The
 caller sees **Ringing** after a supporting destination device acknowledges the
-invitation. If the return route is temporarily unavailable during pickup, the
+invitation. On a cold route, the caller allows up to 45 seconds for invitation delivery and its first acknowledgment. The first acknowledgment starts a separate 20-second wait on the caller. If the return route is temporarily unavailable during pickup, the
 answering device can resend its prepared answer once while the call is active.
 Hanging up cancels the retry. Media connectivity is checked separately.
 

@@ -2469,7 +2469,7 @@
             "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
           },
           {
-            "name": "Outgoing offers select the currently reachable devices of the intended account after media preparation. During ringing, newly reachable siblings may receive the live offer and unacknowledged offers may retry once. Pickup or termination retires both paths. Calling requires a direct or negotiated live signaling route. Unknown legacy routes remain attemptable. A current call may gather trusted site ICE candidates, and both peers must negotiate a usable media path. Cancellation releases capture and discards credentials returned for a retired call.",
+            "name": "Outgoing offers select the currently reachable devices of the intended account after media preparation. During ringing, newly reachable siblings may receive the live offer and unacknowledged offers may retry once. The offer delivery deadline covers a cold directory retry and its return receipt. The first acknowledgment starts a separate ringing deadline. Pickup or termination retires both paths. Calling requires a direct or negotiated live signaling route. Unknown legacy routes remain attemptable. A current call may gather trusted site ICE candidates, and both peers must negotiate a usable media path. Cancellation releases capture and discards credentials returned for a retired call.",
             "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
           }
         ]
