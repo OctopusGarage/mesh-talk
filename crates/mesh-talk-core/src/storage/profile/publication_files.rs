@@ -293,7 +293,8 @@ pub(super) fn publish_absent(source: &Path, target: &Path) -> Result<(), LogErro
             unsafe { libc::renamex_np(source.as_ptr(), target.as_ptr(), libc::RENAME_EXCL) };
         #[cfg(any(target_os = "linux", target_os = "android"))]
         let result = unsafe {
-            libc::renameat2(
+            libc::syscall(
+                libc::SYS_renameat2,
                 libc::AT_FDCWD,
                 source.as_ptr(),
                 libc::AT_FDCWD,
