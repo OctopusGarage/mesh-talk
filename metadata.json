@@ -3,7 +3,7 @@
   "checkpoint_id": "01M928PKP6E2RA9GE2GX2JY958",
   "strategy": "manual-commit",
   "branch": "docs/clarify-dm-relay-custody",
-  "checkpoints_count": 81,
+  "checkpoints_count": 82,
   "files_touched": [
     ".gitignore"
   ],
@@ -42,14 +42,21 @@
       "compact_transcript": "/4/transcript.jsonl",
       "content_hash": "/4/content_hash.txt",
       "prompt": "/4/prompt.txt"
+    },
+    {
+      "metadata": "/5/metadata.json",
+      "transcript": "/5/full.jsonl",
+      "compact_transcript": "/5/transcript.jsonl",
+      "content_hash": "/5/content_hash.txt",
+      "prompt": "/5/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 380207,
+    "input_tokens": 401547,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 57272832,
-    "output_tokens": 41074,
-    "api_call_count": 340
+    "cache_read_tokens": 57867520,
+    "output_tokens": 42515,
+    "api_call_count": 360
   },
   "redaction": {
     "replacements": 6434,

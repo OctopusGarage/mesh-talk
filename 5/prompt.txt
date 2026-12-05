@@ -1,0 +1,8 @@
+.pi/extensions/entire
+.entire
+
+不应该提交的吧，清理干净吧，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+commit and push
