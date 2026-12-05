@@ -1,0 +1,32 @@
+.pi/extensions/entire
+.entire
+
+不应该提交的吧，清理干净吧，analyze；analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+commit and push
+
+---
+
+.config 这是啥，是不是也要清理，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+Background command completed (exit 128): /bin/zsh -lc 'git commit -m "chore: stop tracking local Entire files" && git push'
+
+Output tail:
+Structural standards: pass; 1323 source inputs, 203 contracts
+structural standards only; no correctness or acceptance certification
+Syntax checked 0 changed worktree source files.
+Source checks passed. Run affected tests before opening a PR.
+[docs/clarify-dm-relay-custody 8ff085ac] chore: stop tracking local Entire files
+ 4 files changed, 4 insertions(+), 161 deletions(-)
+ delete mode 100644 .entire/.gitignore
+ delete mode 100644 .entire/settings.json
+ delete mode 100644 .pi/extensions/entire/index.ts
+[entire] Pushing 1 checkpoint ref(s) to origin....................................................................
+[entire] Checkpoint ref push failed; retrying 1 ref(s) individually........ pushed 1 of 1
+Connection to ssh.github.com closed by remote host.
+send-pack: unexpected disconnect while reading sideband packet
+fatal: the remote end hung up unexpectedly
