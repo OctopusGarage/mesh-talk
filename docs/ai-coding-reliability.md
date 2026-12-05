@@ -2878,6 +2878,12 @@ qualifies real accept-and-close behavior, joins its unavailable-endpoint owner,
 then hands the same listener to the cold application without changing its
 confirmation budget.
 
+When an interaction opens a policy-bound channel during startup, exercise it
+while the saved settings still differ from the runtime defaults. Let the
+[settings owner](../src-tauri/src/settings.rs) finish the guarded policy change
+before opening the channel. Verify that a concurrent lock, owner replacement
+or newer revision still prevents disclosure.
+
 A direct protocol fixture must own its cold-start preconditions. Starting every
 background repair loop can negotiate or import the claimed first request before
 the explicit operation and consume its transport capacity. Reuse the bounded

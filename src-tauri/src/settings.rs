@@ -805,6 +805,35 @@ async fn apply_relay_settings(
     Ok(())
 }
 
+/// A saved origin-sharing change invalidates every channel from the previous
+/// privacy generation. Finish its authorized startup application before a
+/// pinned-office call opens a Noise channel for its TURN request.
+pub(crate) async fn prepare_call_relay(
+    admission: &RuntimeAdmission,
+    state: &SettingsState,
+    node: &Arc<mesh_talk_core::node::Node>,
+) -> Result<(), CommandError> {
+    let current = |runtime: &mesh_talk_core::node::NodeRuntime| {
+        let settings = state.get_for_owner(admission.lease().owner())?;
+        if !Arc::ptr_eq(node, &runtime.handle())
+            || !settings.calls_enabled
+            || settings.physical_lan_only
+        {
+            return Err(CommandError::Authorization(
+                "Call configuration is unavailable".into(),
+            ));
+        }
+        Ok(node.origin_sharing_enabled() == settings.origin_sharing_enabled)
+    };
+    if !admission.with_runtime(current).await? {
+        apply_startup_settings(admission.clone(), state.clone()).await?;
+        if !admission.with_runtime(current).await? {
+            return Err(CommandError::Authorization("Call settings changed".into()));
+        }
+    }
+    Ok(())
+}
+
 /// Startup shares the same application serialization and commit authority as saves.
 pub(crate) async fn apply_startup_settings(
     admission: RuntimeAdmission,
@@ -2353,6 +2382,26 @@ mod tests {
                 change == "current",
                 "origin disclosure policy for {change}"
             );
+            if change == "current" {
+                // A newly published runtime still has the conservative default
+                // when the owner starts their first call.
+                state
+                    .update_for_owner(
+                        "settings-owner",
+                        AppSettings {
+                            calls_enabled: true,
+                            origin_sharing_enabled: true,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                handle.set_origin_sharing_enabled(false).await;
+                prepare_call_relay(&admission, &state, &handle)
+                    .await
+                    .unwrap();
+                assert!(handle.origin_sharing_enabled());
+                assert!(!handle.physical_lan_only());
+            }
             node.0.write().await.take().unwrap().stop().await;
         }
     }

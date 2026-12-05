@@ -25,6 +25,7 @@
           "filters": [
             "call_ice_config_scopes_",
             "registered_call_ice_config_requires_an_unlocked_session",
+            "startup_relay_policy_rejects_authority_or_revision_change_during_policy_wait",
             "chat_commands::models::tests::"
           ]
         }

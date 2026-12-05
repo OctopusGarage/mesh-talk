@@ -93,6 +93,7 @@ pub async fn call_ice_servers(
         (None, Some(office)) => {
             let (office, hint) =
                 parse_turn_office(office.to_str().ok_or_else(invalid_ice_config)?)?;
+            crate::settings::prepare_call_relay(&admission, &settings, &node).await?;
             if let Some(endpoint) = hint {
                 let configuration = settings.inner().clone();
                 admission
