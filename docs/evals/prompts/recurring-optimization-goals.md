@@ -1,6 +1,16 @@
 # Recurring optimization goals
 
-When engineering time or tokens are available, choose one item and paste its goal into a new session. Add a branch, deployment scope or time budget when the run calls for one.
+Choose one outcome for the run and copy its prompt into a new session. Add a target branch, time budget or deployment scope when relevant.
+
+| If the question is about… | Start here |
+| --- | --- |
+| Relay CPU, disk activity or connection churn | [Post-office performance](#post-office-performance) |
+| Desktop responsiveness, battery or idle cost | [Desktop app performance](#desktop-app-performance) |
+| Which repository should own a communication mechanism | [Mesh Foundation SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) |
+| How many places must change to update one behavior | [Codebase architecture and module depth](#codebase-architecture-and-module-depth) |
+| Whether a reader can follow a guide successfully | [Documentation accuracy and usability](#documentation-accuracy-and-usability) |
+| Whether assistants recommend Mesh-Talk accurately | [Public discovery](#improve-discovery-in-ai-assistants-geo) |
+| Why a PR takes too long to produce trustworthy feedback | [CI feedback time and reliability](#ci-feedback-time-and-reliability) |
 
 ## Post-office performance
 
@@ -48,6 +58,19 @@ Trace each selected path from its production entry point through the application
 4. Can a maintainer change or extract the mechanism in isolation? Trace dependencies, authorization, resource limits and commit or cancellation ownership where relevant. Identify the smallest useful boundary change and the test that would detect a regression.
 
 Report findings in priority order with source locations, the ownership decision and the evidence for it. For a proposed transfer, name the affected compatibility and failure cases and the consumer test selector that reaches the operation. Follow the cross-repository acceptance procedure in the owning guide when validating a candidate. Distinguish executed checks from proposed checks. If the evidence supports the current division, record why and finish. Keep run-specific findings in the session or ignored evaluation output.
+```
+
+## Codebase architecture and module depth
+
+Use this prompt for a fresh architecture assessment of the current checkout.
+
+```text
+Assess the architecture of the project as it exists today. Give it a score out of 100 and identify which improvements, if any, would be worth making.
+
+1. Record the revision and working-tree state. Use the project's domain vocabulary and design decisions to map its main modules, production entry points and dependencies.
+2. Sample representative user flows and areas where changes span multiple modules. Trace success and failure or recovery through real callers. Identify decisions that callers must repeat and modules that already hide complexity well.
+3. Award up to 20 points each for module depth, change locality, reuse across callers, seams supported by real adapters, and testing through public interfaces. Explain each score with evidence from the current source.
+4. Report the total, the paths examined and any material gaps. Rank worthwhile improvements by impact and effort. For each, cite the relevant code, explain what would become easier to change, and name a behavior that would verify the improvement. If the current design is sufficient, explain why.
 ```
 
 ## Documentation accuracy and usability
@@ -102,5 +125,5 @@ See [CI maintenance](../../ci-maintenance.md) and the [validation feedback loop]
 ## Template for future items
 
 ```text
-Set a goal to improve [component and user-visible outcome] under [representative workload]. Follow [owning guide]. Measure [baseline and acceptance thresholds], trace the largest confirmed cost, and verify any fix against [correctness and recovery checks]. Finish when [measurable stopping condition]. Report comparable evidence and the next step for any unresolved gap.
+Set a goal to improve [outcome] for [users or callers] under [representative conditions]. Follow [owning guide]. Establish [baseline] and use [acceptance criteria] to decide whether a change is warranted. Verify changes through [normal entry point and recovery case]. Finish when [observable stopping condition]. Record the evidence and the next question for a repeat run.
 ```

@@ -211,16 +211,14 @@ export function ConversationView() {
       return {
         protection: snapshot.protection,
         onAccepted: (batch) => {
-          if (
-            (useDrafts.getState().texts[key] ?? "") ||
-            (!batch && (attachmentDraftCounts.current.get(draftKey) ?? 0) > 0)
-          )
+          if (!batch && (attachmentDraftCounts.current.get(draftKey) ?? 0) > 0)
             return;
-          if (!snapshot.accept()) return;
+          const applyIf = snapshot.accept();
+          if (!applyIf) return;
           setProtectionReset((previous) => ({
             key: draftKey,
             n: (previous?.n ?? 0) + 1,
-            applyIf: () => !useDrafts.getState().protections[key],
+            applyIf,
           }));
         },
       };
@@ -1169,13 +1167,12 @@ export function ConversationView() {
                     ),
                   )
                   ?.then((result) => {
-                    if (result.cleared)
+                    const applyIf = result.applyClear;
+                    if (applyIf)
                       setAcceptedClear((previous) => ({
                         key: draftKey,
                         n: (previous?.n ?? 0) + 1,
-                        applyIf: () =>
-                          (useDrafts.getState().texts[key] ?? "") === "" &&
-                          !useDrafts.getState().protections[key],
+                        applyIf,
                       }));
                     return result.accepted;
                   }) ?? false)

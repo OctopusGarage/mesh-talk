@@ -64,6 +64,7 @@ mod delivery_runtime;
 #[cfg(test)]
 mod delivery_runtime_tests;
 pub(crate) mod delivery_store;
+pub use delivery_store::REQUEST_RETRY_WINDOW_DAYS;
 pub(crate) mod discovery_origin;
 pub(crate) mod dm;
 pub(crate) mod dm_envelope;
