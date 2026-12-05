@@ -451,46 +451,50 @@ describe("call lifetime", () => {
     });
   });
 
-  it("a late answer rejection cannot end a newer incoming call", async () => {
-    let rejectAnswer!: (error: unknown) => void;
-    class RejectingPc extends FakePc {
-      setRemoteDescription = vi.fn(
-        () =>
-          new Promise<void>((_, reject) => {
-            rejectAnswer = reject;
-          }),
+  it.each([false, true])(
+    "a late answer rejection cannot end a newer incoming call (reuse id: %s)",
+    async (reuseId) => {
+      let rejectAnswer!: (error: unknown) => void;
+      class RejectingPc extends FakePc {
+        setRemoteDescription = vi.fn(
+          () =>
+            new Promise<void>((_, reject) => {
+              rejectAnswer = reject;
+            }),
+        );
+      }
+      vi.stubGlobal(
+        "RTCPeerConnection",
+        RejectingPc as unknown as typeof RTCPeerConnection,
       );
-    }
-    vi.stubGlobal(
-      "RTCPeerConnection",
-      RejectingPc as unknown as typeof RTCPeerConnection,
-    );
-    await useCalls.getState().startCall(
-      {
-        name: "Bob",
-        accountId: "bob",
-        deviceIds: ["bob-device"],
-      },
-      false,
-    );
-    const oldId = useCalls.getState().callId!;
-    useCalls.getState().onSignal({
-      from: "bob-device",
-      payload: JSON.stringify({ callId: oldId, kind: "answer", sdp: "BAD" }),
-    });
-    useCalls.getState().teardown();
-    useCalls.getState().onSignal(offer("carol", "new"));
+      await useCalls.getState().startCall(
+        {
+          name: "Bob",
+          accountId: "bob",
+          deviceIds: ["bob-device"],
+        },
+        false,
+      );
+      const oldId = useCalls.getState().callId!;
+      useCalls.getState().onSignal({
+        from: "bob-device",
+        payload: JSON.stringify({ callId: oldId, kind: "answer", sdp: "BAD" }),
+      });
+      useCalls.getState().teardown();
+      const nextId = reuseId ? oldId : "new";
+      useCalls.getState().onSignal(offer("carol", nextId));
 
-    rejectAnswer(new Error("old answer rejected"));
-    await flush();
+      rejectAnswer(new Error("old answer rejected"));
+      await flush();
 
-    expect(useCalls.getState()).toMatchObject({
-      phase: "incoming",
-      callId: "new",
-      peerId: "carol",
-      error: null,
-    });
-  });
+      expect(useCalls.getState()).toMatchObject({
+        phase: "incoming",
+        callId: nextId,
+        peerId: "carol",
+        error: null,
+      });
+    },
+  );
 
   it("a current answer rejection ends the failed call", async () => {
     class RejectingPc extends FakePc {
@@ -950,6 +954,75 @@ describe("multi-device fan-out", () => {
     }
   });
 
+  it.each([false, true])(
+    "limits initial invitations to 64 distinct devices (live roster: %s)",
+    async (live) => {
+      const unique = Array.from({ length: 70 }, (_, i) => `device-${i}`);
+      const devices = [unique[0], ...unique];
+      await useCalls
+        .getState()
+        .startCall(
+          { ...target, deviceIds: devices },
+          false,
+          live ? () => devices : undefined,
+        );
+      observeCallPeerRoster([]);
+      expect(signals("offer").map(([, args]) => args.target)).toEqual(
+        unique.slice(0, 64),
+      );
+    },
+  );
+
+  it("does not open capture or grant contact permission without a reachable device", async () => {
+    await useCalls.getState().startCall({ ...target, deviceIds: [] }, false);
+    expect(useCalls.getState().phase).toBe("idle");
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("uses the same device budget for later roster updates", async () => {
+    const devices = Array.from({ length: 63 }, (_, i) => `device-${i}`);
+    await useCalls
+      .getState()
+      .startCall({ ...target, deviceIds: devices }, false, () => devices);
+    devices.push("new-device", "over-budget");
+    observeCallPeerRoster([]);
+    expect(signals("offer").map(([, args]) => args.target)).toEqual(
+      devices.slice(0, 64),
+    );
+  });
+
+  it("releases capture without sending an offer when the account loses its last route during preparation", async () => {
+    await useCalls.getState().startCall(target, false, () => []);
+    expect(signals("offer")).toHaveLength(0);
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      localStream: null,
+      endedReason: "failed",
+    });
+  });
+
+  it("does not redial a departed device when its directory lease is renewed", async () => {
+    vi.useFakeTimers();
+    try {
+      let devices = ["d1"];
+      await useCalls
+        .getState()
+        .startCall({ ...target, deviceIds: devices }, false, () => devices);
+      devices = [];
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(signals("offer")).toHaveLength(1);
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        localStream: null,
+        endedReason: "failed",
+      });
+    } finally {
+      useCalls.getState().teardown();
+      vi.useRealTimers();
+    }
+  });
+
   it("rings EVERY device of the account", async () => {
     await useCalls.getState().startCall(target, true);
     const rung = invoke.mock.calls
@@ -1325,6 +1398,41 @@ describe("non-trickle ICE preparation ownership", () => {
   };
 
   for (const kind of ["offer", "answer"] as const) {
+    for (const outcome of ["resolve", "reject"] as const) {
+      it(`ignores stale ${kind} capture on ${outcome} when a replacement reuses the call id`, async () => {
+        const stop = vi.fn();
+        const stream = {
+          getTracks: () => [{ stop }],
+          getVideoTracks: () => [],
+        };
+        let settle!: () => void;
+        getUserMedia.mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              settle = () =>
+                outcome === "resolve"
+                  ? resolve(stream)
+                  : reject(new Error("cancelled"));
+            }),
+        );
+        const pending = begin(kind);
+        const callId = replaceCurrentCall();
+        settle();
+        await pending;
+        expect(useCalls.getState()).toMatchObject({
+          phase: "incoming",
+          peerId: "carol",
+          callId,
+          localStream: null,
+          error: null,
+        });
+        expect(getUserMedia).toHaveBeenCalledTimes(1);
+        expect(stop).toHaveBeenCalledTimes(outcome === "resolve" ? 1 : 0);
+        expect(peers).toHaveLength(0);
+        expect(vi.getTimerCount()).toBe(1);
+      });
+    }
+
     it(`retires ${kind} after native local-description completion but before its continuation`, async () => {
       let finishDescription!: () => void;
       class DeferredDescriptionPc extends GatheringPc {
@@ -1502,6 +1610,26 @@ describe("call deadlines cancel remote ringing", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(useCalls.getState().phase).toBe("idle");
   });
+  it("preserves the original ringing deadline after its first acknowledging device declines", async () => {
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: ["d1", "d2"] },
+        false,
+      );
+    const callId = useCalls.getState().callId;
+    const signal = (from: string, fields: object) =>
+      useCalls
+        .getState()
+        .onSignal({ from, payload: JSON.stringify({ callId, ...fields }) });
+    signal("d1", { kind: "ringing" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    signal("d1", { kind: "bye", reason: "decline" });
+    signal("d2", { kind: "ringing" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(useCalls.getState().phase).toBe("idle");
+  });
+
   it("allows a cold directory retry and its return receipt before starting the ring deadline", async () => {
     const devices = ["mac", "windows"];
     await useCalls

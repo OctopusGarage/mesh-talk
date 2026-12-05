@@ -585,6 +585,7 @@
         "docs/evals/local-agent-access-ai-eval-suite.json",
         "docs/evals/linked-device-sync-ai-eval-suite.json",
         "docs/evals/person-presence-ai-eval-suite.json",
+        "docs/evals/personal-calls-ai-eval-suite.json",
         "docs/evals/protected-messages-ai-eval-suite.json",
         "docs/evals/scheduled-work-ai-eval-suite.json",
         "docs/evals/tray-menu-ai-eval-suite.json",

@@ -92,8 +92,7 @@ export interface CallTarget {
   name: string;
   /** The account being called (for the glyph + display). */
   accountId: string;
-  /** Every discovered device of that account. We ring them ALL; the first to answer wins
-   * and the rest are cancelled — a contact signed in on several devices rings everywhere. */
+  /** Discovered devices for this account. Up to 64 distinct devices can ring per call. */
   deviceIds: string[];
 }
 
@@ -152,7 +151,7 @@ interface CallState {
 // Non-reactive engine handles (one call at a time), kept out of store state so they don't
 // trigger re-renders and so we never serialize a live RTCPeerConnection.
 let pc: RTCPeerConnection | null = null;
-let pcPreparation: AbortController | null = null;
+let callPreparation: AbortController | null = null;
 // Each incoming offer owns a distinct binding. Accept transfers that same object
 // to the connection and retained snapshot, so a later ringing offer cannot rebind it.
 type IncomingPeer = { deviceId: string; accountId: string | null };
@@ -200,6 +199,15 @@ const OFFER_RETRY_MS = 6_000;
 const MAX_RINGING_DEVICES = 64;
 const MAX_PICKUP_ATTEMPTS = 3;
 
+function initialRingingDevices(devices: string[]): string[] {
+  const unique = new Set<string>();
+  for (const device of devices) {
+    unique.add(device);
+    if (unique.size === MAX_RINGING_DEVICES) break;
+  }
+  return [...unique];
+}
+
 function send(target: string, msg: Signal): Promise<void> {
   return calls.signal(target, JSON.stringify(msg)).catch(() => {});
 }
@@ -213,6 +221,7 @@ function stopStream(s: MediaStream) {
  * getUserMedia can't open video). Throws only if even audio can't be captured. */
 async function getLocalMedia(
   video: boolean,
+  signal: AbortSignal,
 ): Promise<{ stream: MediaStream; hasVideo: boolean }> {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
@@ -220,7 +229,8 @@ async function getLocalMedia(
       video,
     });
     return { stream, hasVideo: stream.getVideoTracks().length > 0 };
-  } catch {
+  } catch (error) {
+    if (signal.aborted) throw error;
     // Fall back to audio-only (no camera, or a webview that can't open video).
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     return { stream, hasVideo: false };
@@ -299,14 +309,14 @@ export const useCalls = create<CallState>((set, get) => {
       )?.sender;
   }
 
+  function beginPreparation(): AbortSignal {
+    callPreparation = new AbortController();
+    return callPreparation.signal;
+  }
+
   /** Build a peer connection wired to surface the remote stream + connection state. */
-  function newPc(iceServers: RTCIceServer[]): {
-    conn: RTCPeerConnection;
-    signal: AbortSignal;
-  } {
+  function newPc(iceServers: RTCIceServer[]): RTCPeerConnection {
     const conn = new RTCPeerConnection({ iceServers });
-    const preparation = new AbortController();
-    pcPreparation = preparation;
     const callId = get().callId;
     conn.ontrack = (e) => {
       if (get().callId !== callId || pc !== conn) return;
@@ -323,7 +333,7 @@ export const useCalls = create<CallState>((set, get) => {
         end("failed", "failed");
       }
     };
-    return { conn, signal: preparation.signal };
+    return conn;
   }
 
   let stopBoardOwnerWatch: (() => void) | null = null;
@@ -375,6 +385,7 @@ export const useCalls = create<CallState>((set, get) => {
   // Retain only recent authenticated device/call pairs, without an idle timer.
   const retired = new Map<string, number>();
   const acknowledged = new Set<string>();
+  let ringingDeadlineStarted = false;
   function retire(device: string, id: string) {
     const key = JSON.stringify([device, id]);
     retired.delete(key);
@@ -465,6 +476,7 @@ export const useCalls = create<CallState>((set, get) => {
     selectBeforeMedia = false;
     branchOutcome = null;
     acknowledged.clear();
+    ringingDeadlineStarted = false;
     callWhiteboard.close(true);
     if (callWhiteboard.store.getState().phase !== "ended") {
       boardPeer = null;
@@ -474,8 +486,8 @@ export const useCalls = create<CallState>((set, get) => {
     releaseWindow();
     if (connectTimer) clearTimeout(connectTimer);
     connectTimer = null;
-    pcPreparation?.abort();
-    pcPreparation = null;
+    callPreparation?.abort();
+    callPreparation = null;
     if (pc) {
       pc.ondatachannel = null;
       pc.ontrack = null;
@@ -578,7 +590,8 @@ export const useCalls = create<CallState>((set, get) => {
 
     startCall: async (target, video, currentDeviceIds) => {
       if (get().phase !== "idle" || useGroupVoice.getState().active) return;
-      if (target.deviceIds.length === 0) return;
+      const initialDevices = initialRingingDevices(target.deviceIds);
+      if (initialDevices.length === 0) return;
       const owner = useAuth.getState().user?.id;
       if (!owner) return;
       beginWhiteboardOwner();
@@ -588,7 +601,7 @@ export const useCalls = create<CallState>((set, get) => {
       set({
         phase: "outgoing",
         // Use a representative device until the recipient answers on one device.
-        peerId: target.deviceIds[0],
+        peerId: initialDevices[0],
         peerAccountId: target.accountId,
         peerName: target.name,
         callId,
@@ -597,7 +610,7 @@ export const useCalls = create<CallState>((set, get) => {
         error: null,
         failureKind: null,
         retryTarget: {
-          target: { ...target, deviceIds: [...target.deviceIds] },
+          target: { ...target, deviceIds: initialDevices },
           video,
           owner,
           generation: useAuth.getState().generation,
@@ -605,16 +618,16 @@ export const useCalls = create<CallState>((set, get) => {
       });
       if (!canPrepareMedia()) return;
       let captured = false;
-      let preparation: AbortSignal | null = null;
+      const signal = beginPreparation();
       try {
-        const { stream, hasVideo } = await getLocalMedia(video);
+        const { stream, hasVideo } = await getLocalMedia(video, signal);
         captured = true;
         // The user may have hung up / logged out while the camera was opening. If so the
         // call was already torn down; release the capture we just acquired and bail, or it
         // leaks (camera light stays on) and we'd dial peers we abandoned.
-        if (get().callId !== callId || useAuth.getState().user?.id !== owner) {
+        if (signal.aborted || useAuth.getState().user?.id !== owner) {
           stopStream(stream);
-          if (get().callId === callId) end("failed", "failed");
+          if (!signal.aborted) end("failed", "failed");
           return;
         }
         set({ localStream: stream, hasVideo, camOn: hasVideo });
@@ -624,10 +637,9 @@ export const useCalls = create<CallState>((set, get) => {
         // Use a local handle for negotiation so a concurrent cleanup() (which nulls the
         // module `pc`) can't turn these awaits into a null deref.
         const iceServers = await calls.iceServers(owner);
-        if (get().callId !== callId || get().localStream !== stream) return;
+        if (signal.aborted || get().localStream !== stream) return;
         armConnectTimeout("offer preparation");
-        const { conn, signal } = newPc(iceServers);
-        preparation = signal;
+        const conn = newPc(iceServers);
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
         // Keep the remote camera negotiable when local capture falls back to audio.
@@ -653,13 +665,9 @@ export const useCalls = create<CallState>((set, get) => {
         }
         const myName = useAuth.getState().user?.display_name ?? "";
         // Camera permission and ICE gathering may outlive the click-time roster.
-        ringingPeers = [
-          ...new Set(
-            currentDeviceIds
-              ? currentDeviceIds(target.accountId)
-              : target.deviceIds,
-          ),
-        ];
+        ringingPeers = currentDeviceIds
+          ? initialRingingDevices(currentDeviceIds(target.accountId))
+          : [...initialDevices];
         if (!ringingPeers.length) {
           end("failed");
           return;
@@ -738,7 +746,7 @@ export const useCalls = create<CallState>((set, get) => {
       } catch (e) {
         // A cancelled operation can fail after another call owns the shared
         // media/connection. Never tear down that newer call with a stale error.
-        if (preparation?.aborted || get().callId !== callId) return;
+        if (signal.aborted) return;
         if (useAuth.getState().user?.id !== owner) {
           end("failed", "failed");
           return;
@@ -762,22 +770,21 @@ export const useCalls = create<CallState>((set, get) => {
       boardPeer = offer.peer;
       pendingOffer = null;
       if (!canPrepareMedia()) return;
+      const signal = beginPreparation();
       if (offer.selectBeforeMedia) {
         set({ phase: "connecting" });
-        if (!(await requestPickup(peerId, callId)) || get().callId !== callId)
-          return;
+        if (!(await requestPickup(peerId, callId)) || signal.aborted) return;
         armConnectTimeout("answer preparation");
       }
       let captured = false;
-      let preparation: AbortSignal | null = null;
       try {
         // Mirror the caller's media kind so the answer's m-lines match the offer
         // (non-trickle, single-shot — a mismatched track would need renegotiation).
-        const { stream, hasVideo } = await getLocalMedia(offer.video);
+        const { stream, hasVideo } = await getLocalMedia(offer.video, signal);
         captured = true;
         // The caller may have hung up (a `bye` resets us to idle) while the camera was
         // opening. If so, release the capture and bail rather than answering a dead call.
-        if (get().callId !== callId) {
+        if (signal.aborted) {
           stopStream(stream);
           return;
         }
@@ -789,10 +796,9 @@ export const useCalls = create<CallState>((set, get) => {
         });
         armConnectTimeout("site media configuration");
         const iceServers = await calls.iceServers(owner);
-        if (get().callId !== callId || get().localStream !== stream) return;
+        if (signal.aborted || get().localStream !== stream) return;
         armConnectTimeout("answer preparation");
-        const { conn, signal } = newPc(iceServers);
-        preparation = signal;
+        const conn = newPc(iceServers);
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
         prepareWhiteboard(conn, false, offer.peer);
@@ -825,7 +831,7 @@ export const useCalls = create<CallState>((set, get) => {
         if (signal.aborted || get().phase !== "connecting") return;
         armConnectTimeout("media connection");
       } catch (e) {
-        if (preparation?.aborted || get().callId !== callId) return;
+        if (signal.aborted) return;
         set({ error: errorMessage(e) });
         end("failed", "failed", captured ? "connection" : "capture");
       }
@@ -1016,7 +1022,10 @@ export const useCalls = create<CallState>((set, get) => {
           return;
         }
         if (phase === "outgoing" && ringingPeers.includes(e.from)) {
-          if (acknowledged.size === 0) armConnectTimeout("outgoing ringing");
+          if (!ringingDeadlineStarted) {
+            ringingDeadlineStarted = true;
+            armConnectTimeout("outgoing ringing");
+          }
           acknowledged.add(e.from);
           set({ remoteRinging: true });
         }
@@ -1037,10 +1046,11 @@ export const useCalls = create<CallState>((set, get) => {
         if (!selectedDevice) selectDevice(e.from, callId);
         ringingPeers = [];
         armConnectTimeout("media connection");
-        void pc
+        const conn = pc;
+        void conn
           .setRemoteDescription({ type: "answer", sdp: msg.sdp })
           .catch(() => {
-            if (get().callId === callId) end("failed", "failed");
+            if (pc === conn) end("failed", "failed");
           });
         return;
       }

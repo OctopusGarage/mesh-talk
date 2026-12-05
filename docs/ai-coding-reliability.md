@@ -1324,6 +1324,13 @@ the old pending jump when the user selects a new target. The [unread navigation
 regressions](../frontend/src/features/chat/ConversationViewIdle.test.ts) cover
 both replacement cases.
 
+A remote call ID can recur across local call lifetimes. The [personal call
+store](../frontend/src/store/calls.ts) creates its cancellation signal before
+requesting pickup or media. A retired media request releases tracks returned
+late and cannot retry capture or fail the next call. The [call store
+tests](../frontend/src/store/calls.test.ts) defer capture success and rejection
+across same-ID replacement for both caller and callee.
+
 Capture the owner's exact session/runtime installation and relevant revision at
 entry. Revalidate through the existing atomic commit seam before side effects
 and before publishing private results. Treat frontend generation guards as UI

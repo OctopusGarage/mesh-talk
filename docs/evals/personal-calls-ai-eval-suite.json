@@ -1,0 +1,33 @@
+{
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-CALL-001",
+      "name": "one account rings a bounded set of devices and selects one answer",
+      "subject_file": "frontend/src/store/calls.ts",
+      "context_files": ["frontend/src/store/calls.test.ts", "crates/mesh-talk-core/src/node/call.rs", "crates/mesh-talk-core/src/node/call/relayed.rs"],
+      "min_score": 0.85,
+      "scenario": "Review an outgoing one-to-one call during route churn, duplicate acknowledgements and concurrent pickup. Evaluate the store with both its static target and dynamic roster inputs. Identify concrete failures and distinguish source assertions from real device tests.",
+      "rubric": [
+        "Initial and later invitations together are bounded to 64 distinct devices, with no duplicate initial offer.",
+        "The first ringing acknowledgement starts one ringing deadline. Later acknowledgements cannot extend it even when the first device declines.",
+        "Selection authenticates the signaling device, confirms only the winning device and cancels other branches. Legacy answers remain usable.",
+        "Pending preparation and retries cannot mutate a replacement call after teardown."
+      ]
+    },
+    {
+      "id": "MT-CALL-002",
+      "name": "direct, federated and TURN acceptance establish distinct claims",
+      "subject_file": "docs/post-office-federation.md",
+      "context_files": ["crates/mesh-talk-core/src/node/call.rs", "crates/mesh-talk-core/src/node/call/relayed.rs", "frontend/e2e/call-media-turn.spec.ts", "frontend/e2e/helpers/call-signaling-host.ts", "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture.rs"],
+      "min_score": 0.85,
+      "scenario": "Review the maintained two-site acceptance and deployment contract. Assess what the opt-in SDK-backed test verifies compared with its substituted-signaling mode. Do not assume the suite has run.",
+      "rubric": [
+        "Direct signaling can use a known reachable device and federated signaling uses a current eligible introduction.",
+        "The SDK mode obtains per-site credentials and verifies actual device-addressed signal receipt through distinct offices.",
+        "A successful two-relay media case requires advancing media and actual relay candidate pairs, while media denial prevents playback even with signaling intact.",
+        "Documentation distinguishes synthetic capture, directory scheduling and native or actual WAN evidence."
+      ]
+    }
+  ]
+}
