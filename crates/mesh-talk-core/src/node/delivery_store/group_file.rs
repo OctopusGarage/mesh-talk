@@ -51,12 +51,18 @@ pub(super) fn validate_bound(
             .prepared()
             .ok_or_else(|| invalid("file preparation exceeds body bounds"))?,
     };
+    let DeliveryTransaction::ChannelOutgoing { sent, .. } = transaction else {
+        return Err(invalid("file outgoing batch missing"));
+    };
+    if !crate::file::manifest::matches_image_projection(&descriptor.manifest, &sent.plaintext) {
+        return Err(invalid("file manifest differs from signed preparation"));
+    }
     super::group_message::validate_prepared(
         operation,
         request,
         transaction,
         &input,
-        &descriptor.manifest,
+        &sent.plaintext,
         crate::eventlog::EventKind::FileManifest,
     )
 }
@@ -250,6 +256,7 @@ mod tests {
             ciphertext.clone(),
         );
         let manifest = FileManifestV3 {
+            image_dimensions: None,
             v2: FileManifestV2 {
                 name: "explicit.bin".into(),
                 size: plaintext.len() as u64,

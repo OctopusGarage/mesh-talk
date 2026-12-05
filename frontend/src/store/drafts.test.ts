@@ -46,7 +46,7 @@ it("a refreshed protected policy retires an older media admission capture", asyn
     protections: { "account:a": "authenticate" },
   });
   await store.getState().refresh();
-  expect(captured.accept()).toBe(false);
+  expect(captured.accept()).toBeUndefined();
   expect(store.getState().protections["account:a"]).toBe("authenticate");
 });
 
@@ -331,7 +331,11 @@ it("holds protected admission across navigation and persists accepted original c
   ).toBeNull();
   store.getState().edit("alice", 1, "account:b", "other");
   finish(true);
-  expect(await pending).toEqual({ accepted: true, cleared: true });
+  const result = await pending;
+  expect(result.accepted).toBe(true);
+  expect(result.applyClear?.()).toBe(true);
+  store.getState().touch("alice", 1, "account:a");
+  expect(result.applyClear?.()).toBe(false);
   await store.getState().flush();
   expect(store.getState().protections["account:a"]).toBeUndefined();
   expect(api.save).toHaveBeenLastCalledWith(
@@ -356,20 +360,20 @@ it("preserves ABA replacement edits, rejected policy and retired session drafts"
   store.getState().edit("alice", 1, "account:a", "replacement");
   store.getState().edit("alice", 1, "account:a", "saved");
   finish(true);
-  expect(await pending).toEqual({ accepted: true, cleared: false });
+  expect(await pending).toEqual({ accepted: true });
   expect(store.getState().protections["account:a"]).toBe("authenticate");
   expect(
     await store
       .getState()
       .admit("alice", 1, "account:a", "saved", async () => false),
-  ).toEqual({ accepted: false, cleared: false });
+  ).toEqual({ accepted: false });
   const retired = store
     .getState()
     .admit("alice", 1, "account:a", "saved", submit)!;
   await store.getState().start("alice", 2);
   store.getState().setProtection("alice", 2, "account:a", "click");
   finish(true);
-  expect(await retired).toEqual({ accepted: true, cleared: false });
+  expect(await retired).toEqual({ accepted: true });
   expect(store.getState().texts["account:a"]).toBe("saved");
   expect(store.getState().protections["account:a"]).toBe("click");
 });
@@ -381,15 +385,26 @@ it("retires captured image policy after attachment edits or session replacement"
   const captured = store.getState().captureProtection("alice", 1, "account:a");
   expect(captured.protection).toBe("click");
   store.getState().touch("alice", 1, "account:a");
-  expect(captured.accept()).toBe(false);
+  expect(captured.accept()).toBeUndefined();
   const retired = store.getState().captureProtection("alice", 1, "account:a");
   await store.getState().start("alice", 2);
   store.getState().setProtection("alice", 2, "account:a", "authenticate");
-  expect(retired.accept()).toBe(false);
+  expect(retired.accept()).toBeUndefined();
   expect(store.getState().protections["account:a"]).toBe("authenticate");
   const current = store.getState().captureProtection("alice", 2, "account:a");
-  expect(current.accept()).toBe(true);
+  expect(current.accept()).toBeUndefined(); // The saved text still owns the policy.
+  store.getState().edit("alice", 2, "account:a", "");
+  const attachment = store
+    .getState()
+    .captureProtection("alice", 2, "account:a");
+  const applyClear = attachment.accept();
+  expect(applyClear?.()).toBe(true);
+  store.getState().edit("alice", 2, "account:a", "next message");
+  expect(applyClear?.()).toBe(true);
+  expect(store.getState().texts["account:a"]).toBe("next message");
   expect(store.getState().protections["account:a"]).toBeUndefined();
+  store.getState().setProtection("alice", 2, "account:a", "authenticate");
+  expect(applyClear?.()).toBe(false);
 });
 
 it("rejects obsolete composer snapshots and keeps policy edited during admission", async () => {
@@ -413,7 +428,7 @@ it("rejects obsolete composer snapshots and keeps policy edited during admission
   )!;
   store.getState().setProtection("alice", 1, "account:a", "authenticate");
   finish(true);
-  expect(await admission).toEqual({ accepted: true, cleared: false });
+  expect(await admission).toEqual({ accepted: true });
   expect(store.getState().texts["account:a"]).toBe("saved");
   expect(store.getState().protections["account:a"]).toBe("authenticate");
 });

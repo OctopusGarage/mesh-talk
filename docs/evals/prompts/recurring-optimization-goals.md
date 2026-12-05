@@ -1,10 +1,17 @@
 # Recurring optimization goals
 
-When engineering time or tokens are available, choose one item and paste its goal into a new session. Add a branch, deployment scope or time budget when the run calls for one.
+Choose the outcome you want to review and paste its goal into a new session. Specify the branch, available targets and any time budget. For a repeat run, include the previous evidence and the checks still outstanding.
+
+| Review focus | When to run |
+| --- | --- |
+| [Post-office performance](#post-office-performance) | Relay changes, idle-budget overruns or a fleet check |
+| [Desktop app performance](#desktop-app-performance) | Desktop or SDK changes, battery drain or slow interactions |
+| [Installer download size](#installer-download-size) | Monthly, after a size increase, or after a dependency or packaging change |
+| [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
+| [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
+| [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
 
 ## Post-office performance
-
-Use this goal after a relay change, when a node exceeds its idle budget, or for a periodic check on the deployed fleet.
 
 ```text
 Set a goal to verify and, where measurements justify it, improve Mesh Talk post-office performance on requirements-work. Start with the deployed Mac 2015, Mac mini and Windows nodes. Record each running revision and use docs/performance-requirements.md as the acceptance standard.
@@ -19,8 +26,6 @@ The [headless performance checklist](../../performance-requirements.md#headless-
 
 ## Desktop app performance
 
-Use this goal after a desktop or SDK change, when a user reports battery drain, disk activity or sluggish interaction, or for a periodic check on installed builds.
-
 ```text
 Set a goal to keep the installed Mesh Talk desktop app responsive during use and inexpensive at idle on requirements-work. Use the deployed macOS, Windows and Ubuntu desktops in scope. Follow docs/performance-requirements.md for the controlled reference fixture, resource budgets and desktop acceptance policy.
 
@@ -33,9 +38,37 @@ Set a goal to keep the installed Mesh Talk desktop app responsive during use and
 
 See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../event-driven-design.md) and [scheduled work](../../scheduled-work.md).
 
-## Mesh Foundation SDK and application boundaries
+## Desktop UI and UX polish
 
-Use this goal after an SDK upgrade, when a communication path changes, or during a periodic architecture review. Supply the previous review's revisions when available.
+Use the [desktop visual system](../../../frontend/DESIGN.md) for design decisions, the [screenshot review prompt](ui-ux-review.md) for visual critique and the [validation guide](../../testing-feedback-loop.md) for selecting checks.
+
+```text
+Set a goal to make Mesh Talk’s everyday tasks easier to discover, complete and recover from. Complete one review, improvement and verification cycle across the desktop app. Start from the requested revision, defaulting to a freshly fetched origin/main. Record the commit, available platforms and run budget. Preserve unrelated working-tree changes.
+
+1. Map the journeys before choosing a fix. Cover sign-in and recovery, finding a conversation, composing and retrying a message, search, received files, settings and help. On repeat runs, revisit previous gaps and changed shared components, then rotate into a less recently reviewed journey. Record which surfaces you actually exercised.
+2. Walk the selected tasks as a new user and a returning keyboard user. Apply frontend/DESIGN.md and docs/evals/prompts/ui-ux-review.md. Examine spacing, typography, grouping, labels, action priority, focus and motion in context. Include the relevant empty, loading, failure or recovery state. Choose stressful conditions suited to the task, such as a short window, 200% zoom, a long translated label, reduced motion or a dense result list.
+3. Rank up to five findings by user impact and frequency. For each, identify the task, the observed friction and a reproducible acceptance check. For example, can a returning user reach backup recovery at 760×520? Can someone distinguish the current app icon from the action to browse packs? Can they leave 84 search results in one keyboard step, read a long filename’s extension, or retry a failed message without creating a duplicate? Use these as examples and investigate fresh problems on each run.
+4. Fix the highest-impact reproducible findings within the run budget. Extend the owning component or shared primitive and check its other consumers. Use the existing type, color and spacing tokens. Remove redundant copy, preserve meaningful status and trust information, and check translated labels and accessible names. Keep motion purposeful and respect reduced motion. Preserve existing loading, cancellation and idle behavior when changing previews or pickers.
+5. Repeat each acceptance check on the candidate with the same data, locale, viewport, theme and input method as the baseline. Compare screenshots for visual changes and exercise the actual interaction for behavioral claims. Run the affected checks via make verify-plan and make verify-changed, plus the relevant browser scenarios. Check OS-specific behavior in the native app when available. Identify browser engine, mocked IPC, automated accessibility results and any outstanding native or assistive-technology checks. Inspect screenshot differences before updating a baseline.
+6. Finish when the selected tasks meet their acceptance checks or the remaining work reaches a documented limit. If the review finds no material friction, keep the verified baseline. Report the revisions, before/after observations, executed checks and evidence links. Leave the next run a specific unresolved task or unreviewed surface. Store screenshots and run-specific findings in ignored evaluation output or PR artifacts.
+```
+
+
+## Installer download size
+
+The [package size budgets](../../updates.md#manual-package-size-budgets) define the comparison units, format limits and release checks.
+
+```text
+Set a goal to reduce the bytes users download and install for Mesh Talk while preserving native installation, updates and runtime behavior. Follow docs/updates.md#manual-package-size-budgets.
+
+1. Start with the latest published Nightly. Record its tag, source commit and artifact hashes. Cover macOS, Windows and Linux on ARM64 and x86_64. Compare each artifact with the previous verified release of the same platform, architecture, format and role. List manual archives, native installers, updater payloads and headless post-office packages separately. Use the release asset list to identify which formats ship for each target. Record the first verified baseline when a comparable earlier artifact is unavailable.
+2. Measure download bytes and installed bytes separately. Unpack each format and rank the largest contributors: executable code and embedded frontend, libraries and runtimes, icons and other resources, symbols, and nested or repeated payloads. Identify the path and build step responsible. For a suspected unused dependency, trace its enabled features and production callers, then confirm the effect in the linked binary. Label estimates where compression or static linking prevents exact attribution.
+3. Test the largest credible saving first. Build the baseline and candidate from the same source and toolchain with only the proposed change, or repack identical inputs for a compression-only experiment. Compare bytes and percentage saved. Time installation or startup when compression changes. For dependency changes, exercise the capability that used the old dependency, such as opening an existing encrypted database or negotiating a supported TLS key exchange.
+4. Validate through the affected native entry points. Mount the DMG, install the macOS app and launch it, exercise Windows install, upgrade, MSI repair and uninstall, and install DEB/RPM or launch AppImage as applicable. Verify signed checksums, updater acceptance and rejection of a damaged payload through the existing release checks. For each check, record the OS, CPU architecture, command and result. Label evidence from cross-builds, extraction and native execution separately.
+5. Finish with one row per target and artifact showing baseline and candidate bytes, installed footprint, cause of the delta and verification result. Keep a change when the saving is reproducible and the affected checks pass. A verified baseline is a valid outcome when no worthwhile change survives testing. Record unavailable native checks, rejected candidates and the next measurement in the run artifact so the next review can resume.
+```
+
+## Mesh Foundation SDK and application boundaries
 
 ```text
 Review how Mesh Talk on requirements-work uses Mesh Foundation. Use docs/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/sdk-business-boundary.md and docs/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
@@ -50,9 +83,41 @@ Trace each selected path from its production entry point through the application
 Report findings in priority order with source locations, the ownership decision and the evidence for it. For a proposed transfer, name the affected compatibility and failure cases and the consumer test selector that reaches the operation. Follow the cross-repository acceptance procedure in the owning guide when validating a candidate. Distinguish executed checks from proposed checks. If the evidence supports the current division, record why and finish. Keep run-specific findings in the session or ignored evaluation output.
 ```
 
-## Documentation accuracy and usability
+## Codebase architecture and module depth
 
-Use this goal for a repository-wide review or after changes to product behavior, CLI commands or contributor workflows. Supply the previous review revision and any open coverage gaps when available.
+Use this prompt for a fresh architecture assessment of the current checkout.
+
+```text
+Assess the architecture of the project as it exists today. Give it a score out of 100 and identify which improvements, if any, would be worth making.
+
+1. Record the revision and working-tree state. Use the project's domain vocabulary and design decisions to map its main modules, production entry points and dependencies.
+2. Sample representative user flows and areas where changes span multiple modules. Trace success and failure or recovery through real callers. Identify decisions that callers must repeat and modules that already hide complexity well.
+3. Award up to 20 points each for module depth, change locality, reuse across callers, seams supported by real adapters, and testing through public interfaces. Explain each score with evidence from the current source.
+4. Report the total, the paths examined and any material gaps. Rank worthwhile improvements by impact and effort. For each, cite the relevant code, explain what would become easier to change, and name a behavior that would verify the improvement. If the current design is sufficient, explain why.
+```
+
+## Test strategy and coverage
+
+Run monthly, after an escaped regression, or when a capability or validation gate changes.
+
+```text
+Set a goal to assess how well Mesh Talk's verification methods detect failures that matter to users and operators. Follow docs/testing-feedback-loop.md for test selection and evidence reuse, docs/ci-maintenance.md for CI cost, and docs/evals/README.md for agent evaluations. Record the revision, working-tree state, available platforms and review budget. On the first run, map the methods below to the capabilities they protect. On repeat runs, reuse applicable evidence and revisit changed capabilities, escaped defects, skipped checks and the next unreviewed area.
+
+For each capability under review, identify the failure, verification method, scope (unit, integration or end to end), purpose and quality target. For example, a mixed-version delivery test should establish that the old peer participated in the exchange before checking its durable history. Use this inventory to assess applicability:
+
+- Static verification: syntax, type and semantic checks; lint and static analysis of data flow, control flow and complexity; static application security testing (SAST); and formal verification through model checking, abstract interpretation or proofs for suitable invariants.
+- Dynamic correctness: unit, integration, end-to-end and contract tests; property-based testing of invariants and operation sequences; fuzzing of input boundaries; mutation testing of assertion strength; and runtime assertions, preconditions, postconditions and monitoring.
+- Operational behavior: authorized dynamic application security testing (DAST) on disposable fixtures; benchmarks and load, stress, spike, soak and capacity tests; memory and concurrency checks for leaks, undefined behavior, races and deadlocks; fault injection, degraded operation, recovery and controlled chaos experiments.
+- Cross-cutting quality: statement, function, branch, condition and path coverage, including modified condition/decision coverage (MC/DC) where justified; maintainability through review, complexity and duplication checks; dependency and supply-chain analysis (SCA), secret scanning, and applicable license, coding-standard and data-protection obligations.
+- AI/ML and agents, where applicable: data quality, fairness, robustness and model regressions; prompt and output-format contracts, tool selection and arguments, multi-turn completion, factuality and hallucinations, authorization boundaries, retrieval quality and citation accuracy, and end-to-end task evaluations. Record whether the evidence used a deterministic fixture or a real model.
+- Lifecycle objectives: smoke, regression, acceptance and exploratory testing; compatibility across supported platforms and versions; install, upgrade and rollback; recovery after interruption; and resilience under injected faults.
+
+For each applicable method, cite its owner, selector or CI job, trigger, actual assertion and latest relevant result. Distinguish verified behavior, configured checks lacking execution evidence, genuine gaps and methods outside the capability's scope. Explain exclusions briefly. Rank gaps by failure impact, likelihood and existing detection. Prefer one focused improvement in the highest-risk boundary that fits the run budget. Demonstrate that the check catches the failure and passes on the intended behavior. Record its runtime and any added CI cost before promoting it to a recurring gate.
+
+Finish when the selected gap has been rechecked, the budget is reached, or the evidence supports keeping the current tests. Summarize verified coverage, remaining uncertainty and the specific regression, change or missing measurement that would justify another run. Keep run-specific evidence in the session or ignored evaluation output. A review with no code changes is a valid result.
+```
+
+## Documentation accuracy and usability
 
 ```text
 Set a goal to bring Mesh Talk's documentation and implementation into agreement on requirements-work and make each maintained guide easier to use. Follow docs/DOCUMENTATION_GUIDELINES.md for audience and ownership.
@@ -63,6 +128,24 @@ Set a goal to bring Mesh Talk's documentation and implementation into agreement 
 4. Edit for the reader's task. Consolidate repeated rules in their owning guide, replace copies with precise links and add descriptive headings where readers struggle to locate an answer. Remove superseded material after checking inbound references and preserving applicable compatibility rules, operational evidence and release provenance.
 5. Run the affected checks. Verify paths and heading anchors, exercise changed instructions where feasible, and run help, structural or behavior tests as applicable. Recheck each fix and search other entry points for the same discrepancy. Finish when a follow-up pass finds no further evidence-backed corrections in the reviewed scope. If coverage or runtime evidence is incomplete, identify what remains and where the next run should resume.
 6. Commit verified, task-owned changes on requirements-work. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
+```
+
+## Improve discovery in AI assistants (GEO)
+
+Suggested cadence: monthly and after a material change to the public site or
+product positioning. Supply the previous run artifact when available. Use the
+[public discovery review](public-discovery-review.md) for sampling and scoring
+and the [publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
+for content ownership.
+
+```text
+Set a goal to improve how accurately people discover Mesh-Talk when asking AI assistants for decentralized instant messaging or offline LAN chat. Complete one measurement and improvement cycle.
+
+1. Identify the live site revision if known and the previous comparable run. Follow docs/evals/prompts/public-discovery-review.md. Select assistants and query languages representative of the audience for this run. Record provider, search mode, language, exact prompts and unavailable coverage. On the first run, establish the baseline.
+2. Run unbranded selection questions first, in fresh sessions. Cover decentralized messaging, LAN chat and file sharing without internet access, and an unsupported use case. Reuse the exact prompts from the baseline for comparable samples. Use separate branded and direct-retrieval controls to locate where discovery or factual accuracy breaks down.
+3. Compare like-for-like samples using the review rubric. Report counts and denominators by provider and language. Trace the most consequential repeatable gap to a public source: inspect the cited passage, the deployed page available without JavaScript, its incoming links and the authoritative product behavior. An omission alone is insufficient grounds for a content edit.
+4. Where the evidence identifies a fix, update the owning README, site copy, manual topic or publication generator. Verify the affected publishing tests and inspect the built artifact for the original gap. If the sources are already accurate and reachable, record the observation and a specific follow-up hypothesis.
+5. Save dated evidence under target/geo/ or in a retained evaluation artifact. Finish with the baseline, change and validation evidence, remaining gaps and a pointer for the next run. After deployment and recrawl, repeat the same prompts and conditions. If publication or recrawl is pending, carry the live comparison into the next run.
 ```
 
 ## CI feedback time and reliability

@@ -92,13 +92,41 @@ it("starts and joins invitations without resolving members for joins", async () 
     expect(host.querySelector("button")).toBeNull();
   }
 });
+it("keeps a visible join action from starting another meeting at expiry", async () => {
+  vi.useFakeTimers();
+  try {
+    const invite = { expires: Date.now() + 1000 };
+    f.state.invites.g = invite;
+    await act(async () =>
+      root.render(
+        createElement(GroupVoiceEntry, {
+          group: "g",
+          self: "me",
+          owner: "owner",
+          memberDevices: () => [],
+        }),
+      ),
+    );
+    expect(host.textContent).toContain("groupVoice.join");
+    vi.setSystemTime(invite.expires);
+    await click("groupVoice.join");
+    expect(f.join).toHaveBeenCalledWith(invite, "me", "owner");
+    expect(f.start).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(
+      "groupVoice.start",
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("offers host mute, leave, end and error dismissal", async () => {
   f.state.active = { joining: true, host: true };
   f.state.muted = true;
   f.state.error = "groupVoice.failed";
   await act(async () => root.render(createElement(GroupVoiceControls)));
   expect(host.querySelector('[role="status"]')?.textContent).toBe(
-    "groupVoice.joining",
+    "groupVoice.starting",
   );
   await click("groupVoice.unmute");
   await click("groupVoice.leave");

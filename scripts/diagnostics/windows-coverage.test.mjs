@@ -817,6 +817,10 @@ test("partial macOS reruns select only each shard's latest successful execution"
     runner_id: shard, started_at: `2026-12-03T10:0${run_attempt}:00Z`,
     completed_at: `2026-12-03T10:0${run_attempt}:30Z`,
   });
+  assert.throws(() => macShardAttempts(null, env), /Expected paginated GitHub jobs/u);
+  assert.throws(() => macShardAttempts([{ message: "Server Error" }], env), /Invalid GitHub jobs page/u);
+  assert.throws(() => macShardAttempts([{ jobs: [null] }], env), /Invalid GitHub job entry/u);
+  assert.throws(() => macShardAttempts([{ jobs: [job(1, 3)], total_count: 2 }], env), /Incomplete GitHub jobs response/u);
   const first = [job(1, 2, "cancelled"), job(2, 2)];
   const resolve = jobs => macShardAttempts([{ jobs: first }, { jobs }], env);
   assert.deepEqual(resolve([job(1, 3)]), ["3", "2"]);

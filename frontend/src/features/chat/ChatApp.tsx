@@ -1,3 +1,5 @@
+import { startConcealment } from "@/store/messageConcealment";
+import { errorMessage } from "@/lib/error";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import { useMessageFavorites } from "@/store/messageFavorites";
@@ -36,6 +38,12 @@ export function ChatApp() {
   const motionOK = useMotionOK();
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
+  useEffect(() => {
+    if (owner)
+      return startConcealment(owner, (error) =>
+        useChat.setState({ error: errorMessage(error) }),
+      );
+  }, [owner, generation]);
   const draftError = useDrafts((s) => s.error);
   const ready = useChat((s) => s.ready);
   const presenceRun = useChat((s) => s.runEpoch);
@@ -103,6 +111,24 @@ export function ChatApp() {
   useEffect(() => {
     if (owner && ready) void usePrivacy.getState().load(owner);
   }, [owner, generation, ready]);
+  const privacyReadFailed = usePrivacy(
+    (s) => s.owner === owner && s.error === "load",
+  );
+  useEffect(() => {
+    if (!owner || !ready || !privacyReadFailed) return;
+    return startRecoveryRefresh(
+      () => {
+        const policy = usePrivacy.getState();
+        if (
+          policy.owner === owner &&
+          policy.error === "load" &&
+          !policy.loading
+        )
+          void policy.load(owner);
+      },
+      { background: false },
+    );
+  }, [owner, ready, generation, privacyReadFailed]);
   const startPresence = usePresence((s) => s.start);
   const loadSettings = useSettings((s) => s.load);
   const error = useChat((s) => s.error);

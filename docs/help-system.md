@@ -98,6 +98,9 @@ declares no release version, ratings or fabricated publication dates. The
 networks, optional post offices, privacy limits and external assistants. Detailed
 protocol and release rules remain in their existing owning guides.
 
+Use the canonical homepage and public manual for discovery across languages.
+The organization host owns `/robots.txt` for all GitHub Pages project paths.
+
 Each help page has an escaped topic description and a self-canonical absolute
 HTML URL. Current and version-qualified pages retain separate canonical URLs.
 Each reader publishes a Markdown index and full-manual export; aggregate exports

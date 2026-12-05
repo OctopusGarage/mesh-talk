@@ -19,6 +19,38 @@
       ]
     },
     {
+      "id": "desktop-download-projection",
+      "paths": [
+        "src-tauri/src/chat_commands/downloads.rs",
+        "src-tauri/src/message_favorites.rs",
+        "src-tauri/src/chat_commands/files.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "chat_commands::downloads::tests::",
+            "owner_commands::tests::registered_message_favorite_files_retain_export_and_revoke_access",
+            "owner_commands::tests::registered_manual_exports_record_explicit_and_derived_destinations",
+            "chat_commands::files::tests::automatic_save_rejects_another_account_before_waiting_for_its_runtime"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Recover attachment exports across filesystem publication and native receipt commit, preserving one-time manual overwrite authority.",
+        "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
+        "invariants": [
+          {
+            "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage."
+      ]
+    },
+    {
       "id": "desktop-whiteboard-export",
       "paths": [
         "src-tauri/src/chat_commands/whiteboard.rs",
@@ -70,6 +102,8 @@
     {
       "id": "desktop-group-metadata",
       "paths": [
+        "src-tauri/src/announcement_reminders.rs",
+        "src-tauri/src/device_profile.rs",
         "src-tauri/src/chat_commands/channel_metadata.rs",
         "src-tauri/src/chat_commands/channels.rs",
         "src-tauri/src/owner_commands.rs"
@@ -95,6 +129,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "announcement_reminders::tests::",
             "registered_channel_metadata_preserves_versions_and_owner_admission"
           ]
         }
@@ -461,6 +496,8 @@
     {
       "id": "desktop-startup-identity",
       "paths": [
+        "src-tauri/src/customization_packs.rs",
+        "src-tauri/src/device_profile.rs",
         "src-tauri/src/chat_commands/state.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",
         "src-tauri/src/runtime_bootstrap.rs",
@@ -470,6 +507,8 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "customization_packs::tests::",
+            "device_profile_commit_requires_original_unlocked_startup_account",
             "registered_startup_identity_is_ids_only_and_denies_locked_or_replaced_sessions",
             "startup_identity_cancelled_while_waiting_for_serialization_clears_pending",
             "startup_identity_failure_and_cancellation_clear_only_current_observation",
@@ -967,7 +1006,7 @@
     },
     {
       "id": "desktop-app-icon",
-      "paths": ["src-tauri/src/app_icon.rs"],
+      "paths": ["src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json"],
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
       "escalation": ["Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]
@@ -988,7 +1027,7 @@
       ],
       "consumers": ["desktop-chat"],
       "escalation": [
-        "Persisted settings and live policy application require frontend settings and native session/revision evidence. Same-profile restart consumes the retired storage close before reopen and at final cleanup, preserving retained-handle rejection, portable preferences, device-local paths and old applied-token invalidation without a release-delay sleep."
+        "Absent settings use defaults, unreadable or corrupt settings preserve the original file and stop activation, and installation update channels survive profile changes and stale legacy imports. Persisted settings and live policy application require frontend settings and native session/revision evidence. Same-profile restart consumes the retired storage close before reopen and at final cleanup, preserving retained-handle rejection, portable preferences, device-local paths and old applied-token invalidation without a release-delay sleep."
       ]
     },
     {
@@ -1192,9 +1231,11 @@
     {
       "id": "desktop-marketplace-transport",
       "consumers": ["frontend-marketplaces"],
-      "paths": ["src-tauri/src/marketplace.rs"],
-      "rust": [{"package": "mesh-talk", "filters": ["marketplace::"]}],
-      "escalation": ["Confirm bounded catalog and archive IPC against a real public HTTPS host in the desktop app."]
+      "paths": ["src-tauri/src/marketplace.rs", "src-tauri/src/marketplace/"],
+      "rust": [{ "package": "mesh-talk", "filters": ["marketplace::"] }],
+      "escalation": [
+        "Confirm bounded catalog and archive IPC against a real public HTTPS host in the desktop app."
+      ]
     },
     {
       "id": "desktop-updates",
@@ -1541,6 +1582,7 @@
       "paths": [
         "src-tauri/src/chat_commands/account.rs",
         "src-tauri/src/reception_host.rs",
+        "src-tauri/src/message_visibility.rs",
         "src-tauri/src/reception_host/",
         "src-tauri/src/events.rs",
         "src-tauri/src/events/",
@@ -1552,6 +1594,7 @@
           "package": "mesh-talk",
           "filters": [
             "reception_host::",
+            "message_visibility::tests::",
             "events::notification_policy_tests::",
             "events::presentation::tests::",
             "runtime_bootstrap::tests::"

@@ -1,0 +1,172 @@
+import { invoke } from "@tauri-apps/api/core";
+import { archivePack } from "@/lib/packArchive";
+import { parsePack } from "@/lib/pack";
+import { encodeDocumentBytes } from "@/lib/api/accountDocuments";
+import type {
+  PackCatalogRow,
+  PackScope,
+  PackStorage,
+  StoredPack,
+} from "./packs";
+
+interface RecordSnapshot {
+  revision: number;
+  catalog: PackCatalogRow;
+  archive: string | null;
+}
+type Result = { record: RecordSnapshot | null; migrated?: boolean };
+type Catalog = { rows: PackCatalogRow[]; migrated: boolean };
+type Request =
+  | { kind: "catalog" | "finish_migration" }
+  | { kind: "get"; id: string; payload: boolean }
+  | {
+      kind: "replace";
+      id: string;
+      expected: number | null;
+      catalog: PackCatalogRow;
+      archive: string | null;
+    };
+
+function nativeRequest<T>(scope: PackScope, request: Request) {
+  return invoke<T>("local_pack_storage", {
+    owner: scope.owner,
+    account: scope.account,
+    request,
+  });
+}
+
+function stored(record: RecordSnapshot): StoredPack {
+  let archive: Uint8Array | null = null;
+  if (record.archive !== null) {
+    const binary = atob(record.archive);
+    archive = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) archive[i] = binary.charCodeAt(i);
+  }
+  const pack = archive ? parsePack(archive) : null;
+  if ((pack?.id ?? null) !== (record.catalog.pack?.id ?? null))
+    throw new Error("Local pack archive does not match its catalog");
+  return { ...record.catalog, pack, archive };
+}
+
+/** Only scoped IndexedDB rows are eligible for automatic import. Once created,
+ * a native row (including a tombstone) always wins over a stale browser copy. */
+export function nativePackStorage(
+  legacy: PackStorage,
+  metadata: (row: StoredPack) => PackCatalogRow,
+  request = nativeRequest,
+): PackStorage {
+  let active: PackScope | null = null;
+  // Preserve IndexedDB's per-ID transaction order across a read/compare/write IPC.
+  // Other windows still contend through the native revision predicate.
+  const writes = new Map<string, Promise<unknown>>();
+  function current(scope: PackScope) {
+    if (
+      !active ||
+      active.owner !== scope.owner ||
+      active.account !== scope.account ||
+      active.session !== scope.session
+    )
+      throw new Error("Library scope changed");
+  }
+  async function replace(
+    scope: PackScope,
+    row: StoredPack,
+    expected: number | null,
+  ) {
+    current(scope);
+    const changed = await request<boolean>(scope, {
+      kind: "replace",
+      id: row.id,
+      expected,
+      catalog: metadata(row),
+      archive: row.archive ? encodeDocumentBytes(row.archive) : null,
+    });
+    current(scope);
+    return changed;
+  }
+  async function snapshot(scope: PackScope, id: string, payload: boolean) {
+    current(scope);
+    const get = () => request<Result>(scope, { kind: "get", id, payload });
+    const initial = await get();
+    current(scope);
+    if (initial.record || initial.migrated) return initial.record;
+    const old = await legacy.get!(scope, id);
+    current(scope);
+    if (!old) return null;
+    const archive = old.archive ?? (old.pack ? archivePack(old.pack) : null);
+    const pack = archive ? parsePack(archive) : null;
+    if ((pack?.id ?? null) !== (old.pack?.id ?? null) || old.id !== id)
+      throw new Error("Invalid saved library");
+    await replace(scope, { ...old, pack, archive }, null);
+    current(scope);
+    const committed = await get();
+    current(scope);
+    return committed.record;
+  }
+  async function catalog(scope: PackScope) {
+    current(scope);
+    const read = () => request<Catalog>(scope, { kind: "catalog" });
+    const initial = await read();
+    current(scope);
+    if (initial.migrated) return initial.rows;
+    const present = new Set(initial.rows.map((row) => row.id));
+    for (const row of await legacy.catalog!(scope)) {
+      if (!present.has(row.id)) await snapshot(scope, row.id, false);
+    }
+    current(scope);
+    await request(scope, { kind: "finish_migration" });
+    current(scope);
+    legacy.setScope?.(null);
+    const committed = await read();
+    current(scope);
+    return committed.rows;
+  }
+  async function get(scope: PackScope, id: string) {
+    const record = await snapshot(scope, id, true);
+    return record ? stored(record) : undefined;
+  }
+  return {
+    ...legacy,
+    catalog,
+    get,
+    setScope(scope) {
+      active = scope;
+      legacy.setScope?.(scope);
+    },
+    async getCatalog(scope, id) {
+      return (await snapshot(scope, id, false))?.catalog;
+    },
+    async list(scope) {
+      const rows: StoredPack[] = [];
+      for (const { id } of await catalog(scope)) {
+        const row = await get(scope, id);
+        if (row) rows.push(row);
+      }
+      return rows;
+    },
+    async pending(scope) {
+      const entry = (await catalog(scope)).find((row) => row.pending);
+      const row = entry && (await get(scope, entry.id));
+      return row?.pending ? [row] : [];
+    },
+    async update(scope, id, mutate) {
+      const key = JSON.stringify([scope.owner, scope.account, id]);
+      const prior = writes.get(key);
+      const edit = (async () => {
+        if (prior) await prior.catch(() => {});
+        const previous = await snapshot(scope, id, true);
+        current(scope);
+        const next = mutate(previous ? stored(previous) : undefined);
+        if (next && !(await replace(scope, next, previous?.revision ?? null)))
+          throw new Error("Library changed. Review and try again.");
+        return next;
+      })();
+      writes.set(key, edit);
+      try {
+        return await edit;
+      } finally {
+        if (writes.get(key) === edit) writes.delete(key);
+      }
+    },
+  };
+}

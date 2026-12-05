@@ -170,7 +170,7 @@ export function ProtectedMessage({
             <button
               type="button"
               onClick={() => controller.current?.hide()}
-              className="rounded underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring"
+              className="rounded underline underline-offset-2"
             >
               {t("protectedMessage.hide")}
             </button>

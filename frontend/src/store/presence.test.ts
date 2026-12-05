@@ -4,9 +4,17 @@ import i18n, { i18nReady, prepareAccountLanguage } from "@/lib/i18n";
 import type { PresenceMap } from "@/lib/types";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const { getPresence, groupsIfChanged } = vi.hoisted(() => ({
+const { getPresence, groupsIfChanged, observations } = vi.hoisted(() => ({
   getPresence: vi.fn(),
   groupsIfChanged: vi.fn(),
+  observations: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: (name: string, args: unknown) =>
+    name === "contact_observations"
+      ? observations(args)
+      : Promise.reject(new Error(name)),
 }));
 vi.mock("@/lib/api", () => ({
   presence: { get: getPresence, groupsIfChanged },
@@ -1440,6 +1448,19 @@ it("restores only offline observation age after restart and isolates local accou
     setItem: (key: string, value: string) => data.set(key, value),
     removeItem: (key: string) => data.delete(key),
   });
+  const native = new Map<string, [string, number][]>();
+  observations.mockImplementation(async ({ account, operation }) => {
+    if (operation.kind === "load") return native.get(account) ?? null;
+    if (operation.kind === "import" || operation.kind === "observe") {
+      native.set(account, operation.rows);
+      return operation.rows;
+    }
+    native.set(
+      account,
+      (native.get(account) ?? []).filter(([id]) => id !== operation.id),
+    );
+    return null;
+  });
   const contact = "a".repeat(32);
   const self = "b".repeat(32);
   const contacts = () => [{ account_id: contact, device_count: 1, names: [] }];
@@ -1452,7 +1473,8 @@ it("restores only offline observation age after restart and isolates local accou
   let stop = usePresence.getState().start(scope);
   try {
     await vi.advanceTimersByTimeAsync(0);
-    expect(data.size).toBe(1);
+    expect(native.get(self)?.[0]?.[0]).toBe(contact);
+    expect(data.size).toBe(0);
     await vi.advanceTimersByTimeAsync(2000);
     expect(usePresence.getState().map[contact].online).toBe(false);
     stop();
@@ -1467,9 +1489,12 @@ it("restores only offline observation age after restart and isolates local accou
       devices: [],
       last_seen_secs: 3614,
     });
+    // Native delete_contact has already reclaimed this observation.
+    native.set(self, []);
     forgetContactLastSeen("alice", self, contact);
     stop();
     stop = usePresence.getState().start(scope);
+    await vi.advanceTimersByTimeAsync(0);
     expect(usePresence.getState().map[contact]).toBeUndefined();
   } finally {
     stop();
@@ -1477,37 +1502,41 @@ it("restores only offline observation age after restart and isolates local accou
   }
 });
 
-it("recovers malformed contact history and retries failed writes on the next checkpoint", () => {
-  const self = "b".repeat(32);
-  const contact = "a".repeat(32);
-  const getItem = vi
-    .fn()
-    .mockReturnValueOnce("{}")
-    .mockReturnValueOnce("bad json");
-  const setItem = vi.fn().mockImplementationOnce(() => {
-    throw new Error("quota");
+it("preserves malformed legacy data and retries a failed native checkpoint", async () => {
+  const self = "b".repeat(32),
+    contact = "a".repeat(32);
+  const getItem = vi.fn().mockReturnValueOnce("bad json").mockReturnValue(null);
+  const removeItem = vi.fn();
+  vi.stubGlobal("localStorage", { getItem, removeItem });
+  let attempts = 0;
+  observations.mockImplementation(async ({ operation }) => {
+    if (operation.kind === "load") return null;
+    if (operation.kind === "import") return [];
+    if (++attempts === 1) throw new Error("disk full");
+    return null;
   });
-  vi.stubGlobal("localStorage", { getItem, setItem });
   try {
-    expect(openContactLastSeen("alice", self).entries.size).toBe(0);
     const journal = openContactLastSeen("alice", self);
+    await expect(journal.load()).rejects.toThrow();
+    expect(removeItem).not.toHaveBeenCalled();
     for (const [id, at] of [
       [self, 100],
       ["bad", 100],
       [contact, 0],
     ] as const)
       expect(journal.observe(id, at)).toBe(false);
-    expect(journal.entries.size).toBe(0);
     expect(journal.observe(contact, 100)).toBe(true);
-    journal.checkpoint(100, true);
-    journal.checkpoint(160, false);
-    expect(setItem).toHaveBeenCalledTimes(2);
+    await expect(journal.checkpoint(100, true)).rejects.toThrow("disk full");
+    await journal.checkpoint(160, false);
+    expect(attempts).toBe(2);
     expect(journal.observe(contact, 90)).toBe(false);
     journal.observe(contact, 161);
-    journal.checkpoint(161, false);
-    expect(setItem).toHaveBeenCalledTimes(2);
-    journal.checkpoint(220, false);
-    expect(JSON.parse(setItem.mock.lastCall![1])).toEqual([[contact, 161]]);
+    await journal.checkpoint(161, false);
+    expect(attempts).toBe(2);
+    await journal.checkpoint(220, false);
+    expect(observations.mock.lastCall![0].operation.rows).toEqual([
+      [contact, 161],
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -1528,4 +1557,97 @@ it("reclaims the least recently updated timestamp at the history limit", () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("imports the scoped last-seen rows once and keeps observations made during hydration", async () => {
+  const account = "e".repeat(32),
+    contact = "a".repeat(32);
+  const old = JSON.stringify([[account, 4], [contact, 9], ["bad", 3], false]);
+  vi.stubGlobal("localStorage", { getItem: () => old, removeItem: vi.fn() });
+  observations
+    .mockReset()
+    .mockResolvedValueOnce(null)
+    .mockImplementationOnce(async ({ operation }) => operation.rows);
+  try {
+    const journal = openContactLastSeen("alice", account);
+    journal.observe(contact, 20);
+    await journal.load();
+    expect(journal.entries.get(contact)).toBe(20);
+    expect(observations).toHaveBeenCalledWith({
+      owner: "alice",
+      account,
+      operation: { kind: "import", rows: [[contact, 9]] },
+    });
+    await journal.load();
+    expect(observations).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["x".repeat(65537), "{}", JSON.stringify(Array(1025).fill([]))])(
+  "retains out-of-budget or malformed legacy observations",
+  async (encoded) => {
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => encoded, removeItem });
+    observations.mockReset().mockResolvedValueOnce(null);
+    try {
+      await expect(
+        openContactLastSeen("alice", "b".repeat(32)).load(),
+      ).rejects.toThrow();
+      expect(removeItem).not.toHaveBeenCalled();
+      expect(observations).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("retiring an account during a read does not import or publish its rows", async () => {
+  let active = true;
+  observations.mockReset().mockImplementation(async () => {
+    active = false;
+    return null;
+  });
+  const journal = openContactLastSeen("alice", "b".repeat(32), () => active);
+  journal.observe("c".repeat(32), 1);
+  await journal.checkpoint(30, true);
+  expect(observations).toHaveBeenCalledTimes(1);
+});
+
+it("keeps updates arriving behind an outstanding checkpoint for the next flush", async () => {
+  const account = "b".repeat(32),
+    contact = "d".repeat(32);
+  const journal = openContactLastSeen("alice", account);
+  observations
+    .mockReset()
+    .mockResolvedValueOnce([[contact, 200]])
+    .mockImplementationOnce(async () => {
+      journal.observe(contact, 400);
+      expect(journal.checkpoint(400, true)).toBeUndefined();
+    })
+    .mockResolvedValueOnce(null);
+  journal.observe(contact, 100);
+  await journal.load();
+  expect(journal.entries.get(contact)).toBe(200);
+  await journal.checkpoint(200, true);
+  await journal.checkpoint(400, true);
+  expect(observations.mock.lastCall![0].operation.rows).toEqual([
+    [contact, 400],
+  ]);
+});
+
+it("discards stale native rows when deletion overtakes a load reply", async () => {
+  const contact = "c".repeat(32);
+  const journal = openContactLastSeen("alice", "a".repeat(32));
+  observations
+    .mockReset()
+    .mockImplementationOnce(async () => {
+      journal.forget(contact);
+      return [[contact, 200]];
+    })
+    .mockResolvedValueOnce([]);
+  await journal.load();
+  expect(journal.entries.has(contact)).toBe(false);
+  expect(observations).toHaveBeenCalledTimes(2);
 });

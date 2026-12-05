@@ -255,6 +255,34 @@ impl RuntimeAdmission {
         })?
     }
 
+    /// Stage and verify filesystem work on the blocking pool without holding the
+    /// session or app lock. The producer must guard every publication and durable
+    /// commit with the captured revision.
+    pub(crate) async fn blocking_at_commit<T: Send + 'static>(
+        self,
+        operation: impl FnOnce(&NodeRuntime, &Self, u64) -> Result<T, CommandError> + Send + 'static,
+    ) -> Result<T, CommandError> {
+        let revision = self.app.app_lock().authorization_revision()?;
+        let guard = self.node.0.clone().read_owned().await;
+        tokio::task::spawn_blocking(move || {
+            let runtime = guard.as_ref().ok_or_else(CommandError::not_started)?;
+            self.checked_at_lock_revision(runtime, revision, || Ok(()))?;
+            operation(runtime, &self, revision)
+        })
+        .await
+        .map_err(|_| CommandError::Internal("blocking runtime operation terminated".into()))?
+    }
+
+    pub(crate) fn authorize_at_lock_revision(
+        &self,
+        runtime: &NodeRuntime,
+        revision: u64,
+        commit: &mut dyn FnMut() -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
+        self.checked_at_lock_revision(runtime, revision, || Ok(commit()))
+            .map_err(|error| NodeError::Authorization(error.to_string()))?
+    }
+
     /// Blocking producers retain runtime lifecycle ownership through completion,
     /// including cancellation of their originating IPC future.
     pub(crate) async fn blocking<T: Send + 'static>(

@@ -4,7 +4,10 @@ use crate::discovery::announce::Announce;
 use crate::node::conversation::dm_conversation_id;
 use crate::node::message::MessageBody;
 use crate::node::postbox::run_relay_accept_loop;
-use crate::node::{MessageDestination, OutgoingMessageRequest, SyncCategory, SyncPhase};
+use crate::node::{
+    ManualExportDestination, ManualExportSource, MessageDestination, OutgoingMessageRequest,
+    SyncCategory, SyncPhase,
+};
 use crate::postoffice::PostOffice;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -6602,18 +6605,15 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
         .unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            let pending = match carol_node.list_channels() {
-                Ok(channels) => channels
-                    .iter()
-                    .any(|row| row.id == channel && row.pending_invite),
-                Err(NodeError::Log(LogError::StaleCursor)) => {
-                    // The change that invalidated this read may already have been consumed.
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                    continue;
-                }
-                Err(error) => panic!("invitee channel observation failed: {error}"),
-            };
-            if pending {
+            // Acceptance reads this channel's installed invitation. Listing
+            // every channel also reads independent account and archive indexes.
+            if carol_node
+                .channels
+                .lock()
+                .unwrap()
+                .state(&channel)
+                .is_some_and(|state| state.pending_invite())
+            {
                 break;
             }
             match carol_changes.recv().await {
@@ -6625,7 +6625,22 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
         }
     })
     .await
-    .expect("the new member observes the real invitation before accepting");
+    .unwrap_or_else(|_| {
+        // Compare signed controls on the two real nodes only after a failure.
+        // A retained row count alone cannot distinguish a missing invitation
+        // from one that arrived but has not reached the local channel book.
+        let controls = |node: &Node| {
+            node.log.lock().unwrap().events(&channel).unwrap().into_iter()
+                .filter(|event| event.kind == EventKind::MembershipChange)
+                .map(|event| (event.seq, event.id.to_hex()))
+                .collect::<Vec<_>>()
+        };
+        let issued = controls(&alice_node);
+        let retained = controls(&carol_node);
+        let local_invitation = carol_node.channels.lock().unwrap().state(&channel)
+            .map(|state| (state.epoch(), state.pending_invite()));
+        panic!("Carol did not observe the invitation: owner controls={issued:?}, invitee controls={retained:?}, local (epoch, pending)={local_invitation:?}");
+    });
     carol_node.accept_channel_invite(channel).await.unwrap();
 
     // Epoch 1: Alice sends. Her lazy SKD for epoch 1 is distributed before the seal,
@@ -6651,6 +6666,34 @@ async fn adding_a_channel_member_lets_them_receive_new_messages() {
         carol_addr.port(),
         &bob_uid,
     );
+    // Carol receiving Alice's new-epoch message proves nothing about Bob's
+    // local view. Observe Bob's own delivery and Carol's accepted membership
+    // before asking this independent peer to author exactly one message.
+    let got_bob = tokio::time::timeout(
+        Duration::from_secs(5),
+        next_channel_content(&mut b_ch_r, channel),
+    )
+    .await
+    .expect("Bob receives the epoch-1 message")
+    .expect("channel stream open");
+    assert_eq!(got_bob.text, b"epoch1 msg");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            bob_node.await_channel_metadata(channel).await.unwrap();
+            if bob_node
+                .channels
+                .lock()
+                .unwrap()
+                .state(&channel)
+                .is_some_and(|state| state.is_accepted_member(&carol_uid))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Bob observes Carol's accepted membership before sending");
     bob_node
         .send_channel_message(channel, b"bob after invite")
         .await
@@ -7648,16 +7691,20 @@ async fn media_lands_in_durable_store_survives_prune_and_restart() {
     let bob_task = tokio::spawn(Arc::clone(&bob_node).run_accept_loop(listener));
 
     // A multi-chunk IMAGE payload sent via the MEDIA button (kind drives media-store).
-    let mut payload = vec![0x89u8; crate::file::CHUNK_SIZE + 4242];
-    payload[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
     let src = dir.path().join("shot.png");
+    image::DynamicImage::new_rgba8(1600, 200)
+        .save(&src)
+        .unwrap();
+    let mut payload = std::fs::read(&src).unwrap();
+    payload.resize(crate::file::CHUNK_SIZE + 4242, 0);
     std::fs::write(&src, &payload).unwrap();
 
     let bob_uid = bob_node.user_id();
-    let file_conv = alice_node
-        .send_file_dm(&bob_uid, &src, crate::file::FileKind::Media)
+    let (card, file_conv) = alice_node
+        .enqueue_file_dm(&bob_uid, &src, crate::file::FileKind::Media)
         .await
         .unwrap();
+    alice_node.flush_delivery(card).await;
 
     // SENDER: the image was copied into Alice's media store on send, readable from there.
     assert!(
@@ -7676,6 +7723,17 @@ async fn media_lands_in_durable_store_survives_prune_and_restart() {
         .expect("bob received the media file within 5s")
         .expect("file stream open");
     assert_eq!(rf.name, "shot.png");
+    assert_eq!(rf.image_dimensions, Some([1600, 200]));
+    assert!(
+        bob_node
+            .log
+            .lock()
+            .unwrap()
+            .events(&file_conv)
+            .unwrap()
+            .is_empty()
+    );
+    alice_node.flush_file_delivery(card).await;
 
     // The receive-complete persist runs from a background tick in the real runtime; here we
     // drive it directly (mirroring `pull_pending_files`) after the chunks have synced.
@@ -7763,6 +7821,33 @@ async fn media_lands_in_durable_store_survives_prune_and_restart() {
         bob_node2.read_media(file_conv).as_deref(),
         Some(&payload[..]),
         "stored media still reads back after restart, with no chunks"
+    );
+    assert!(
+        bob_node2
+            .dm_history(&alice_node.identity.public(), 10)
+            .unwrap()
+            .iter()
+            .filter_map(|row| row.file.as_ref())
+            .any(|file| file.file_conv == file_conv && file.image_dimensions == Some([1600, 200]))
+    );
+    let destination = dir.path().join("saved-shot.png");
+    let saved = bob_node2
+        .save_manual_export_if(
+            "bob",
+            ManualExportSource::Attachment(file_conv),
+            ManualExportDestination::SelectedFile(&destination),
+            |_| {},
+            |commit| commit(),
+        )
+        .unwrap();
+    assert_eq!(saved, destination);
+    assert_eq!(std::fs::read(&saved).unwrap(), payload);
+    let receipts = bob_node2
+        .download_receipts("bob", &Default::default())
+        .unwrap();
+    assert_eq!(
+        receipts[&hex::encode(file_conv.as_bytes())],
+        saved.to_str().unwrap()
     );
     alice_node.runtime_work.close();
     alice_node.clear_delivery_observations();
@@ -8977,6 +9062,20 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
     .await
     .expect("alice saved Bob's channel file within 5s");
     assert_eq!(std::fs::read(&dest2).unwrap(), payload2);
+    let panorama = dir.path().join("panorama.png");
+    image::DynamicImage::new_rgba8(800, 100)
+        .save(&panorama)
+        .unwrap();
+    let panorama_file = alice_node
+        .send_file_channel(channel, &panorama, crate::file::FileKind::Media)
+        .await
+        .unwrap();
+    let received = tokio::time::timeout(Duration::from_secs(5), b_f_r.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(received.file_conv, panorama_file);
+    assert_eq!(received.image_dimensions, Some([800, 100]));
 }
 
 #[tokio::test]

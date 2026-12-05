@@ -87,7 +87,7 @@ pub(crate) fn sync_status(
     runtime: &NodeRuntime,
 ) -> Result<AccountLoginSyncStatus, CommandError> {
     let stamp: Applied =
-        crate::config_store::read_account(&path(root, owner, "account-login-applied.json")?);
+        crate::config_store::read_account(&path(root, owner, "account-login-applied.json")?)?;
     let account_id = runtime.account_id();
     Ok(AccountLoginSyncStatus {
         available_revision: runtime
@@ -241,12 +241,14 @@ pub(crate) fn preflight(
     let policy = runtime.handle().device_sync_policy();
     admission
         .checked(runtime, || {
+            let adoption_path = path(
+                root,
+                admission.lease().owner(),
+                "account-login-adoption.json",
+            )?;
+            crate::config_store::read_account::<Adoption>(&adoption_path)?;
             crate::config_store::write_account(
-                &path(
-                    root,
-                    admission.lease().owner(),
-                    "account-login-adoption.json",
-                )?,
+                &adoption_path,
                 &Adoption {
                     previous_account: runtime.account_id().into(),
                     next_account: snapshot.account_id(),
@@ -305,7 +307,7 @@ fn install_with_policy(
         .session()
         .matching(admission.lease(), |info| info.clone())
         .map_err(CommandError::Authorization)?;
-    let applied: Applied = crate::config_store::read_account(&stamp_path);
+    let applied: Applied = crate::config_store::read_account(&stamp_path)?;
     if applied.account_id == runtime.account_id()
         && applied.revision == snapshot.revision()
         && info.user.login_name() == value.login_name
@@ -325,7 +327,7 @@ fn install_with_policy(
         admission.lease().owner(),
         "account-login-adoption.json",
     )?;
-    let adoption: Adoption = crate::config_store::read_account(&adoption_path);
+    let adoption: Adoption = crate::config_store::read_account(&adoption_path)?;
     // Default installation refuses an envelope bound to a different account.
     // Only an explicit, device-bound adoption permits that particular transition.
     let outcome = manager.install_account_login_if(

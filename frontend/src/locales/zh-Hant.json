@@ -160,7 +160,7 @@
     "resuming": "正在恢復你的工作階段…",
     "footer": "你的金鑰永遠不會離開本裝置。對方會透過區域網路探索。",
     "signingIn": "正在登入…",
-    "creatingIdentity": "正在建立身分…",
+    "creatingIdentity": "正在建立帳號…",
     "newPasswordPlaceholder": "設定帳戶密碼",
     "passwordGuidance": "至少 8 個字元。繼續前可點選眼睛圖示檢查密碼。",
     "signInGuidance": "輸入建立此本機帳戶時設定的密碼。",
@@ -468,7 +468,7 @@
   },
   "composer": {
     "expireAfterSend": "傳送後到期",
-    "keep": "保留",
+    "keep": "不過期",
     "oneMinute": "1 分鐘",
     "fiveMinutes": "5 分鐘",
     "oneHour": "1 小時",
@@ -1320,7 +1320,7 @@
     "appNotifications": "應用程式與通知",
     "messagesFiles": "訊息與檔案",
     "advanced": "進階設定",
-    "identityStep": "建立保存在此裝置上的身分。",
+    "identityStep": "設定在這台裝置登入時使用的使用者名稱與密碼。",
     "discoveryStep": "進入應用程式，尋找同一本機網路上的其他人。"
   },
   "packs": {
@@ -1581,6 +1581,9 @@
     "source": "備份來源"
   },
   "protectedMessage": {
+    "localLabel": "內容已隱藏",
+    "hideLocal": "在此裝置上隱藏",
+    "removeLocal": "取消本機隱藏",
     "label": "受保護的訊息",
     "nextSend": "下一則訊息",
     "normal": "一般",
@@ -1845,6 +1848,9 @@
     "capturing": "正在拍攝…"
   },
   "groupVoice": {
+    "noPeers": "目前沒有可直連的群組成員裝置。等其他成員上線並可直連後再試。",
+    "starting": "正在發起群組語音…",
+    "waiting": "正在等待其他成員加入…",
     "title": "群組語音",
     "join": "加入群組語音",
     "start": "發起群組語音",

@@ -5,6 +5,7 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
 import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
+import { useGroupVoice } from "@/store/groupVoice";
 import { useDrafts } from "@/store/drafts";
 import { useAuth } from "@/store/auth";
 import { emptyReception, viewIdentities } from "@/store/reception";
@@ -222,4 +223,18 @@ it("shows only mention attention in muted groups and a neutral dot for ordinary 
   expect(host.querySelector(".font-mono")).toBeNull();
   expect(host.querySelector('[aria-label="2 unread (muted)"]')).not.toBeNull();
   expect(useChat.getState().unread[key]).toBe(2);
+});
+
+it("marks the invited group until its invitation is withdrawn", async () => {
+  await render();
+  const invite = {
+    group: "team",
+    host: "peer",
+    meeting: "call",
+    expires: Date.now() + 60_000,
+  };
+  await act(async () => useGroupVoice.setState({ invites: { team: invite } }));
+  expect(host.querySelector('[title="Join group voice"]')).not.toBeNull();
+  await act(async () => useGroupVoice.setState({ invites: {} }));
+  expect(host.querySelector('[title="Join group voice"]')).toBeNull();
 });

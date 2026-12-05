@@ -78,6 +78,7 @@ impl Node {
             .expect("file identities lock")
             .aliases(entry.conversation, event_id)?;
         Ok(Some(ReceivedFile {
+            image_dimensions: manifest.image_dimensions(),
             received_via: if metadata.own_device {
                 None
             } else {

@@ -32,6 +32,12 @@ or save action. Videos, generic files, folders and stickers do not support this
 mode. All viewing devices need an updated app. This is repeatable temporary
 viewing; it does not delete the message or prevent screenshots.
 
+## Hide a received or sent message here
+
+Right-click the message and choose **Hide on this device**. Click its placeholder
+for a temporary view. Use **Remove local hiding** in the same menu to keep it
+visible again. This also works for files, videos and stickers.
+
 ## Control network visibility
 
 **Invisible mode** is under **Settings → Network & delivery**, together with **Reply permissions**. Invisible mode suppresses public announcements; authorized contacts and existing groups have separate admission rules. It does not provide IP anonymity.

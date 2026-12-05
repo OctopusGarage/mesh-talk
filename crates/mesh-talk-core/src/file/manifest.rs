@@ -2,7 +2,7 @@
 //! with the conversation crypto). Carries the per-file key + the id of the per-file
 //! conversation whose events are the chunk ciphertexts, plus integrity hashes.
 //!
-//! Two wire formats coexist (Phase 2 multi-version pattern):
+//! File announcements use these versioned formats:
 //!
 //! * **v1 [`FileManifest`]** — the original single-checksum, random-nonce format
 //!   (positional bincode, no version field). Decode-only now: old peers / old history
@@ -14,6 +14,8 @@
 //!   senders use this format when its hash list fits a transport frame.
 //! * **v4 [`FileManifestV4`]** — compact large-file format with indexed AEAD and a
 //!   whole-file checksum. Omits the per-chunk hash list to fit a transport frame.
+//! * **v5** — carries display width and height around an unmodified v3 or v4
+//!   image manifest when the sending node has confirmed peer support.
 //!
 //! [`decode_manifest`] sniffs the framing and returns whichever it can, failing
 //! gracefully (no panic) on garbage or an unknown version.
@@ -140,6 +142,10 @@ pub enum FileKind {
 /// its fields + integrity guarantees carry over unchanged; only the intent is added.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileManifestV3 {
+    /// Display dimensions obtained during staging or from the negotiated MFM5 header.
+    /// The positional v3 and v4 encodings omit this field.
+    #[serde(skip)]
+    pub image_dimensions: Option<[u32; 2]>,
     pub v2: FileManifestV2,
     pub kind: FileKind,
 }
@@ -217,6 +223,50 @@ pub enum AnyManifest {
     },
 }
 
+pub(crate) fn encode_image_frame(legacy: Vec<u8>, dimensions: Option<[u32; 2]>) -> Vec<u8> {
+    let Some([width, height]) = dimensions else {
+        return legacy;
+    };
+    let mut bytes = Vec::with_capacity(legacy.len() + 12);
+    bytes.extend_from_slice(b"MFM5");
+    bytes.extend_from_slice(&width.to_le_bytes());
+    bytes.extend_from_slice(&height.to_le_bytes());
+    bytes.extend_from_slice(&legacy);
+    bytes
+}
+
+/// MFM5 carries a bounded display-size hint ahead of an ordinary media manifest.
+pub(crate) fn split_image_frame(bytes: &[u8]) -> Option<(Option<[u32; 2]>, &[u8])> {
+    let Some(body) = bytes.strip_prefix(b"MFM5") else {
+        return Some((None, bytes));
+    };
+    let (header, manifest) = body.split_at_checked(8)?;
+    let width = u32::from_le_bytes(header[..4].try_into().ok()?);
+    let height = u32::from_le_bytes(header[4..].try_into().ok()?);
+    if width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) > 16_777_216
+        || !(manifest.starts_with(b"MFM3") || manifest.starts_with(b"MFM4"))
+    {
+        return None;
+    }
+    Some((Some([width, height]), manifest))
+}
+
+/// Only the exact inner manifest and original expiry can be published as a
+/// compatibility projection of an already signed MFM5 preparation.
+pub(crate) fn legacy_image_projection(framed: &[u8]) -> Option<Vec<u8>> {
+    let (deadline, body) = crate::expiry::split(framed)?;
+    let (Some(_), legacy) = split_image_frame(body)? else {
+        return None;
+    };
+    Some(crate::expiry::wrap(legacy, deadline))
+}
+
+pub(crate) fn matches_image_projection(prepared: &[u8], published: &[u8]) -> bool {
+    prepared == published || legacy_image_projection(prepared).as_deref() == Some(published)
+}
+
 /// Decode a manifest of either version, sniffing the `MFM2` magic. Fails gracefully
 /// (returns `None`) on garbage rather than panicking — old single-blob formats that
 /// don't parse simply don't interoperate.
@@ -245,10 +295,13 @@ pub fn decode_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     if bytes.starts_with(b"MFP") {
         return None;
     }
-    if let Some(v4) = FileManifestV4::decode(bytes) {
+    let (dimensions, bytes) = split_image_frame(bytes)?;
+    if let Some(mut v4) = FileManifestV4::decode(bytes) {
+        v4.v3.image_dimensions = dimensions;
         return Some(AnyManifest::V4(v4));
     }
-    if let Some(v3) = FileManifestV3::decode(bytes) {
+    if let Some(mut v3) = FileManifestV3::decode(bytes) {
+        v3.image_dimensions = dimensions;
         return Some(AnyManifest::V3(v3));
     }
     if let Some(v2) = FileManifestV2::decode(bytes) {
@@ -273,6 +326,14 @@ pub(crate) fn protect_image_manifest(
 }
 
 impl AnyManifest {
+    pub fn image_dimensions(&self) -> Option<[u32; 2]> {
+        match self {
+            Self::V3(m) => m.image_dimensions,
+            Self::V4(m) => m.v3.image_dimensions,
+            _ => None,
+        }
+    }
+
     pub fn protection(&self) -> Option<crate::protection::MessageProtection> {
         match self {
             Self::Protected { protection, .. } => Some(*protection),
@@ -488,6 +549,7 @@ mod tests {
         v2.chunk_hashes.clear();
         let compact = FileManifestV4 {
             v3: FileManifestV3 {
+                image_dimensions: None,
                 v2,
                 kind: FileKind::File,
             },
@@ -576,9 +638,47 @@ mod tests {
     }
 
     #[test]
+    fn image_frame_distinguishes_negotiated_media_from_legacy_and_malformed_headers() {
+        let (mut v2, _) = seal_file_v2(b"media");
+        v2.mime = "image/png".into();
+        let legacy = FileManifestV3 {
+            image_dimensions: None,
+            v2,
+            kind: FileKind::Media,
+        }
+        .encode();
+        assert_eq!(encode_image_frame(legacy.clone(), None), legacy);
+        assert_eq!(decode_manifest(&legacy).unwrap().image_dimensions(), None);
+        let framed = encode_image_frame(legacy.clone(), Some([1600, 200]));
+        assert!(FileManifestV3::decode(&framed).is_none());
+        let expiring = crate::expiry::wrap(&framed, Some(123));
+        assert_eq!(
+            decode_manifest(&expiring).unwrap().image_dimensions(),
+            Some([1600, 200])
+        );
+        assert_eq!(
+            decode_manifest(&expiring).unwrap().file_conv(),
+            decode_manifest(&legacy).unwrap().file_conv()
+        );
+        let legacy_deadline = crate::expiry::wrap(&legacy, Some(123));
+        assert!(matches_image_projection(&expiring, &legacy_deadline));
+        assert!(!matches_image_projection(&expiring, &legacy));
+        assert!(!matches_image_projection(&legacy, &framed));
+        let mut tampered = legacy_deadline.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(!matches_image_projection(&expiring, &tampered));
+        for invalid in [[0, 1], [4097, 4096], [u32::MAX, u32::MAX]] {
+            assert!(decode_manifest(&encode_image_frame(legacy.clone(), Some(invalid))).is_none());
+        }
+        assert!(decode_manifest(&framed[..11]).is_none());
+        assert!(decode_manifest(&encode_image_frame(framed, Some([1, 2]))).is_none());
+    }
+
+    #[test]
     fn v3_manifest_round_trips_and_carries_kind() {
         let (v2, _) = seal_file_v2(b"clip");
         let media = FileManifestV3 {
+            image_dimensions: None,
             v2: v2.clone(),
             kind: FileKind::Media,
         };
@@ -591,6 +691,7 @@ mod tests {
         assert_eq!(any.kind(), Some(FileKind::Media));
         // The File variant survives too; legacy v1/v2 report no kind.
         let attach = FileManifestV3 {
+            image_dimensions: None,
             v2,
             kind: FileKind::File,
         };

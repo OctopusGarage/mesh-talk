@@ -63,7 +63,7 @@ pub(super) async fn change<R: tauri::Runtime>(
             .map_err(CommandError::Authorization)?;
         let mut next = previous.clone();
         next.startup_verification = !previous.startup_verification;
-        let mut global = GlobalSettings::from(&next);
+        let mut global = state.global_controls(&next);
         if previous.stay_signed_in {
             global.last_user = Some(username.clone());
             next.last_user = global.last_user.clone();
@@ -83,7 +83,7 @@ pub(super) async fn change<R: tauri::Runtime>(
         }
         let prepared = config_store::prepare_account_write(&path, &global)?;
         let rollback =
-            config_store::prepare_account_write(&path, &GlobalSettings::from(&previous))?;
+            config_store::prepare_account_write(&path, &state.global_controls(&previous))?;
         if previous.stay_signed_in
             && !crate::session_store::save_with_policy(
                 &username,
@@ -201,7 +201,9 @@ mod tests {
         auth.session()
             .publish("token".into(), user, "credential".into());
         let state = SettingsState::isolated(root.path().join("settings.json"));
-        state.activate_at(&username, &root.path().join("account.json"));
+        state
+            .activate_at(&username, &root.path().join("account.json"))
+            .unwrap();
         let app = tauri::test::mock_builder()
             .manage(auth.clone())
             .manage(auth.app_lock().clone())

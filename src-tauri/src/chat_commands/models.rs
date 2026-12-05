@@ -53,6 +53,8 @@ impl From<mesh_talk_core::discovery::PeerRecord> for PeerInfo {
 /// render inline media (image/video) or a file card, and read/save bytes by `file_conv`.
 #[derive(Serialize)]
 pub struct HistoryFileInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_dimensions: Option<[u32; 2]>,
     pub file_conv: String, // hex — pass to read_file/save_file
     pub name: String,
     pub size: u64,
@@ -111,6 +113,7 @@ impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
             wall_clock: h.wall_clock,
             reply_to: h.reply_to.map(|id| hex::encode(id.as_bytes())),
             file: h.file.map(|f| HistoryFileInfo {
+                image_dimensions: f.image_dimensions,
                 file_conv: hex::encode(f.file_conv.as_bytes()),
                 name: if h.protection.is_some() {
                     "Protected image".into()
@@ -291,6 +294,7 @@ mod protected_projection_tests {
             wall_clock: 1,
             reply_to: None,
             file: Some(mesh_talk_core::node::FileHistoryInfo {
+                image_dimensions: None,
                 file_conv: mesh_talk_core::eventlog::ConversationId::new([2; 32]),
                 name: "sensitive-private-image.png".into(),
                 size: 12,

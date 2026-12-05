@@ -108,6 +108,7 @@ export function fromHistoryItem(h: HistoryItem): ChatMessage {
           name: h.file.name,
           size: h.file.size,
           mime: h.file.mime,
+          imageDimensions: h.file.image_dimensions,
           fileConv: h.file.file_conv,
           media: h.file.media,
         }

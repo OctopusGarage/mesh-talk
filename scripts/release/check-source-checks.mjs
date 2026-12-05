@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { pendingSuccessfulChecks, releaseSourceChecks, releaseSourceWorkflows } from "../ci/required-checks.mjs";
-import { execFileSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
@@ -53,20 +54,29 @@ export async function waitForSourceChecks(readState, { timeoutMs = 4 * 60 * 60 *
   }
 }
 
+async function readPages(endpoint) {
+  const gh = spawn("gh", ["api", "--paginate", "--slurp", endpoint], { stdio: ["ignore", "pipe", "inherit"] });
+  const chunks = [];
+  gh.stdout.on("data", chunk => chunks.push(chunk));
+  const [status] = await once(gh, "close");
+  assert.equal(status, 0, "GitHub evidence query failed");
+  return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+}
+
 async function main() {
   const [repo, sha, mode, ...extra] = process.argv.slice(2);
   assert.ok((mode === undefined || mode === "--wait") && extra.length === 0, "usage: check-source-checks.mjs REPO SHA [--wait]");
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/);
   assert.match(sha, /^[a-f\d]{40}$/);
-  const readState = () => {
-    const pages = JSON.parse(execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`], { encoding: "utf8" }));
-    const alerts = JSON.parse(execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/code-scanning/alerts?state=open&ref=refs%2Fheads%2Fmain&per_page=100`], { encoding: "utf8" }));
-    const runPages = JSON.parse(execFileSync("gh", ["api", "--paginate", "--slurp", `repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`], { encoding: "utf8" }));
+  const readState = async () => {
+    const pages = await readPages(`repos/${repo}/commits/${sha}/check-runs?per_page=100&filter=all`);
+    const alerts = await readPages(`repos/${repo}/code-scanning/alerts?state=open&ref=refs%2Fheads%2Fmain&per_page=100`);
+    const runPages = await readPages(`repos/${repo}/actions/runs?head_sha=${sha}&per_page=100`);
     return { repo, sha, runs: runPages.flatMap(page => page.workflow_runs), checks: pages.flatMap((page) => page.check_runs), openAlerts: alerts.flat() };
   };
   if (mode === "--wait") await waitForSourceChecks(readState);
   else {
-    const state = readState();
+    const state = await readState();
     requireSourceChecks(state.checks, state.openAlerts, state);
   }
   console.log("Current-source CI, health, E2E and security checks passed; main has no open scanning alerts.");

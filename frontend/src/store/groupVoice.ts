@@ -105,6 +105,7 @@ type Session = {
   self: string;
   microphone: MediaStream | null;
   roster: Map<string, string>;
+  invited: Set<string>;
   pending: Set<string>;
   canceledJoin?: string;
   revision: number;
@@ -122,6 +123,7 @@ type State = {
   active: { group: string; host: boolean; joining: boolean } | null;
   invites: Record<string, Invite>;
   audio: Record<string, MediaStream>;
+  connected: boolean;
   muted: boolean;
   error: string | null;
 };
@@ -129,11 +131,16 @@ export const useGroupVoice = create<State>(() => ({
   active: null,
   invites: {},
   audio: {},
+  connected: false,
   muted: false,
   error: null,
 }));
 let session: Session | null = null;
 let generation = 0;
+// An authenticated withdrawal can arrive while membership IPC is still pending.
+const pendingInvites = new Map<string, symbol>();
+const inviteKey = (group: string, host: string, meeting: string) =>
+  JSON.stringify([group, host, meeting]);
 
 function member(groupId: string, deviceId: string) {
   return invoke<string | null>("group_voice_member", {
@@ -149,6 +156,12 @@ function send(to: string, { group, meeting }: Invite, kind: Kind, extra = {}) {
   );
 }
 
+function hasConnectedPeer(room: Session) {
+  return [...room.legs.values()].some(
+    ({ pc }) => pc.connectionState === "connected",
+  );
+}
+
 function closeLeg(room: Session, device: string) {
   clearTimeout(room.expected.get(device)?.timer);
   room.expected.delete(device);
@@ -161,6 +174,7 @@ function closeLeg(room: Session, device: string) {
   leg.pc.onconnectionstatechange = null;
   leg.pc.close();
   useGroupVoice.setState(({ audio }) => ({
+    connected: hasConnectedPeer(room),
     audio: Object.fromEntries(
       Object.entries(audio).filter(([id]) => id !== device),
     ),
@@ -170,8 +184,13 @@ function closeLeg(room: Session, device: string) {
 export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
   const room = session;
   generation++;
+  pendingInvites.clear();
   session = null;
   if (room) {
+    if (notify && room.self === room.invite.host)
+      for (const device of room.invited)
+        if (!room.roster.has(device))
+          void send(device, room.invite, "end").catch(() => {});
     if (notify)
       for (const device of new Set([...room.roster.keys(), room.invite.host]))
         if (device !== room.self)
@@ -190,6 +209,7 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
   useGroupVoice.setState({
     active: null,
     audio: {},
+    connected: false,
     muted: false,
     invites: {},
     error: null,
@@ -225,6 +245,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
     microphone: null,
     roster: new Map(),
     revision: 0,
+    invited: new Set(),
     pending: new Set(),
     legs: new Map(),
     expected: new Map(),
@@ -306,18 +327,39 @@ export async function startGroupVoice(
     meeting: crypto.randomUUID(),
     expires: 0,
   };
-  const room = await openRoom(invite, self, owner);
-  if (!room || session !== room) return;
-  useGroupVoice.setState({ active: { group, host: true, joining: false } });
-  // Limit concurrent signaling and avoid announcing to unverified devices.
   const targets = [
     ...new Set(members.filter((device) => device !== self)),
   ].slice(0, ANNOUNCEMENT_LIMIT);
+  if (!targets.length) {
+    if (
+      !session &&
+      useSettings.getState().callsEnabled &&
+      useCalls.getState().phase === "idle"
+    )
+      useGroupVoice.setState({ error: "groupVoice.noPeers" });
+    return;
+  }
+  const room = await openRoom(invite, self, owner);
+  if (!room || session !== room) return;
+  let announced = false;
   for (const device of targets) {
     if (session !== room) return;
-    if ((await member(group, device)) && session === room)
-      await send(device, invite, "announce").catch(() => {});
+    if (!(await member(group, device)) || session !== room) continue;
+    try {
+      room.invited.add(device);
+      await send(device, invite, "announce");
+      if (session !== room) return;
+      if (!announced)
+        useGroupVoice.setState({
+          active: { group, host: true, joining: false },
+        });
+      announced = true;
+    } catch {
+      room.invited.delete(device);
+      // Continue announcing to the remaining eligible devices.
+    }
   }
+  if (!announced) fail(room, "groupVoice.unreachable");
 }
 
 export async function joinGroupVoice(
@@ -391,6 +433,7 @@ function makeLeg(
     };
     pc.onconnectionstatechange = () => {
       if (session !== room || room.legs.get(device) !== leg) return;
+      useGroupVoice.setState({ connected: hasConnectedPeer(room) });
       if (pc.connectionState === "connected") clearTimeout(leg.timer);
       if (pc.connectionState === "disconnected") {
         clearTimeout(leg.timer);
@@ -584,33 +627,44 @@ async function receiveAnnouncement(
   self: string,
   turn: number,
 ) {
-  if (
-    (await member(packet.group, from)) &&
-    (await member(packet.group, self)) &&
-    !session &&
-    turn === generation &&
-    useSettings.getState().callsEnabled
-  ) {
-    useGroupVoice.setState(({ invites }) => {
-      const now = Date.now();
-      const retained = Object.entries(invites)
-        .filter(([key, invite]) => key !== packet.group && invite.expires > now)
-        .slice(-15);
-      return {
-        invites: Object.fromEntries([
-          ...retained,
-          [
-            packet.group,
-            {
-              group: packet.group,
-              meeting: packet.meeting,
-              host: from,
-              expires: now + 120_000,
-            },
-          ],
-        ]),
-      };
-    });
+  const key = inviteKey(packet.group, from, packet.meeting);
+  if (pendingInvites.size >= 16 || pendingInvites.has(key)) return;
+  const token = Symbol();
+  pendingInvites.set(key, token);
+  try {
+    if (
+      (await member(packet.group, from)) &&
+      (await member(packet.group, self)) &&
+      !session &&
+      turn === generation &&
+      pendingInvites.get(key) === token &&
+      useSettings.getState().callsEnabled
+    ) {
+      useGroupVoice.setState(({ invites }) => {
+        const now = Date.now();
+        const retained = Object.entries(invites)
+          .filter(
+            ([key, invite]) => key !== packet.group && invite.expires > now,
+          )
+          .slice(-15);
+        return {
+          invites: Object.fromEntries([
+            ...retained,
+            [
+              packet.group,
+              {
+                group: packet.group,
+                meeting: packet.meeting,
+                host: from,
+                expires: now + 120_000,
+              },
+            ],
+          ]),
+        };
+      });
+    }
+  } finally {
+    if (pendingInvites.get(key) === token) pendingInvites.delete(key);
   }
 }
 
@@ -639,6 +693,17 @@ async function applyAnswer(
 async function applyPacket(packet: Packet, from: string, self: string) {
   if (!self || from === self || !useSettings.getState().callsEnabled) return;
   const room = session;
+  if (packet.kind === "end" && !room) {
+    pendingInvites.delete(inviteKey(packet.group, from, packet.meeting));
+    const invites = useGroupVoice.getState().invites;
+    const invite = invites[packet.group];
+    if (invite?.host === from && invite.meeting === packet.meeting) {
+      const remaining = { ...invites };
+      delete remaining[packet.group];
+      useGroupVoice.setState({ invites: remaining });
+    }
+    return;
+  }
   if (packet.kind === "announce") {
     if (!room) await receiveAnnouncement(packet, from, self, generation);
     return;
@@ -666,7 +731,7 @@ async function applyPacket(packet: Packet, from: string, self: string) {
   const host = room.invite.host;
   switch (packet.kind) {
     case "end":
-      if (from === host && room.roster.has(from)) stopGroupVoice();
+      if (from === host) stopGroupVoice();
       return;
     case "ready":
       if (self === host) room.confirm?.(from, packet.revision);

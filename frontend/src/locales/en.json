@@ -160,7 +160,7 @@
     "resuming": "Resuming your session…",
     "footer": "Your keys never leave this device. Peers are discovered on your LAN.",
     "signingIn": "Signing in…",
-    "creatingIdentity": "Creating identity…",
+    "creatingIdentity": "Creating account…",
     "newPasswordPlaceholder": "Choose an account password",
     "passwordGuidance": "Use at least 8 characters. Check your password with the eye button before continuing.",
     "signInGuidance": "Enter the password you chose for this local account.",
@@ -468,7 +468,7 @@
   },
   "composer": {
     "expireAfterSend": "Expire after send",
-    "keep": "Keep",
+    "keep": "No expiry",
     "oneMinute": "1 min",
     "fiveMinutes": "5 min",
     "oneHour": "1 hour",
@@ -1320,7 +1320,7 @@
     "appNotifications": "App & notifications",
     "messagesFiles": "Messages & files",
     "advanced": "Advanced",
-    "identityStep": "Create an identity that stays on this device.",
+    "identityStep": "Set up your sign-in on this device.",
     "discoveryStep": "Enter the app and find people on the same local network."
   },
   "packs": {
@@ -1581,6 +1581,9 @@
     "source": "Backup source"
   },
   "protectedMessage": {
+    "localLabel": "Hidden message",
+    "hideLocal": "Hide on this device",
+    "removeLocal": "Remove local hiding",
     "label": "Protected message",
     "nextSend": "Next message",
     "normal": "Normal",
@@ -1845,6 +1848,9 @@
     "capturing": "Capturing…"
   },
   "groupVoice": {
+    "noPeers": "No other group device is reachable. Try again when another member is online with a direct connection.",
+    "starting": "Starting group voice…",
+    "waiting": "Waiting for others to join…",
     "title": "Group voice",
     "join": "Join group voice",
     "start": "Start group voice",

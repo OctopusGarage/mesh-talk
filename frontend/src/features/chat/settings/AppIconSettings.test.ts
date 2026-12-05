@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { URL as FileURL } from "node:url";
+import { ImageWaitSurface } from "../ReceiveProgress";
 import { Logo } from "@/components/Logo";
 import { useAppBrand } from "@/lib/appIconTheme";
 import { AppIconSettings } from "./AppIconSettings";
@@ -25,7 +26,8 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   invoke: native.invoke,
 }));
-vi.mock("react-i18next", () => ({
+vi.mock("react-i18next", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
@@ -37,7 +39,7 @@ const defaults = {
 };
 
 afterEach(() => {
-  useAppBrand.setState({ png: null, text: null });
+  useAppBrand.setState({ png: null, text: null, imageWait: null });
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   native.invoke.mockReset();
@@ -133,6 +135,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
         tray: "images/ball.png",
         brand: "images/ball.png",
         brandText: "Ball Talk",
+        imageWait: { path: "M12 2L3 14H12Z", color: "#edb532", duration: 1200 },
         window: "images/ball.png",
       },
       { id: "legacy", label: "Legacy", file: "images/ball.png" },
@@ -146,6 +149,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
       desktop: encoded,
       brand: encoded,
       brandText: "Ball Talk",
+      imageWait: { path: "M12 2L3 14H12Z", color: "#edb532", duration: 1200 },
       customized: true,
     })
     .mockResolvedValueOnce({ ...defaults, desktop: encoded, customized: true });
@@ -176,6 +180,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
           "div",
           null,
           createElement(AppIconSettings),
+          createElement(ImageWaitSurface),
           createElement(Logo, { title: "Brand mark" }),
         ),
       ),
@@ -197,12 +202,16 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
         tray: encoded,
         brand: encoded,
         brandText: "Ball Talk",
+        imageWait: { path: "M12 2L3 14H12Z", color: "#edb532", duration: 1200 },
         window: encoded,
       },
       shortcut: true,
     });
     expect(host.querySelector('img[alt="Brand mark"]')).not.toBeNull();
     expect(useAppBrand.getState().text).toBe("Ball Talk");
+    expect(host.querySelector(".image-wait-trace")?.getAttribute("d")).toBe(
+      "M12 2L3 14H12Z",
+    );
     await click("Legacy");
     expect(native.invoke).toHaveBeenLastCalledWith("set_app_icon_theme", {
       theme: {
@@ -215,8 +224,60 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
     });
     expect(host.querySelector('svg[aria-label="Brand mark"]')).not.toBeNull();
     expect(useAppBrand.getState().text).toBeNull();
+    expect(host.querySelector(".image-wait-trace")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
+  }
+});
+
+it("cancels the selected icon download on Back and shows the refreshed empty catalog", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  native.invoke.mockResolvedValue(defaults);
+  market.fetchAppIconMarketplace
+    .mockResolvedValueOnce([
+      { id: "test.icons", name: "Football Icons", file: "icons.zip" },
+    ])
+    .mockResolvedValueOnce([]);
+  let finish!: (bytes: Uint8Array) => void;
+  market.downloadMarketplacePack.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (label: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((item) => item.textContent === label)!
+        .click(),
+    );
+  try {
+    await act(async () => root.render(createElement(AppIconSettings)));
+    const toggle = host.querySelector<HTMLButtonElement>(
+      "button[aria-expanded]",
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await click("Football Icons");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      "settings.appIconMarketplaceLoading",
+    );
+    const signal: AbortSignal = market.downloadMarketplacePack.mock.calls[0][2];
+    await click("settings.appIconMarketplaceBack");
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish(new Uint8Array()));
+    expect(host.textContent).toContain("settings.appIconMarketplaceEmpty");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(market.digest).not.toHaveBeenCalled();
+    expect(native.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain("settings.appIconMarketplaceEmpty");
+  } finally {
+    await act(async () => root.unmount());
   }
 });

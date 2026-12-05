@@ -1,3 +1,4 @@
+pub(crate) mod sources;
 use std::{
     net::{IpAddr, SocketAddr, ToSocketAddrs},
     time::Duration,

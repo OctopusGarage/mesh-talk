@@ -3,7 +3,7 @@ import { test, expect } from "./tauri-mock";
 
 // Regression: a downloaded attachment is remembered across reload — the row shows Reveal
 // (its saved location), not Save, so a re-save never hits the pruned chunks ("file
-// incomplete" error). Persisted in localStorage by file_conv.
+// incomplete" error). Persisted by the device-local download projection.
 const BOB_DEVICE = "device_bob_2222";
 const BOB_ACCOUNT = "acc_bob_bbbb2222";
 const PDF = {
@@ -37,14 +37,23 @@ test("a downloaded attachment is remembered across reload", async ({
   );
   await expect
     .poll(() =>
-      page.evaluate(
-        () =>
-          localStorage.getItem("mesh-talk-downloads:tester") ??
-          Object.keys(localStorage)
-            .filter((key) => key.startsWith("mesh-talk-downloads:"))
-            .map((key) => localStorage.getItem(key))
-            .join(""),
-      ),
+      page.evaluate(async () => {
+        const native = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (
+                name: string,
+                args: object,
+              ) => Promise<{ paths: Record<string, string> }>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const projection = await native.invoke("download_projection", {
+          owner: "u_self",
+          change: { kind: "open" },
+        });
+        return Object.keys(projection?.paths ?? {});
+      }),
     )
     .toContain("fc_pdf_keep");
   await page.getByTestId("sidebar-action-files").click();
@@ -54,6 +63,15 @@ test("a downloaded attachment is remembered across reload", async ({
   await expect(tray.getByRole("button", { name: "Reveal" })).toBeVisible();
 
   // Reload + re-login + the same file arrives again → it must be REMEMBERED (Reveal), not Save.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (
+        key.startsWith("mesh-talk-downloads") ||
+        key.startsWith("mesh-talk-pending-downloads")
+      )
+        localStorage.removeItem(key);
+    }
+  });
   await page.reload();
   await login(page);
   await page.evaluate(

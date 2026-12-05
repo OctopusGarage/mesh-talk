@@ -15,7 +15,7 @@ const locales = [
 type Locale = (typeof locales)[number];
 const storageKey = "mesh-talk-site-language";
 const subtitle =
-  "Encrypted messaging across your networks. Start on a LAN, connect your sites, and keep your conversations close.";
+  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat and share files directly on macOS, Windows and Linux, even without internet access.";
 let hosted: Awaited<ReturnType<typeof servePublicSite>>;
 
 async function dictionary(locale: Locale): Promise<Record<string, string>> {

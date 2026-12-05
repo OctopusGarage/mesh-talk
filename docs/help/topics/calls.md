@@ -15,7 +15,12 @@ Open an existing group with reachable devices on the same LAN. Start a voice
 meeting from the group, or choose to join an available meeting. Each participant
 needs experimental calling enabled and must choose to join before the app
 requests microphone access. Invitations go to up to 64 known reachable group
-devices when the meeting starts and expire after two minutes.
+devices when the meeting starts and expire after two minutes. A headphones
+indicator beside the group name identifies an available invitation. Open that
+group and choose **Join group voice**. On the initiating device, **Waiting for
+others to join** means an invitation was sent. The other member still needs to
+open the group and join. If no other group device is reachable, the app explains
+this before opening the microphone.
 
 Group voice currently supports up to four participating devices. Each device
 sends its microphone audio directly to the other participants and plays their

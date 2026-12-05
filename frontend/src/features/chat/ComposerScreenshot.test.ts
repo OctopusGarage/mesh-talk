@@ -149,24 +149,31 @@ it("stops handling background Enter after the screenshot is removed", async () =
   );
   expect(paste).not.toHaveBeenCalled();
 });
-it("keeps the screenshot staged when sending fails", async () => {
-  paste.mockRejectedValueOnce(new Error("disk full"));
-  await render(new File(["png"], "screenshot.png", { type: "image/png" }));
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!
-      .click(),
-  );
-  expect(
-    container.querySelector('[data-testid="composer-pending-files"]'),
-  ).not.toBeNull();
-  await act(async () =>
-    container
-      .querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!
-      .click(),
-  );
-  expect(paste).toHaveBeenCalledTimes(2);
-});
+it.each(["throw", "reject"])(
+  "keeps the screenshot staged after %s",
+  async (failure) => {
+    paste.mockImplementationOnce(() => {
+      const error = new Error("disk full");
+      if (failure === "throw") throw error;
+      return Promise.reject(error);
+    });
+    await render(new File(["png"], "screenshot.png", { type: "image/png" }));
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!
+        .click(),
+    );
+    expect(
+      container.querySelector('[data-testid="composer-pending-files"]'),
+    ).not.toBeNull();
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>('[data-testid="composer-send"]')!
+        .click(),
+    );
+    expect(paste).toHaveBeenCalledTimes(2);
+  },
+);
 
 it("dismisses a screenshot without restaging it on the next render", async () => {
   const file = new File(["png"], "screenshot.png", { type: "image/png" });

@@ -1351,6 +1351,7 @@ mod tests {
                     crate::chat_commands::send_file_channel,
                     crate::chat_commands::save_file,
                     crate::chat_commands::save_file_to_dir,
+                    crate::chat_commands::downloads::download_projection,
                     crate::chat_commands::write_temp_file,
                     super::owner_create_channel,
                     super::owner_new_account_group_operation_id,
@@ -3576,6 +3577,132 @@ mod tests {
     }
 
     #[test]
+    fn registered_manual_exports_record_explicit_and_derived_destinations() {
+        // A child owns the configured native data root for the full IPC flow.
+        // Other host tests can run concurrently without changing that root.
+        const CHILD: &str = "MESH_TALK_TEST_MANUAL_PROJECTION_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "owner_commands::tests::registered_manual_exports_record_explicit_and_derived_destinations", "--nocapture"])
+                .env(CHILD, "1").output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+        let fixture = Fixture::new();
+        crate::RUNTIME_DATA_ROOT
+            .set(fixture.root.path().to_owned())
+            .unwrap();
+        let source = fixture.root.path().join("manual.bin");
+        let payload = b"manual export evidence";
+        std::fs::write(&source, payload).unwrap();
+        let file = fixture
+            .invoke(
+                "owner_enqueue_file",
+                serde_json::json!({
+                    "owner":"alice","account":fixture.offline_peer(),"path":source,"media":false
+                }),
+            )
+            .unwrap();
+        let id = file["fileConv"].as_str().unwrap();
+        let handle = tauri::async_runtime::block_on(fixture.node.node_handle()).unwrap();
+        let receipt = || {
+            handle
+                .download_receipts("alice", &Default::default())
+                .unwrap()
+                .get(id)
+                .cloned()
+        };
+
+        let explicit = fixture.root.path().join("chosen.bin");
+        std::fs::write(&explicit, b"replace by request").unwrap();
+        fixture
+            .invoke(
+                "save_file",
+                serde_json::json!({"fileConv":id, "dest":explicit}),
+            )
+            .unwrap();
+        assert_eq!(std::fs::read(&explicit).unwrap(), payload);
+        assert_eq!(receipt().as_deref(), explicit.to_str());
+
+        let directory = fixture.root.path().join("downloads");
+        std::fs::create_dir(&directory).unwrap();
+        let mut previous = explicit;
+        for owner in [Some("alice"), None] {
+            let mut body = serde_json::json!({"fileConv":id,"dir":directory});
+            if let Some(owner) = owner {
+                body["expectedOwner"] = owner.into();
+            }
+            let saved = fixture.invoke("save_file_to_dir", body).unwrap();
+            let saved = std::path::PathBuf::from(saved.as_str().unwrap());
+            assert_eq!(saved.parent(), Some(directory.as_path()));
+            assert_ne!(saved, previous);
+            assert_eq!(std::fs::read(&saved).unwrap(), payload);
+            assert_eq!(std::fs::read(&previous).unwrap(), payload);
+            assert_eq!(receipt().as_deref(), saved.to_str());
+            previous = saved;
+        }
+
+        // Fail only the transaction after publication. The previous receipt
+        // survives and a fresh projection must discover the new destination.
+        let db = rusqlite::Connection::open(fixture.root.path().join("accounts/alice/profile.db"))
+            .unwrap();
+        // Open the fixture's SQLCipher profile using its stored passphrase
+        // format and the host dev dependency's fast-test KDF profile.
+        db.execute_batch(
+            "PRAGMA key='mesh-talk:profile-indexed-database:v1:pw';
+                          PRAGMA cipher_compatibility=4; PRAGMA kdf_iter=1;",
+        )
+        .unwrap();
+        db.execute_batch(
+            "CREATE TRIGGER reject_manual_receipt BEFORE INSERT ON download_receipts
+                          BEGIN SELECT RAISE(ABORT,'injected receipt failure'); END;",
+        )
+        .unwrap();
+        let interrupted = fixture.root.path().join("interrupted.bin");
+        assert!(
+            fixture
+                .invoke(
+                    "save_file",
+                    serde_json::json!({"fileConv":id,"dest":interrupted})
+                )
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&interrupted).unwrap(), payload);
+        assert_eq!(receipt().as_deref(), previous.to_str());
+        db.execute_batch("DROP TRIGGER reject_manual_receipt")
+            .unwrap();
+
+        let open = |change| {
+            fixture
+                .invoke(
+                    "download_projection",
+                    serde_json::json!({"owner":"alice","change":change}),
+                )
+                .unwrap()
+        };
+        let missing = open(serde_json::json!({"kind":"open"}));
+        assert_eq!(missing["missing"], true);
+        let restored = open(
+            serde_json::json!({"kind":"open","scope":missing["scope"],"legacy":{"paths":{(id):previous},"queue":[]}}),
+        );
+        assert_eq!(restored["paths"][id], serde_json::json!(interrupted));
+        assert_eq!(receipt().as_deref(), interrupted.to_str());
+
+        std::fs::write(&interrupted, b"user edit after restore").unwrap();
+        let again = open(serde_json::json!({"kind":"open"}));
+        assert_eq!(again["paths"], restored["paths"]);
+        assert_eq!(
+            std::fs::read(&interrupted).unwrap(),
+            b"user edit after restore"
+        );
+    }
+
+    #[test]
     fn registered_message_favorite_files_retain_export_and_revoke_access() {
         use tauri::Manager;
 
@@ -3613,6 +3740,13 @@ mod tests {
                 .is_err()
         );
         assert!(!export_path.exists());
+        let handle = tauri::async_runtime::block_on(fixture.node.node_handle()).unwrap();
+        assert!(
+            handle
+                .download_receipts("alice", &Default::default())
+                .unwrap()
+                .is_empty()
+        );
 
         let favorite = fixture.invoke("owner_save_message_favorite", serde_json::json!({"owner":"alice","source":{"kind":"account","target":target,"message_ids":[file["id"]]},"metadata":{"title":"Attachment","description":"","notes":{}}})).unwrap();
         std::fs::remove_file(&source_path).unwrap();
@@ -3662,6 +3796,22 @@ mod tests {
         assert_ne!(saved, existing);
         assert_eq!(std::fs::read(&saved).unwrap(), bytes);
         assert_eq!(std::fs::read(&existing).unwrap(), b"keep existing download");
+        // No renderer callback runs in this IPC fixture. The native reply already
+        // has its selected destination recorded under the authenticated owner.
+        let receipts = handle
+            .download_receipts("alice", &Default::default())
+            .unwrap();
+        assert_eq!(
+            receipts[file_conv.as_str().unwrap()],
+            saved.to_str().unwrap()
+        );
+        assert!(
+            handle
+                .download_receipts("bob", &Default::default())
+                .unwrap()
+                .is_empty()
+        );
+        drop(handle);
 
         // Queue commands with real retained plaintext behind the runtime gate.
         // A replacement owner or app lock must prevent both disclosure and writes.
@@ -6237,6 +6387,66 @@ mod tests {
             .invoke("owner_node_identity", serde_json::json!({"owner":"bob"}))
             .unwrap();
         assert_eq!(identity["owner"], "bob");
+    }
+
+    #[test]
+    fn device_profile_commit_requires_original_unlocked_startup_account() {
+        use crate::{chat_commands::RuntimeAuthority, device_profile::DeviceProfile};
+        use tauri::Manager;
+        let fixture = Fixture::new();
+        let account = "a".repeat(32);
+        let capture =
+            || DeviceProfile::capture(&fixture.app_state, &fixture.node, "alice", account.clone());
+        let lease = fixture.app_state.session().capture().unwrap();
+        let start = || {
+            RuntimeAuthority::request(
+                fixture.app_state.session().clone(),
+                lease.clone(),
+                fixture.node.clone(),
+            )
+            .unwrap()
+        };
+        let identify = |authority: &RuntimeAuthority| {
+            authority
+                .observe_identity(mesh_talk_core::node::RuntimeIdentity {
+                    account_id: account.clone(),
+                    device_id: "device".into(),
+                })
+                .unwrap()
+        };
+        let first = start();
+        assert!(capture().is_err());
+        identify(&first);
+        assert!(
+            DeviceProfile::capture(&fixture.app_state, &fixture.node, "alice", "b".repeat(32))
+                .is_err()
+        );
+        let before_lock = capture().unwrap();
+        let handle = fixture.webview.app_handle();
+        crate::app_lock::lock_app(handle.state(), handle.state()).unwrap();
+        assert!(capture().is_err());
+        fixture.app_state.app_lock().clear();
+        assert!(
+            before_lock
+                .with_current::<()>(|| panic!("retired lock admitted commit"))
+                .is_err()
+        );
+        let before_restart = capture().unwrap();
+        let second = start();
+        identify(&second);
+        assert!(
+            before_restart
+                .with_current::<()>(|| panic!("retired startup admitted commit"))
+                .is_err()
+        );
+        let current = capture().unwrap();
+        current.with_current(|| Ok(())).unwrap();
+        fixture.app_state.session().clear();
+        assert!(
+            current
+                .with_current::<()>(|| panic!("signed out session admitted commit"))
+                .is_err()
+        );
     }
 
     #[test]
