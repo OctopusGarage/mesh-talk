@@ -91,13 +91,41 @@ pub async fn call_ice_servers(
             .map_err(|_| invalid_ice_config())??
         }
         (None, Some(office)) => {
-            let office = office.to_str().ok_or_else(invalid_ice_config)?;
-            if office.len() != 32
-                || !office
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            {
-                return Err(invalid_ice_config());
+            let (office, hint) =
+                parse_turn_office(office.to_str().ok_or_else(invalid_ice_config)?)?;
+            if let Some(endpoint) = hint {
+                let configuration = settings.inner().clone();
+                admission
+                    .clone()
+                    .detached(move |runtime, admission| {
+                        Box::pin(async move {
+                            // A site hint sends only a discovery nonce. The SDK still requires
+                            // the configured office identity and its authenticated listener.
+                            let _ = runtime
+                                .probe_endpoint_if(endpoint, |commit| {
+                                    admission
+                                        .checked_at_lock_revision(runtime, revision, || {
+                                            let current = configuration
+                                                .get_for_owner(admission.lease().owner())?;
+                                            if !current.calls_enabled || current.physical_lan_only {
+                                                return Err(CommandError::Authorization(
+                                                    "Site discovery unavailable".into(),
+                                                ));
+                                            }
+                                            Ok(commit())
+                                        })
+                                        .map_err(|e| {
+                                            std::io::Error::new(
+                                                std::io::ErrorKind::PermissionDenied,
+                                                e.to_string(),
+                                            )
+                                        })?
+                                })
+                                .await;
+                            Ok(())
+                        })
+                    })
+                    .await?;
             }
             match node.call_turn_credentials(office).await {
                 Some(raw) => parse_call_ice_servers(&raw)?,
@@ -131,6 +159,31 @@ pub struct CallIceServer {
     username: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     credential: Option<String>,
+}
+
+fn parse_turn_office(value: &str) -> Result<(&str, Option<std::net::SocketAddr>), CommandError> {
+    let (office, address) = match value.split_once('@') {
+        Some((id, hint)) => {
+            let address: std::net::SocketAddr = hint.parse().map_err(|_| invalid_ice_config())?;
+            if address.port() == 0
+                || address.ip().is_unspecified()
+                || address.ip().is_multicast()
+                || address.ip() == std::net::Ipv4Addr::BROADCAST
+            {
+                return Err(invalid_ice_config());
+            }
+            (id, Some(address))
+        }
+        None => (value, None),
+    };
+    if office.len() != 32
+        || !office
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(invalid_ice_config());
+    }
+    Ok((office, address))
 }
 
 fn invalid_ice_config() -> CommandError {
@@ -540,6 +593,28 @@ pub async fn search<R: tauri::Runtime>(
 #[cfg(test)]
 mod call_ice_tests {
     use super::*;
+
+    #[test]
+    fn call_ice_config_scopes_discovery_hint_to_an_explicit_office_pin() {
+        let id = "abcdef0123456789abcdef0123456789";
+        assert_eq!(parse_turn_office(id).unwrap(), (id, None));
+        for addr in ["127.0.0.1:47478", "[::1]:47478"] {
+            let setting = format!("{id}@{addr}");
+            assert_eq!(
+                parse_turn_office(&setting).unwrap(),
+                (id, Some(addr.parse().unwrap()))
+            );
+        }
+        for setting in [
+            "127.0.0.1:47478".to_owned(),
+            format!("{id}@host"),
+            format!("{id}@127.0.0.1:0"),
+            format!("{id}@224.0.0.1:47478"),
+            id.to_uppercase(),
+        ] {
+            assert!(parse_turn_office(&setting).is_err());
+        }
+    }
 
     #[test]
     fn call_ice_config_scopes_credentials_and_rejects_bad_or_oversized_input() {

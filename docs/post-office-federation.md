@@ -448,8 +448,7 @@ least 32 bytes) and the exact 32-character lowercase device IDs at deployment.
 ```
 
 Set `MESH_TALK_CALL_TURN_OFFICE` on each desktop process to its local office's
-verified device ID. At call setup the unlocked client waits up to 15 seconds for discovery of the pinned office’s direct route, then requests credentials
-over a pinned Noise connection. The office issues a credential to an enrolled
+verified device ID. A site without multicast can append a unicast discovery socket, for example `<device-id>@192.0.2.10:47478`. An explicit call then sends one ordinary signed-reply discovery query under the existing disclosure policy. The hint never replaces the device pin. At call setup the unlocked client waits up to 15 seconds for discovery of the pinned office’s direct route, then requests credentials over a pinned Noise connection. Discovery and the credential exchange share an 18-second total budget. The office issues a credential to an enrolled
 device with 30–60 minutes of validity. At most two grant usernames overlap per device. A configuration change takes
 effect on office restart. Revoking a device stops new grants after restart;
 already issued credentials expire under coturn policy. The HMAC signing

@@ -16,6 +16,7 @@ impl Node {
         // Cached identities alone do not establish a directly reachable office.
         // Subscribe before the first read so a cold-start announcement cannot be lost.
         let mut changes = self.subscribe_roster_changes();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(18);
         let peer = tokio::time::timeout(std::time::Duration::from_secs(15), async {
             loop {
                 if self.physical_lan_only()
@@ -55,7 +56,9 @@ impl Node {
                     .load(std::sync::atomic::Ordering::Acquire)
                     == generation
         };
-        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        // A busy cold runtime can spend several seconds in authenticated route
+        // admission. Leave unused discovery time available for the exchange.
+        tokio::time::timeout_at(deadline, async {
             let mut channel = self
                 .privacy_dial_interactive(peer.addr, &peer.public)
                 .await

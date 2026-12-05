@@ -23,7 +23,7 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "call_ice_config_scopes_credentials",
+            "call_ice_config_scopes_",
             "registered_call_ice_config_requires_an_unlocked_session",
             "chat_commands::models::tests::"
           ]
