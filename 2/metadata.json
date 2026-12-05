@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M92RBPKR4CK1BHPD45NG0YYM",
+  "session_id": "01a23ec0-282b-7c71-84af-08a6f498f60e",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T09:25:34.991738Z",
+  "branch": "docs/geo-public-discovery",
+  "checkpoints_count": 4,
+  "save_step_count": 3,
+  "files_touched": [
+    "_typos.toml",
+    "docs/DOCUMENTATION_GUIDELINES.md",
+    "docs/decisions.md",
+    "frontend/e2e/site-audit.spec.ts",
+    "frontend/validation.json",
+    "scripts/validation/validation.json",
+    "site/index.html",
+    "site/locales/en.json",
+    "site/locales/es.json",
+    "site/locales/ja.json",
+    "site/locales/ko.json",
+    "site/locales/pt-BR.json",
+    "site/locales/yue.json",
+    "site/locales/zh-Hans.json",
+    "site/locales/zh-Hant.json",
+    "site/theme.css",
+    "tools/help/build-site.mjs",
+    "tools/help/discovery.test.mjs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-astra",
+  "turn_id": "ec509ce1d373",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 34877,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2567552,
+    "output_tokens": 2228,
+    "api_call_count": 13,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 6,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 31
+  }
+}
