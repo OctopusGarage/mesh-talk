@@ -24,6 +24,7 @@ class FakePc extends EventTarget {
   ontrack: ((e: unknown) => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
   addTrack() {}
+  addTransceiver() {}
   getTransceivers(): { sender: unknown; currentDirection: string }[] {
     return [];
   }

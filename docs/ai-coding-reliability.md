@@ -2713,6 +2713,10 @@ extra rows only multiply traced render work. Keep the separate large-history
 window case and deterministic announcement-coalescing/deduplication tests in
 [conversation reception](group-conversation-reception.md).
 
+When capture and playback capabilities differ, assert each direction independently.
+The [call media scenarios](../frontend/e2e/call-media.spec.ts) require the participant
+without a camera to decode the remote video in both caller and callee roles.
+
 ### Deterministic stalls and recovery
 
 Use barriers, deferred promises, injected provider/storage stalls and controlled

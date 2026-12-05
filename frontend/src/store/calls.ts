@@ -608,6 +608,9 @@ export const useCalls = create<CallState>((set, get) => {
         preparation = signal;
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
+        // Keep the remote camera negotiable when local capture falls back to audio.
+        if (video && !hasVideo)
+          conn.addTransceiver("video", { direction: "recvonly" });
         prepareWhiteboard(conn, true, target);
         const offer = await conn.createOffer();
         await conn.setLocalDescription(offer);

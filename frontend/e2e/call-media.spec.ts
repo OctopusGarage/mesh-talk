@@ -67,7 +67,7 @@ for (const scenario of [
     name: "video with no caller camera",
     video: true,
     cameras: [false, true],
-    remoteVideo: [0, 0],
+    remoteVideo: [1, 0],
   },
   {
     name: "video with no callee camera",

@@ -91,7 +91,7 @@ connection troubleshooting without creating an outgoing call automatically.
 ## Media playback and cleanup
 
 Voice calls play the remote audio even when neither side has a camera. Video calls
-fall back to audio capture if the camera cannot be opened; a remote stream without
+fall back to microphone capture if the local camera cannot be opened. Either participant can still see the other participant’s camera; a remote stream without
 video still has an unmuted player. Local video previews stay muted to avoid echo.
 Replacing a stream or closing its view pauses playback and detaches the old stream.
 Hangup and media connection failure stop local capture and close the peer
