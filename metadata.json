@@ -1,0 +1,38 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M92EWVH19PPDTKQJX5CYA2R9",
+  "strategy": "manual-commit",
+  "branch": "feat/cross-lan-calls",
+  "checkpoints_count": 3,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 72151,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 9595648,
+    "output_tokens": 5978,
+    "api_call_count": 54
+  },
+  "redaction": {
+    "replacements": 4328,
+    "layers": {
+      "betterleaks": 7,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 21,
+      "credentialed_uri": 2,
+      "entropy": 4307,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
