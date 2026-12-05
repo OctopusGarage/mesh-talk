@@ -11,7 +11,9 @@ test("send-time countdown expires both directions without reopening and rejects 
   await openBobDm(page);
   const frozen = await page.evaluate(() => Date.now() + 1000);
   await page.clock.pauseAt(new Date(frozen));
-  await page.getByTestId("composer-expiry").selectOption("60000");
+  const expiry = page.getByTestId("composer-expiry");
+  await expect(expiry.locator("option:checked")).toHaveText("No expiry");
+  await expiry.selectOption("60000");
   await page.getByTestId("composer-input").fill("temporary outgoing message");
   await page.getByTestId("composer-send").click();
   const outgoing = page

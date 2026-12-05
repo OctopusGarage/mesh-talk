@@ -4,6 +4,7 @@ import type { UpdateCheck } from "@/lib/types";
 
 const api = vi.hoisted(() => ({
   check: vi.fn(),
+  channelPreference: vi.fn(),
   download: vi.fn(),
   cancel: vi.fn(),
   prepare: vi.fn(),
@@ -28,16 +29,21 @@ const candidate = {
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  api.channelPreference.mockImplementation(
+    async (channel, legacy) => channel ?? legacy ?? "stable",
+  );
   localStorage.clear();
 });
 
 it("defaults to stable and restores only recognized device-local preferences", async () => {
   localStorage.setItem(key, "unknown");
+  await (await import("./updates")).useUpdates.getState().loadChannel();
   expect((await import("./updates")).useUpdates.getState().channel).toBe(
     "stable",
   );
   vi.resetModules();
   localStorage.setItem(key, "nightly");
+  await (await import("./updates")).useUpdates.getState().loadChannel();
   expect((await import("./updates")).useUpdates.getState().channel).toBe(
     "nightly",
   );
@@ -52,8 +58,8 @@ it("persists channel choice without checking and invalidates the previous candid
     progress: { downloaded: 42, total: 42 },
     error: "old error",
   });
-  useUpdates.getState().setChannel("nightly");
-  expect(localStorage.getItem(key)).toBe("nightly");
+  await useUpdates.getState().setChannel("nightly");
+  expect(api.channelPreference).toHaveBeenLastCalledWith("nightly", null);
   expect(useUpdates.getState()).toMatchObject({
     channel: "nightly",
     phase: "idle",
@@ -72,7 +78,7 @@ it("forwards the selected channel and full candidate identity for a desktop down
     path: "/download",
     file_name: candidate.package_name,
   });
-  useUpdates.getState().setChannel("nightly");
+  await useUpdates.getState().setChannel("nightly");
   await useUpdates.getState().check();
   expect(api.check).toHaveBeenCalledWith("nightly");
   await useUpdates.getState().startDownload();
@@ -92,13 +98,14 @@ it("prevents switching channels while a check or download is running", async () 
       finish = resolve;
     }),
   );
+  await useUpdates.getState().loadChannel();
   const checking = useUpdates.getState().check();
-  useUpdates.getState().setChannel("nightly");
+  await useUpdates.getState().setChannel("nightly");
   expect(useUpdates.getState().channel).toBe("stable");
   finish({ ...candidate, channel: "stable" });
   await checking;
   useUpdates.setState({ phase: "downloading" });
-  useUpdates.getState().setChannel("nightly");
+  await useUpdates.getState().setChannel("nightly");
   expect(useUpdates.getState().channel).toBe("stable");
 });
 
@@ -108,13 +115,14 @@ it("still works when browser storage is unavailable", async () => {
   });
   const { useUpdates } = await import("./updates");
   expect(useUpdates.getState().channel).toBe("stable");
+  await useUpdates.getState().loadChannel();
   spy.mockRestore();
   const write = vi
     .spyOn(Storage.prototype, "setItem")
     .mockImplementation(() => {
       throw new Error("blocked");
     });
-  useUpdates.getState().setChannel("nightly");
+  await useUpdates.getState().setChannel("nightly");
   expect(useUpdates.getState().channel).toBe("nightly");
   write.mockRestore();
 });
@@ -177,7 +185,7 @@ it("preserves staged state after installation failure and prevents competing ope
     },
   });
   api.install.mockImplementation(async () => {
-    useUpdates.getState().setChannel("nightly");
+    await useUpdates.getState().setChannel("nightly");
     await useUpdates.getState().check();
     await useUpdates.getState().install();
     throw new Error("Authorization canceled");
@@ -266,4 +274,49 @@ it("keeps prepared bytes retryable if drafts change before installer handoff", a
     phase: "downloaded",
     error: "Draft changed",
   });
+});
+
+it("preserves the authoritative channel after lost cleanup and failed saves", async () => {
+  localStorage.setItem(key, "nightly");
+  const { useUpdates } = await import("./updates");
+  expect(api.channelPreference).not.toHaveBeenCalled();
+  api.channelPreference.mockResolvedValueOnce("stable");
+  await useUpdates.getState().loadChannel();
+  expect(useUpdates.getState().channel).toBe("stable");
+  expect(localStorage.getItem(key)).toBeNull();
+  api.channelPreference.mockRejectedValueOnce(new Error("disk full"));
+  await useUpdates.getState().setChannel("nightly");
+  expect(useUpdates.getState()).toMatchObject({
+    channel: "stable",
+    error: "disk full",
+  });
+});
+
+it("shares pending native channel reads and retries corrupted settings without checking the network", async () => {
+  const { useUpdates } = await import("./updates");
+  let fail!: (error: Error) => void;
+  api.channelPreference.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  const first = useUpdates.getState().loadChannel();
+  expect(useUpdates.getState().loadChannel()).toBe(first);
+  await useUpdates.getState().startDownload();
+  fail(new Error("invalid settings"));
+  expect(await first).toBe(false);
+  api.channelPreference.mockRejectedValueOnce(new Error("still invalid"));
+  await useUpdates.getState().check();
+  expect(api.check).not.toHaveBeenCalled();
+  expect(useUpdates.getState()).toMatchObject({
+    phase: "idle",
+    channelLoaded: false,
+    error: "still invalid",
+  });
+  api.channelPreference.mockRejectedValueOnce(new Error("invalid"));
+  await useUpdates.getState().setChannel("nightly");
+  expect(useUpdates.getState().channel).toBe("stable");
+  await useUpdates.getState().setChannel("stable");
+  expect(useUpdates.getState().channelLoaded).toBe(true);
 });

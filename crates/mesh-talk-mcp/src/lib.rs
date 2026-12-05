@@ -11,40 +11,7 @@ use rmcp::{
 };
 use serde_json::{Value, json};
 
-use rmcp::schemars::{self, JsonSchema};
-use serde::{Deserialize, Serialize};
-
-/// A complete, unambiguous conversation address returned by list_conversations.
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Destination {
-    Account { id: String },
-    Channel { id: String },
-}
-
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SendMessage {
-    /// Destination with a full hexadecimal account or channel identifier.
-    pub destination: Destination,
-    /// Plain text message to send. This action has an external effect.
-    pub text: String,
-    /// Optional event identifier being replied to.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reply_to: Option<String>,
-    /// Optional absolute message expiry, in Unix milliseconds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires_at_ms: Option<u64>,
-    /// Unique logical request key. Reuse exactly this key and payload on retry.
-    pub idempotency_key: String,
-}
-
-#[derive(Debug, Deserialize, Serialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct GetSendResult {
-    /// Logical request key previously used by this integration client.
-    pub idempotency_key: String,
-}
+pub use mesh_talk_integrations::{Destination, SendMessage, StatusRequest as GetSendResult};
 
 /// The SDK owns negotiation, validation, routing and transport framing. All
 /// authorization and message acceptance remain in the local integration host.

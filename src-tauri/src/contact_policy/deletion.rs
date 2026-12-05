@@ -97,7 +97,19 @@ pub async fn delete_contact(
     let captured = app.owner_command_captured.clone();
     let app = app.inner().clone();
     let policy = policy.inner().clone();
-    tokio::task::spawn_blocking(move || {
+    let forget = super::observations::access_admitted(
+        admission,
+        app.app_lock()
+            .authorization_revision()
+            .map_err(|e| e.to_string())?,
+        node.clone(),
+        owner.clone(),
+        expected_account.clone(),
+        super::observations::Operation::Forget {
+            id: account.clone(),
+        },
+    );
+    let snapshot = tokio::task::spawn_blocking(move || {
         #[cfg(test)]
         if let Some(entered) = captured.lock().unwrap().as_ref() {
             let _ = entered.send("contact-runtime-wait");
@@ -136,5 +148,7 @@ pub async fn delete_contact(
         })
     })
     .await
-    .map_err(|_| "Delete contact task failed")?
+    .map_err(|_| "Delete contact task failed")??;
+    forget.await.map_err(|error| error.to_string())?;
+    Ok(snapshot)
 }

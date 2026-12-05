@@ -8,9 +8,9 @@
 }
 .help-reader {
   display: grid;
-  grid-template-columns: 15rem minmax(0, 1fr);
+  grid-template-columns: clamp(11rem, 24%, 15rem) minmax(0, 1fr);
   min-height: 0;
-  gap: 1.5rem;
+  gap: clamp(1rem, 2vw, 1.5rem);
 }
 .help-index {
   display: flex;
@@ -131,6 +131,8 @@
 }
 .help-article p {
   margin: 0.75rem 0;
+}
+.help-article :is(p, ul, ol) {
   max-width: 70ch;
 }
 .help-article ul,

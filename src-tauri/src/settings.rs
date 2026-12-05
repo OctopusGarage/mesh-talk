@@ -5,6 +5,7 @@
 //! `tauri-plugin-autostart` (the source of truth is the OS launch-agent), so the
 //! frontend reads/writes it through the plugin's own enable/disable/is-enabled.
 
+pub(crate) mod appearance;
 mod shared;
 mod startup;
 
@@ -156,9 +157,11 @@ impl Default for AppSettings {
 }
 
 /// Settings shared by the desktop installation, including auto-login bookkeeping.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 struct GlobalSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update_channel: Option<crate::updates::UpdateChannel>,
     discovery_port: Option<std::num::NonZeroU16>,
     minimize_to_tray: bool,
     stay_signed_in: bool,
@@ -169,6 +172,7 @@ struct GlobalSettings {
 impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
+            update_channel: None,
             discovery_port: None,
             minimize_to_tray: true,
             stay_signed_in: true,
@@ -181,6 +185,7 @@ impl Default for GlobalSettings {
 impl From<&AppSettings> for GlobalSettings {
     fn from(value: &AppSettings) -> Self {
         Self {
+            update_channel: None,
             discovery_port: value.discovery_port,
             minimize_to_tray: value.minimize_to_tray,
             stay_signed_in: value.stay_signed_in,
@@ -359,6 +364,24 @@ impl SettingsState {
             Some(path),
         )
     }
+    fn global_controls(&self, settings: &AppSettings) -> GlobalSettings {
+        GlobalSettings {
+            update_channel: self.0.lock().unwrap().global.update_channel,
+            ..GlobalSettings::from(settings)
+        }
+    }
+
+    fn global_path<R: tauri::Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+    ) -> Result<std::path::PathBuf, CommandError> {
+        #[cfg(test)]
+        if let Some(path) = &self.2 {
+            return Ok(path.clone());
+        }
+        config_store::config_path(app, SETTINGS_FILE)
+            .ok_or_else(|| CommandError::Io("No settings directory".into()))
+    }
     fn account_path(&self, owner: &str) -> Result<std::path::PathBuf, CommandError> {
         #[cfg(test)]
         let root = self
@@ -451,24 +474,53 @@ impl SettingsState {
     pub fn set(&self, value: AppSettings) {
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
-        inner.global = GlobalSettings::from(&value);
+        inner.global = GlobalSettings {
+            update_channel: inner.global.update_channel,
+            ..GlobalSettings::from(&value)
+        };
         inner.owner = None;
         inner.current = value;
     }
 
-    pub(crate) fn activate(&self, owner: &str) {
-        let path = self
-            .account_path(owner)
-            .expect("authenticated owner has a valid profile path");
-        self.activate_at(owner, &path);
+    /// A failed settings load retires only the login that requested it. This
+    /// prevents an account with unreadable privacy settings from starting.
+    pub(crate) async fn activate_session(
+        &self,
+        app: &crate::state::AppState,
+        lease: &crate::state::SessionLease,
+    ) -> Result<(), CommandError> {
+        let state = self.clone();
+        let session = app.session().clone();
+        let lease = lease.clone();
+        tokio::task::spawn_blocking(move || {
+            let activation = session
+                .matching(&lease, |info| {
+                    state.activate(lease.owner()).map_err(|error| {
+                        state.deactivate();
+                        (info.token.clone(), error)
+                    })
+                })
+                .map_err(CommandError::Authorization)?;
+            activation.map_err(|(token, error)| {
+                let _ = session.logout(&token);
+                error
+            })
+        })
+        .await
+        .map_err(|_| CommandError::Internal("Settings activation worker stopped".into()))?
     }
 
-    fn activate_at(&self, owner: &str, path: &std::path::Path) {
-        let account: AccountSettings = config_store::read_account(path);
+    pub(crate) fn activate(&self, owner: &str) -> Result<(), CommandError> {
+        self.activate_at(owner, &self.account_path(owner)?)
+    }
+
+    fn activate_at(&self, owner: &str, path: &std::path::Path) -> Result<(), CommandError> {
+        let account: AccountSettings = config_store::read_account(path)?;
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
         inner.current = account.with_global(&inner.global);
         inner.owner = Some(owner.to_owned());
+        Ok(())
     }
 
     pub(crate) fn deactivate(&self) {
@@ -553,23 +605,61 @@ impl SettingsState {
 /// The persistence file for the two toggles, under the app config dir.
 const SETTINGS_FILE: &str = "settings.json";
 
-/// Load persisted settings (defaults if the file is missing or unreadable) and
-/// seed the managed state. Called once during setup.
-pub fn load_into_state<R: tauri::Runtime>(app: &tauri::AppHandle<R>, state: &SettingsState) {
-    let global = config_store::load::<R, GlobalSettings>(app, SETTINGS_FILE);
-    let mut inner = state.0.lock().unwrap();
-    inner.current = AccountSettings::default().with_global(&global);
-    inner.global = global.clone();
-    // Preserve unowned preferences before removing them from the active global file.
-    match config_store::archive_legacy_settings(app) {
-        Ok(()) => save(app, &global),
-        Err(error) => log::warn!("Could not archive legacy settings: {error}"),
+/// An explicit selection replaces the installation choice. A legacy channel
+/// initializes it only once, so replaying an interrupted import is harmless.
+#[tauri::command]
+pub(crate) async fn update_channel_preference<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, SettingsState>,
+    channel: Option<crate::updates::UpdateChannel>,
+    legacy: Option<crate::updates::UpdateChannel>,
+) -> Result<crate::updates::UpdateChannel, CommandError> {
+    let state = state.inner().clone();
+    let path = state.global_path(&app)?;
+    let save = state.1.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let _save = save;
+        state.channel_preference(&path, channel, legacy)
+    })
+    .await
+    .map_err(|_| CommandError::Internal("Update channel worker stopped".into()))?
+}
+
+impl SettingsState {
+    fn channel_preference(
+        &self,
+        path: &std::path::Path,
+        channel: Option<crate::updates::UpdateChannel>,
+        legacy: Option<crate::updates::UpdateChannel>,
+    ) -> Result<crate::updates::UpdateChannel, CommandError> {
+        let mut inner = self.0.lock().unwrap();
+        let selected = channel.or(inner.global.update_channel).or(legacy);
+        if selected != inner.global.update_channel {
+            let mut global = inner.global.clone();
+            global.update_channel = selected;
+            config_store::prepare_account_write(path, &global)?.commit_durable()?;
+            inner.global = global;
+        }
+        Ok(selected.unwrap_or_default())
     }
 }
 
-/// Persist settings to disk (best-effort; logged on failure).
-fn save<R: tauri::Runtime>(app: &tauri::AppHandle<R>, value: &GlobalSettings) {
-    config_store::save(app, SETTINGS_FILE, "settings", value);
+/// Load installation controls before window and automatic-login setup.
+pub fn load_into_state<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    state: &SettingsState,
+) -> Result<(), CommandError> {
+    let path = state.global_path(app)?;
+    let global: GlobalSettings = config_store::read_account(&path)?;
+    if config_store::archive_legacy_settings_at(&path)
+        .map_err(|error| CommandError::Io(error.to_string()))?
+    {
+        config_store::write_account(&path, &global)?;
+    }
+    let mut inner = state.0.lock().unwrap();
+    inner.current = AccountSettings::default().with_global(&global);
+    inner.global = global;
+    Ok(())
 }
 
 /// Persist `last_user` (the keychain account to auto-login next launch) into the
@@ -1144,8 +1234,11 @@ pub async fn set_app_settings<R: tauri::Runtime>(
                     let previous = state.get_for_owner(owner)?;
                     let settings = shared::patch(&previous, patch.as_ref().unwrap())?;
                     let (settings, clear_user) = preserve_login_bookkeeping(settings, &previous);
-                    let global = state.update_for_owner(owner, settings)?;
-                    save(&app, &global);
+                    let global = state.global_controls(&settings);
+                    if global != state.global_controls(&previous) {
+                        config_store::write_account(&state.global_path(&app)?, &global)?;
+                    }
+                    state.update_for_owner(owner, settings)?;
                     Ok(clear_user)
                 })
             },
@@ -1211,19 +1304,45 @@ pub async fn set_app_settings<R: tauri::Runtime>(
                     };
                     let settings = normalize_settings(settings)?;
                     let (settings, clear_user) = preserve_login_bookkeeping(settings, &previous);
-                    // Only the user's edited keys acquire new revisions. Reconcile never
-                    // takes this path, so sibling changes cannot echo into fresh records.
-                    for (key, value) in shared::changed(&previous, &settings) {
-                        runtime.handle().set_account_preference(
-                            mesh_talk_core::node::SyncCategory::Appearance,
-                            key,
-                            Some(value),
-                        )?;
-                    }
                     let path = state.account_path(owner)?;
-                    config_store::write_account(&path, &AccountSettings::from(&settings))?;
-                    let global = state.update_for_owner(owner, settings)?;
-                    save(&app, &global);
+                    let account = config_store::prepare_account_write(
+                        &path,
+                        &AccountSettings::from(&settings),
+                    )?;
+                    let old_global = state.global_controls(&previous);
+                    let global = state.global_controls(&settings);
+                    let global_path = if global != old_global {
+                        let path = state.global_path(&app)?;
+                        config_store::write_account(&path, &global)?;
+                        Some(path)
+                    } else {
+                        None
+                    };
+                    let saved = account.commit().and_then(|_| {
+                        // Only edited portable keys acquire a new revision, after the
+                        // local settings file accepts the edit.
+                        for (key, value) in shared::changed(&previous, &settings) {
+                            if let Err(error) = runtime.handle().set_account_preference(
+                                mesh_talk_core::node::SyncCategory::Appearance,
+                                key,
+                                Some(value),
+                            ) {
+                                config_store::write_account(
+                                    &path,
+                                    &AccountSettings::from(&previous),
+                                )?;
+                                return Err(error.into());
+                            }
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = saved {
+                        if let Some(path) = global_path {
+                            config_store::write_account(&path, &old_global)?;
+                        }
+                        return Err(error);
+                    }
+                    state.update_for_owner(owner, settings)?;
                     Ok(clear_user)
                 })
                 .await;
@@ -1258,8 +1377,10 @@ pub async fn set_app_settings<R: tauri::Runtime>(
                     };
                     let (settings, clear_user) =
                         preserve_login_bookkeeping(normalize_settings(settings)?, &previous);
-                    let global = state.update_without_owner(settings)?;
-                    save(&app, &global);
+                    let mut global = state.global_controls(&settings);
+                    global.discovery_port = previous.discovery_port;
+                    config_store::write_account(&state.global_path(&app)?, &global)?;
+                    state.update_without_owner(settings)?;
                     Ok::<_, CommandError>(clear_user)
                 })
                 .map_err(CommandError::Authorization)??;
@@ -1304,6 +1425,106 @@ pub async fn set_app_settings<R: tauri::Runtime>(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn unreadable_account_settings_retire_login_and_preserve_recoverable_file() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = crate::state::AppState::new(crate::services::auth_service::AuthService::new(
+            Arc::new(mesh_talk_core::identity::manager::IdentityManager::new(
+                mesh_talk_core::storage::file_manager::FileManager::new(root.path().into()),
+            )),
+        ));
+        let user = crate::services::user::User {
+            user_id: "alice".into(),
+            name: "Alice".into(),
+            account_login_name: None,
+            display_name: "Alice".into(),
+            address: String::new(),
+            created_at: 0,
+            last_seen: 0,
+            is_online: true,
+        };
+        let state = SettingsState::isolated(root.path().join(SETTINGS_FILE));
+        let path = state.account_path("alice").unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let lease = auth
+            .session()
+            .publish("old".into(), user.clone(), "pw".into());
+        state.activate_session(&auth, &lease).await.unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        let lease = auth
+            .session()
+            .publish("corrupt".into(), user.clone(), "pw".into());
+        assert!(matches!(
+            state.activate_session(&auth, &lease).await,
+            Err(CommandError::Io(_))
+        ));
+        assert!(auth.session().capture().is_err());
+        assert!(state.get_for_owner("alice").is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        std::fs::write(&path, b"[]").unwrap();
+        assert!(state.activate("alice").is_err());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(state.activate("alice").is_err());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, br#"{"download_dir":"my-files"}"#).unwrap();
+        let lease = auth.session().publish("repaired".into(), user, "pw".into());
+        state.activate_session(&auth, &lease).await.unwrap();
+        assert_eq!(
+            state.get_for_owner("alice").unwrap().download_dir,
+            "my-files"
+        );
+    }
+
+    #[test]
+    fn installation_channel_recovers_after_reload_and_import_cannot_replace_explicit_choice() {
+        use crate::updates::UpdateChannel::{Nightly, Stable};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(SETTINGS_FILE);
+        let state = SettingsState::isolated(path.clone());
+        let app = tauri::test::mock_app();
+        load_into_state(app.handle(), &state).unwrap();
+        assert!(!path.exists());
+        assert_eq!(
+            state
+                .channel_preference(&path, None, Some(Nightly))
+                .unwrap(),
+            Nightly
+        );
+        assert_eq!(
+            state.channel_preference(&path, Some(Stable), None).unwrap(),
+            Stable
+        );
+        let reopened = SettingsState::isolated(path.clone());
+        load_into_state(app.handle(), &reopened).unwrap();
+        assert_eq!(
+            reopened
+                .channel_preference(&path, None, Some(Nightly))
+                .unwrap(),
+            Stable
+        );
+        let invalid = root.path().join("directory");
+        std::fs::create_dir(&invalid).unwrap();
+        assert!(
+            reopened
+                .channel_preference(&invalid, Some(Nightly), None)
+                .is_err()
+        );
+        assert_eq!(
+            reopened.channel_preference(&path, None, None).unwrap(),
+            Stable
+        );
+        assert_eq!(
+            config_store::read_account::<GlobalSettings>(&path)
+                .unwrap()
+                .update_channel,
+            Some(Stable)
+        );
+        std::fs::write(&path, b"{").unwrap();
+        assert!(load_into_state(app.handle(), &reopened).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
+    }
+
     #[test]
     fn screenshot_shortcuts_persist_per_device_without_portable_export() {
         let initial = AppSettings::default();
@@ -1326,17 +1547,17 @@ mod tests {
         let second = root.path().join("second.json");
         config_store::write_account(&first, &account).unwrap();
         let state = SettingsState::default();
-        state.activate_at("first", &first);
+        state.activate_at("first", &first).unwrap();
         assert_eq!(
             state.get().screenshot_shortcuts,
             changed.screenshot_shortcuts
         );
-        state.activate_at("second", &second);
+        state.activate_at("second", &second).unwrap();
         assert_eq!(
             state.get().screenshot_shortcuts,
             initial.screenshot_shortcuts
         );
-        state.activate_at("first", &first);
+        state.activate_at("first", &first).unwrap();
         assert_eq!(
             state.get().screenshot_shortcuts,
             changed.screenshot_shortcuts
@@ -1397,7 +1618,9 @@ mod tests {
             stay_signed_in: false,
             ..AppSettings::default()
         });
-        state.activate_at("settings-owner", &root.path().join("account.json"));
+        state
+            .activate_at("settings-owner", &root.path().join("account.json"))
+            .unwrap();
         auth.app_lock()
             .set_identity_verifier(|| Err(CommandError::Authentication("Invalid password".into())));
         let app = tauri::test::mock_builder()
@@ -1446,7 +1669,9 @@ mod tests {
         };
         let lease = auth.session().publish("session".into(), user, "pw".into());
         let state = SettingsState::isolated(root.path().join("settings.json"));
-        state.activate_at(lease.owner(), &root.path().join("missing.json"));
+        state
+            .activate_at(lease.owner(), &root.path().join("missing.json"))
+            .unwrap();
         let node = crate::chat_commands::NodeState::empty();
         let runtime = mesh_talk_core::node::NodeRuntime::start(
             root.path(),
@@ -1508,12 +1733,25 @@ mod tests {
         auth.app_lock().set_identity_verifier(|| Ok(()));
         assert!(matches!(set_port().await, Err(CommandError::Io(_))));
         assert_eq!(state.get().discovery_port, None);
+        let account_path = state.account_path(lease.owner()).unwrap();
+        let before = std::fs::read(&account_path).unwrap();
+        let previous = state.get();
+        let failed = set_app_settings(
+            app.handle().clone(), app.state(), app.state(), app.state(),
+            Some(lease.owner().into()), previous.clone(),
+            Some(serde_json::json!({"minimize_to_tray": !previous.minimize_to_tray, "ringtone": "classic"})),
+            Some(account.clone()), None,
+        ).await;
+        assert!(matches!(failed, Err(CommandError::Io(_))));
+        assert_eq!(std::fs::read(&account_path).unwrap(), before);
+        assert_eq!(state.get().minimize_to_tray, previous.minimize_to_tray);
+        assert_eq!(state.get().ringtone, previous.ringtone);
         std::fs::remove_dir(&global_path).unwrap();
         let account_path = state.account_path(lease.owner()).unwrap();
         let account_before = std::fs::read(&account_path).unwrap();
         auth.app_lock().set_identity_verifier(|| Ok(()));
         set_port().await.unwrap();
-        let global = config_store::read_account::<GlobalSettings>(&global_path);
+        let global = config_store::read_account::<GlobalSettings>(&global_path).unwrap();
         assert_eq!(global.discovery_port.unwrap().get(), 51000);
         assert_eq!(state.get().discovery_port, global.discovery_port);
         assert_eq!(std::fs::read(&account_path).unwrap(), account_before);
@@ -1683,7 +1921,7 @@ mod tests {
         let state = SettingsState::default();
         let path = config_store::account_path(root.path(), "shared-settings-owner", SETTINGS_FILE)
             .unwrap();
-        state.activate_at("shared-settings-owner", &path);
+        state.activate_at("shared-settings-owner", &path).unwrap();
         state
             .update_for_owner(
                 "shared-settings-owner",
@@ -1894,7 +2132,7 @@ mod tests {
             state.needs_application(&restarted, &replacement_admission),
             "a new runtime never inherits an old applied token"
         );
-        state.activate_at("shared-settings-owner", &path);
+        state.activate_at("shared-settings-owner", &path).unwrap();
         assert_eq!(state.get().ringtone, "digital");
         assert_eq!(state.get().download_dir, "/this-device");
         restarted
@@ -2160,6 +2398,7 @@ mod tests {
         };
         let bob = AccountSettings::default();
         let global = GlobalSettings {
+            update_channel: None,
             discovery_port: std::num::NonZeroU16::new(51000),
             minimize_to_tray: false,
             stay_signed_in: true,
@@ -2215,8 +2454,8 @@ mod tests {
             ..AccountSettings::default()
         };
         config_store::write_account(&alice_path, &alice).unwrap();
-        let loaded: AccountSettings = config_store::read_account(&alice_path);
-        let other: AccountSettings = config_store::read_account(&bob_path);
+        let loaded: AccountSettings = config_store::read_account(&alice_path).unwrap();
+        let other: AccountSettings = config_store::read_account(&bob_path).unwrap();
         assert_eq!(loaded.download_dir, "/Alice/private");
         assert_eq!(loaded.retention_days, 5);
         assert!(other.download_dir.is_empty());
@@ -2256,12 +2495,12 @@ mod tests {
         )
         .unwrap();
         let state = SettingsState::default();
-        state.activate_at("alice", &alice);
+        state.activate_at("alice", &alice).unwrap();
         assert_eq!(state.get().retention_days, 7);
         assert_eq!(state.active_retention(), Some(("alice".into(), 7)));
         assert!(!state.get().notifications);
         assert!(state.get_for_owner("bob").is_err());
-        state.activate_at("bob", &bob);
+        state.activate_at("bob", &bob).unwrap();
         assert_eq!(state.get().retention_days, 30);
         assert!(state.get().notifications);
         state.deactivate();
@@ -2310,17 +2549,17 @@ mod tests {
         .unwrap();
         config_store::write_account(&alice_path, &AccountSettings::from(&settings)).unwrap();
         let state = SettingsState::default();
-        state.activate_at("alice", &alice_path);
+        state.activate_at("alice", &alice_path).unwrap();
         assert_eq!(
             serde_json::to_value(state.get()).unwrap()["origin_sharing_enabled"],
             serde_json::json!(true)
         );
-        state.activate_at("bob", &bob_path);
+        state.activate_at("bob", &bob_path).unwrap();
         assert_eq!(
             serde_json::to_value(state.get()).unwrap()["origin_sharing_enabled"],
             serde_json::json!(false)
         );
-        state.activate_at("alice", &alice_path);
+        state.activate_at("alice", &alice_path).unwrap();
         assert_eq!(
             serde_json::to_value(state.get()).unwrap()["origin_sharing_enabled"],
             serde_json::json!(true)
@@ -2342,8 +2581,8 @@ mod tests {
             ..AccountSettings::default()
         };
         config_store::write_account(&alice_path, &alice).unwrap();
-        let saved: AccountSettings = config_store::read_account(&alice_path);
-        let other: AccountSettings = config_store::read_account(&bob_path);
+        let saved: AccountSettings = config_store::read_account(&alice_path).unwrap();
+        let other: AccountSettings = config_store::read_account(&bob_path).unwrap();
         assert!(!saved.post_office_enabled);
         assert!(!saved.post_office_send_enabled);
         assert!(saved.post_office_receive_enabled);

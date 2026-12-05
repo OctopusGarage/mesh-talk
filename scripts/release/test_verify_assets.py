@@ -542,6 +542,12 @@ class ReleaseAssetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bounds"):
             elf_fingerprint(self.elf_fixture()[:100])
 
+    def test_producer_rejects_ordinary_symbols(self):
+        original = self.elf_fixture()
+        elf_fingerprint(original, require_stripped=True)
+        with self.assertRaisesRegex(ValueError, "ordinary ELF symbols"):
+            elf_fingerprint(original.replace(b".rodata\0", b".symtab\0"), require_stripped=True)
+
     def test_elf_fingerprint_checks_linux_arm_architecture(self):
         arm = bytearray(self.elf_fixture())
         arm[18:20] = b"\xb7\0"

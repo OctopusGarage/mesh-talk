@@ -9,6 +9,7 @@ mod account;
 mod channel_metadata;
 mod channels;
 mod diagnostics;
+pub(crate) mod downloads;
 mod files;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 mod linux_screenshot;

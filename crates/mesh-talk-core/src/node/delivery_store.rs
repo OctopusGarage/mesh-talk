@@ -1,6 +1,12 @@
 //! Encrypted delivery transaction journal and immutable outbox metadata.
 
 mod group_file;
+mod retained_requests;
+pub use retained_requests::REQUEST_RETRY_WINDOW_DAYS;
+#[cfg(test)]
+use retained_requests::REQUEST_RETRY_WINDOW_MS;
+pub(crate) use retained_requests::RequestRecord;
+use retained_requests::RetainedRequests;
 mod group_invitation;
 mod group_legacy_leave;
 mod group_message;
@@ -476,15 +482,6 @@ pub(crate) enum DeliveryTransaction {
     AccountDeviceCopy(Box<DeliveryTransaction>),
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RequestRecord {
-    pub request_id: [u8; 32],
-    pub digest: [u8; 32],
-    pub destination: super::outgoing_message::MessageDestination,
-    pub message_id: EventId,
-    pub accepted_at_ms: u64,
-}
-
 impl DeliveryTransaction {
     pub(super) fn outgoing_expiry(&self) -> Option<(&OutgoingDelivery, u64, bool)> {
         let (message, plaintext, manifest) = match self.body() {
@@ -705,7 +702,7 @@ pub(crate) struct DeliveryStore {
     outbox_path: PathBuf,
     pending: Vec<DeliveryTransaction>,
     expiry_changes: tokio::sync::watch::Sender<()>,
-    requests: BTreeMap<[u8; 32], RequestRecord>,
+    requests: RetainedRequests,
     messages: BTreeMap<EventId, OutgoingDelivery>,
     completed: BTreeMap<EventId, CompletedDelivery>,
     pending_accounts: BTreeSet<(String, u64, EventId)>,
@@ -1138,7 +1135,7 @@ impl DeliveryStore {
             outbox_path,
             pending: Vec::new(),
             expiry_changes: tokio::sync::watch::channel(()).0,
-            requests: BTreeMap::new(),
+            requests: RetainedRequests::default(),
             messages: BTreeMap::new(),
             completed: BTreeMap::new(),
             pending_accounts: BTreeSet::new(),
@@ -1428,21 +1425,7 @@ impl DeliveryStore {
                 if existing != request {
                     return Err(invalid("conflicting request binding"));
                 }
-            } else if self
-                .requests
-                .values()
-                .filter(|r| {
-                    request.accepted_at_ms.saturating_sub(r.accepted_at_ms)
-                        < 7 * 24 * 60 * 60 * 1000
-                })
-                .count()
-                + self
-                    .pending
-                    .iter()
-                    .filter(|t| t.request().is_some())
-                    .count()
-                >= 100_000
-            {
+            } else if self.request_capacity_exhausted(request.accepted_at_ms) {
                 return Err(invalid("message request capacity exhausted"));
             }
         }
@@ -1512,14 +1495,21 @@ impl DeliveryStore {
         Ok(id)
     }
 
+    fn request_capacity_exhausted(&self, now: u64) -> bool {
+        let pending = self
+            .pending
+            .iter()
+            .filter(|tx| tx.request().is_some())
+            .count();
+        self.requests.capacity_exhausted(now, pending)
+    }
+
     pub(crate) fn request(&self, id: &[u8; 32]) -> Option<&RequestRecord> {
         self.pending
             .iter()
             .find_map(|t| t.request().filter(|r| &r.request_id == id))
-            .or_else(|| self.requests.get(id))
-            .filter(|r| {
-                super::node::now_millis().saturating_sub(r.accepted_at_ms) < 7 * 24 * 60 * 60 * 1000
-            })
+            .or_else(|| self.requests.record(id))
+            .filter(|record| record.live_at(super::node::now_millis()))
     }
 
     /// Journal commits are separate from the indexed profile database.
@@ -2886,21 +2876,7 @@ impl DeliveryStore {
 
     fn record_installed(&self, record: &OutboxRecord) -> Result<bool, LogError> {
         match record {
-            OutboxRecord::Request(request) => match self.requests.get(&request.request_id) {
-                Some(existing)
-                    if request
-                        .accepted_at_ms
-                        .saturating_sub(existing.accepted_at_ms)
-                        >= 7 * 24 * 60 * 60 * 1000 =>
-                {
-                    Ok(false)
-                }
-                Some(existing) if existing != request => {
-                    Err(invalid("conflicting request metadata"))
-                }
-                Some(_) => Ok(true),
-                None => Ok(false),
-            },
+            OutboxRecord::Request(request) => self.requests.installed(request),
             OutboxRecord::FileComplete(id, final_chunk) => {
                 if self
                     .files
@@ -3048,13 +3024,7 @@ impl DeliveryStore {
             self.active_work.remove(&id);
         }
         match record {
-            OutboxRecord::Request(request) => {
-                self.requests.retain(|_, r| {
-                    request.accepted_at_ms.saturating_sub(r.accepted_at_ms)
-                        < 7 * 24 * 60 * 60 * 1000
-                });
-                self.requests.insert(request.request_id, request);
-            }
+            OutboxRecord::Request(request) => self.requests.install(request),
             OutboxRecord::FileComplete(id, final_chunk) => {
                 let file = self
                     .files
@@ -3710,7 +3680,7 @@ impl DeliveryStore {
             return Ok(());
         }
         let mut snapshot = Vec::new();
-        snapshot.extend(self.requests.values().cloned().map(OutboxRecord::Request));
+        snapshot.extend(self.requests.snapshot().map(OutboxRecord::Request));
         snapshot.extend(self.files.values().cloned().map(OutboxRecord::FileCard));
         snapshot.extend(
             self.file_completions

@@ -77,7 +77,7 @@ test("application artifact helper collects exact names and rejects invalid packa
   }
 });
 
-test("the ARM64 collector compresses and verifies a real DMG before checksumming", { skip: process.platform !== "darwin" }, () => {
+test("the macOS collector compresses and verifies real DMGs before checksumming", { skip: process.platform !== "darwin" }, () => {
   const helper = new URL("../release/package-app.sh", import.meta.url).pathname;
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-arm64-dmg-")));
   const env = { ...process.env, ARTIFACT_TAG: "v0.4.6", TARGET: "aarch64-apple-darwin" };
@@ -95,15 +95,18 @@ test("the ARM64 collector compresses and verifies a real DMG before checksumming
     assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULMO/);
     run("checksums");
     execFileSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], { cwd: join(root, "release"), stdio: "pipe" });
+    const original = readFileSync(source);
     writeFileSync(source, "invalid disk image");
     assert.throws(() => run("collect"));
     execFileSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], { cwd: join(root, "release"), stdio: "pipe" });
     const intelDir = join(root, "target/x86_64-apple-darwin/release/bundle/dmg");
     mkdirSync(intelDir, { recursive: true });
     const intelSource = join(intelDir, "mesh-talk_0.4.6_x64.dmg");
-    copyFileSync(output, intelSource);
+    writeFileSync(intelSource, original);
     run("collect", "x86_64-apple-darwin");
-    assert.deepEqual(readFileSync(join(root, "release/mesh-talk_v0.4.6_x64.dmg")), readFileSync(intelSource));
+    const intelOutput = join(root, "release/mesh-talk_v0.4.6_x64.dmg");
+    assert.ok(statSync(intelOutput).size < original.length);
+    assert.match(execFileSync("hdiutil", ["imageinfo", intelOutput], { encoding: "utf8" }), /Format:\s+UDBZ/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

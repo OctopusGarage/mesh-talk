@@ -1803,6 +1803,84 @@ fn request_ledger_expires_without_evicting_live_retry_keys() {
 }
 
 #[test]
+fn request_ledger_replay_preserves_live_neighbors_after_expired_key_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let now = super::super::node::now_millis();
+    let expired = RequestRecord {
+        request_id: [1; 32],
+        digest: [2; 32],
+        destination: super::super::MessageDestination::Account("a".repeat(32)),
+        message_id: EventId::new([3; 32]),
+        accepted_at_ms: now - REQUEST_RETRY_WINDOW_MS,
+    };
+    let live = RequestRecord {
+        request_id: [4; 32],
+        accepted_at_ms: now - 1,
+        ..expired.clone()
+    };
+    let reused = RequestRecord {
+        message_id: EventId::new([5; 32]),
+        accepted_at_ms: now,
+        ..expired.clone()
+    };
+    for record in [expired, live.clone(), reused.clone()] {
+        store.install_record(OutboxRecord::Request(record)).unwrap();
+    }
+    drop(store);
+    let store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    for expected in [live, reused] {
+        assert_eq!(
+            store.request(&expected.request_id).unwrap().message_id,
+            expected.message_id
+        );
+    }
+    assert_eq!(store.requests.snapshot().len(), 2);
+}
+
+#[test]
+#[ignore = "local timing evidence for retained request history"]
+fn request_ledger_install_cost_at_history_limits() {
+    for rows in [10_000u32, 100_000] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+        let now = super::super::node::now_millis();
+        let mut record = RequestRecord {
+            request_id: [0; 32],
+            digest: [0; 32],
+            destination: super::super::MessageDestination::Account("a".repeat(32)),
+            message_id: EventId::new([1; 32]),
+            accepted_at_ms: now,
+        };
+        for index in 0..rows - 1 {
+            record.request_id[..4].copy_from_slice(&index.to_be_bytes());
+            store
+                .apply_record(OutboxRecord::Request(record.clone()))
+                .unwrap();
+        }
+        for expiry_wave in [false, true] {
+            record.request_id = [if expiry_wave { 9 } else { 8 }; 32];
+            if expiry_wave {
+                record.accepted_at_ms += REQUEST_RETRY_WINDOW_MS;
+            }
+            let started = std::time::Instant::now();
+            assert!(!store.request_capacity_exhausted(record.accepted_at_ms));
+            store
+                .install_record(OutboxRecord::Request(record.clone()))
+                .unwrap();
+            eprintln!(
+                "request rows={rows} expiry_wave={expiry_wave} install={:?}",
+                started.elapsed()
+            );
+            assert_eq!(
+                store.requests.snapshot().len(),
+                if expiry_wave { 1 } else { rows as usize }
+            );
+        }
+    }
+}
+
+#[test]
 fn personal_message_without_destinations_does_not_starve_remote_work() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
@@ -1846,7 +1924,7 @@ fn request_ledger_capacity_rejects_before_new_wal_acceptance() {
     for index in 0u32..100_000 {
         let mut row = template.clone();
         row.request_id[..4].copy_from_slice(&index.to_be_bytes());
-        store.requests.insert(row.request_id, row);
+        store.apply_record(OutboxRecord::Request(row)).unwrap();
     }
     let transaction = outgoing(dir.path(), 19);
     let request = RequestRecord {
@@ -1862,7 +1940,9 @@ fn request_ledger_capacity_rejects_before_new_wal_acceptance() {
         .unwrap_err();
     assert!(error.to_string().contains("request capacity exhausted"));
     assert!(store.pending_transactions().is_empty());
-    assert_eq!(store.requests.len(), 100_000);
+    assert_eq!(store.requests.snapshot().len(), 100_000);
+    assert!(store.request_capacity_exhausted(now + REQUEST_RETRY_WINDOW_MS - 1));
+    assert!(!store.request_capacity_exhausted(now + REQUEST_RETRY_WINDOW_MS));
 }
 
 #[test]

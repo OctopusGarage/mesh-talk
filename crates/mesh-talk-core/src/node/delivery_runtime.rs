@@ -2061,6 +2061,7 @@ impl Node {
                                     .expect("file identities lock")
                                     .aliases(entry.conversation, logical)?;
                                 let _ = self.file_incoming.send(ReceivedFile {
+                                    image_dimensions: manifest.image_dimensions(),
                                     received_via: self.reception_effects.received_file_via(
                                         entry.conversation,
                                         entry.event_id,

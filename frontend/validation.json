@@ -29,6 +29,34 @@
       ]
     },
     {
+      "id": "frontend-download-projection",
+      "paths": [
+        "frontend/src/lib/downloadProjection.ts",
+        "frontend/src/lib/automaticDownloads.ts",
+        "frontend/src/lib/automaticDownloads.test.ts",
+        "frontend/src/lib/attachmentSave.ts",
+        "frontend/src/lib/savedDownloads.ts"
+      ],
+      "frontend": [
+        "src/lib/automaticDownloads.test.ts",
+        "src/lib/attachmentSave.test.ts",
+        "src/lib/savedDownloads.test.ts"
+      ],
+      "capability": {
+        "summary": "Persist device-local automatic export progress and replay its original publication after interruption.",
+        "guide": "docs/ARCHITECTURE.md#device-local-attachment-exports",
+        "invariants": [
+          {
+            "name": "An interrupted export keeps its destination and verified source until durable publication. Owner and device changes isolate queued work and filesystem receipts.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          }
+        ]
+      },
+      "escalation": [
+        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage."
+      ]
+    },
+    {
       "id": "frontend-code-blocks",
       "paths": [
         "frontend/src/lib/codeBlock.ts",
@@ -154,7 +182,7 @@
         ]
       },
       "escalation": [
-        "Run the held-frame success/timeout/cleanup/recovery control, expiry before and after DOM sampling, and the extra-bubble negative control. Run e2e/memory.spec.ts with the complete pointer round, repeated browser-side DOM button journey and final pointer navigation. Preserve every visible destination, readiness deadline, churn count and bubble bound. DOM activation does not certify trusted-input latency; browser DOM bounds do not establish heap retention or the cause of hosted driver latency."
+        "Run the held-frame success/timeout/cleanup/recovery control, expiry before and after DOM sampling, and the extra-bubble negative control. Run e2e/memory.spec.ts with the complete pointer round, repeated browser-side DOM button journey and final pointer navigation. Preserve every visible destination, readiness deadline, churn count and bubble bound. DOM activation does not certify trusted-input latency. Record Chromium post-GC V8 heap before and after the 72 switches at the same destination; keep it separate from DOM bounds, native memory and driver latency."
       ]
     },
     {
@@ -408,6 +436,8 @@
         "frontend/src/lib/linkedCustomizationPacks.test.ts",
         "frontend/src/lib/packArchive.ts",
         "frontend/src/lib/packArchive.test.ts",
+        "frontend/src/store/nativePackStorage.ts",
+        "frontend/src/store/nativePackStorage.test.ts",
         "frontend/src/store/packs.test.ts",
         "frontend/src/components/identity/AvatarEditMenu.tsx",
         "frontend/src/components/identity/AvatarEditMenu.test.ts",
@@ -423,6 +453,7 @@
         "src/lib/linkedReadReceipts.test.ts",
         "src/lib/linkedCustomizationPacks.test.ts",
         "src/lib/packArchive.test.ts",
+        "src/store/nativePackStorage.test.ts",
         "src/store/packs.test.ts",
         "src/store/avatars.test.ts",
         "src/lib/theme-linked.test.ts",
@@ -465,6 +496,9 @@
         "frontend/src/store/packs.ts",
         "frontend/src/store/packs.test.ts",
         "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/appearancePersistence.ts",
+        "frontend/src/main.test.ts",
+        "frontend/src/lib/appearancePersistence.test.ts",
         "frontend/src/lib/linkedAppearance.test.ts",
         "frontend/src/lib/linkedCustomizationPacks.ts",
         "frontend/src/lib/linkedCustomizationPacks.test.ts",
@@ -488,6 +522,8 @@
       "frontend": [
         "src/store/packs.test.ts",
         "src/lib/linkedAppearance.test.ts",
+        "src/lib/appearancePersistence.test.ts",
+        "src/main.test.ts",
         "src/lib/linkedCustomizationPacks.test.ts",
         "src/lib/theme-linked.test.ts",
         "src/store/chat.test.ts",
@@ -501,7 +537,7 @@
         "guide": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
         "invariants": [
           {
-            "name": "Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
+            "name": "Native installation appearance contains explicit public choices. Private selections and unacknowledged edits survive restart in the verified device profile when sync is disabled. Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance"
           },
           {
@@ -679,6 +715,7 @@
     {
       "id": "frontend-search",
       "paths": [
+        "frontend/e2e/break-ui.spec.ts",
         "frontend/src/features/chat/SearchDialog.tsx",
         "frontend/src/features/chat/SearchDialog.test.ts",
         "frontend/src/features/chat/ConversationView.tsx",
@@ -1104,9 +1141,15 @@
         "frontend/src/components/usePackMarketplaces.ts",
         "frontend/src/lib/marketplace.ts",
         "frontend/src/lib/marketplace.test.ts",
-        "frontend/src/lib/marketplaceSources.ts"
+        "frontend/src/lib/marketplaceSources.ts",
+        "frontend/src/lib/marketplaceSources.test.ts"
       ],
-      "frontend": ["src/components/PackManager.test.ts", "src/lib/marketplace.test.ts", "src/store/packs.test.ts"],
+      "frontend": [
+        "src/components/PackManager.test.ts",
+        "src/lib/marketplaceSources.test.ts",
+        "src/lib/marketplace.test.ts",
+        "src/store/packs.test.ts"
+      ],
       "escalation": [
         "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
       ]
@@ -1475,7 +1518,7 @@
         "guide": "docs/updates.md",
         "invariants": [
           {
-            "name": "Only host-eligible signed updates install automatically; cancellation prevents installation, pending drafts are flushed, active work defers restart, and native failures retain a retryable prepared update with manual fallback.",
+            "name": "About restores the installation channel before checking, imports a legacy choice only when absent, and acknowledges channel changes after native save. Only host-eligible signed updates install automatically; cancellation prevents installation, pending drafts are flushed, active work defers restart, and native failures retain a retryable prepared update with manual fallback.",
             "reference": "docs/updates.md#one-click-installation"
           },
           {
@@ -1653,6 +1696,10 @@
     {
       "id": "frontend-protected-messages",
       "paths": [
+        "frontend/src/store/messageConcealment.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/MessageBubble.visibility.test.ts",
+        "frontend/src/store/messageConcealment.test.ts",
         "frontend/src/features/chat/ProtectedMessage.tsx",
         "frontend/src/features/chat/protectedReveal.ts",
         "frontend/src/features/chat/protectedReveal.test.ts",
@@ -1684,6 +1731,8 @@
         "frontend/src/features/chat/mediaFile.tsx"
       ],
       "frontend": [
+        "src/store/messageConcealment.test.ts",
+        "src/features/chat/MessageBubble.visibility.test.ts",
         "src/features/chat/protectedReveal.test.ts",
         "src/store/protectedMessages.test.ts",
         "src/features/chat/ComposerAdmission.test.ts",
@@ -1700,6 +1749,10 @@
         "summary": "Protected text and raster images use owner-scoped reveal, local temporary plaintext and revocable image URLs, fresh verification and concealed shared projections.",
         "guide": "docs/privacy-controls.md#protected-messages",
         "invariants": [
+          {
+            "name": "Device-local concealment suppresses previews until native load, resumes owner-only legacy cleanup without resurrecting removals, and preserves sender-required verification",
+            "reference": "docs/privacy-controls.md#hide-a-message-on-this-device"
+          },
           {
             "name": "Protected content never enters ordinary history, sidebar, reply quotes, accepted intents or accessible summaries; each reveal expires after thirty visible seconds and closes on lifetime or foreground changes",
             "reference": "docs/privacy-controls.md#protected-messages"
@@ -2441,7 +2494,7 @@
         ]
       },
       "escalation": [
-        "Run e2e/call-media.spec.ts for real browser voice/video/fallback playback and hangup cleanup. Synthetic capture and substituted signaling do not establish native permissions, speaker audibility or physical cross-LAN acceptance.",
+        "Run e2e/call-media.spec.ts for two independent group members joining from the controls with advancing inbound audio samples in both directions, real browser voice/video/fallback playback and hangup cleanup. Synthetic capture and substituted signaling do not establish native permissions, speaker audibility or physical cross-LAN acceptance.",
         "Use opt-in call-media-physical.spec.ts with prepared SDK fixtures and exact LAN addresses (MESH_TALK_MEDIA_TOPOLOGY=lan) for two-machine voice/video acceptance, or Tailscale addresses for routed media evidence; check physical microphone, camera, acoustic playback and hangup in each claimed native WebView separately."
       ]
     },
@@ -2492,6 +2545,7 @@
     {
       "id": "frontend-inline-media",
       "paths": [
+        "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
         "frontend/e2e/download-remembered.spec.ts",
@@ -2554,7 +2608,7 @@
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Receiving and unsupported previews keep a responsive placeholder; decoded images fit their original ratio without upscaling, and user scroll intent prevents stale anchor restoration.",
+            "name": "Image rows without dimension metadata retain the same responsive frame through decode and virtualized remount; decoded pixels fit their original ratio without upscaling, and user scroll intent prevents stale anchor restoration.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -2568,7 +2622,7 @@
         ]
       },
       "escalation": [
-        "Run media-scroll, media-recovery, media-lifecycle, chat, protected-message and visual browser scenarios. Verify trackpad momentum and image/lightbox rendering in native WKWebView; Chromium with mocked IPC does not establish native scrolling or decoder behavior. Geometry polls must retain unavailable measurements as pending, capture positive baselines and reuse coherent visible image/frame samples. A transient unavailable measurement must recover and permanent absence must fail without weakening exact geometry, cache reuse or assertion budgets.",
+        "Run media-scroll, media-recovery, media-lifecycle, chat, protected-message and visual browser scenarios. Verify cold mixed-row scrolling on native desktop hardware, tracking shared visible rows through upward and downward momentum. Verify image/lightbox rendering in native WKWebView; Chromium with mocked IPC does not establish native scrolling or decoder behavior. Geometry polls must retain unavailable measurements as pending, capture positive baselines and reuse coherent visible image/frame samples. A transient unavailable measurement must recover and permanent absence must fail without weakening exact geometry, cache reuse or assertion budgets.",
         "Verify pending image frame dimensions before/after decoding and video source dimensions before/after player metadata, including cached remount, portrait and oversized sources. Confirm actual WKWebView geometry and frame timing separately. Video players and native controls must remain outside shared-element transforms from the first frame; keep opacity feedback, autoplay, Escape, focus restoration and rapid reopening. Separate fresh-process startup from repeat opens, record visibility and media presentation counters, and exclude hidden-window samples from performance comparisons.",
         "Run e2e/stickers.spec.ts and e2e/file-send-progress.spec.ts for original 128px unframed sticker stages, unobscured photo preparation and continued byte-status refresh after an early offer receipt. Keep real file progress, incoming-media controls and native preview ownership intact."
       ]
@@ -2758,7 +2812,7 @@
       },
       "escalation": [
         "Initial group history uses exact row identity/text and visible geometry within the caller's original remaining deadline. Run absent/hidden, expired caller and post-sample expiry controls plus queued recovery with frames held; check observer/frame cleanup. Keep all subsequent live/read, anchor, focus and navigation assertions; browser readiness does not identify the cause of hosted rendering latency.",
-        "Run frontend/e2e/ui-audit-shell.spec.ts and frontend/e2e/sidebar-row-layout.spec.ts for compact tool labels, full accessible names and side-by-side geometry. Run frontend/e2e/unread-badge.spec.ts and relevant e2e/ui-visual-regression.spec.ts cases for unread review, keyboard focus, narrow/short windows and light/dark layouts. Browser mocks verify IPC requests, not physical Dock/tray appearance; real packaged macOS/Linux badge repaint and logout evidence remain separate native acceptance. Windows count badges retain their documented unsupported behavior."
+        "Run frontend/e2e/ui-audit-shell.spec.ts and frontend/e2e/sidebar-row-layout.spec.ts for compact tool labels, full accessible names, side-by-side geometry and a single visible keyboard focus target in normal and forced colors. Run frontend/e2e/unread-badge.spec.ts and relevant e2e/ui-visual-regression.spec.ts cases for unread review, keyboard focus, narrow/short windows and light/dark layouts. Browser mocks verify IPC requests, not physical Dock/tray appearance; real packaged macOS/Linux badge repaint and logout evidence remain separate native acceptance. Windows count badges retain their documented unsupported behavior."
       ]
     },
     {
@@ -3111,6 +3165,8 @@
     {
       "id": "frontend-personal-privacy-acceptance",
       "paths": [
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/Sidebar.tsx",
         "frontend/src/features/chat/PrivacySettings.tsx",
         "frontend/src/lib/api/privacy.ts",
         "frontend/src/store/privacy.ts",
@@ -3175,6 +3231,7 @@
     {
       "id": "frontend-exact-search-acceptance",
       "paths": [
+        "frontend/e2e/break-ui.spec.ts",
         "frontend/src/features/chat/SearchDialog.tsx",
         "frontend/src/features/chat/useConversationViewport.ts",
         "frontend/src/store/conversationHistory.ts",
@@ -3184,7 +3241,7 @@
         "crates/mesh-talk-core/src/node/search.rs",
         "crates/mesh-talk-core/src/node/queries.rs"
       ],
-      "browser": ["e2e/chat.spec.ts", "e2e/hidden-contacts.spec.ts"]
+      "browser": ["e2e/chat.spec.ts", "e2e/hidden-contacts.spec.ts", "e2e/break-ui.spec.ts"]
     },
     {
       "id": "frontend-delivery-details-acceptance",

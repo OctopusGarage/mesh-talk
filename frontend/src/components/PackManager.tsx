@@ -364,9 +364,13 @@ export function PackManager({
                   <button
                     type="button"
                     className="text-destructive underline"
-                    onClick={() => {
-                      registry.remove(source);
-                      setReplacement(undefined);
+                    onClick={async () => {
+                      try {
+                        await registry.remove(source);
+                        setReplacement(undefined);
+                      } catch (cause) {
+                        setError(errorMessage(cause));
+                      }
                     }}
                   >
                     {t("packs.marketRemoveSource")}
@@ -433,10 +437,11 @@ export function PackManager({
               <button
                 type="button"
                 className="text-primary underline"
-                onClick={() => {
+                onClick={async () => {
                   try {
                     if (!preview.current()) return;
-                    registry.save(preview.source, preview.replacing);
+                    await registry.save(preview.source, preview.replacing);
+                    if (!preview.current()) return;
                     registry.cache(preview.source, preview.entries);
                     setFilter(preview.source.id);
                     setPreview(undefined);
@@ -475,19 +480,24 @@ export function PackManager({
             return (
               <div
                 key={key}
-                className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-xs"
+                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-b border-border/70 py-3 text-xs last:border-b-0"
               >
                 <span className="min-w-0">
-                  <strong className="block truncate font-medium">
+                  <strong className="block break-words text-[13px] font-semibold">
                     {item.name}{" "}
                     {item.version && (
-                      <span className="font-normal">v{item.version}</span>
+                      <span className="ml-1 text-xs font-normal text-muted-foreground">
+                        v{item.version}
+                      </span>
                     )}
                   </strong>
                   <span className="line-clamp-2 text-muted-foreground">
                     {item.description}
                   </span>
-                  <span className="block break-all text-muted-foreground">
+                  <span
+                    title={source.url}
+                    className="mt-1 block truncate text-[11px] text-muted-foreground"
+                  >
                     {sourceName(source)}
                   </span>
                   {item.rightsStatus === "pending" && (
@@ -500,7 +510,7 @@ export function PackManager({
                   type="button"
                   disabled={busy !== null}
                   onClick={() => void marketInstall(item, source)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2 py-1.5 font-medium text-primary-foreground disabled:opacity-50"
+                  className="inline-flex max-w-36 items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 font-medium text-foreground hover:bg-accent disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
                   {confirming
@@ -514,7 +524,7 @@ export function PackManager({
                         : t("packs.install")}
                 </button>
                 {confirming && (
-                  <div className="min-w-0">
+                  <div className="col-span-full min-w-0">
                     <p className="break-all">
                       {t("packs.marketReplacingFrom", {
                         origin:
@@ -564,9 +574,9 @@ export function PackManager({
             </button>
           </div>
         ))}
-      {error && (
+      {(error || registry.error) && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {error || registry.error}
         </p>
       )}
       <a

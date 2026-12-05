@@ -13,6 +13,7 @@ use tauri::{Emitter, Manager};
 mod gate;
 #[cfg(test)]
 mod ipc_tests;
+pub(crate) mod snapshot;
 use gate::{Gate, Pending};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +61,7 @@ fn stale() -> CommandError {
 }
 
 struct Delivery {
+    saved_cursor: Option<Cursor>,
     gate: Gate,
     progress: BTreeMap<(String, &'static str), (u64, crate::events::FileProgressEvent)>,
 }
@@ -68,6 +70,7 @@ pub(crate) struct ReceptionHostState(Arc<Mutex<Option<Delivery>>>);
 impl ReceptionHostState {
     pub fn install(&self, scope: Scope) {
         *self.0.lock().expect("reception host lock not poisoned") = Some(Delivery {
+            saved_cursor: None,
             gate: Gate::new(scope),
             progress: BTreeMap::new(),
         });
@@ -336,11 +339,13 @@ pub(crate) async fn owner_reception_page(
         let committed=handle.reception_resume(ReceptionConsumer::Desktop)?;
         let after=match after {
             Some(ref cursor) => {
+                let saved = delivery.saved_cursor.as_ref() == Some(cursor);
                 let cursor = cursor.core()?;
                 if cursor.epoch != committed.epoch || cursor.sequence < committed.sequence {
                     return Err(invalid("saved reception cursor is behind the committed consumer"));
                 }
                 if cursor != committed {
+                    if !saved { return Err(invalid("reception prefix has no native snapshot")); }
                     handle.acknowledge_reception(ReceptionConsumer::Desktop, committed, cursor)?;
                 }
                 cursor
@@ -422,6 +427,9 @@ pub(crate) async fn owner_reception_ack(
                 .cloned()
                 .ok_or_else(|| invalid("reception page acknowledgement does not match"))?;
             let handle = runtime.handle();
+            if after != next && !duplicate && delivery.saved_cursor.as_ref() != Some(&next) {
+                return Err(invalid("reception prefix has no native snapshot"));
+            }
             handle.acknowledge_reception(
                 ReceptionConsumer::Desktop,
                 after.core()?,

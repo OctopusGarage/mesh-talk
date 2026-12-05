@@ -181,7 +181,7 @@
     "resuming": "セッションを再開しています…",
     "footer": "鍵がこの端末から出ることはありません。相手はLAN上で検出されます。",
     "signingIn": "サインインしています…",
-    "creatingIdentity": "ID を作成しています…",
+    "creatingIdentity": "アカウントを作成中…",
     "newPasswordPlaceholder": "アカウントのパスワードを設定",
     "passwordGuidance": "8文字以上。続行する前に、目のボタンでパスワードを確認できます。",
     "signInGuidance": "このローカルアカウントの作成時に設定したパスワードを入力してください。",
@@ -489,7 +489,7 @@
   },
   "composer": {
     "expireAfterSend": "送信後に削除",
-    "keep": "保存",
+    "keep": "期限なし",
     "oneMinute": "1分",
     "fiveMinutes": "5分",
     "oneHour": "1時間",
@@ -1340,7 +1340,7 @@
     "appNotifications": "アプリと通知",
     "messagesFiles": "メッセージとファイル",
     "advanced": "詳細設定",
-    "identityStep": "このデバイスに保存されるIDを作成します。",
+    "identityStep": "この端末でログインするためのユーザー名とパスワードを設定します。",
     "discoveryStep": "アプリを開き、同じローカルネットワーク上の人を見つけます。"
   },
   "packs": {
@@ -1601,6 +1601,9 @@
     "source": "バックアップの場所"
   },
   "protectedMessage": {
+    "localLabel": "非表示のメッセージ",
+    "hideLocal": "この端末で非表示",
+    "removeLocal": "この端末での非表示を解除",
     "label": "保護されたメッセージ",
     "nextSend": "次のメッセージ",
     "normal": "通常",
@@ -1865,6 +1868,9 @@
     "capturing": "撮影中…"
   },
   "groupVoice": {
+    "noPeers": "直接接続できる他のメンバーの端末がありません。他のメンバーがオンラインになり、直接接続できる状態で再試行してください。",
+    "starting": "グループ通話を開始しています…",
+    "waiting": "他のメンバーの参加を待っています…",
     "title": "グループ音声通話",
     "join": "グループ音声通話に参加",
     "start": "グループ音声通話を開始",

@@ -35,6 +35,26 @@ jobs:
   scope:
     uses: ./.github/workflows/ci-scope.yml
 
+  relay-idle-hour:
+    name: Populated relay idle hour and recovery
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Observe retained custody and verify recipient recovery
+        env:
+          MESH_RELAY_IDLE_HOUR_REPORT: ${{ runner.temp }}/relay-idle-hour.json
+        run: cargo test --locked -p mesh-talk-core --features fast-test-kdf --test post_office_offline offline_dm_delivered_via_post_office -- --exact --ignored --nocapture
+      - name: Preserve quiet-hour counters
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: relay-idle-hour-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relay-idle-hour.json
+          if-no-files-found: error
+
   backend-platform:
     if: ${{ !cancelled() }}
     needs: [scope]

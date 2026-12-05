@@ -169,8 +169,14 @@ test("Windows offers the published standalone EXE alongside the archive", async 
     0,
   );
   const download = observePackageRequest(page);
-  await exe.click();
+  await page.locator("[data-download-primary]").click();
   expect(await download).toBe(`${root}/download/v9.8.7/${filename}`);
+  fixture.assets.pop(); // A missing signature must restore the archive fallback.
+  await page.reload();
+  await expect(page.locator("[data-download-primary]")).toHaveAttribute(
+    "href",
+    `${root}/download/v9.8.7/mesh-talk_v9.8.7_windows_x86_64.zip`,
+  );
 });
 
 for (const signedUpdater of [true, false]) {

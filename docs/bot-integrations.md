@@ -156,13 +156,17 @@ network distribution completes. Acceptance is not recipient confirmation,
 relay custody or proof everyone in a group received the message. The first
 service release conservatively reports delivery as pending/unknown.
 
-Reuse the exact key and payload after a timeout or lost response. Within the
+After a timeout, lost response or ambiguous storage failure, query the original key first.
+Status authorization uses the destination from the same retained record as the returned message ID.
+Reuse the exact key and payload when retrying. Within the
 seven-day retained retry window, the same request returns the original message;
 changed text/destination/reply/expiry with the same key returns
 `IDEMPOTENCY_CONFLICT`. Account/device copies and group events retain their
 existing delivery semantics. The ledger refuses new work at capacity rather
 than silently evicting unexpired retry records; it is bounded to 100,000 records
-and the existing outbox's byte/record budgets. After seven days, do not blindly
+and the existing outbox's byte/record budgets. The in-memory acceptance-time index
+has one timestamp and key per installed request. Record installation retires the
+expired prefix; status reads and idle nodes do not start cleanup work. After seven days, do not blindly
 retry an old key: it may create a new message.
 
 `--reply-to FULL_EVENT_ID` accepts retained targets associated with the exact destination

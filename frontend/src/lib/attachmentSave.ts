@@ -108,8 +108,8 @@ export async function saveAttachment(
         )
       : (await chat.saveFile(file.fileConv, destination), destination);
   if (!lease.current()) return null;
-  rememberSavedDownload(file.fileConv, path);
-  return path;
+  await rememberSavedDownload(file.fileConv, path);
+  return lease.current() ? path : null;
 }
 
 /** Resolve the destination at activation, since the rendered path can outlive its owner. */

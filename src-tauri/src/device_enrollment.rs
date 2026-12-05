@@ -333,10 +333,7 @@ pub async fn complete_device_enrollment<R: tauri::Runtime>(
     })
     .await
     .map_err(|_| CommandError::Internal("Device enrollment worker stopped".into()))??;
-    app_state
-        .session()
-        .matching(&lease, |_| settings_state.activate(lease.owner()))
-        .map_err(CommandError::Authorization)?;
+    settings_state.activate_session(&app_state, &lease).await?;
     let saved_session = crate::commands::remember_login_owned(
         app_handle.clone(),
         app_state.inner().clone(),

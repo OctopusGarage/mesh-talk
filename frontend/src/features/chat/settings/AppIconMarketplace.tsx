@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ChevronRight, ArrowLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   digest,
@@ -89,7 +90,7 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
   const button =
     "rounded-md border border-border px-2.5 py-1.5 hover:bg-accent disabled:opacity-50";
   return (
-    <div className="space-y-2 text-xs">
+    <div className="space-y-2 border-t bg-muted/25 px-4 py-3 text-xs">
       {failed ? (
         <div className="flex items-center gap-2">
           <p role="alert">{t("settings.appIconMarketplaceFailed")}</p>
@@ -117,29 +118,47 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
             setSelected(undefined);
           }}
         >
+          <ArrowLeft aria-hidden="true" className="mr-1 inline size-3.5" />
           {t("settings.appIconMarketplaceBack")}
         </button>
       )}
       {!selected && entries?.length === 0 && (
         <p>{t("settings.appIconMarketplaceEmpty")}</p>
       )}
-      {!selected &&
-        entries?.map((entry) => (
-          <button
-            className={button}
-            key={entry.id}
-            type="button"
-            onClick={() => setSelected(entry)}
-          >
-            {entry.name}
-          </button>
-        ))}
+      {!selected && !!entries?.length && (
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12rem),1fr))] gap-2">
+          {entries.map((entry) => (
+            <button
+              className="flex min-h-11 min-w-0 items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2 text-left text-[13px] font-medium hover:border-muted-foreground/50 hover:bg-accent"
+              key={entry.id}
+              type="button"
+              onClick={() => setSelected(entry)}
+            >
+              <span className="min-w-0 break-words">{entry.name}</span>
+              <ChevronRight
+                aria-hidden="true"
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+            </button>
+          ))}
+        </div>
+      )}
       {pack && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(6rem,1fr))] gap-2">
           {pack.icons.map(
-            ({ id, label, url, desktop, tray, brand, brandText, window }) => (
+            ({
+              id,
+              label,
+              url,
+              desktop,
+              tray,
+              brand,
+              brandText,
+              imageWait,
+              window,
+            }) => (
               <button
-                className={`${button} flex flex-col items-center gap-1`}
+                className={`${button} flex min-w-0 flex-col items-center justify-start gap-2 bg-card py-3 text-center`}
                 type="button"
                 key={id}
                 disabled={busy}
@@ -149,6 +168,7 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
                 onClick={() =>
                   onApply({
                     desktop: png(desktop),
+                    imageWait,
                     tray: png(tray),
                     brand: png(brand),
                     ...(brandText === undefined ? {} : { brandText }),
@@ -163,7 +183,9 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
                   className="size-12 object-contain"
                   alt=""
                 />
-                {label}
+                <span className="max-w-full break-words leading-4">
+                  {label}
+                </span>
               </button>
             ),
           )}

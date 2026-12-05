@@ -984,6 +984,10 @@ impl Node {
             self.serve_forum(&mut channel).await;
             return;
         }
+        if first == super::files::IMAGE_FRAME_PROBE {
+            let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
+            return;
+        }
         if let Some(request) = super::channel_account_bootstrap::AccountGroupRequest::decode(&first)
         {
             self.serve_account_group_request(&mut channel, request)
