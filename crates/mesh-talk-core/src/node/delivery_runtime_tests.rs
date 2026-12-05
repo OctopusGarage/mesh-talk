@@ -8454,6 +8454,26 @@ async fn durable_enqueue_is_awaiting_without_transport_and_survives_restart() {
     assert_eq!(a.account_history(&target, 10).unwrap().len(), 1);
 }
 
+async fn retire_receipt_peers(
+    a: &Node,
+    b: &Node,
+    at: tokio::task::JoinHandle<()>,
+    bt: tokio::task::JoinHandle<()>,
+) {
+    // The receipt can retire its transport task before admitted blocking
+    // reception work releases the profile. Join that owner before reopening.
+    a.runtime_work.close();
+    b.runtime_work.close();
+    at.abort();
+    bt.abort();
+    let _ = at.await;
+    let _ = bt.await;
+    a.sessions.clear();
+    b.sessions.clear();
+    a.runtime_work.drain().await;
+    b.runtime_work.drain().await;
+}
+
 #[tokio::test]
 async fn actual_durable_receive_sends_control_receipt_without_chat_callback() {
     let ad = tempfile::tempdir().unwrap();
@@ -8520,10 +8540,7 @@ async fn actual_durable_receive_sends_control_receipt_without_chat_callback() {
         "a receipt must not request its own control scope again"
     );
     assert!(arx.try_recv().is_err());
-    at.abort();
-    bt.abort();
-    let _ = at.await;
-    let _ = bt.await;
+    retire_receipt_peers(&a, &b, at, bt).await;
     drop(a);
     drop(b);
     let (a, mut rx) = node(
@@ -8974,18 +8991,7 @@ async fn early_recipient_receipt_preserves_offline_own_fanout_across_sender_rest
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(a.delivery_status(id), Some(DeliveryStatus::Delivered));
-    // The receipt can retire its transport task before admitted blocking
-    // reception work releases the profile. Join that owner before reopening.
-    a.runtime_work.close();
-    b.runtime_work.close();
-    at.abort();
-    bt.abort();
-    let _ = at.await;
-    let _ = bt.await;
-    a.sessions.clear();
-    b.sessions.clear();
-    a.runtime_work.drain().await;
-    b.runtime_work.drain().await;
+    retire_receipt_peers(&a, &b, at, bt).await;
     drop(a);
     drop(b);
     let (a, _) = node(

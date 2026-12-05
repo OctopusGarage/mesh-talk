@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.6
+
+### Messaging and calls
+
+- Group voice invitations now open the corresponding channel and respect call
+  preferences and private message previews.
+- Chat keeps your place as images load. Waiting images use a theme-aware
+  placeholder, including when a media preview is concealed.
+- Delivery receipts and group copy status recover more reliably after an
+  interruption. Chat also preserves sticker artwork during sending.
+- Country flag emoji render correctly on Windows.
+
 ## 0.4.5
 
 ### Added
