@@ -1293,6 +1293,13 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+For scoped lookups, capture the result and its authorization scope from the
+same record under one read guard. Release the data lock before checking live
+authority for that scope. The integration service's
+`scoped_group_send_retries_and_narrowed_status_are_enforced` exercises scope
+narrowing and the core's `outgoing_request_retries_are_durable_and_conflicts_are_rejected`
+checks the retained receipt across restart.
+
 When projecting account roles into device-shaped display fields, derive the
 representative from the current validated account membership. A historical
 legacy device owner cannot describe a transferred account role. Keep exact

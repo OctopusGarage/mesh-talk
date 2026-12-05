@@ -2,6 +2,32 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-retained-message-requests",
+      "paths": [
+        "crates/mesh-talk-core/src/node/delivery_store/retained_requests.rs",
+        "crates/mesh-talk-core/src/node/outgoing_message.rs",
+        "crates/mesh-talk-core/src/node/delivery_store.rs",
+        "crates/mesh-talk-core/src/node/delivery_store_tests.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["request_ledger_", "outgoing_request_retries_are_durable_and_conflicts_are_rejected"]
+        }
+      ],
+      "consumers": ["integration-service"],
+      "capability": {
+        "summary": "Keep durable send receipts queryable through their retention window.",
+        "guide": "docs/bot-integrations.md#send-retry-and-inspect-acceptance",
+        "invariants": [
+          {
+            "name": "Expiration and reuse of a key preserve all other live receipts across restart.",
+            "reference": "docs/bot-integrations.md#send-retry-and-inspect-acceptance"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-event-repository-replay",
       "paths": [
         "crates/mesh-talk-core/src/eventlog/repository/tests.rs",
@@ -250,6 +276,8 @@
         "crates/mesh-talk-core/src/node/reaction_store.rs",
         "crates/mesh-talk-core/src/node/reactions.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
+        "crates/mesh-talk-core/src/node/account_sync/document_comparisons.rs",
+        "crates/mesh-talk-core/src/node/account_sync/document_comparison_tests.rs",
         "crates/mesh-talk-core/src/node/account_sync/local_maintenance.rs",
         "crates/mesh-talk-core/src/node/account_session.rs",
         "crates/mesh-talk-core/src/node/delivery_store/group_file.rs",
@@ -261,6 +289,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
             "node::account_group::",
             "node::serving::channel_metadata_wait_tests::",
             "node::account_documents::group_operations::",

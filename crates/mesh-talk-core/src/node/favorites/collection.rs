@@ -286,17 +286,7 @@ impl Node {
         let text = String::from_utf8(message.text)
             .map_err(|_| invalid("Selected message is not valid UTF-8"))?;
         let recipient_expires_at = message.expires_at_ms.and_then(|deadline| {
-            self.expiry_first_seen
-                .lock()
-                .expect("expiry mutex")
-                .get(&message.id)
-                .map(|first| {
-                    *first
-                        + super::super::expiry_policy::recipient_lifetime(
-                            deadline,
-                            message.wall_clock,
-                        )
-                })
+            self.observed_recipient_deadline(message.id, deadline, message.wall_clock)
         });
         Ok(LanReviewText {
             text,

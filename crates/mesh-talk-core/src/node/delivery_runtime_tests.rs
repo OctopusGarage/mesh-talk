@@ -9986,6 +9986,11 @@ async fn outgoing_request_retries_are_durable_and_conflicts_are_rejected() {
         Account::from_secret_bytes(account.secret_bytes()),
         &peer,
     );
+    assert!(
+        sender
+            .message_request_receipt(&request.request_id)
+            .is_none()
+    );
     let first = sender
         .enqueue_message_once_if(&request, |accept| accept())
         .await
@@ -10008,12 +10013,8 @@ async fn outgoing_request_retries_are_durable_and_conflicts_are_rejected() {
     drop(sender);
     let (sender, _) = node(dir.path(), identity, account, &peer);
     assert_eq!(
-        sender
-            .message_request_status(&request.request_id)
-            .unwrap()
-            .unwrap()
-            .message_id,
-        first.message_id
+        sender.message_request_receipt(&request.request_id),
+        Some((request.destination.clone(), retry))
     );
     assert!(
         sender

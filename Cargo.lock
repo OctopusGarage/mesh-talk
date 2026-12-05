@@ -3635,7 +3635,6 @@ dependencies = [
  "mesh-talk-core",
  "mesh-talk-integrations",
  "rmcp",
- "serde",
  "serde_json",
  "tempfile",
  "tokio",

@@ -204,19 +204,33 @@ impl Node {
         Ok(false)
     }
 
+    /// Capture the authorization scope and accepted message from one ledger entry.
+    pub fn message_request_receipt(
+        &self,
+        request_id: &[u8; 32],
+    ) -> Option<(MessageDestination, MessageAcceptance)> {
+        self.delivery
+            .lock()
+            .expect("delivery lock")
+            .request(request_id)
+            .map(|record| {
+                (
+                    record.destination.clone(),
+                    MessageAcceptance {
+                        message_id: record.message_id,
+                        duplicate: true,
+                    },
+                )
+            })
+    }
+
     pub fn message_request_status(
         &self,
         request_id: &[u8; 32],
     ) -> Result<Option<MessageAcceptance>, NodeError> {
         Ok(self
-            .delivery
-            .lock()
-            .expect("delivery lock")
-            .request(request_id)
-            .map(|r| MessageAcceptance {
-                message_id: r.message_id,
-                duplicate: true,
-            }))
+            .message_request_receipt(request_id)
+            .map(|(_, acceptance)| acceptance))
     }
 
     pub fn message_request_destination(
@@ -224,11 +238,8 @@ impl Node {
         request_id: &[u8; 32],
     ) -> Result<Option<MessageDestination>, NodeError> {
         Ok(self
-            .delivery
-            .lock()
-            .expect("delivery lock")
-            .request(request_id)
-            .map(|r| r.destination.clone()))
+            .message_request_receipt(request_id)
+            .map(|(destination, _)| destination))
     }
 
     pub async fn flush_accepted_message(
