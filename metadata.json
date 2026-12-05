@@ -3,7 +3,7 @@
   "checkpoint_id": "01M929MYYP6TY1CW8QSMGVNW89",
   "strategy": "manual-commit",
   "branch": "docs/clarify-dm-relay-custody",
-  "checkpoints_count": 29,
+  "checkpoints_count": 33,
   "files_touched": [
     "README.md",
     "docs/evals/prompts/public-discovery-review.md",
@@ -98,6 +98,13 @@
       "compact_transcript": "/10/transcript.jsonl",
       "content_hash": "/10/content_hash.txt",
       "prompt": "/10/prompt.txt"
+    },
+    {
+      "metadata": "/11/metadata.json",
+      "transcript": "/11/full.jsonl",
+      "compact_transcript": "/11/transcript.jsonl",
+      "content_hash": "/11/content_hash.txt",
+      "prompt": "/11/prompt.txt"
     }
   ],
   "token_usage": {
@@ -108,14 +115,14 @@
     "api_call_count": 160
   },
   "redaction": {
-    "replacements": 13979,
+    "replacements": 18209,
     "layers": {
       "betterleaks": 53,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 25,
       "credentialed_uri": 4,
-      "entropy": 14408,
+      "entropy": 18638,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
