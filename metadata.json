@@ -3,7 +3,7 @@
   "checkpoint_id": "01M92RE74GTBJHF7VYJP3S39AC",
   "strategy": "manual-commit",
   "branch": "docs/geo-public-discovery",
-  "checkpoints_count": 13,
+  "checkpoints_count": 14,
   "files_touched": [
     "docs/DOCUMENTATION_GUIDELINES.md"
   ],
@@ -21,25 +21,39 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 371424,
+    "input_tokens": 435590,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 22559872,
-    "output_tokens": 34200,
-    "api_call_count": 258,
+    "cache_read_tokens": 57642240,
+    "output_tokens": 57284,
+    "api_call_count": 429,
+    "subagent_tokens": {
+      "input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "api_call_count": 0
+    },
     "subagent_tokens_complete": true
   },
   "redaction": {
-    "replacements": 2113,
+    "replacements": 6152,
     "layers": {
-      "betterleaks": 2,
+      "betterleaks": 22,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 1,
       "credentialed_uri": 2,
-      "entropy": 2906,
+      "entropy": 6925,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
