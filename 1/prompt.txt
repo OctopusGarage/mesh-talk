@@ -1,0 +1,20 @@
+看下分析评估这个项目，有没有必要做内置tailscale打洞这个需求？analyze，analyze，analyze，analyze，analyze，
+
+---
+
+Delegated task node:delegated-task:command%3Amcp%3A5c028a9b-aec6-434b-8971-8466dc019e6d%3Adelegate-task%3A9917af95-ecba-43a6-8a6b-387137931a0b (Tailscale integration evidence) [completed]:
+Saved the cited findings in [tmp/tailscale-research.md](/Users/kingsonwu/programming/OctopusGarage/mesh-talk/tmp/tailscale-research.md). Git ignores the note, and the tracked tree is clean.
+
+- **`tsnet` embeds a Go userspace node** with its own tailnet identity and dial/listen APIs. Mesh Talk would need a transport adapter or local proxy to use those sockets. [Tailscale Server API](https://tailscale.com/docs/reference/tsnet-server-api)
+- **Coordination handles enrollment, peer keys, and policy.** DERP relays live encrypted traffic when a direct path or suitable peer relay is unavailable. Mesh Talk’s post office still owns offline custody. Avoiding vendor-operated infrastructure requires checking both the coordination endpoint and the effective DERP map. [Control and data planes](https://tailscale.com/docs/concepts/control-data-planes), [DERP servers](https://tailscale.com/docs/reference/derp-servers)
+- **Keep the existing optional routed path as the baseline.** If a zero-install requirement emerges, a Go sidecar is the first embedding option I’d evaluate. It isolates the Go runtime but adds IPC, process supervision, and per-platform packaging. `libtailscale` brings the Go runtime into the Rust process, and upstream still labels native `tailscale-rs` experimental. [Tauri sidecars](https://v2.tauri.app/develop/sidecar/), [Tailscale Rust preview](https://tailscale.com/blog/tailscale-rs-rust-tsnet-library-preview)
+
+This was a source review. Interoperability, resource use, and installer impact remain unmeasured.
+
+---
+
+把内置 Tailscale的需求说明清楚，加入到roadmap文档，以后再继续考虑要不要做，continue；continue；continue；continue；continue；continue；continue；continue；
+
+---
+
+提交推送，analyze；analyze；analyze；
