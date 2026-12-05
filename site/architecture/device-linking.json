@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How peers recognize a linked device",
+    "output": "site/architecture/device-linking.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "device",
+      "type": "backend",
+      "label": "Linking device",
+      "sublabel": "Retains its device keys",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1713,
+          "end_line": 1732,
+          "label": "Durable linking and peer repair"
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "database",
+      "label": "Local state",
+      "sublabel": "Transition record and keystore",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1713,
+          "end_line": 1732,
+          "label": "Durable linking and peer repair"
+        }
+      ]
+    },
+    {
+      "id": "peer",
+      "type": "backend",
+      "label": "Known peer",
+      "sublabel": "Validates prior binding",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1723,
+          "end_line": 1738,
+          "label": "Authenticated reconnect and lineage checks"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 293,
+      "label": "Prepare and commit"
+    },
+    {
+      "from": 321,
+      "to": 368,
+      "label": "Authenticated reconnect"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "device",
+      "to": "store",
+      "y": 182,
+      "label": "Persist signed transition record",
+      "variant": "security"
+    },
+    {
+      "id": "step-2",
+      "from": "device",
+      "to": "store",
+      "y": 225,
+      "label": "Replace account keystore",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-3",
+      "from": "store",
+      "to": "device",
+      "y": 268,
+      "label": "Load matching adopted account",
+      "variant": "return"
+    },
+    {
+      "id": "step-4",
+      "from": "device",
+      "to": "peer",
+      "y": 343,
+      "label": "Present committed transition chain",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Evidence survives restart",
+      "items": [
+        "The old account root, adopted account root and unchanged device sign the transition. Loading the matching account commits publication."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Scope of the update",
+      "items": [
+        "A peer checks the full prior device binding and lineage before updating it. Safety-number verification remains a separate action."
+      ]
+    }
+  ]
+}

@@ -71,6 +71,7 @@ export function useConversationViewport(
   onViewed?: (key: string, ids: string[]) => void,
 ) {
   const [showJump, setShowJump] = useState(false);
+  const [isScrolling, setIsScrolling] = useState(false);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [searchMiss, setSearchMiss] = useState(false);
   const exactSearch = searchTarget?.key === key && "reference" in searchTarget;
@@ -95,6 +96,7 @@ export function useConversationViewport(
   const userInteractionUntil = useRef(0);
   const pendingUserAnchor = useRef(false);
   const pendingScrollIntent = useRef(false);
+  const stationaryMediaAnchor = useRef(false);
   const initialList = useRef<{
     key: string;
     index: number;
@@ -248,7 +250,18 @@ export function useConversationViewport(
     const scroller = scrollerRef.current;
     if (!scroller) return;
     let frame = 0;
+    // The scroller stays the same size when decoded media resizes a row.
+    // Observe its list too, including a list mounted after history arrives.
+    let observedList: HTMLElement | null = null;
     const check = () => {
+      const list = scroller.querySelector<HTMLElement>(
+        '[data-testid="virtuoso-item-list"]',
+      );
+      if (list !== observedList) {
+        if (observedList) resize?.unobserve(observedList);
+        observedList = list;
+        if (list) resize?.observe(list);
+      }
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         pinLiveEdge();
@@ -262,8 +275,14 @@ export function useConversationViewport(
     const resize =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(() => {
-            restoreVisibleAnchor();
+        : new ResizeObserver((entries) => {
+            const onlyListChanged =
+              entries.length > 0 &&
+              entries.every((entry) => entry.target === observedList);
+            // The virtualizer owns compensation during a wheel/touch gesture.
+            // Retain our stationary anchor only after that input window ends.
+            if (!onlyListChanged || stationaryMediaAnchor.current)
+              restoreVisibleAnchor();
             check();
           });
     resize?.observe(scroller);
@@ -294,8 +313,10 @@ export function useConversationViewport(
   useEffect(() => {
     pendingUserAnchor.current = false;
     pendingScrollIntent.current = false;
+    stationaryMediaAnchor.current = false;
     userInteractionUntil.current = 0;
     setShowJump(false);
+    setIsScrolling(false);
     setSearchMiss(false);
     setHighlightedKey(null);
   }, [key]);
@@ -457,6 +478,15 @@ export function useConversationViewport(
   }
 
   return {
+    isScrolling,
+    onScrollingChange(scrolling: boolean) {
+      // Snapshot before descendants publish deferred legacy dimensions.
+      if (!scrolling && anchors.current.has(key)) {
+        stationaryMediaAnchor.current = true;
+        measureRows();
+      }
+      setIsScrolling(scrolling);
+    },
     virtuosoRef,
     highlightedKey,
     searchMiss,
@@ -465,10 +495,25 @@ export function useConversationViewport(
       scrollerRef.current = element instanceof HTMLElement ? element : null;
     },
     stopRestoring() {
+      stationaryMediaAnchor.current = false;
       userInteractionUntil.current = performance.now() + 250;
       pendingUserAnchor.current = true;
       pendingScrollIntent.current = true;
       if (restoringScroll.current === key) restoringScroll.current = null;
+    },
+    onLoadCapture(event: React.SyntheticEvent) {
+      // Refresh the stationary reader anchor before child decode handlers
+      // publish natural dimensions. Active gestures retain their own anchor.
+      if (
+        event.target instanceof HTMLImageElement &&
+        anchors.current.has(key) &&
+        !stationaryMediaAnchor.current &&
+        !pendingScrollIntent.current &&
+        performance.now() >= userInteractionUntil.current
+      ) {
+        stationaryMediaAnchor.current = true;
+        measureRows();
+      }
     },
     onClickCapture(event: React.MouseEvent) {
       if (

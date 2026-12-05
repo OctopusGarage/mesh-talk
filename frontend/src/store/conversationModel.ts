@@ -82,6 +82,8 @@ export type SendPayload =
   | {
       kind: "file";
       path: string;
+      /** Device-local source geometry prepared before optimistic publication. */
+      imageDimensions?: [number, number];
       media: boolean;
       /** Selected sticker bytes retain their display metadata before manifest hydration. */
       stickerMedia?: { name: string; size: number; mime: string };

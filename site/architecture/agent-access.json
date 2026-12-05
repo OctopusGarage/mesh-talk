@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How an agent sends through a local grant",
+    "locale": "en",
+    "output": "site/architecture/agent-access.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "external",
+      "label": "Agent client",
+      "sublabel": "MCP tool caller",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 2946,
+          "end_line": 2954,
+          "label": "Local adapter and tools"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "backend",
+      "label": "Integration host",
+      "sublabel": "Scoped grant and admission",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 2946,
+          "end_line": 2959,
+          "label": "Host authorization boundary"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "backend",
+      "label": "Messaging core",
+      "sublabel": "Durable enqueue",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 2956,
+          "end_line": 2967,
+          "label": "Retry and durable acceptance"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 343,
+      "label": "Accept a request"
+    },
+    {
+      "from": 373,
+      "to": 511,
+      "label": "Retry safely"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Send with scoped grant",
+      "variant": "security",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Admit authorized request",
+      "variant": "emphasis",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-3",
+      "y": 272,
+      "label": "Return durable message reference",
+      "variant": "return",
+      "from": "p2",
+      "to": "p1"
+    },
+    {
+      "id": "step-4",
+      "y": 317,
+      "label": "Report local acceptance",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Retry with the same key",
+      "variant": "default",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-6",
+      "y": 440,
+      "label": "Check retained request mapping",
+      "variant": "default",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-7",
+      "y": 485,
+      "label": "Return original reference",
+      "variant": "return",
+      "from": "p2",
+      "to": "p1"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Host boundary",
+      "items": [
+        "The desktop checks the active session. A headless integration host checks its active profile."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Duplicate handling",
+      "items": [
+        "Same-key retries with matching content return the existing reference. Changed content conflicts."
+      ]
+    }
+  ]
+}

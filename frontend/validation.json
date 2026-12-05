@@ -1792,6 +1792,7 @@
       "id": "public-site-experience",
       "paths": [
         "site/index.html",
+        "site/architecture/",
         "site/landing.css",
         "site/site.js",
         "site/theme.css",
@@ -1822,6 +1823,8 @@
         "frontend/e2e/site-network-flow.spec.ts",
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
+        "tools/help/publish-diagrams.mjs",
+        "tools/help/prepare-diagram.mjs",
         "tools/help/discovery.mjs",
         "tools/help/discovery.test.mjs",
         "frontend/e2e/site-discovery.spec.ts",
@@ -2524,6 +2527,7 @@
         "frontend/e2e/download-remembered.spec.ts",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/ImageQrResult.tsx",
@@ -2581,7 +2585,7 @@
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Image rows without dimension metadata retain the same responsive frame through decode and virtualized remount; decoded pixels fit their original ratio without upscaling, and user scroll intent prevents stale anchor restoration.",
+            "name": "Image rows use available dimension metadata immediately; legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -2606,6 +2610,7 @@
         "frontend/src/lib/imageClipboard.ts",
         "frontend/src/lib/imageClipboard.test.ts",
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/MediaPreview.test.ts",
@@ -3666,6 +3671,7 @@
       "id": "public-site-experience",
       "paths": [
         "site/index.html",
+        "site/architecture/",
         "site/landing.css",
         "site/site.js",
         "site/theme.css",
@@ -3696,6 +3702,8 @@
         "frontend/e2e/site-network-flow.spec.ts",
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
+        "tools/help/publish-diagrams.mjs",
+        "tools/help/prepare-diagram.mjs",
         "tools/help/discovery.mjs",
         "tools/help/discovery.test.mjs",
         "frontend/e2e/site-discovery.spec.ts",
@@ -3781,6 +3789,7 @@
       "paths": [
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/MessageBubble.tsx",
@@ -3823,6 +3832,7 @@
       "id": "frontend-image-live-text-acceptance",
       "paths": [
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/MediaPreview.test.ts",

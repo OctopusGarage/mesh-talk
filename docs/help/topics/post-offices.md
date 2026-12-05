@@ -2,6 +2,10 @@
 
 A peer-operated post office can temporarily hold encrypted events while a recipient is offline.
 
+## Run a relay without the desktop app
+
+A team can operate a headless post office with a persistent keystore. Use a release archive or the Linux container image and configure a reachable route for the participating devices. See [headless relay deployment](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-release.md) for platforms, storage and discovery requirements.
+
 ## Configure participation
 
 1. Open **More → Settings → Network & delivery**.

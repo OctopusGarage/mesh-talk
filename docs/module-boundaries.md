@@ -158,6 +158,13 @@ Ordinary Unicode emoji remain text; sending feedback must not resize sticker art
 This presentation choice does not change transport, consent, offer receipts,
 byte completion, retry authority or read-only/protected access.
 
+Before publishing a local optimistic ordinary image, the desktop reads at most
+1 MiB of the selected source header on the admitted blocking worker and derives
+orientation-correct dimensions using the core image reader. This demand-only
+presentation hint is independent of recipient capability negotiation. Admission
+is bounded to 16 requests and one active reader with a five-second observer
+deadline; the existing preview query owner retains permits through actual
+worker completion. Source failures leave the send eligible for normal admission.
 For ordinary image sends, the sender samples the already staged first chunk
 for display dimensions, applies EXIF orientation and limits the hint to
 16 megapixels. A confirmed MFM5 recipient can reserve the appropriate aspect
@@ -174,9 +181,20 @@ frame geometry as the renderer. Locally concealed and protected messages use
 the placeholder estimate even when the underlying media has known dimensions.
 Retain normal row measurement for wrapping, receipts, and viewport changes. Cold scrolling through new rows must preserve
 the direction of motion of messages already visible on screen.
-For manifests without image dimensions, receipt, decode and virtualized remount
-use the same reserved frame. Center the image at its original ratio within that frame
-without upscaling or cropping. Quoted thumbnails fit within 64 by 48 pixels and
+For manifests without image dimensions, the provisional frame lasts until
+source geometry becomes available. Successful decode fits the frame to the
+image at its original ratio without upscaling or cropping. Later authenticated
+geometry must update an already mounted row. Owned decoded pixels correct a
+stale source ratio, allowing for thumbnail rounding, so source replacement
+cannot leave permanent padding. Bounded, session-owned decoded
+geometry supports virtualized remounts. The conversation viewport owns reader
+anchor and live-edge correction when a previously unknown image changes height.
+Its existing observer tracks both the scroller and current item list; image load
+capture refreshes a stationary reader anchor before geometry publication. Active
+wheel/touch gestures retain virtualizer compensation authority. The virtualizer
+scrolling context defers corrections to provisional legacy frames until the
+gesture ends, when the viewport captures the reader anchor before publication.
+Known metadata continues to define the first frame. Quoted thumbnails fit within 64 by 48 pixels and
 the lightbox retains full-size access. A bounded set of 64 decoded Blob URLs
 lets remounted rows skip the preparation surface. Transfer readiness
 must not swap an ordinary preview from a compact file card to an image row.

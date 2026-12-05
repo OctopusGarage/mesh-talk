@@ -7,6 +7,8 @@ import type { FileStatus } from "@/lib/types";
 const state = vi.hoisted(() => ({
   mac: true,
   current: true,
+  session: 0,
+  scrolling: false,
   confirm: false,
   url: "blob:ordinary-image" as string | null,
   status: {
@@ -83,7 +85,10 @@ vi.mock("@/store/chat", () => {
       (select: (value: typeof chat) => unknown) => select(chat),
       { getState: () => chat },
     ),
-    captureChatOwnership: () => ({ current: () => state.current }),
+    captureChatOwnership: () => {
+      const session = state.session;
+      return { current: () => state.current && session === state.session };
+    },
   };
 });
 vi.mock("@/store/settings", () => ({
@@ -128,6 +133,7 @@ vi.mock("./mediaFile", () => ({
   withinInlineCap: () => true,
 }));
 import { MediaPreview } from "./MediaPreview";
+import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -151,6 +157,7 @@ beforeEach(() => {
   state.reveal.mockReset().mockResolvedValue(undefined);
   state.mac = true;
   state.current = true;
+  state.scrolling = false;
   state.confirm = false;
   state.url = `blob:ordinary-image-${++imageSequence}`;
   state.status = {
@@ -183,14 +190,18 @@ async function renderImage(
 ) {
   await act(async () =>
     root.render(
-      createElement(MediaPreview, {
-        fileConv: "ordinary-image",
-        name: "photo.png",
-        size: 100,
-        mime: "image/png",
-        readOnly,
-        localPreview,
-      }),
+      createElement(
+        InlineMediaScrollingContext.Provider,
+        { value: state.scrolling },
+        createElement(MediaPreview, {
+          fileConv: "ordinary-image",
+          name: "photo.png",
+          size: 100,
+          mime: "image/png",
+          readOnly,
+          localPreview,
+        }),
+      ),
     ),
   );
 }
@@ -322,29 +333,67 @@ it("shows preparation for a saved photo without waiting for network bytes", asyn
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
 });
 
-it("keeps the reserved frame before decode, after decode and on remount", async () => {
-  await renderImage();
-  const image = host.querySelector<HTMLImageElement>(
-    '[data-testid="file-image"]',
-  )!;
-  const initialFrame = image.closest<HTMLElement>(
-    "[data-inline-image]",
-  )!.className;
-  expect(initialFrame).toContain("aspect-[4/3]");
-  await loadImage(image, 1600, 200);
-  expect(image.closest<HTMLElement>("[data-inline-image]")!.className).toBe(
-    initialFrame,
+it.each([false, true])(
+  "fits legacy decoded geometry and retains it on remount (readOnly=%s)",
+  async (readOnly) => {
+    await renderImage(readOnly);
+    const frame = () => host.querySelector<HTMLElement>("[data-media-frame]")!;
+    expect(frame().style.aspectRatio).toBe("");
+    await loadImage(
+      host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+      1600,
+      200,
+    );
+    expect(frame().style.width).toBe("320px");
+    expect(frame().style.aspectRatio).toBe("320 / 40");
+    await act(async () => root.render(null));
+    await renderImage(readOnly);
+    expect(frame().style.aspectRatio).toBe("320 / 40");
+    expect(
+      host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!.style
+        .opacity,
+    ).toBe("1");
+  },
+);
+
+it("accepts late dimensions before decode and corrects a stale hint after decode", async () => {
+  const props = { fileConv: "ordinary-image", name: "photo.png", size: 100 };
+  await act(async () => root.render(createElement(MediaPreview, props)));
+  await act(async () =>
+    root.render(
+      createElement(MediaPreview, { ...props, imageDimensions: [400, 800] }),
+    ),
   );
-  await act(async () => root.render(null));
-  await renderImage();
-  const reused = host.querySelector<HTMLImageElement>(
-    '[data-testid="file-image"]',
-  )!;
-  expect(reused.style.opacity).toBe("1");
-  expect(reused.closest<HTMLElement>("[data-inline-image]")!.className).toBe(
-    initialFrame,
+  const frame = () => host.querySelector<HTMLElement>("[data-media-frame]")!;
+  expect(frame().style.aspectRatio).toBe("160 / 320");
+  await loadImage(
+    host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+    100,
+    100,
   );
-  expect(host.textContent).not.toContain("transfer.imagePreparing");
+  expect(frame().style.aspectRatio).toBe("100 / 100");
+});
+
+it("preserves the reserved frame through thumbnail pixel rounding", async () => {
+  await act(async () =>
+    root.render(
+      createElement(MediaPreview, {
+        fileConv: "ordinary-image",
+        name: "photo.png",
+        size: 100,
+        imageDimensions: [1600, 1001],
+      }),
+    ),
+  );
+  const frame = host.querySelector<HTMLElement>("[data-media-frame]")!;
+  const initial = frame.style.aspectRatio;
+  expect(initial).toBe("320 / 200.2");
+  await loadImage(
+    host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+    768,
+    480,
+  );
+  expect(frame.style.aspectRatio).toBe(initial);
 });
 
 it("prepares a replacement URL and does not carry an old decode failure forward", async () => {
@@ -936,7 +985,9 @@ it("keeps selected image geometry and pixels until the durable source decodes", 
   )!;
   expect(selected).not.toBeNull();
   await loadImage(selected, 400, 800);
-  expect(selected.parentElement?.className).toContain("aspect-[4/3]");
+  expect(
+    selected.closest<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+  ).toBe("160 / 320");
   expect(host.querySelector("button")).toBeNull();
   state.status = { ...state.status, ready: true };
   state.url = "blob:durable-selected-photo";
@@ -944,9 +995,9 @@ it("keeps selected image geometry and pixels until the durable source decodes", 
   const durable = host.querySelector<HTMLImageElement>(
     '[data-testid="file-image"]',
   )!;
-  expect(durable.closest("[data-inline-image]")?.className).toContain(
-    "aspect-[4/3]",
-  );
+  expect(
+    durable.closest<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+  ).toBe("160 / 320");
   expect(preview.release).not.toHaveBeenCalled();
   await loadImage(durable, 400, 800);
   expect(preview.release).toHaveBeenCalledTimes(1);
@@ -1187,3 +1238,193 @@ it("reveals the saved full-size image and reports native errors", async () => {
   await act(async () => reveal.click());
   expect(state.setError).toHaveBeenCalledWith("files.couldntOpen");
 });
+
+it("evicts old decoded geometry and rebuilds it from a later load", async () => {
+  const firstUrl = state.url;
+  for (let index = 0; index < 65; index++) {
+    state.url =
+      index === 0 ? firstUrl : `blob:geometry-budget-${imageSequence}-${index}`;
+    await renderImage();
+    await loadImage(
+      host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+      1600,
+      200,
+    );
+  }
+  await act(async () => root.render(null));
+  state.url = firstUrl;
+  await renderImage();
+  const frame = host.querySelector<HTMLElement>("[data-media-frame]")!;
+  expect(frame.style.aspectRatio).toBe("");
+  const image = host.querySelector<HTMLImageElement>(
+    '[data-testid="file-image"]',
+  )!;
+  expect(image.style.opacity).toBe("0");
+  await loadImage(image, 1600, 200);
+  expect(frame.style.aspectRatio).toBe("320 / 40");
+});
+
+it.each(["session", "file"])(
+  "does not reuse decoded geometry across a changed %s owner",
+  async (owner) => {
+    await renderImage();
+    await loadImage(
+      host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+      1600,
+      200,
+    );
+    await act(async () => root.render(null));
+    if (owner === "session") state.session++;
+    await act(async () =>
+      root.render(
+        createElement(MediaPreview, {
+          fileConv: owner === "file" ? "different-image" : "ordinary-image",
+          name: "photo.png",
+          size: 100,
+        }),
+      ),
+    );
+    expect(
+      host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+    ).toBe("");
+    expect(
+      host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!.style
+        .opacity,
+    ).toBe("0");
+  },
+);
+
+it("ignores retired selected previews and adopts the replacement's dimensions", async () => {
+  state.url = null;
+  const preview = {
+    url: "blob:selected-old-geometry",
+    current: () => true,
+    release: vi.fn(),
+  };
+  await renderImage(false, preview);
+  const old = host.querySelector<HTMLImageElement>(
+    '[data-testid="outgoing-media-preview"]',
+  )!;
+  await renderImage(false, { ...preview, url: "blob:selected-new-geometry" });
+  await loadImage(old, 1600, 200);
+  const frame = () => host.querySelector<HTMLElement>("[data-media-frame]")!;
+  expect(frame().style.aspectRatio).toBe("");
+  await loadImage(
+    host.querySelector<HTMLImageElement>(
+      '[data-testid="outgoing-media-preview"]',
+    )!,
+    200,
+    800,
+  );
+  expect(frame().style.aspectRatio).toBe("80 / 320");
+});
+
+it("retains selected geometry on remount without retiring the local preview", async () => {
+  state.url = null;
+  const preview = {
+    url: `blob:selected-remount-${imageSequence}`,
+    current: () => true,
+    release: vi.fn(),
+  };
+  await renderImage(false, preview);
+  await loadImage(
+    host.querySelector<HTMLImageElement>(
+      '[data-testid="outgoing-media-preview"]',
+    )!,
+    200,
+    800,
+  );
+  await act(async () => root.render(null));
+  await renderImage(false, preview);
+  expect(
+    host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+  ).toBe("80 / 320");
+  expect(preview.release).not.toHaveBeenCalled();
+});
+
+it("defers legacy geometry changes until the active scroll gesture settles", async () => {
+  await renderImage();
+  state.scrolling = true;
+  await renderImage();
+  const frame = () => host.querySelector<HTMLElement>("[data-media-frame]")!;
+  await loadImage(
+    host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+    1600,
+    200,
+  );
+  expect(frame().style.aspectRatio).toBe("");
+  state.scrolling = false;
+  await renderImage();
+  expect(frame().style.aspectRatio).toBe("320 / 40");
+});
+
+it("keeps already resolved legacy geometry through another scroll gesture", async () => {
+  await renderImage();
+  await loadImage(
+    host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
+    1600,
+    200,
+  );
+  state.scrolling = true;
+  await renderImage();
+  expect(
+    host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+  ).toBe("320 / 40");
+});
+
+it("applies supplied dimensions immediately during active scrolling", async () => {
+  const render = (imageDimensions?: [number, number]) =>
+    act(async () =>
+      root.render(
+        createElement(
+          InlineMediaScrollingContext.Provider,
+          { value: true },
+          createElement(MediaPreview, {
+            fileConv: "ordinary-image",
+            name: "photo.png",
+            size: 100,
+            imageDimensions,
+          }),
+        ),
+      ),
+    );
+  await render();
+  await render([400, 800]);
+  expect(
+    host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+  ).toBe("160 / 320");
+});
+
+it.each(["zero-width", "zero-height", "retired-preview", "retired-session"])(
+  "rejects selected image geometry for %s without releasing the preview",
+  async (failure) => {
+    state.url = null;
+    let retained = true;
+    const preview = {
+      url: `blob:selected-invalid-${imageSequence}`,
+      current: () => retained,
+      release: vi.fn(),
+    };
+    await renderImage(false, preview);
+    const image = host.querySelector<HTMLImageElement>(
+      '[data-testid="outgoing-media-preview"]',
+    )!;
+    if (failure === "retired-preview") retained = false;
+    if (failure === "retired-session") state.session++;
+    await loadImage(
+      image,
+      failure === "zero-width" ? 0 : 200,
+      failure === "zero-height" ? 0 : 800,
+    );
+    expect(
+      host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+    ).toBe("");
+    expect(preview.release).not.toHaveBeenCalled();
+    await act(async () => root.render(null));
+    retained = true;
+    await renderImage(false, preview);
+    expect(
+      host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
+    ).toBe("");
+  },
+);

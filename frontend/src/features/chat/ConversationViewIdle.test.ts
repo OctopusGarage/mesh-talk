@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@/lib/i18n";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement, type ReactNode, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { chat } from "@/lib/api";
@@ -8,7 +8,26 @@ import { useDrafts } from "@/store/drafts";
 import { useAuth } from "@/store/auth";
 import { useChat, type ChatMessage } from "@/store/chat";
 
+type BubbleProps = ComponentProps<
+  typeof import("./MessageBubble").MessageBubble
+>;
+
 const observed = vi.hoisted(() => ({
+  bubble: vi.fn<(props: BubbleProps) => void>(),
+  composer: vi.fn(),
+  forward: vi.fn(),
+  profile: vi.fn(),
+  reactions: vi.fn(),
+  range: vi.fn(),
+  keys: [] as string[],
+  collection: {
+    selected: [] as ChatMessage[],
+    selecting: false,
+    collect: vi.fn(),
+    toggle: vi.fn(),
+    start: vi.fn(),
+    cancel: vi.fn(),
+  },
   viewport: vi.fn(),
   latest: vi.fn(),
   renderRows: false,
@@ -18,11 +37,19 @@ vi.mock("react-virtuoso", () => ({
   Virtuoso: (props: {
     data: ChatMessage[];
     itemContent: (index: number, message: ChatMessage) => ReactNode;
+    computeItemKey: (index: number, message: ChatMessage) => string;
+    rangeChanged?: (range: { startIndex: number }) => void;
   }) => {
     observed.viewport();
+    observed.keys = props.data.map((message, index) =>
+      String(props.computeItemKey(index, message)),
+    );
     return createElement(
       "div",
-      { "data-testid": "message-viewport" },
+      {
+        "data-testid": "message-viewport",
+        onScroll: () => props.rangeChanged?.({ startIndex: 1 }),
+      },
       observed.renderRows
         ? props.data.map((message, index) => props.itemContent(index, message))
         : props.data.map((message) => message.text).join("|"),
@@ -30,18 +57,22 @@ vi.mock("react-virtuoso", () => ({
   },
 }));
 vi.mock("./MessageBubble", () => ({
-  MessageBubble: (props: { onNavigateToParent: (id: string) => void }) =>
-    createElement("button", {
+  MessageBubble: (props: BubbleProps) => {
+    observed.bubble(props);
+    return createElement("button", {
       "data-testid": "open-parent",
-      onClick: () => props.onNavigateToParent("older"),
-    }),
+      onClick: () => props.onNavigateToParent?.("older"),
+    });
+  },
 }));
 vi.mock("./Composer", () => ({
-  Composer: ({ onSend }: { onSend: (text: string) => unknown }) =>
-    createElement("button", {
-      onClick: () => onSend("hello"),
+  Composer: (props: { onSend: (text: string) => unknown }) => {
+    observed.composer(props);
+    return createElement("button", {
+      onClick: () => props.onSend("hello"),
       "data-testid": "send-text",
-    }),
+    });
+  },
 }));
 vi.mock("./ConversationHeaders", () => ({
   ChannelHeader: () => null,
@@ -60,7 +91,7 @@ vi.mock("./favorites/useFavoriteMembership", () => ({
   useFavoriteMembership: () => new Set(),
 }));
 vi.mock("./favorites/useMessageCollection", () => ({
-  useMessageCollection: () => ({ selected: [], selecting: false }),
+  useMessageCollection: () => observed.collection,
 }));
 vi.mock("./attachments/useAttachmentIntake", () => ({
   useAttachmentIntake: () => ({}),
@@ -68,9 +99,29 @@ vi.mock("./attachments/useAttachmentIntake", () => ({
 vi.mock("./useConversationViewport", async (original) => ({
   ...(await original<typeof import("./useConversationViewport")>()),
   useConversationViewport: () => ({
+    rangeChanged: observed.range,
     jumpToMessage: observed.jump,
     jumpToLatest: observed.latest,
   }),
+}));
+
+vi.mock("./forwarding/ForwardDialog", () => ({
+  ForwardDialog: (props: unknown) => {
+    observed.forward(props);
+    return null;
+  },
+}));
+vi.mock("./MemberProfileDialog", () => ({
+  MemberProfileDialog: (props: unknown) => {
+    observed.profile(props);
+    return null;
+  },
+}));
+vi.mock("./ReactionSummaryDialog", () => ({
+  ReactionSummaryDialog: (props: unknown) => {
+    observed.reactions(props);
+    return null;
+  },
 }));
 
 import { ConversationView } from "./ConversationView";
@@ -491,3 +542,150 @@ it.each(["accepted", "rejected", "switched"] as const)(
     }
   },
 );
+
+it("keeps virtual row identity, group presentation and message actions wired through the scrolling provider", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const beforeDrafts = useDrafts.getState();
+  const before = useChat.getState(),
+    beforeAuth = useAuth.getState();
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useDrafts.setState({
+    owner: "me",
+    generation: useAuth.getState().generation,
+    loaded: true,
+  });
+  const key = "channel:team";
+  const first: ChatMessage = {
+    id: "first",
+    fromMe: false,
+    who: "remote",
+    text: "@Me hello",
+    wallClock: Date.now(),
+    replyTo: null,
+  };
+  const second = { ...first, id: "second", text: "follow-up" };
+  const recall = vi.fn().mockResolvedValue(undefined);
+  useChat.setState({
+    active: { kind: "channel", id: "team", name: "Team" },
+    myAccountId: "me",
+    myId: "local",
+    members: [{ user_id: "remote", name: "Remote" }],
+    messages: { [key]: [first, second] },
+    reactionRemainder: { [key]: ["first"] },
+    channels: [
+      { channel_id: "team", name: "Team", owner: "local", member_count: 2 },
+    ],
+    recallMessage: recall,
+    ready: true,
+    loading: false,
+    searchTarget: null,
+  });
+  observed.renderRows = true;
+  observed.bubble.mockClear();
+  observed.collection.selecting = true;
+  observed.collection.selected = [first];
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const bubble = (id: string) =>
+    [...observed.bubble.mock.calls]
+      .reverse()
+      .find(([props]) => props.m.id === id)![0];
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(observed.keys).toEqual(["first", "second"]);
+    expect(bubble("first")).toMatchObject({
+      showAuthor: true,
+      grouped: false,
+      mentioned: true,
+      collected: false,
+      isChannel: true,
+    });
+    expect(bubble("second")).toMatchObject({
+      showAuthor: false,
+      grouped: true,
+    });
+    await act(async () =>
+      host
+        .querySelector('[data-testid="message-viewport"]')!
+        .dispatchEvent(new Event("scroll")),
+    );
+    expect(observed.range).toHaveBeenCalledWith(1);
+    expect(
+      host.querySelector<HTMLInputElement>(
+        '[data-testid="favorite-select-first"]',
+      )!.checked,
+    ).toBe(true);
+    await act(async () =>
+      host
+        .querySelector<HTMLInputElement>(
+          '[data-testid="favorite-select-second"]',
+        )!
+        .click(),
+    );
+    expect(observed.collection.toggle).toHaveBeenCalledWith(second);
+    await act(async () => bubble("first").onCollect?.(first));
+    expect(observed.collection.collect).toHaveBeenCalledWith([first]);
+    await act(async () => bubble("first").onForward?.(first));
+    expect(observed.forward).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: expect.objectContaining({
+          kind: "channel",
+          target: "team",
+          message_ids: ["first"],
+        }),
+      }),
+    );
+    await act(async () => bubble("first").onViewAuthor?.());
+    expect(observed.profile).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        target: expect.objectContaining({ deviceId: "remote", name: "Remote" }),
+      }),
+    );
+    await act(async () => bubble("first").onMoreReactions?.());
+    expect(observed.reactions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ target: "first" }),
+    );
+    await act(async () => bubble("first").onRecall?.(first));
+    expect(recall).toHaveBeenCalledWith("first");
+    observed.collection.selecting = false;
+    await act(async () => bubble("first").onReEdit?.("Revised text"));
+    expect(observed.composer).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        prefill: expect.objectContaining({ text: "Revised text", n: 1 }),
+      }),
+    );
+    await act(async () => bubble("first").onDelete?.(first));
+    expect(
+      document.querySelector('[data-testid="delete-message-dialog"]'),
+    ).not.toBeNull();
+    observed.collection.selecting = true;
+    observed.collection.selected = Array.from({ length: 100 }, (_, index) => ({
+      ...first,
+      id: index ? `selected-${index}` : "first",
+    }));
+    await act(async () =>
+      useChat.setState({ messages: { [key]: [first, { ...second }] } }),
+    );
+    expect(
+      host.querySelector<HTMLInputElement>(
+        '[data-testid="favorite-select-first"]',
+      )!.disabled,
+    ).toBe(false);
+    expect(
+      host.querySelector<HTMLInputElement>(
+        '[data-testid="favorite-select-second"]',
+      )!.disabled,
+    ).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    observed.renderRows = false;
+    observed.collection.selected = [];
+    observed.collection.selecting = false;
+    useDrafts.setState(beforeDrafts);
+    useChat.setState(before);
+    useAuth.setState(beforeAuth);
+    vi.unstubAllGlobals();
+  }
+});

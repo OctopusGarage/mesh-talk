@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Interactive diagrams for Mesh-Talk networking, delivery, identity, recovery, collaboration, search and integrations."
+    />
+    <title>Architecture · Mesh-Talk</title>
+    <link rel="stylesheet" href="../theme.css" />
+    <link rel="stylesheet" href="gallery.css" />
+  </head>
+  <body>
+    <header class="gallery-header">
+      <div class="gallery-wrap">
+        <a class="gallery-brand" href="../index.html">Mesh-Talk</a>
+        <nav aria-label="Related pages">
+          <a href="../help/index.html">User guide</a>
+          <a href="https://github.com/OctopusGarage/mesh-talk">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="gallery-wrap">
+      <div class="gallery-intro">
+        <h1>Architecture</h1>
+        <p>
+          Explore how Mesh-Talk connects devices, delivers messages, protects
+          local data and supports live collaboration. Open a diagram to trace
+          the steps and inspect its source references.
+        </p>
+      </div>
+
+      <nav
+        class="gallery-topics gallery-levels"
+        aria-label="Architecture sections"
+      >
+        <a href="#overview">Project overview</a>
+        <a href="#highlights">Core and distinctive features</a>
+        <a href="#catalog">Diagram catalog</a>
+      </nav>
+
+      <section
+        class="diagram-section"
+        id="overview"
+        aria-labelledby="overview-title"
+      >
+        <a class="overview-card" href="system-overview.html">
+          <div>
+            <h2 id="overview-title">Project overview</h2>
+            <p>
+              Start with the system map. See how the desktop app, signed
+              discovery, local storage, peers and optional Post Offices fit
+              together.
+            </p>
+          </div>
+          <span class="overview-action"
+            >Open system diagram <span aria-hidden="true">↗</span></span
+          >
+        </a>
+      </section>
+
+      <section
+        class="diagram-section"
+        id="highlights"
+        aria-labelledby="highlights-title"
+      >
+        <h2 id="highlights-title">Core and distinctive features</h2>
+        <div class="highlight-grid">
+          <div>
+            <h3>Core features</h3>
+            <ul>
+              <li>
+                <a href="message-delivery.html"
+                  ><strong>Private message delivery</strong
+                  ><span
+                    >From local acceptance to recipient confirmation.</span
+                  ></a
+                >
+              </li>
+              <li>
+                <a href="group-membership.html"
+                  ><strong>Group membership and keys</strong
+                  ><span
+                    >How accounts join and devices receive group keys.</span
+                  ></a
+                >
+              </li>
+              <li>
+                <a href="file-transfer.html"
+                  ><strong>File consent and transfer</strong
+                  ><span>How approvals gate encrypted file delivery.</span></a
+                >
+              </li>
+              <li>
+                <a href="account-sync.html"
+                  ><strong>Selective account synchronization</strong
+                  ><span>How linked devices share enabled categories.</span></a
+                >
+              </li>
+            </ul>
+          </div>
+          <div>
+            <h3>Distinctive features</h3>
+            <ul>
+              <li>
+                <a href="relay-federation.html"
+                  ><strong>Cross-site Post Offices</strong
+                  ><span
+                    >How trusted relay nodes hold and exchange encrypted
+                    messages.</span
+                  ></a
+                >
+              </li>
+              <li>
+                <a href="protected-messages.html"
+                  ><strong>Protected messages</strong
+                  ><span>How the app authorizes a deliberate reveal.</span></a
+                >
+              </li>
+              <li>
+                <a href="call-whiteboard.html"
+                  ><strong>Call whiteboard</strong
+                  ><span
+                    >How live drawing previews and final edits flow between
+                    peers.</span
+                  ></a
+                >
+              </li>
+              <li>
+                <a href="agent-access.html"
+                  ><strong>Local agent and bot access</strong
+                  ><span>How local grants authorize sends.</span></a
+                >
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="diagram-section"
+        id="catalog"
+        aria-labelledby="catalog-title"
+      >
+        <h2 id="catalog-title">Diagram catalog</h2>
+        <nav class="gallery-topics" aria-label="Diagram categories">
+          <a href="#network">Network and delivery</a>
+          <a href="#identity">Identity and recovery</a>
+          <a href="#media">Files and live collaboration</a>
+          <a href="#tools">Search and integrations</a>
+        </nav>
+
+        <section
+          class="diagram-series"
+          id="network"
+          aria-labelledby="network-title"
+        >
+          <h3 id="network-title">Network and delivery</h3>
+          <ul class="diagram-grid" role="list" aria-labelledby="network-title">
+            <li>
+              <a href="message-delivery.html">
+                <h4>
+                  Private message delivery <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow a message from local acceptance through direct sync or
+                  Post Office custody to recipient confirmation.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="group-recovery.html">
+                <h4>
+                  Group history recovery <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  See how a returning member can recover missing events from a
+                  reachable sharing member.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="relay-federation.html">
+                <h4>
+                  Cross-site Post Offices <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Trace how trusted offices reconcile eligible presence and
+                  opaque mailboxes across LANs.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="peer-discovery.html">
+                <h4>
+                  Peer discovery and routing <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow a signed discovery observation through candidate
+                  selection to an authenticated Noise session.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="group-membership.html">
+                <h4>
+                  Group membership and keys <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  See how an account accepts an invitation and shares authorized
+                  group state and receiving keys with a linked device.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="network-privacy.html">
+                <h4>
+                  Network privacy and delivery policy
+                  <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  See which settings govern public presence, direct admission
+                  and each direction of Post Office traffic.
+                </p>
+              </a>
+            </li>
+          </ul>
+        </section>
+
+        <section
+          class="diagram-series"
+          id="identity"
+          aria-labelledby="identity-title"
+        >
+          <h3 id="identity-title">Identity and recovery</h3>
+          <ul class="diagram-grid" role="list" aria-labelledby="identity-title">
+            <li>
+              <a href="device-linking.html">
+                <h4>Device linking <span aria-hidden="true">↗</span></h4>
+                <p>
+                  See how a device records an account change and proves it to a
+                  known peer on reconnect.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="contact-verification.html">
+                <h4>Contact verification <span aria-hidden="true">↗</span></h4>
+                <p>
+                  See how comparing identity information through a separate
+                  trusted channel establishes local trust.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="protected-messages.html">
+                <h4>Protected messages <span aria-hidden="true">↗</span></h4>
+                <p>
+                  Follow the checks behind a deliberate reveal of protected text
+                  or an image.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="encrypted-backup.html">
+                <h4>
+                  Encrypted backup and restore <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow the authenticated archive from export to a verified,
+                  staged profile restore.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="device-pairing.html">
+                <h4>
+                  One-time device pairing <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow the code from the device keeping its account to the
+                  joining device that adopts it.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="account-sync.html">
+                <h4>
+                  Selective account synchronization
+                  <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  See how certified siblings synchronize enabled categories and
+                  recover attachment contents separately.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="message-lifecycle.html">
+                <h4>
+                  Message states and action scope
+                  <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Distinguish recipient confirmation from reading, and see how
+                  expiry, recall, hiding and retention affect copies.
+                </p>
+              </a>
+            </li>
+          </ul>
+        </section>
+
+        <section
+          class="diagram-series"
+          id="media"
+          aria-labelledby="media-title"
+        >
+          <h3 id="media-title">Files and live collaboration</h3>
+          <ul class="diagram-grid" role="list" aria-labelledby="media-title">
+            <li>
+              <a href="file-transfer.html">
+                <h4>
+                  File consent and transfer <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  See how approval for a specific offer unlocks encrypted chunks
+                  and how the recipient verifies completion.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="live-calls.html">
+                <h4>Live calls <span aria-hidden="true">↗</span></h4>
+                <p>
+                  Follow the authenticated offer and answer, then see how WebRTC
+                  establishes a separate media path.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="call-whiteboard.html">
+                <h4>Call whiteboard <span aria-hidden="true">↗</span></h4>
+                <p>
+                  Follow opt-in drawing previews and committed edits over an
+                  ordered WebRTC data channel.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="screenshot-composer.html">
+                <h4>
+                  Screenshot editing and send <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow capture permission, annotation, staging and a separate
+                  send action.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="group-voice.html">
+                <h4>
+                  Experimental LAN group voice <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow invitations and explicit joins into a direct audio mesh
+                  of up to four devices.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="file-recovery.html">
+                <h4>
+                  Interrupted file transfer recovery
+                  <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow missing chunks from eligible holders through
+                  verification, availability and saving a local copy.
+                </p>
+              </a>
+            </li>
+          </ul>
+        </section>
+
+        <section
+          class="diagram-series"
+          id="tools"
+          aria-labelledby="tools-title"
+        >
+          <h3 id="tools-title">Search and integrations</h3>
+          <ul class="diagram-grid" role="list" aria-labelledby="tools-title">
+            <li>
+              <a href="local-search.html">
+                <h4>Local message search <span aria-hidden="true">↗</span></h4>
+                <p>
+                  See how the history-order index bounds keyword search and how
+                  the conversation filter differs.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="agent-access.html">
+                <h4>
+                  Local agent and bot access <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  See how a scoped grant authorizes a local send and how retry
+                  keys prevent duplicate acceptance.
+                </p>
+              </a>
+            </li>
+            <li>
+              <a href="marketplace-packs.html">
+                <h4>
+                  Marketplace and offline packs
+                  <span aria-hidden="true">↗</span>
+                </h4>
+                <p>
+                  Follow ZIP validation, local installation and offline use for
+                  themes, avatars and stickers.
+                </p>
+              </a>
+            </li>
+          </ul>
+        </section>
+      </section>
+
+      <p class="gallery-reference">
+        <a
+          href="https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network-design-reference.md"
+        >
+          Network design reference
+        </a>
+        <a href="third-party-notices.txt">Third-party notices</a>
+      </p>
+    </main>
+  </body>
+</html>

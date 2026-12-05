@@ -1654,6 +1654,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "chat_commands::files::tests::local_image_dimensions_requires_current_owner_and_reads_selected_source",
             "chat_commands::files::tests::preview_decode_wait_times_out_without_releasing_actual_work_capacity",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences",
             "commands::tests::attachment_ipc_enforces_bounded_queries_and_persists_receive_policy",
@@ -1666,7 +1667,7 @@
         }
       ],
       "capability": {
-        "summary": "Expose binary bounded media previews under existing runtime authority with bounded queue/decode admission.",
+        "summary": "Expose bounded media previews and pre-send local image geometry under current runtime authority and bounded worker admission.",
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {

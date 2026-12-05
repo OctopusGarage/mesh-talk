@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How message states and actions affect different copies",
+    "locale": "en",
+    "output": "site/architecture/message-lifecycle.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "actor-0",
+      "type": "backend",
+      "label": "Sender account",
+      "sublabel": "Send or recall",
+      "sources": [
+        {
+          "path": "docs/help/topics/delivery.md",
+          "line": 5,
+          "end_line": 15
+        },
+        {
+          "path": "docs/help/topics/delivery.md",
+          "line": 78,
+          "end_line": 82,
+          "label": "Fixed expiry"
+        },
+        {
+          "path": "docs/help/topics/link-devices.md",
+          "line": 90,
+          "end_line": 95,
+          "label": "Verified recall control"
+        }
+      ]
+    },
+    {
+      "id": "actor-1",
+      "type": "backend",
+      "label": "Recipient device",
+      "sublabel": "Confirmation and reading",
+      "sources": [
+        {
+          "path": "docs/help/topics/history.md",
+          "line": 44,
+          "end_line": 61
+        }
+      ]
+    },
+    {
+      "id": "actor-2",
+      "type": "external",
+      "label": "Local user",
+      "sublabel": "View and retention controls",
+      "sources": [
+        {
+          "path": "docs/help/topics/privacy.md",
+          "line": 39,
+          "end_line": 43
+        },
+        {
+          "path": "docs/help/topics/history.md",
+          "line": 108,
+          "end_line": 117,
+          "label": "Local retention"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 298,
+      "label": "Delivery and reading"
+    },
+    {
+      "from": 328,
+      "to": 422,
+      "label": "Independent actions"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 183,
+      "label": "Deliver accepted message",
+      "variant": "emphasis",
+      "from": "actor-0",
+      "to": "actor-1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Confirm recipient receipt",
+      "variant": "return",
+      "from": "actor-1",
+      "to": "actor-0"
+    },
+    {
+      "id": "step-3",
+      "y": 271,
+      "label": "Read or mark messages read",
+      "variant": "default",
+      "from": "actor-2",
+      "to": "actor-1"
+    },
+    {
+      "id": "step-4",
+      "y": 351,
+      "label": "Apply an authorized recall control",
+      "variant": "security",
+      "from": "actor-0",
+      "to": "actor-1"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Hide here or change local retention",
+      "variant": "default",
+      "from": "actor-2",
+      "to": "actor-1"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Expiry follows the send deadline",
+      "items": [
+        "Updated sender and recipient clients remove expiring messages at their deadline. Reading does not restart the countdown. Separately saved copies can remain."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Scope differs by action",
+      "items": [
+        "Recall is a verified message control. Hide on this device changes local visibility. Shorter local retention deletes eligible local history; other devices keep their own retained data."
+      ]
+    }
+  ]
+}

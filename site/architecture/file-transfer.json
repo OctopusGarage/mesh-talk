@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How file consent gates transfer",
+    "output": "site/architecture/file-transfer.html",
+    "locale": "en",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "sender",
+      "type": "backend",
+      "label": "Sender",
+      "sublabel": "Offers a file",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1640,
+          "end_line": 1658,
+          "label": "Offer, decision, transfer and completion"
+        }
+      ]
+    },
+    {
+      "id": "path",
+      "type": "messagebus",
+      "label": "Post Office",
+      "sublabel": "Optional encrypted custody",
+      "sources": [
+        {
+          "path": "docs/help/topics/channels.md",
+          "line": 191,
+          "end_line": 207,
+          "label": "Offline custody and recipient approval"
+        },
+        {
+          "path": "crates/mesh-talk-core/src/node/file_consent_tests.rs",
+          "line": 219,
+          "end_line": 253,
+          "label": "Custody before recipient approval"
+        }
+      ]
+    },
+    {
+      "id": "recipient",
+      "type": "backend",
+      "label": "Recipient",
+      "sublabel": "Decides and verifies",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 1640,
+          "end_line": 1658,
+          "label": "Offer, decision, transfer and completion"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 353,
+      "label": "Direct path"
+    },
+    {
+      "from": 383,
+      "to": 623,
+      "label": "Post Office path"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "sender",
+      "to": "recipient",
+      "y": 183,
+      "label": "Send signed file offer",
+      "variant": "default"
+    },
+    {
+      "id": "step-2",
+      "from": "recipient",
+      "to": "sender",
+      "y": 230,
+      "label": "Return exact-offer approval",
+      "variant": "return"
+    },
+    {
+      "id": "step-3",
+      "from": "sender",
+      "to": "recipient",
+      "y": 277,
+      "label": "Transfer encrypted chunks",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-4",
+      "from": "recipient",
+      "to": "sender",
+      "y": 324,
+      "label": "Confirm verified completion",
+      "variant": "return"
+    },
+    {
+      "id": "step-5",
+      "from": "sender",
+      "to": "path",
+      "y": 406,
+      "label": "Deposit offer and encrypted chunks",
+      "variant": "emphasis"
+    },
+    {
+      "id": "step-6",
+      "from": "path",
+      "to": "recipient",
+      "y": 453,
+      "label": "Provide retained offer",
+      "variant": "return"
+    },
+    {
+      "id": "step-7",
+      "from": "recipient",
+      "to": "path",
+      "y": 500,
+      "label": "Pull chunks after local approval",
+      "variant": "security"
+    },
+    {
+      "id": "step-8",
+      "from": "path",
+      "to": "recipient",
+      "y": 547,
+      "label": "Return available chunks",
+      "variant": "return"
+    },
+    {
+      "id": "step-9",
+      "from": "recipient",
+      "to": "path",
+      "y": 594,
+      "label": "Publish verified completion",
+      "variant": "return"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Consent follows the offer",
+      "items": [
+        "The recipient persists its decision for the exact offer and revision. A refusal blocks local reception and stops further deposits once the sender learns of it."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Custody can precede approval",
+      "items": [
+        "An eligible Post Office can hold encrypted chunks before the recipient approves. The sender can go offline after custody succeeds."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Verify before confirming",
+      "items": [
+        "The recipient verifies recovered content before eligible completion. Exporting a copy to a chosen path is a separate action."
+      ]
+    }
+  ]
+}

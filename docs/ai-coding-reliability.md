@@ -2517,7 +2517,11 @@ reveal and insertion/resize pinning under reader intent; real browser delivery
 and media scenarios qualify the virtualizer interaction. For cold variable-height
 rows, track a shared visible message across consecutive frames in the direction
 of the wheel gesture. A constant image height alone misses reversals caused by
-the list correcting its estimate for a newly mounted offscreen row.
+the list correcting its estimate for a newly mounted offscreen row. Image layout
+acceptance must also compare the visible image bounds with its frame. Preserving
+a guessed placeholder height after dimensions arrive can hide a padding defect
+behind passing stability assertions. Exercise local optimistic sends, late
+metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
