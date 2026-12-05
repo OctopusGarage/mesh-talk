@@ -407,6 +407,11 @@ clocks synchronized. Endpoints allow two seconds of clock skew and wait four
 seconds after startup or opting in before acquiring a new call receive lease. Restart drops pending calls. Normal mailbox custody and
 group voice retain their existing protocols.
 
+A multi-homed office may advertise several addresses. When its preferred address
+changes, a client may still send through the endpoint that authenticated the
+recipient's current introduction. The client checks that endpoint's office
+identity, lease and directory generation again before writing the signal.
+
 Both desktop clients need a web engine that exposes `RTCPeerConnection`. On Linux,
 verify that capability in the installed app as well as microphone capture. The
 client checks for the WebRTC API before opening capture on dial or answer.

@@ -196,27 +196,51 @@ impl Node {
     /// A fresh introduction through a call-capable office. Live target admission
     /// is decided by the destination office when the caller submits the signal.
     pub fn has_relay_call_route(&self, peer: &PeerRecord) -> bool {
-        self.call_office_for(peer, None)
+        self.call_office_endpoint(peer, None).is_some()
     }
 
-    fn call_office_for(&self, peer: &PeerRecord, office: Option<&PeerRecord>) -> bool {
+    fn call_office_endpoint(
+        &self,
+        peer: &PeerRecord,
+        office: Option<&PeerRecord>,
+    ) -> Option<SocketAddr> {
         if !self.relay_call_participation() || !self.bridge_directory_allowed() || peer.post_office
         {
-            return false;
+            return None;
         }
         let state = self.relay_calls.lock().expect("relay calls lock");
-        peer.presence_routes(Instant::now()).any(|(route, _, _)| {
-            route.source == RouteSource::PostOffice
-                && state
-                    .offices
-                    .get(&route.addr)
-                    .is_some_and(|(public, seen, directory)| {
-                        office.is_none_or(|office| {
-                            office.addr == route.addr && office.public == *public
-                        }) && seen.elapsed() < crate::discovery::roster::PUBLIC_PRESENCE_TTL
-                            && self.bridge_generation.load(Ordering::Acquire) == *directory
-                    })
-        })
+        let generation = self.bridge_generation.load(Ordering::Acquire);
+        let mut alternative = None;
+        for (route, _, _) in peer.presence_routes(Instant::now()) {
+            if route.source != RouteSource::PostOffice {
+                continue;
+            }
+            let Some((public, seen, directory)) = state.offices.get(&route.addr) else {
+                continue;
+            };
+            if *directory != generation
+                || seen.elapsed() >= crate::discovery::roster::PUBLIC_PRESENCE_TTL
+                || office.is_some_and(|office| office.public != *public)
+            {
+                continue;
+            }
+            if office.is_none_or(|office| office.addr == route.addr) {
+                return Some(route.addr);
+            }
+            alternative = Some(route.addr);
+        }
+        alternative
+    }
+
+    fn call_delivery_office(
+        &self,
+        target: &PeerRecord,
+        mut office: PeerRecord,
+    ) -> Option<PeerRecord> {
+        // A multi-homed relay's latest discovery address can differ from the
+        // endpoint that authenticated this recipient's current introduction.
+        office.addr = self.call_office_endpoint(target, Some(&office))?;
+        Some(office)
     }
 
     pub(super) async fn send_relay_call(
@@ -246,7 +270,7 @@ impl Node {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
         for relay in offices
             .into_iter()
-            .filter(|r| self.call_office_for(target, Some(r)))
+            .filter_map(|office| self.call_delivery_office(target, office))
             .take(4)
         {
             let exchange = self.adaptive_control_timeout(&relay.public, async {
@@ -257,7 +281,7 @@ impl Node {
                     .send_if(&request, |commit| {
                         if self.privacy.generation.load(Ordering::Acquire) != privacy
                             || self.bridge_generation.load(Ordering::Acquire) != directory
-                            || !self.call_office_for(target, Some(&relay))
+                            || self.call_office_endpoint(target, Some(&relay)) != Some(relay.addr)
                             || !self.personal_peer_allowed(&target.public, proof.as_ref())
                             || !self.known_account_allowed(&target.public)
                         {
@@ -474,6 +498,47 @@ mod tests {
         );
         *sealed.last_mut().unwrap() ^= 1;
         assert!(open(&b, &a.public(), &sealed, 1, issued).is_none());
+    }
+
+    #[tokio::test]
+    async fn call_uses_the_authenticated_introducer_when_the_office_changes_preferred_address() {
+        let temp = tempfile::tempdir().unwrap();
+        let device = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&device, &Account::generate(), "callee", 1);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            temp.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.set_bridge_discovery_enabled(true);
+        node.set_relay_calls_enabled(true);
+        node.settle_relay_call_clock_for_test();
+        let current = node.bridge_generation.load(Ordering::Acquire);
+        let introduced_at = SocketAddr::from(([127, 0, 0, 1], 47479));
+        let mut target = node.routing_peer(&device.user_id()).unwrap();
+        let mut introduction = target.routes[0].clone();
+        introduction.source = RouteSource::PostOffice;
+        introduction.addr = introduced_at;
+        introduction.presence_expires_at =
+            Some(Instant::now() + std::time::Duration::from_secs(10));
+        target.routes = vec![introduction];
+        let mut office = target.clone();
+        office.public = DeviceIdentity::generate().public();
+        office.post_office = true;
+        office.addr = introduced_at;
+        node.record_call_office(&office, true, Instant::now(), current);
+        office.addr = SocketAddr::from(([127, 0, 0, 2], 47479));
+        assert!(node.has_relay_call_route(&target));
+        let selected = node
+            .call_delivery_office(&target, office.clone())
+            .expect("fresh authenticated return endpoint");
+        assert_eq!(selected.addr, introduced_at);
+        let mut unrelated = office.clone();
+        unrelated.public = DeviceIdentity::generate().public();
+        assert!(node.call_delivery_office(&target, unrelated).is_none());
+        target.routes[0].presence_expires_at = Some(Instant::now());
+        assert!(node.call_delivery_office(&target, office).is_none());
     }
 
     #[tokio::test]
