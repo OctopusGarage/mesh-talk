@@ -71,7 +71,7 @@
     {
       "id": "routed-networks",
       "title": "Connect across networks",
-      "summary": "Use an existing routed network or a configured post-office bridge to reach another site.",
+      "summary": "Connect offices over an existing routed network or trusted bridge. An eligible post office can hold encrypted messages for offline colleagues.",
       "category": "connection",
       "keywords": [
         "Tailscale",
@@ -142,7 +142,7 @@
     {
       "id": "send-files",
       "title": "Send and receive files",
-      "summary": "Send attachments and resume approved transfers when retained content becomes reachable.",
+      "summary": "Resume approved transfers from available content, including retained group attachments shared by another authorized member.",
       "category": "messaging",
       "keywords": [
         "attachment",
@@ -190,7 +190,7 @@
     {
       "id": "channels",
       "title": "Create and manage a channel",
-      "summary": "Create a group, manage members, and recover retained history from authorized peers.",
+      "summary": "Create a group and recover missed messages from another authorized member when the original sender is offline, if a reachable member still shares the required history and keys.",
       "category": "messaging",
       "keywords": [
         "group",
@@ -212,8 +212,8 @@
     },
     {
       "id": "calls",
-      "title": "Enable experimental voice and video calls",
-      "summary": "Enable calling in settings, then use a reachable direct conversation.",
+      "title": "Experimental direct calls and LAN group voice meetings",
+      "summary": "Enable experimental direct voice and video calls or join a group voice meeting on a reachable LAN.",
       "category": "messaging",
       "keywords": [
         "voice",
@@ -255,7 +255,7 @@
     {
       "id": "link-devices",
       "title": "Use your identity on another device",
-      "summary": "Link devices through Your devices so they share an account after local setup.",
+      "summary": "Use one account on multiple computers and choose which history, file cards and attachment contents synchronize.",
       "category": "getting-started",
       "keywords": [
         "multi-device",
@@ -362,7 +362,7 @@
     {
       "id": "backup",
       "title": "Back up and restore your account",
-      "summary": "Create an encrypted archive and keep its recovery key separately.",
+      "summary": "Create a manual encrypted backup locally or in Google Drive on configured builds. Restore using the recovery key.",
       "category": "getting-started",
       "keywords": [
         "recovery",
@@ -502,7 +502,7 @@
     {
       "id": "customization-packs",
       "title": "Install themes, avatars and sticker packs",
-      "summary": "Use the marketplace or a local ZIP to extend your personal libraries.",
+      "summary": "Install themes, avatar libraries and stickers from the marketplace or a local ZIP for offline use.",
       "category": "personalization",
       "keywords": [
         "marketplace",
@@ -527,7 +527,7 @@
     {
       "id": "local-agent-access",
       "title": "Let a local agent send messages",
-      "summary": "Enable scoped local automation and copy a short API help hint for your agent.",
+      "summary": "Allow a local agent to send to selected conversations through your signed-in desktop account.",
       "category": "personalization",
       "keywords": [
         "agent",

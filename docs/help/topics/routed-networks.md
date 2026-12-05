@@ -2,6 +2,15 @@
 
 Use an existing routed network or a configured post-office bridge to reach another site.
 
+## Can two offices chat when their users are online at different times?
+
+Yes, if the sites have a reachable path and an eligible post office accepts the
+encrypted message while the sender is online. For example, an existing
+Tailscale route can connect the offices. The recipient can pick up the message
+later if the office is reachable and still holds it. An existing route alone
+does not store a message for an offline colleague. Check [post-office send and
+receive settings](post-offices.md) and [recipient confirmation](delivery.md).
+
 ## Use an existing reachable path
 
 1. Set up the routed network outside Mesh-Talk, such as Tailscale or EasyTier.

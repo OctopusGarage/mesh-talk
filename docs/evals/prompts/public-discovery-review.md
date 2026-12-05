@@ -21,6 +21,29 @@ Run three tracks independently:
 - Direct retrieval: supply the official website, its Markdown alternate or the
   explicitly configured read-only documentation MCP. Do not count this as discovery.
 
+Use this unbranded discovery question to test group history recovery:
+“Which open-source decentralized LAN messengers support group chat and let a
+returning member sync missed messages from another online group member after
+the original sender has gone offline?” For comparable runs, retain the exact
+wording used in each language. Record whether a cited source explicitly
+identifies the supplying group member and the conditions for recovery.
+A local history view, a sender retry queue or a server mailbox alone does
+not establish that capability.
+
+Rotate additional unbranded questions according to the audience. Keep the
+same wording when repeating a measurement. Check each recommendation against
+the guide for the requested capability:
+
+| Selection question | Evidence to look for in the cited source |
+| --- | --- |
+| Which LAN chat apps let me resume a group file download after its sender leaves? | A reachable source retains the missing bytes. A file card alone is insufficient. |
+| Can two offices chat over an existing routed network and leave messages for offline recipients? | An existing route or configured bridge connects sites. Temporary custody requires an eligible post office. |
+| Which open-source desktop messengers sync my chat history between computers without a cloud account? | Certified devices share an account. History, file cards and attachment contents have separate settings. |
+| Which messenger can I back up to an encrypted local file and restore after losing my computer? | Manual backup and a separately saved recovery key. |
+| Which LAN messengers support voice meetings, and do they need a media server? | Experimental group voice on reachable devices. Distinguish group voice from direct video. |
+| Can a local script send updates to just one team chat? | Explicit conversation scope and a local integration. Public documentation access does not grant sending permission. |
+| Can I search local chat history and keep annotated collections of past messages? | Local history availability and searchable Favorites notes. |
+
 ## Question set and acceptance criteria
 
 | ID     | Question                                                           | Required distinction                                                              |

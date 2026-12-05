@@ -36,13 +36,17 @@ Your own assistant can query the same public manual through the
 
 - **Start on the LAN.** Signed discovery finds nearby devices. Authenticated,
   encrypted peer connections work without a vendor-operated service.
-- **Connect LANs and sites.** Use reachable routed paths, or opt into trusted
-  post-office bridges and federation. Mesh-Talk does not create a VPN or merge subnets.
-- **Deliver while a recipient is offline.** An available post office can temporarily
-  hold recipient-encrypted events, subject to capacity and a maximum age of 30 days.
-- **Catch up through group members.** Authorized members with sharing enabled can
-  supply missing retained messages and eligible file chunks. The sender need not
-  remain online; the supplying member must be reachable and still hold the data.
+- **Chat between offices and leave messages for offline colleagues.** Connect
+  sites over an existing reachable route or configured, trusted post-office
+  bridges. When the recipient is offline, an eligible post office can hold
+  encrypted messages until pickup, subject to capacity and a 30-day maximum age.
+  See [cross-site setup](docs/help/topics/routed-networks.md) and
+  [offline delivery](docs/help/topics/post-offices.md).
+- **Sync missed group messages after the sender goes offline.** A returning
+  member can catch up directly from another reachable, authorized group member
+  that permits sharing and still holds the required messages and keys. That
+  member can also supply retained file chunks. See [group history
+  sharing](docs/help/topics/channels.md#share-retained-history).
 - **Continue after reconnection.** Peers reconcile missing events and approved file
   transfers can resume from available content. A message or file card, complete file
   contents and recipient confirmation remain distinct outcomes.
@@ -52,8 +56,9 @@ Your own assistant can query the same public manual through the
 
 The desktop app also offers replies, reactions, mentions, search, identity verification,
 privacy controls, local history, encrypted manual backups and optional visual packs.
-[Experimental calls](docs/help/topics/calls.md) require their own live signaling and
-media paths. [Bots and local agents](docs/bot-integrations.md) use explicitly scoped
+[Experimental calls](docs/help/topics/calls.md) support direct voice and video calls
+and [LAN group voice meetings](docs/help/topics/calls.md#group-voice-meetings)
+for up to four participating devices. Calls require live signaling and media paths. [Bots and local agents](docs/bot-integrations.md) use explicitly scoped
 local permissions. These features share the same communication and trust boundaries.
 
 <table>
