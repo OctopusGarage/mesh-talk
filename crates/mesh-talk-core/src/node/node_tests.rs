@@ -9066,6 +9066,15 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
     image::DynamicImage::new_rgba8(800, 100)
         .save(&panorama)
         .unwrap();
+    // A slow capability handshake legitimately selects the legacy manifest.
+    // Exercise dimension delivery after the real peer has confirmed support.
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !alice_node.confirm_channel_image_audience(channel).await {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("Bob confirmed support for image dimensions");
     let panorama_file = alice_node
         .send_file_channel(channel, &panorama, crate::file::FileKind::Media)
         .await
