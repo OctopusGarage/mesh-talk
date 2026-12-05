@@ -1580,6 +1580,9 @@
     "source": "备份来源"
   },
   "protectedMessage": {
+    "localLabel": "内容已隐藏",
+    "hideLocal": "在此设备上隐藏",
+    "removeLocal": "取消本机隐藏",
     "label": "受保护的消息",
     "nextSend": "下一条消息",
     "normal": "普通",

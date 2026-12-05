@@ -1580,6 +1580,9 @@
     "source": "백업 원본"
   },
   "protectedMessage": {
+    "localLabel": "숨겨진 메시지",
+    "hideLocal": "이 기기에서 숨기기",
+    "removeLocal": "이 기기에서 숨기기 해제",
     "label": "보호된 메시지",
     "nextSend": "다음 메시지",
     "normal": "일반",

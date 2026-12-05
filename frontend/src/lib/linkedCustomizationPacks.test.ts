@@ -243,6 +243,37 @@ it("does not transfer optional libraries while appearance sync is disabled", asy
     stop();
   }
 });
+it("publishes only the final removal after offline install, replacement and coordinator restart", async () => {
+  mocks.policy.mockResolvedValue({ appearance: false });
+  const stop = startLinkedCustomizationPacks("owner");
+  try {
+    await vi.waitFor(() => expect(mocks.policy).toHaveBeenCalled());
+    const store = usePacks.getState();
+    await store.install(archive());
+    await store.install(archive("test.library", "Replacement"));
+    await store.remove("test.library");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await store.pendingChanges()).toMatchObject([
+      { id: "test.library", sequence: 3, archive: null },
+    ]);
+    expect(mocks.put).not.toHaveBeenCalled();
+    expect(mocks.remove).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+  mocks.policy.mockResolvedValue({ appearance: true });
+  const restart = startLinkedCustomizationPacks("owner");
+  try {
+    await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledTimes(1));
+    await vi.waitFor(async () =>
+      expect(await usePacks.getState().pendingChanges()).toEqual([]),
+    );
+    expect(mocks.put).not.toHaveBeenCalled();
+    expect(mocks.documents.get("test.library")?.meta.tombstone).toBe(true);
+  } finally {
+    restart();
+  }
+});
 it("attributes legacy libraries only during explicit source preparation and preserves canonical tombstones", async () => {
   const first = parsePack(archive());
   const deleted = parsePack(archive("deleted.library"));

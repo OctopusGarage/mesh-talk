@@ -1580,6 +1580,9 @@
     "source": "Origem do backup"
   },
   "protectedMessage": {
+    "localLabel": "Mensagem oculta",
+    "hideLocal": "Ocultar neste dispositivo",
+    "removeLocal": "Desfazer ocultação local",
     "label": "Mensagem protegida",
     "nextSend": "Próxima mensagem",
     "normal": "Normal",

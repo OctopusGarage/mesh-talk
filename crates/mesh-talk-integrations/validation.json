@@ -93,6 +93,10 @@
         "guide": "docs/bot-integrations.md#api-discovery-and-authentication",
         "invariants": [
           {
+            "name": "Status authorization and the returned message ID must refer to the same retained acceptance record.",
+            "reference": "docs/bot-integrations.md#send-retry-and-inspect-acceptance"
+          },
+          {
             "name": "Granted account names resolve from profiles or verified discovery, including offline contacts; unknown names fall back to IDs and ungranted contacts remain undisclosed.",
             "reference": "docs/bot-integrations.md#api-discovery-and-authentication"
           }
@@ -202,6 +206,7 @@
       "consumers": [
         "integration-policy",
         "integration-client",
+        "mcp-adapter",
         "integration-http"
       ],
       "escalation": [

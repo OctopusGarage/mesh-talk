@@ -4,7 +4,11 @@ This directory contains maintained evaluation inputs, not generated reports or
 historical implementation reviews. Keep output under ignored `target/ai-eval/`
 or `tmp/`; put current guidance in its owning document.
 
-Choose a [recurring optimization goal](prompts/recurring-optimization-goals.md) for performance, [desktop UI and UX polish](prompts/recurring-optimization-goals.md#desktop-ui-and-ux-polish), [test strategy and coverage](prompts/recurring-optimization-goals.md#test-strategy-and-coverage), SDK boundaries, documentation or public discovery. The [installer download size goal](prompts/recurring-optimization-goals.md#installer-download-size) covers all six desktop targets and their release artifacts.
+Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, audit documentation accuracy and usability, review [test strategy and coverage](prompts/recurring-optimization-goals.md#test-strategy-and-coverage), or run a [desktop UI and UX polish cycle](prompts/recurring-optimization-goals.md#desktop-ui-and-ux-polish). The [installer download size goal](prompts/recurring-optimization-goals.md#installer-download-size) covers all six desktop targets and their release artifacts.
+
+For a fresh assessment of the current checkout, use the [codebase architecture and module depth goal](prompts/recurring-optimization-goals.md#codebase-architecture-and-module-depth).
+
+For periodic GEO work, run the [AI assistant discovery goal](prompts/recurring-optimization-goals.md#improve-discovery-in-ai-assistants-geo).
 
 The [public discovery review prompt](prompts/public-discovery-review.md) defines
 live GEO discovery, branded-search and direct-retrieval checks. It records actual

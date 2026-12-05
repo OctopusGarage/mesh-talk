@@ -1,5 +1,6 @@
 import {
   useNewGroupAnnouncement,
+  useDismissAnnouncement,
   useAnnouncementAuthor,
 } from "./useGroupAnnouncement";
 import { useState } from "react";
@@ -13,8 +14,6 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import type { ChannelMetadataValue } from "@/lib/types";
-import { dismissAnnouncement } from "@/lib/groupAnnouncements";
-import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 
 export function AnnouncementDetails({
@@ -64,8 +63,7 @@ export function AnnouncementDetails({
 export function ChannelAnnouncementStrip({ channelId }: { channelId: string }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const owner = useAuth((s) => s.user?.id ?? "");
-  const account = useChat((s) => s.myAccountId);
+  const dismiss = useDismissAnnouncement(channelId);
   const value = useChat(
     (s) =>
       s.channels.find((c) => c.channel_id === channelId)?.metadata
@@ -73,7 +71,7 @@ export function ChannelAnnouncementStrip({ channelId }: { channelId: string }) {
   );
   const unseen = useNewGroupAnnouncement(channelId);
   const acknowledge = () => {
-    if (value) dismissAnnouncement(owner, account, channelId, value.revision);
+    if (value) dismiss(value.revision);
   };
   return (
     <>
@@ -127,8 +125,7 @@ export function AnnouncementPublication({
 }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const owner = useAuth((s) => s.user?.id ?? "");
-  const account = useChat((s) => s.myAccountId);
+  const dismiss = useDismissAnnouncement(channelId);
   const current = useChat(
     (s) =>
       s.channels.find((c) => c.channel_id === channelId)?.metadata
@@ -142,8 +139,7 @@ export function AnnouncementPublication({
       <button
         type="button"
         onClick={() => {
-          if (current)
-            dismissAnnouncement(owner, account, channelId, current.revision);
+          if (current) dismiss(current.revision);
           setOpen(true);
         }}
         className="w-full space-y-2 rounded-lg border border-border bg-card p-3 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"

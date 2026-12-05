@@ -1,3 +1,8 @@
+import {
+  concealmentKey,
+  useConcealmentLookup,
+} from "@/store/messageConcealment";
+import { useAuth } from "@/store/auth";
 import { HighlightedText } from "./HighlightedText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -188,13 +193,17 @@ export function ConversationHistoryDialog({
   }, [open, ready, conversation.kind, conversation.id]);
 
   const key = convKey(conversation);
+  const owner = useAuth((s) => s.user?.id);
+  const isConcealed = useConcealmentLookup();
   const view = history?.key === key ? history : null;
   const items = useMemo(
     () =>
       (view?.items ?? NO_HISTORY).filter(
-        (m) => !messageExpired(m, Math.max(expiryNow, Date.now())),
+        (m) =>
+          !messageExpired(m, Math.max(expiryNow, Date.now())) &&
+          !isConcealed(concealmentKey(owner, key, m.id)),
       ),
-    [view?.items, expiryNow],
+    [view?.items, expiryNow, owner, key, isConcealed],
   );
   useEffect(() => {
     setHistory((previous) =>

@@ -223,7 +223,9 @@ export function Composer({
   >(initialProtection);
   const [sendRejected, setSendRejected] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
-  const [queuing, setQueuing] = useState(false);
+  const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
+  const queuing = pendingSend === "text";
+  const sendingFiles = pendingSend === "files";
   const sendPendingRef = useRef(false);
   const sendEpoch = useRef(0);
   const draftRevision = useRef(0);
@@ -263,7 +265,6 @@ export function Composer({
     // Explicit edits invalidate captured policy; transferred-prefix retirement does not.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingFiles]);
-  const [sendingFiles, setSendingFiles] = useState(false);
   const lastScreenshot = useRef<File | null>(null);
   const screenshotFiles = useRef(new WeakSet<File>());
   useEffect(() => {
@@ -414,19 +415,32 @@ export function Composer({
 
   const send = () => {
     if (sendPendingRef.current || admissionPending) return;
+    const epoch = sendEpoch.current;
+    const active = () => sendEpoch.current === epoch;
+    const pending = (kind: "text" | "files") => {
+      sendPendingRef.current = true;
+      setPendingSend(kind);
+    };
+    const release = () => {
+      if (!active()) return;
+      sendPendingRef.current = false;
+      setPendingSend(null);
+    };
     if (pendingFiles.length) {
       if (!onPasteFiles) return;
-      sendPendingRef.current = true;
-      setSendingFiles(true);
-      void onPasteFiles(pendingFiles)
+      pending("files");
+      const submitFiles = async () => onPasteFiles(pendingFiles);
+      void submitFiles()
         .then(
           () => {
+            if (!active()) return;
             setPendingFiles((current) =>
               removeHandedOffFiles(current, pendingFiles, pendingFiles.length),
             );
             setSendRejected(false);
           },
           (error: unknown) => {
+            if (!active()) return;
             if (error instanceof AttachmentBatchError) {
               setPendingFiles((current) =>
                 removeHandedOffFiles(
@@ -439,27 +453,13 @@ export function Composer({
             setSendRejected(true);
           },
         )
-        .finally(() => {
-          sendPendingRef.current = false;
-          setSendingFiles(false);
-        });
+        .finally(release);
       return;
     }
     const candidate = text.trim();
     if (!candidate || (codeBlock && !codeBlock.code.trim())) return;
-    const epoch = sendEpoch.current;
     const revision = draftRevision.current;
-    const current = () =>
-      sendEpoch.current === epoch && draftRevision.current === revision;
-    const pending = () => {
-      sendPendingRef.current = true;
-      setQueuing(true);
-    };
-    const release = () => {
-      if (sendEpoch.current !== epoch) return;
-      sendPendingRef.current = false;
-      setQueuing(false);
-    };
+    const current = () => active() && draftRevision.current === revision;
     const rejected = () => {
       if (current()) setSendRejected(true);
     };
@@ -486,7 +486,7 @@ export function Composer({
           finish(acceptance);
           return;
         }
-        pending();
+        pending("text");
         return acceptance.then(finish, rejected);
       } catch {
         rejected();
@@ -603,7 +603,7 @@ export function Composer({
               setProtection(undefined);
               onProtectionChange?.(undefined);
             }}
-            className="rounded p-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className="rounded p-1 hover:bg-accent"
           >
             <X className="h-3 w-3" />
           </button>

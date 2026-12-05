@@ -12,6 +12,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [Test strategy and coverage](#test-strategy-and-coverage) | Monthly, after an escaped regression, or when a capability or validation gate changes |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
 | [Discovery in AI assistants](#improve-discovery-in-ai-assistants-geo) | Monthly or after changes to the public site or product positioning |
+| [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 
 ## Post-office performance
 
@@ -55,6 +56,7 @@ Set a goal to make Mesh Talk’s everyday tasks easier to discover, complete and
 6. Finish when the selected tasks meet their acceptance checks or the remaining work reaches a documented limit. If the review finds no material friction, keep the verified baseline. Report the revisions, before/after observations, executed checks and evidence links. Leave the next run a specific unresolved task or unreviewed surface. Store screenshots and run-specific findings in ignored evaluation output or PR artifacts.
 ```
 
+
 ## Installer download size
 
 The [package size budgets](../../updates.md#manual-package-size-budgets) define the comparison units, format limits and release checks.
@@ -84,7 +86,22 @@ Trace each selected path from its production entry point through the application
 Report findings in priority order with source locations, the ownership decision and the evidence for it. For a proposed transfer, name the affected compatibility and failure cases and the consumer test selector that reaches the operation. Follow the cross-repository acceptance procedure in the owning guide when validating a candidate. Distinguish executed checks from proposed checks. If the evidence supports the current division, record why and finish. Keep run-specific findings in the session or ignored evaluation output.
 ```
 
+## Codebase architecture and module depth
+
+Use this prompt for a fresh architecture assessment of the current checkout.
+
+```text
+Assess the architecture of the project as it exists today. Give it a score out of 100 and identify which improvements, if any, would be worth making.
+
+1. Record the revision and working-tree state. Use the project's domain vocabulary and design decisions to map its main modules, production entry points and dependencies.
+2. Sample representative user flows and areas where changes span multiple modules. Trace success and failure or recovery through real callers. Identify decisions that callers must repeat and modules that already hide complexity well.
+3. Award up to 20 points each for module depth, change locality, reuse across callers, seams supported by real adapters, and testing through public interfaces. Explain each score with evidence from the current source.
+4. Report the total, the paths examined and any material gaps. Rank worthwhile improvements by impact and effort. For each, cite the relevant code, explain what would become easier to change, and name a behavior that would verify the improvement. If the current design is sufficient, explain why.
+```
+
 ## Test strategy and coverage
+
+Run monthly, after an escaped regression, or when a capability or validation gate changes.
 
 ```text
 Set a goal to assess how well Mesh Talk's verification methods detect failures that matter to users and operators. Follow docs/testing-feedback-loop.md for test selection and evidence reuse, docs/ci-maintenance.md for CI cost, and docs/evals/README.md for agent evaluations. Record the revision, working-tree state, available platforms and review budget. On the first run, map the methods below to the capabilities they protect. On repeat runs, reuse applicable evidence and revisit changed capabilities, escaped defects, skipped checks and the next unreviewed area.
@@ -118,7 +135,8 @@ Set a goal to bring Mesh Talk's documentation and implementation into agreement 
 
 ## Improve discovery in AI assistants (GEO)
 
-Use the
+Suggested cadence: monthly and after a material change to the public site or
+product positioning. Supply the previous run artifact when available. Use the
 [public discovery review](public-discovery-review.md) for sampling and scoring
 and the [publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
 for content ownership.
@@ -132,6 +150,22 @@ Set a goal to improve how accurately people discover Mesh-Talk when asking AI as
 4. Where the evidence identifies a fix, update the owning README, site copy, manual topic or publication generator. Verify the affected publishing tests and inspect the built artifact for the original gap. If the sources are already accurate and reachable, record the observation and a specific follow-up hypothesis.
 5. Save dated evidence under target/geo/ or in a retained evaluation artifact. Finish with the baseline, change and validation evidence, remaining gaps and a pointer for the next run. After deployment and recrawl, repeat the same prompts and conditions. If publication or recrawl is pending, carry the live comparison into the next run.
 ```
+
+## CI feedback time and reliability
+
+Use this goal periodically, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
+
+```text
+Set a goal to shorten the time to trustworthy PR feedback and improve first-attempt reliability. Keep local gates lightweight and cross-platform acceptance in CI. Start with the branch in scope and its comparison base. Follow docs/ci-maintenance.md and docs/testing-feedback-loop.md.
+
+1. Sample recent comparable PR heads and main pushes, including failures and cancellations. Record source, event, change scope, runner class, cache state when known, and sample size. Measure time to first actionable failure, first-attempt completion, final green, first-attempt pass rate and runner-minutes. Separate dependency waits, dispatch, execution and delay before rerun. Count an unassigned cancelled job as waiting. Trace the critical path from timestamps and dependencies.
+2. Map expensive jobs to their evidence: behavior, platform/runtime, build features, instrumentation, assertions and consumers. Look for repeated installation, compilation, browser setup and equivalent journeys. Compare relevant upstream desktop workflows and official tool guidance, accounting for hardware and acceptance scope. Use make validation-report and make validation-audit where applicable before proposing a narrower gate.
+3. Investigate the most costly repeatable bottleneck or failure. Distinguish infrastructure loss, test setup races and product defects from logs and artifacts. Change one variable at a time. Keep fast affected checks local and retain required Linux, Windows and macOS coverage, native integration, security checks and product deadlines. Qualify any consolidation against an equivalent inventory and the failures it must still detect.
+4. Verify the candidate through normal entry points and the affected hosted workflows. For artifact or sharding changes, exercise a partial rerun: prove each required test ran, receipts match the same source and producer, and missing or failed shards still block acceptance. When a merge is in scope, verify all workflows on the exact main push as well.
+5. Compare equivalent runs before and after, reporting wall time and resource cost separately. Include run links, failure signatures, coverage differences and uncertainty. Finish with a verified improvement or a measured baseline if evidence does not justify a change. Leave the next discriminating measurement for the next cycle. Keep run-specific results in PRs or evaluation artifacts.
+```
+
+See [CI maintenance](../../ci-maintenance.md) and the [validation feedback loop](../../testing-feedback-loop.md).
 
 ## Template for future items
 

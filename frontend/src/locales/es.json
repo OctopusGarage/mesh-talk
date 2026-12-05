@@ -1580,6 +1580,9 @@
     "source": "Origen de la copia"
   },
   "protectedMessage": {
+    "localLabel": "Mensaje oculto",
+    "hideLocal": "Ocultar en este dispositivo",
+    "removeLocal": "Dejar de ocultar aquí",
     "label": "Mensaje protegido",
     "nextSend": "Próximo mensaje",
     "normal": "Normal",

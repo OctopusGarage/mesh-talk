@@ -79,6 +79,18 @@ windows separate. Store measurements in PR/CI artifacts, not this guide.
   platform baselines until a representative workload supports an absolute target.
   Keep protocol row, byte and concurrency limits in their owning contracts.
 
+### Manual attachment export recovery
+
+One explicit save reserves private staging in the destination volume. An
+unlocked profile open inspects its outstanding operations once on a blocking
+worker. Limit the initial snapshot to 16 operations and 8 GiB of reserved
+staging per local user, account and device. Directory staging reserves space
+for the archive and extraction. Unavailable volumes are retried on a later
+open. A successful recovery releases its reservation and private staging.
+Queue updates, receipt refreshes and idle sessions schedule no filesystem scan.
+The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
+owns the process-exit, recovery-order and capacity regressions.
+
 ### Local storage under mixed load
 
 Use the reference fixture above and a tenfold history variant to evaluate a
@@ -517,6 +529,9 @@ reproduction; never describe a passing correctness test as performance acceptanc
    active history window. Loading feedback must settle without timers or recurring
    frame callbacks when bytes are delayed. Qualify cold upward scrolling by the
    movement of visible rows as well as the dimensions of the decoded image.
+   Match estimates to the virtualizer's rounded row measurements. On a fresh
+   open, verify that reading starts at the newest rows without loading the
+   oldest media to reach them.
    Reuse expensive unchanged presentation work with bounded semantic keys. Keep
    renderer collection and row references when a refresh yields the same facts,
    so store subscribers can skip rendering. Delivery projections still clear

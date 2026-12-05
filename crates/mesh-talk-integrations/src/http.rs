@@ -368,7 +368,7 @@ fn catalog(client_config: Option<&std::path::Path>) -> Value {
             "NOT_FOUND":"This API has only the advertised routes.",
             "METHOD_NOT_ALLOWED":"Use the advertised HTTP method.",
             "DESTINATION_UNAVAILABLE":"The granted destination is not currently available.",
-            "STORAGE_FAILURE":"The local operation could not be completed; query status before retrying."
+            "STORAGE_FAILURE":crate::model::STORAGE_RECOVERY
         }
     })
 }

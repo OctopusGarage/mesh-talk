@@ -30,7 +30,7 @@ languages without treating character count as wire size.
 Publishing adds a card to the conversation from the same accepted group event.
 A new announcement from another account also appears as a compact reminder and
 a sidebar label. Open it to see the full text, or dismiss that version's reminder.
-This device-private action neither deletes the announcement nor sends a read
+The desktop keeps the most recently dismissed revision for up to 256 groups in your local account profile, including after WebView storage is cleared. This device-private action neither deletes the announcement nor sends a read
 receipt. Notification preferences remain in effect. A later version can remind
 you again. Publishing unchanged text with its current revision does not create
 another card or reminder. Earlier cards open the current announcement; removed announcements

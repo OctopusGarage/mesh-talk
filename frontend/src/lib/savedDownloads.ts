@@ -1,3 +1,4 @@
+import { nativeDownloads, readDownloadPaths } from "./downloadProjection";
 import { useSyncExternalStore } from "react";
 import { invalidateFileAvailability } from "@/store/fileAvailability";
 import { useAuth } from "@/store/auth";
@@ -45,6 +46,8 @@ function load(owner: string): Record<string, string> {
 
 let cached: { owner: string; paths: Record<string, string> } | null = null;
 const snapshot = (owner: string | null) => {
+  if (nativeDownloads())
+    return nativeScope?.owner === owner ? nativeScope.paths : EMPTY;
   if (!owner) {
     cached = null;
     return EMPTY;
@@ -55,6 +58,28 @@ const snapshot = (owner: string | null) => {
   }
   return cached.paths;
 };
+let nativeScope: {
+  owner: string;
+  scope: string;
+  paths: Record<string, string>;
+  writes: Promise<void>;
+} | null = null;
+export function installDownloadPaths(
+  owner: string,
+  scope: string,
+  paths: Record<string, string>,
+) {
+  nativeScope = { owner, scope, paths, writes: Promise.resolve() };
+  cached = { owner, paths };
+  listeners.forEach((listener) => listener());
+}
+export function clearDownloadPaths(owner: string, scope: string) {
+  if (nativeScope?.owner === owner && nativeScope.scope === scope) {
+    nativeScope = null;
+    cached = null;
+    listeners.forEach((listener) => listener());
+  }
+}
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => listeners.delete(listener);
@@ -84,9 +109,9 @@ export function useSavedDownloads(open: boolean): Record<string, string> {
   );
 }
 
-export function rememberSavedDownload(fileConv: string, path: string): void {
+export function rememberSavedDownload(fileConv: string, path: string) {
   const owner = useAuth.getState().user?.id;
-  if (owner) rememberSavedDownloadForOwner(owner, fileConv, path);
+  if (owner) return rememberSavedDownloadForOwner(owner, fileConv, path);
 }
 
 /** Native exports may finish after logout. Record their captured owner without
@@ -95,8 +120,26 @@ export function rememberSavedDownloadForOwner(
   owner: string,
   fileConv: string,
   path: string,
-): void {
+) {
   const active = useAuth.getState().user?.id === owner;
+  if (nativeDownloads()) {
+    const profile = nativeScope;
+    if (!active || profile?.owner !== owner)
+      return Promise.reject(new Error("Download profile is unavailable"));
+    const write = profile.writes.then(async () => {
+      if (nativeScope !== profile) throw new Error("Download profile changed");
+      const paths = await readDownloadPaths(owner, profile.scope);
+      if (nativeScope !== profile) return;
+      const evicted = Object.keys(profile.paths).filter(
+        (id) => !Object.prototype.hasOwnProperty.call(paths, id),
+      );
+      profile.paths = paths;
+      if (evicted.length) invalidateFileAvailability(evicted);
+      listeners.forEach((listener) => listener());
+    });
+    profile.writes = write.catch(() => {});
+    return write;
+  }
   const next = {
     ...(active ? snapshot(owner) : load(owner)),
     [fileConv]: path,

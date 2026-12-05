@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import type { ReceptionLedger, ConversationReception } from "@/store/reception";
 import type { ReceptionCursor, ReceptionScope } from "./types";
 
@@ -71,13 +72,24 @@ function valid(value: unknown): value is ReceptionSnapshot {
         typeof row.late !== "boolean"
       )
         return false;
+      if (
+        (row.suppressed !== undefined && typeof row.suppressed !== "boolean") ||
+        (row.expiresAtMs !== undefined && !Number.isFinite(row.expiresAtMs)) ||
+        (row.receivedVia !== undefined &&
+          (typeof row.receivedVia !== "string" ||
+            !["sender", "member", "post_office", "linked_device"].includes(
+              row.receivedVia,
+            )))
+      )
+        return false;
       if (row.mentioned !== undefined && typeof row.mentioned !== "boolean")
         return false;
       if (row.receivedAt !== undefined && !Number.isFinite(row.receivedAt))
         return false;
       if (
         row.arrivalKind !== undefined &&
-        !["live", "catch_up", "history_sync"].includes(String(row.arrivalKind))
+        (typeof row.arrivalKind !== "string" ||
+          !["live", "catch_up", "history_sync"].includes(row.arrivalKind))
       )
         return false;
       if (
@@ -95,7 +107,8 @@ function valid(value: unknown): value is ReceptionSnapshot {
     ([id, entry]) =>
       id.length <= 200 &&
       object(entry) &&
-      ["idle", "catching_up", "waiting"].includes(String(entry.phase)) &&
+      typeof entry.phase === "string" &&
+      ["idle", "catching_up", "waiting"].includes(entry.phase) &&
       Number.isSafeInteger(entry.received) &&
       Number(entry.received) >= 0 &&
       (entry.batchId === undefined ||
@@ -105,27 +118,45 @@ function valid(value: unknown): value is ReceptionSnapshot {
   );
 }
 
-/** A single storage replacement commits the existing read owner and its receipt prefix. */
-export function saveReceptionSnapshot(
-  scope: ReceptionScope,
-  snapshot: ReceptionSnapshot,
-): void {
-  if (!valid(snapshot))
-    throw new Error("Reception snapshot exceeds its bounds or is invalid");
-  const encoded = JSON.stringify(snapshot);
-  if (encoded.length > MAX_SNAPSHOT_CHARS)
-    throw new Error("Reception snapshot exceeds storage budget");
-  // Quota/security failures must reach the pump: an uncommitted cursor cannot be ACKed.
-  localStorage.setItem(key(scope), encoded);
-}
-export function loadReceptionSnapshot(
-  scope: ReceptionScope,
-): ReceptionSnapshot | null {
-  const encoded = localStorage.getItem(key(scope));
-  if (encoded === null) return null;
+function decode(encoded: string): ReceptionSnapshot {
   if (encoded.length > MAX_SNAPSHOT_CHARS)
     throw new Error("Stored reception snapshot exceeds budget");
   const parsed: unknown = JSON.parse(encoded);
   if (!valid(parsed)) throw new Error("Stored reception snapshot is invalid");
   return parsed;
+}
+
+// The native profile owns this record. Read WebView storage only for migration.
+export async function restoreReceptionSnapshot(scope: ReceptionScope) {
+  const stored = await invoke<string | null>("load_reception_snapshot", {
+    scope,
+  });
+  let snapshot: ReceptionSnapshot;
+  if (stored === null) {
+    const legacy = localStorage.getItem(key(scope));
+    if (legacy === null) return null;
+    snapshot = decode(legacy);
+    await saveReceptionSnapshot(scope, snapshot);
+  } else {
+    snapshot = decode(stored);
+  }
+  // Cleanup is retryable if the native commit succeeded but the reply was lost.
+  try {
+    localStorage.removeItem(key(scope));
+  } catch {
+    /* The native snapshot remains authoritative. */
+  }
+  return snapshot;
+}
+
+export function saveReceptionSnapshot(
+  scope: ReceptionScope,
+  snapshot: ReceptionSnapshot,
+) {
+  if (!valid(snapshot))
+    throw new Error("Reception snapshot exceeds its bounds or is invalid");
+  const encoded = JSON.stringify(snapshot);
+  if (encoded.length > MAX_SNAPSHOT_CHARS)
+    throw new Error("Reception snapshot exceeds storage budget");
+  return invoke<void>("save_reception_snapshot", { scope, encoded });
 }

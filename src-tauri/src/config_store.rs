@@ -60,11 +60,42 @@ pub(crate) fn with_account_lease<T>(
         .map_err(CommandError::Authorization)?
 }
 
-pub fn read_account<T: DeserializeOwned + Default>(path: &Path) -> T {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+/// A missing native record is the only condition that permits legacy import.
+pub(crate) fn read_optional_json<T: DeserializeOwned>(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Option<T>, CommandError> {
+    read_optional_bytes(path, max_bytes)?
+        .map(|bytes| {
+            serde_json::from_slice(&bytes).map_err(|error| CommandError::Io(error.to_string()))
+        })
+        .transpose()
+}
+
+fn read_optional_bytes(path: &Path, max_bytes: u64) -> Result<Option<Vec<u8>>, CommandError> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(CommandError::Io(e.to_string())),
+    };
+    let too_large = || CommandError::InvalidInput("Stored JSON exceeds its size limit".into());
+    if file
+        .metadata()
+        .map_err(|e| CommandError::Io(e.to_string()))?
+        .len()
+        > max_bytes
+    {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| CommandError::Io(e.to_string()))?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(too_large());
+    }
+    Ok(Some(bytes))
 }
 
 pub fn write_account<T: Serialize>(path: &Path, value: &T) -> Result<(), CommandError> {
@@ -105,7 +136,7 @@ impl PreparedAccountWrite {
     }
 }
 
-pub(crate) fn prepare_account_write<T: Serialize>(
+pub(crate) fn prepare_account_write<T: Serialize + ?Sized>(
     path: &Path,
     value: &T,
 ) -> Result<PreparedAccountWrite, CommandError> {
@@ -204,32 +235,28 @@ fn quarantine_legacy_at(root: &Path) -> std::io::Result<()> {
 
 /// Preserve the old mixed global settings document before removing its unowned
 /// account preferences. The archive is never loaded as an account's settings.
-pub fn archive_legacy_settings<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-) -> std::io::Result<()> {
-    let Some(source) = config_path(app, "settings.json") else {
-        return Ok(());
-    };
-    archive_legacy_settings_at(&source)
-}
-
-fn archive_legacy_settings_at(source: &Path) -> std::io::Result<()> {
+pub(crate) fn archive_legacy_settings_at(source: &Path) -> std::io::Result<bool> {
     let raw = match std::fs::read(source) {
         Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
     let parsed: serde_json::Value = serde_json::from_slice(&raw)?;
     let Some(object) = parsed.as_object() else {
-        return Ok(());
+        return Ok(false);
     };
     if !object.keys().any(|key| {
         !matches!(
             key.as_str(),
-            "minimize_to_tray" | "stay_signed_in" | "last_user"
+            "update_channel"
+                | "discovery_port"
+                | "minimize_to_tray"
+                | "stay_signed_in"
+                | "startup_verification"
+                | "last_user"
         )
     }) {
-        return Ok(());
+        return Ok(false);
     }
     let archive = source.parent().unwrap().join("legacy-unassigned");
     std::fs::create_dir_all(&archive)?;
@@ -257,46 +284,29 @@ fn archive_legacy_settings_at(source: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o600))?;
     }
-    Ok(())
+    Ok(true)
 }
 
-/// Load a JSON config value, falling back to `T::default()` when the file is
-/// missing, unreadable, or corrupt (the missing/corrupt case is silent so a single
-/// bad field doesn't wipe everything on the next save — callers' per-field
-/// `#[serde(default)]` handles forward-compat within a parseable file).
-pub fn load<R: tauri::Runtime, T: DeserializeOwned + Default>(
-    app: &tauri::AppHandle<R>,
-    filename: &str,
-) -> T {
-    config_path(app, filename)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str::<T>(&s).ok())
-        .unwrap_or_default()
+/// Only an absent account or installation document represents first use. Existing records must
+/// be readable before the host can publish or replace them.
+pub fn read_account<T: DeserializeOwned + Default>(path: &Path) -> Result<T, CommandError> {
+    read_account_bounded(path, u64::MAX)
 }
 
-/// Persist a JSON config value (pretty-printed) to `<app config dir>/<filename>`.
-/// Best-effort: every failure is logged with `what` for context and otherwise ignored.
-pub fn save<R: tauri::Runtime, T: Serialize>(
-    app: &tauri::AppHandle<R>,
-    filename: &str,
-    what: &str,
-    value: &T,
-) {
-    let Some(path) = config_path(app, filename) else {
-        log::warn!("No app config dir; {what} not persisted");
-        return;
+pub(crate) fn read_account_bounded<T: DeserializeOwned + Default>(
+    path: &Path,
+    max: u64,
+) -> Result<T, CommandError> {
+    let Some(raw) = read_optional_bytes(path, max)? else {
+        return Ok(T::default());
     };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    // Serde's derived struct visitor also accepts positional arrays. Settings
+    // files have always been keyed objects, including older partial documents.
+    if raw.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(CommandError::Io("Expected a JSON object".into()));
     }
-    match serde_json::to_string_pretty(value) {
-        Ok(json) => {
-            if let Err(e) = std::fs::write(&path, json) {
-                log::warn!("Failed to persist {what}: {e}");
-            }
-        }
-        Err(e) => log::warn!("Failed to serialize {what}: {e}"),
-    }
+    serde_json::from_slice(&raw)
+        .map_err(|error| CommandError::Io(format!("Could not read stored JSON: {error}")))
 }
 
 #[cfg(test)]
@@ -313,7 +323,7 @@ mod account_tests {
         write_account(&path, &serde_json::json!({"old": true})).unwrap();
         let staged = prepare_account_write(&path, &serde_json::json!({"new": true})).unwrap();
         assert_eq!(
-            read_account::<serde_json::Value>(&path),
+            read_account::<serde_json::Value>(&path).unwrap(),
             serde_json::json!({"old": true})
         );
         drop(staged);
@@ -321,7 +331,7 @@ mod account_tests {
         let staged = prepare_account_write(&path, &serde_json::json!({"new": true})).unwrap();
         staged.commit().unwrap();
         assert_eq!(
-            read_account::<serde_json::Value>(&path),
+            read_account::<serde_json::Value>(&path).unwrap(),
             serde_json::json!({"new": true})
         );
     }
@@ -338,8 +348,8 @@ mod account_tests {
         assert!(account_path(root.path(), "alice/bob", "avatars.json").is_none());
         write_account(&alice, &serde_json::json!({"contact": "Alice's alias"})).unwrap();
         write_account(&bob, &serde_json::json!({"contact": "Bob's alias"})).unwrap();
-        let alice_data: serde_json::Value = read_account(&alice);
-        let bob_data: serde_json::Value = read_account(&bob);
+        let alice_data: serde_json::Value = read_account(&alice).unwrap();
+        let bob_data: serde_json::Value = read_account(&bob).unwrap();
         assert_eq!(alice_data["contact"], "Alice's alias");
         assert_eq!(bob_data["contact"], "Bob's alias");
         #[cfg(unix)]

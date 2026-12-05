@@ -85,6 +85,26 @@ does not roll back independently committed synchronization preferences.
 This verification controls supported application operations. It does not stop
 software with permission to modify application files or inspect the device.
 
+## Hide a message on this device
+
+At sign-in, message previews stay concealed until the native marker set loads. Legacy browser markers migrate once for their local user. Cleanup resumes after interruption, and the native set remains authoritative after removing a marker.
+
+Right-click a retained message in a conversation and choose **Hide on this device**.
+Its place, author and time remain visible. Click the placeholder to view its contents
+for up to 30 seconds. Switching conversations, leaving the window or locking the app
+conceals it again. Choose **Remove local hiding** to restore the usual presentation.
+Sender-required verification still applies.
+
+This preference covers text, replies, code, stickers and attachments, including
+videos, folders and forwarded records. Viewing the card and opening its attachment
+are separate actions. The sidebar and reply previews stay concealed during a reveal.
+Hidden messages are omitted from desktop search and the history browser.
+The desktop backend stores a marker under the signed-in local user’s profile,
+scoped to the conversation and message ID. It commits the change before the UI
+confirms it. Messages stay masked while these preferences are loading.
+Other devices and independent copies such as previously forwarded messages keep
+their own presentation.
+
 ## Protected messages
 
 Choose a protection mode beside the message composer before sending text or an image:

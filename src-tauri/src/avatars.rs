@@ -83,12 +83,8 @@ fn check(runtime: &NodeRuntime, expected: &str) -> Result<(), CommandError> {
     }
     Ok(())
 }
-fn legacy(path: &Path) -> HashMap<String, String> {
-    if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= 128 * 1024 * 1024) {
-        config_store::read_account::<AvatarsFile>(path).avatars
-    } else {
-        HashMap::new()
-    }
+fn legacy(path: &Path) -> Result<HashMap<String, String>, CommandError> {
+    Ok(config_store::read_account_bounded::<AvatarsFile>(path, 128 * 1024 * 1024)?.avatars)
 }
 fn project(
     node: &Node,
@@ -203,7 +199,7 @@ pub async fn publish_legacy_avatar_overrides(
             check(runtime, &expected_account)?;
             let node = runtime.handle();
             let mut imported = 0;
-            for (identity, url) in legacy(&path) {
+            for (identity, url) in legacy(&path)? {
                 // Our public photo is already owned and synchronized by the signed profile.
                 if identity == expected_account || !valid_url(&url) {
                     continue;

@@ -782,65 +782,57 @@ mod tests {
         let (stop, rx) = watch::channel(false);
         let worker = office.run_maintenance(rx);
         tokio::pin!(worker);
-        // This is functional GC completion, not a wall-clock SQL throughput
-        // SLA. Include the admitted low-duty physical waits in the functional
-        // watchdog; real SQL cost
-        // does not itself advance it, while each actual measured-duty Sleep is
-        // still obeyed before another bounded production slice is polled.
+        // Bound owner polls by fixture size. SQL duration determines the real
+        // duty and physical deadlines even when Tokio time is paused.
         let mut completed_slices = 0;
-        let functional_deadline = tokio::time::Instant::now()
-            + Duration::from_secs(10)
-            + PHYSICAL_COOLDOWN.saturating_mul(3);
-        let completion = tokio::time::timeout_at(functional_deadline, async {
-            loop {
-                if tokio::time::Instant::now() >= functional_deadline {
-                    std::future::pending::<()>().await;
-                }
-                std::future::poll_fn(|cx| match std::future::Future::poll(worker.as_mut(), cx) {
-                    std::task::Poll::Ready(result) => panic!("worker stopped: {result:?}"),
-                    std::task::Poll::Pending => std::task::Poll::Ready(()),
-                })
-                .await;
-                let slices = SLICE_TIMES.with(|v| v.borrow().len());
-                if slices == completed_slices {
-                    // After duty, the owner may still be waiting for its
-                    // independent physical cooldown or another retained wake.
-                    tokio::time::sleep(MIN_SPACING).await;
-                    continue;
-                }
-                completed_slices = slices;
-                if db.physical_stats().unwrap().page_count < before.page_count
-                    && !office
-                        .state
-                        .next_work_at(super::super::network::unix_now())
-                        .unwrap()
-                        .has_work()
-                    && !office.state.digest_work_pending().unwrap()
-                    && VACUUM_ATTEMPTS.with(|v| v.borrow().len()) >= 2
-                {
-                    break;
-                }
-                let duty = LAST_DUTY_DEADLINE
-                    .with(|v| v.get())
-                    .expect("a completed production slice must arm its actual duty Sleep");
-                assert!(
-                    duty > tokio::time::Instant::now(),
-                    "pending cleanup must retain its pacing gate"
-                );
-                // Polling the same real owner before its actual deadline may
-                // neither bypass pacing nor perform another physical inspection.
-                let inspections = PHYSICAL_INSPECTIONS.with(|v| v.get());
-                std::future::poll_fn(|cx| match std::future::Future::poll(worker.as_mut(), cx) {
-                    std::task::Poll::Ready(result) => panic!("worker stopped: {result:?}"),
-                    std::task::Poll::Pending => std::task::Poll::Ready(()),
-                })
-                .await;
-                assert_eq!(SLICE_TIMES.with(|v| v.borrow().len()), slices);
-                assert_eq!(PHYSICAL_INSPECTIONS.with(|v| v.get()), inspections);
-                tokio::time::sleep_until(duty).await;
+        let mut completed = false;
+        for _ in 0..(expired_body_sizes.len() + 1) * 8 {
+            std::future::poll_fn(|cx| match std::future::Future::poll(worker.as_mut(), cx) {
+                std::task::Poll::Ready(result) => panic!("worker stopped: {result:?}"),
+                std::task::Poll::Pending => std::task::Poll::Ready(()),
+            })
+            .await;
+            let slices = SLICE_TIMES.with(|v| v.borrow().len());
+            if slices == completed_slices {
+                // After duty, the owner may still be waiting for its
+                // independent physical cooldown or another retained wake.
+                let next = LAST_PHYSICAL_DEADLINE.with(|deadline| deadline.get());
+                let tick = tokio::time::Instant::now() + MIN_SPACING;
+                tokio::time::sleep_until(next.unwrap_or(tick).max(tick)).await;
+                continue;
             }
-        })
-        .await;
+            completed_slices = slices;
+            if db.physical_stats().unwrap().page_count < before.page_count
+                && !office
+                    .state
+                    .next_work_at(super::super::network::unix_now())
+                    .unwrap()
+                    .has_work()
+                && !office.state.digest_work_pending().unwrap()
+                && VACUUM_ATTEMPTS.with(|v| v.borrow().len()) >= 2
+            {
+                completed = true;
+                break;
+            }
+            let duty = LAST_DUTY_DEADLINE
+                .with(|v| v.get())
+                .expect("a completed production slice must arm its actual duty Sleep");
+            assert!(
+                duty > tokio::time::Instant::now(),
+                "pending cleanup must retain its pacing gate"
+            );
+            // Polling the same real owner before its actual deadline may
+            // neither bypass pacing nor perform another physical inspection.
+            let inspections = PHYSICAL_INSPECTIONS.with(|v| v.get());
+            std::future::poll_fn(|cx| match std::future::Future::poll(worker.as_mut(), cx) {
+                std::task::Poll::Ready(result) => panic!("worker stopped: {result:?}"),
+                std::task::Poll::Pending => std::task::Poll::Ready(()),
+            })
+            .await;
+            assert_eq!(SLICE_TIMES.with(|v| v.borrow().len()), slices);
+            assert_eq!(PHYSICAL_INSPECTIONS.with(|v| v.get()), inspections);
+            tokio::time::sleep_until(duty).await;
+        }
         let observed = (
             db.physical_stats(),
             office.state.next_work_at(super::super::network::unix_now()),
@@ -857,10 +849,12 @@ mod tests {
             slices.len(),
             slice_time.as_millis(),
         );
-        completion.unwrap_or_else(|error| panic!(
-            "paced logical and physical cleanup must complete: {error}; before={before:?} observed={observed:?} slices={} slice_ms={} inspections={inspections} vacuum_attempts={vacuum_attempts}",
-            slices.len(), slice_time.as_millis(),
-        ));
+        assert!(
+            completed,
+            "paced logical and physical cleanup must complete within the fixture poll budget; before={before:?} observed={observed:?} slices={} slice_ms={} inspections={inspections} vacuum_attempts={vacuum_attempts}",
+            slices.len(),
+            slice_time.as_millis(),
+        );
         assert!(slices.len() > 1);
         assert!(vacuum_attempts >= 2);
         let after = db.physical_stats().unwrap();

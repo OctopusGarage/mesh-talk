@@ -736,7 +736,7 @@ export async function coreScenarios(c) {
   }
   await passed("native-settings-layout", { ...settingsLayouts, dialogContained: true, themePickerVisible: true });
   await click("theme-light");
-  await until("visible theme selected", () => execute("return document.querySelector('[data-testid=theme-light]')?.getAttribute('aria-pressed')==='true' && localStorage.getItem('mesh-talk-theme')==='light' && !document.documentElement.classList.contains('dark');"));
+  await waitForNativeLightTheme(c);
   await key("\uE00C");
   await c.command("POST", "/window/rect", settingsTargets[0].request);
   return { outbound, inbound, contents, selectedTheme: "light", rendered, minimumWindow: settingsTargets[1].request };
@@ -781,6 +781,17 @@ export async function profileLayout(c) {
   return layout;
 }
 
+export async function waitForNativeLightTheme({ owner, invoke, until, execute }) {
+  const account = await invoke("account_id", {});
+  assert.ok(owner && account, "theme verification requires the signed-in profile");
+  await until("light theme selected, applied and saved in the native profile", async () => {
+    const visible = await execute("return document.querySelector('[data-testid=theme-light]')?.getAttribute('aria-pressed')==='true' && !document.documentElement.classList.contains('dark');");
+    if (!visible) return false;
+    const snapshot = await invoke("local_appearance", { owner, account, operation: { kind: "read" } });
+    return snapshot.values.theme === "light";
+  });
+}
+
 export async function restartedCoreScenarios(c, state) {
   await c.click(c.row());
   for (const text of [state.outbound, state.inbound, ...state.contents].reverse()) {
@@ -791,7 +802,7 @@ export async function restartedCoreScenarios(c, state) {
   await c.privacySettings();
   await c.click("settings-nav-appearance");
   await c.element("theme-picker");
-  assert.equal(await c.execute("return document.querySelector('[data-testid=theme-light]')?.getAttribute('aria-pressed')==='true' && localStorage.getItem('mesh-talk-theme')==='light' && !document.documentElement.classList.contains('dark');"), true);
+  await waitForNativeLightTheme(c);
   await c.passed("settings-theme-persistence", { selected: state.selectedTheme, visibleSelection: true, persistedAfterRestart: true });
   await c.key("\uE00C");
 }

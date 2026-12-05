@@ -1,4 +1,5 @@
 use super::*;
+use crate::node::{ManualExportDestination, ManualExportSource};
 use crate::{
     discovery::Roster,
     identity::{account::Account, device::DeviceIdentity},
@@ -291,7 +292,7 @@ fn unchanged_expiry_maintenance_does_not_rescan_favorite_media() {
 }
 
 #[test]
-fn retained_attachment_export_requires_live_favorite_and_safe_destination() {
+fn manual_export_retained_attachment_export_requires_live_favorite_and_safe_destination() {
     let dir = tempfile::tempdir().unwrap();
     let node = open(dir.path(), &Account::generate());
     let selected = source(&node);
@@ -324,8 +325,48 @@ fn retained_attachment_export_requires_live_favorite_and_safe_destination() {
     std::fs::create_dir(&download).unwrap();
     let saved = node.save_favorite_file_into_dir(conv, &download).unwrap();
     assert_eq!(std::fs::read(saved).unwrap(), b"bytes");
+    let explicit = download.join("explicit.txt");
+    let exported = node
+        .save_manual_export_if(
+            "owner",
+            ManualExportSource::Favorite(conv),
+            ManualExportDestination::SelectedFile(&explicit),
+            |_| {},
+            |commit| commit(),
+        )
+        .unwrap();
+    assert_eq!(exported, explicit);
+    let pending = download.join("pending.txt");
+    assert!(
+        node.save_manual_export_if(
+            "owner",
+            ManualExportSource::Favorite(conv),
+            ManualExportDestination::SelectedFile(&pending),
+            |_| {},
+            |commit| {
+                if pending.exists() {
+                    return Err(NodeError::Authorization("interrupted".into()));
+                }
+                commit()
+            }
+        )
+        .is_err()
+    );
     node.remove_message_favorite_guarded(&f.id, f.revision, &f.device_id, |c| c())
         .unwrap();
+    node.recover_manual_exports_if("owner", |commit| commit())
+        .unwrap();
+    assert_eq!(
+        node.download_receipts("owner", &Default::default())
+            .unwrap()[&hex::encode(conv.as_bytes())],
+        explicit.to_str().unwrap()
+    );
+    assert_eq!(std::fs::read(pending).unwrap(), b"bytes");
+    assert_eq!(
+        std::fs::read_dir(&download).unwrap().count(),
+        3,
+        "revocation removed the private staging pin"
+    );
     assert!(!node.favorite_file_available(conv));
     assert!(!node.favorite_media.contains(conv));
     assert!(node.read_favorite_file(conv).is_none());

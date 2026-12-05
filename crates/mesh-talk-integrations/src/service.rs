@@ -116,20 +116,14 @@ fn receipt(id: &str, destination: &Destination, acceptance: MessageAcceptance) -
     };
     json!({"operation_id":id,"message":{"kind":kind,"id":acceptance.message_id.to_hex()},"acceptance":"accepted","delivery":"pending_or_unknown","duplicate":acceptance.duplicate})
 }
-fn request_id(account: &str, client: &str, key: &str) -> Result<[u8; 32], IntegrationError> {
-    if key.is_empty() || key.len() > 256 || key.chars().any(char::is_control) {
-        return Err(IntegrationError::new(
-            "INVALID_INPUT",
-            "Retry key must contain 1–256 bytes without control characters",
-        ));
-    }
+fn request_id(account: &str, client: &str, key: &str) -> [u8; 32] {
     let mut hash = Sha256::new();
     hash.update(b"mesh-talk-integration-request-v1");
     for value in [account, client, key] {
         hash.update((value.len() as u64).to_be_bytes());
         hash.update(value.as_bytes());
     }
-    Ok(hash.finalize().into())
+    hash.finalize().into()
 }
 impl IntegrationService {
     /// Host-local settings observation. Does not expose raw administrative audit.
@@ -205,7 +199,7 @@ impl IntegrationService {
         match method {
             "send_message" => {
                 let command: SendMessage = parse(params)?;
-                command.validate()?;
+                let (destination, reply_to) = command.validated_target()?;
                 let grant = self.authenticate(token, Some(&command.destination), false)?;
                 self.registry
                     .lock()
@@ -217,12 +211,12 @@ impl IntegrationService {
                     self.host.account_id(),
                     &grant.client_id,
                     &command.idempotency_key,
-                )?;
+                );
                 let request = OutgoingMessageRequest {
                     request_id: id,
-                    destination: command.destination.core()?,
+                    destination,
                     text: command.text.as_bytes().to_vec(),
-                    reply_to: command.reply()?,
+                    reply_to,
                     expires_at_ms: command.expires_at_ms,
                 };
                 let accepted = self
@@ -268,31 +262,25 @@ impl IntegrationService {
             "get_send_result" => {
                 let command: StatusRequest = parse(params)?;
                 let grant = self.authenticate(token, None, false)?;
+                crate::model::validate_retry_key(&command.idempotency_key)?;
                 let id = request_id(
                     self.host.account_id(),
                     &grant.client_id,
                     &command.idempotency_key,
-                )?;
-                let authority = self.authority(token, None, false);
+                );
+                let registry = self.registry.clone();
+                let token = token.to_owned();
                 self.host.with_node(Box::new(move |node| {
-                    // Read core snapshots before taking the grant mutex. Core send
-                    // acceptance acquires the delivery lock before grant admission.
-                    let destination = node.message_request_destination(&id)?;
-                    let result = node.message_request_status(&id)?;
-                    authority.commit(&mut || {
-                        if let Some(destination) = &destination {
-                            let destination = match destination {
-                                mesh_talk_core::node::MessageDestination::Account(id) => Destination::Account { id: id.clone() },
-                                mesh_talk_core::node::MessageDestination::Channel(id) => Destination::Channel { id: hex::encode(id.as_bytes()) },
-                            };
-                            if !grant.destinations.contains(&destination) {
-                                return Err(NodeError::Authorization("destination no longer granted".into()));
-                            }
-                        }
-                        Ok(())
-                    })?;
-                    Ok(match result {
-                        Some(acceptance) => json!({"operation_id":hex::encode(id),"message_id":acceptance.message_id.to_hex(),"acceptance":"accepted","delivery":"pending_or_unknown"}),
+                    // Release the delivery lock before authorizing this exact receipt.
+                    let receipt = node.message_request_receipt(&id);
+                    let destination = receipt.as_ref().map(|(destination, _)| match destination {
+                        mesh_talk_core::node::MessageDestination::Account(id) => Destination::Account { id: id.clone() },
+                        mesh_talk_core::node::MessageDestination::Channel(id) => Destination::Channel { id: hex::encode(id.as_bytes()) },
+                    });
+                    registry.lock().map_err(|_| IntegrationError::new("STORAGE_FAILURE", "Grant store unavailable"))?
+                        .authenticate(&token, destination.as_ref(), false)?;
+                    Ok(match receipt {
+                        Some((_, acceptance)) => json!({"operation_id":hex::encode(id),"message_id":acceptance.message_id.to_hex(),"acceptance":"accepted","delivery":"pending_or_unknown"}),
                         None => json!({"operation_id":hex::encode(id),"acceptance":"not_accepted_or_outside_retry_window"}),
                     })
                 })).await
@@ -310,7 +298,7 @@ impl IntegrationService {
                 let account_id = self.host.account_id().to_owned();
                 self.host.with_node(Box::new(move |node| {
                     let value = if describe { json!({"conversations": describe_destinations(node, &grant.destinations)?}) }
-                        else { json!({"principal":{"kind":"account","account_id":account_id},"client_id":grant.client_id,"destinations":grant.destinations,"can_describe":grant.describe,"expires_at_ms":grant.expires_at_ms,"max_text_bytes":crate::MAX_TEXT_BYTES,"retry_window_days":7,"content_types":["text"],"read_access":false}) };
+                        else { json!({"principal":{"kind":"account","account_id":account_id},"client_id":grant.client_id,"destinations":grant.destinations,"can_describe":grant.describe,"expires_at_ms":grant.expires_at_ms,"max_text_bytes":crate::MAX_TEXT_BYTES,"retry_window_days":mesh_talk_core::node::REQUEST_RETRY_WINDOW_DAYS,"content_types":["text"],"read_access":false}) };
                     authority.commit(&mut || Ok(()))?;
                     Ok(value)
                 })).await

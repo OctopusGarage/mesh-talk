@@ -22,11 +22,18 @@ that every module or crate is a separate DDD bounded context.
 | Feature modules: `frontend/src/features`    | User interaction and composition                                                              | Stores, typed adapters, shared models and UI primitives | Reimplementation of identity, policy or delivery rules               |
 | UI primitives: `frontend/src/components/ui` | Accessible visual controls                                                                    | React/Radix and styling helpers                         | Session lifecycle and protocol policy                                |
 
+For certified sibling document sync, the [comparison owner](../crates/mesh-talk-core/src/node/account_sync/document_comparisons.rs)
+parks the interrupted checkpoint, selects which comparison resumes after a page,
+and tracks deferred refreshes. The work loop owns authenticated admission,
+the running task and permit, and rechecks identity before restoring its checkpoint.
+
 The bot integration service in `crates/mesh-talk-integrations` depends on the core
 and host-supplied admission ports. It owns grants, bounded metadata audit and
 private IPC and its fixed-route loopback HTTP adapter; `crates/mesh-talk-mcp` owns SDK/stdio translation only. Core
 `node/outgoing_message.rs` owns retry-safe event acceptance and sender-state WAL
-recovery. Desktop `src-tauri/src/integrations.rs` binds exact-session leases and
+recovery. The [retained request ledger](../crates/mesh-talk-core/src/node/delivery_store/retained_requests.rs)
+keeps each installed binding and its expiry index together across admission,
+replay and compaction. Desktop `src-tauri/src/integrations.rs` binds exact-session leases and
 graceful listener retirement. `integrations/local_access.rs` owns serialized
 settings/startup control and the single desktop service handle;
 `integrations/instructions.rs` owns only the marked user-level bootstrap file.
@@ -163,8 +170,9 @@ commit. A changed audience may receive only the exact embedded legacy manifest
 with the same expiry, file key, checksums, and message intent. Protected media and
 unconfirmed destinations keep their existing manifest formats.
 The conversation virtualizer seeds its first size estimates from the same image
-frame geometry as the renderer. Retain normal row measurement for wrapping,
-receipts, and viewport changes. Cold scrolling through new rows must preserve
+frame geometry as the renderer. Locally concealed and protected messages use
+the placeholder estimate even when the underlying media has known dimensions.
+Retain normal row measurement for wrapping, receipts, and viewport changes. Cold scrolling through new rows must preserve
 the direction of motion of messages already visible on screen.
 For manifests without image dimensions, receipt, decode and virtualized remount
 use the same reserved frame. Center the image at its original ratio within that frame
@@ -597,7 +605,10 @@ source preparation can attribute known conversations; ambiguous IDs stay untouch
 Pending
 admission and callbacks stay in memory. Success clears only its originating draft
 revision and flushes that removal; rejection retains the draft as the sole retry
-owner. Protected inactive previews and tooltips conceal draft text.
+owner. The store supplies the mounted composer with its clearance check. Text
+clearance follows the accepted revision. An attachment's protection reset can
+survive later typing while the same session still has no replacement protection.
+Protected inactive previews and tooltips conceal draft text.
 See [draft behavior](help/topics/history.md#keep-an-unfinished-message).
 
 Protected text uses durable acceptance before clearing its captured draft, reply

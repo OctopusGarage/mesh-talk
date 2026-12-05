@@ -14,7 +14,7 @@ storage compatibility remains a separate requirement.
 | **Stable** (default) | Everyday use | A maintainer publishes a verified, tagged official release. |
 | **Nightly** | Trying recent features and fixes; builds may contain bugs | CI builds trusted `main` daily when it changes, or on an explicit manual request, then publishes a verified GitHub prerelease. |
 
-The choice is saved on this device, independently of accounts. Selecting a channel does not
+Native installation settings store the choice independently of accounts. Opening About imports a recognized legacy browser choice when the installation has no saved channel. The native choice takes precedence on every retry. Selecting a channel does not
 start a network request or installation. Nightly also accepts a newer Stable release when
 appropriate. Other prerelease labels, drafts and arbitrary branch builds are not update candidates.
 Nightly is a development channel, not a claim that a feature is ready for general use.

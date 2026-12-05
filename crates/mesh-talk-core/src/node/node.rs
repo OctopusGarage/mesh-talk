@@ -482,6 +482,7 @@ pub struct Node {
     pub(in crate::node) attachment_consent:
         Mutex<super::attachment_consent::IndexedAttachmentConsent>,
     /// Durable pairwise file-consent controls, separate from local receive policy.
+    pub(in crate::node) export_lock: Mutex<()>,
     pub(in crate::node) file_consent: Mutex<super::file_consent_store::FileConsentStore>,
     /// Durable chat-media store under `<account_dir>/media`: the plaintext bytes of
     /// image/screenshot/video messages, copied here on send + receive-complete so the
@@ -1484,6 +1485,7 @@ impl Node {
             file_changes: tokio::sync::watch::channel(0).0,
             group_file_changes: tokio::sync::watch::channel(0).0,
             attachment_consent: Mutex::new(attachment_consent),
+            export_lock: Mutex::new(()),
             file_consent: Mutex::new(file_consent),
             media,
             sticker_sources: Mutex::new(Default::default()),

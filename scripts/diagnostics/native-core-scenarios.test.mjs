@@ -4,7 +4,37 @@ import { Writable } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { retireNativeAppGroup, writeChildCommand } from "./native-core-scenarios.mjs";
+import { retireNativeAppGroup, waitForNativeLightTheme, writeChildCommand } from "./native-core-scenarios.mjs";
+
+test("native light theme evidence requires both visible selection and a committed profile choice", async () => {
+  let pressed = false, dark = true, stored = "dark";
+  const document = {
+    querySelector: () => ({ getAttribute: () => String(pressed) }),
+    documentElement: { classList: { contains: () => dark } },
+  };
+  await waitForNativeLightTheme({
+    owner: "fixture-owner",
+    execute: async script => Function("document", script)(document),
+    invoke: async (cmd, args) => {
+      if (cmd === "account_id") return "fixture-account";
+      assert.equal(cmd, "local_appearance");
+      assert.deepEqual(args, { owner: "fixture-owner", account: "fixture-account", operation: { kind: "read" } });
+      return { values: { theme: stored } };
+    },
+    until: async (_label, probe) => {
+      stored = "light";
+      assert.equal(await probe(), false);
+      pressed = true;
+      assert.equal(await probe(), false);
+      dark = false;
+      stored = "dark";
+      assert.equal(await probe(), false);
+      stored = "light";
+      assert.equal(await probe(), true);
+    },
+  });
+});
+
 function linuxKeyFixture() {
   const host = {}, listeners = new Map(), body = {};
   const document = {

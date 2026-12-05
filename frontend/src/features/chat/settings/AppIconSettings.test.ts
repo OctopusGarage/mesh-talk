@@ -230,3 +230,54 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
     Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
   }
 });
+
+it("cancels the selected icon download on Back and shows the refreshed empty catalog", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  native.invoke.mockResolvedValue(defaults);
+  market.fetchAppIconMarketplace
+    .mockResolvedValueOnce([
+      { id: "test.icons", name: "Football Icons", file: "icons.zip" },
+    ])
+    .mockResolvedValueOnce([]);
+  let finish!: (bytes: Uint8Array) => void;
+  market.downloadMarketplacePack.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (label: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((item) => item.textContent === label)!
+        .click(),
+    );
+  try {
+    await act(async () => root.render(createElement(AppIconSettings)));
+    const toggle = host.querySelector<HTMLButtonElement>(
+      "button[aria-expanded]",
+    )!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    await click("Football Icons");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      "settings.appIconMarketplaceLoading",
+    );
+    const signal: AbortSignal = market.downloadMarketplacePack.mock.calls[0][2];
+    await click("settings.appIconMarketplaceBack");
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish(new Uint8Array()));
+    expect(host.textContent).toContain("settings.appIconMarketplaceEmpty");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(market.digest).not.toHaveBeenCalled();
+    expect(native.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain("settings.appIconMarketplaceEmpty");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

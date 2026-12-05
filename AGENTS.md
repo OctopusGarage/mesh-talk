@@ -9,6 +9,11 @@ future work.
 
 ## Reliability before implementation
 
+- Before adding or changing persisted data, including a frontend store or cache,
+  apply [Choose the storage owner](docs/ai-coding-reliability.md#choose-the-storage-owner).
+  Identify the authoritative writer, whose data it is, and what must survive
+  clearing the WebView. Use those answers when selecting implementation and tests.
+
 - For new events, subscriptions, timers and polling changes, consult the
   [event-driven design guide](docs/event-driven-design.md) and
   [scheduled work guide](docs/scheduled-work.md) before editing.
@@ -165,6 +170,10 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   [requirement maintenance loop](docs/testing-feedback-loop.md#maintaining-standards-across-requirements).
 
 ## Testing Guidelines
+
+- Keep automated local tests off the developer’s foreground desktop. Use headless
+  browser tests or background-only native checks. Follow the [desktop isolation
+  rule](docs/platform-validation.md#run-routine-checks-without-activating-the-desktop) before starting a GUI fixture.
 
 - Integration coverage in `crates/mesh-talk-core/tests/` and `node/node_tests.rs`; embed
   unit tests near the code. Networking/crypto changes ship a loopback integration assertion.

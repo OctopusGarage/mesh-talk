@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   ArrowDownToLine,
@@ -23,6 +24,8 @@ export function UpdatePanel() {
     channel,
     currentVersion,
     setChannel,
+    loadChannel,
+    channelPending,
     release,
     download,
     progress,
@@ -34,6 +37,10 @@ export function UpdatePanel() {
     cancel,
     setError,
   } = useUpdates();
+
+  useEffect(() => {
+    void loadChannel();
+  }, [loadChannel]);
 
   const reveal = async () => {
     if (!download) return;
@@ -54,7 +61,11 @@ export function UpdatePanel() {
   };
 
   const installing = phase === "installing" || phase === "restarting";
-  const busy = phase === "checking" || phase === "downloading" || installing;
+  const busy =
+    channelPending ||
+    phase === "checking" ||
+    phase === "downloading" ||
+    installing;
   const preparing = progress?.phase === "preparing";
   const progressLabel = t(
     preparing

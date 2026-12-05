@@ -1,3 +1,4 @@
+import { useConcealed } from "@/store/messageConcealment";
 import { GroupVoiceInviteIndicator } from "../GroupVoiceControls";
 import { useSettings } from "@/store/settings";
 import { useState } from "react";
@@ -111,13 +112,18 @@ export function ConversationRow({
   const presence = usePresenceFor(conv.id);
   const status = presenceStatus(presence);
   const latest = history?.[history.length - 1];
+  const { hidden } = useConcealed(convKey(conv), latest?.id);
   const lastTime = latest ? formatTime(latest.wallClock) : null;
   const summary =
     channel && !prioritizeSubtitle && !latest
       ? groupPresenceLabel(presence, t)
       : prioritizeSubtitle
         ? subtitle
-        : (latest ? messageSummary(latest, t, packs) : "") ||
+        : (latest
+            ? hidden
+              ? t("protectedMessage.localLabel")
+              : messageSummary(latest, t, packs)
+            : "") ||
           (personal
             ? subtitle
             : channel
@@ -228,7 +234,7 @@ export function ConversationRow({
         data-virtual-index={navIndex}
         data-testid={`conversation-row-${conv.id}`}
         aria-current={isActive ? "true" : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left focus-visible:outline-none"
       >
         {personal && (
           <span

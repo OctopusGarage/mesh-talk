@@ -61,7 +61,7 @@ export function sameDocumentVersion(a: DocumentVersion, b: DocumentVersion) {
     a.content_hash.every((byte, index) => byte === b.content_hash[index])
   );
 }
-function encoded(bytes: Uint8Array) {
+export function encodeDocumentBytes(bytes: Uint8Array) {
   if (bytes.byteLength > 12 * 1024 * 1024)
     throw new Error("Document exceeds the transfer limit");
   let binary = "";
@@ -115,7 +115,7 @@ export const accountDocuments = {
       owner,
       expectedAccount,
       key,
-      payloadBase64: encoded(payload),
+      payloadBase64: encodeDocumentBytes(payload),
       expected,
     }),
   remove: (

@@ -35,7 +35,7 @@ impl ReceivedExpirySchedule {
     }
 }
 
-pub(in crate::node) fn recipient_lifetime(deadline: u64, sent: u64) -> std::time::Duration {
+fn recipient_lifetime(deadline: u64, sent: u64) -> std::time::Duration {
     std::time::Duration::from_millis(deadline.saturating_sub(sent).min(30 * 24 * 60 * 60 * 1000))
 }
 
@@ -64,6 +64,20 @@ pub(crate) fn validate_outgoing(deadline: Option<u64>) -> Result<(), NodeError> 
 }
 
 impl Node {
+    /// A read-only deadline projection must not start a new observation.
+    pub(in crate::node) fn observed_recipient_deadline(
+        &self,
+        id: EventId,
+        deadline: u64,
+        sent: u64,
+    ) -> Option<std::time::Instant> {
+        self.expiry_first_seen
+            .lock()
+            .expect("expiry mutex")
+            .get(&id)
+            .map(|first| *first + recipient_lifetime(deadline, sent))
+    }
+
     /// A backward clock change cannot make an observed message live forever.
     pub(in crate::node) fn recipient_expired(
         &self,

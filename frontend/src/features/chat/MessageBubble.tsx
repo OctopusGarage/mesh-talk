@@ -10,6 +10,9 @@ import {
   useAutomaticDownloads,
 } from "@/lib/automaticDownloads";
 import { createAttachmentDecision } from "./attachments/attachmentDecision";
+import { useConcealed, setConcealed } from "@/store/messageConcealment";
+import { useAuth } from "@/store/auth";
+import { convKey } from "@/store/chat";
 import { useLayoutEffect, useMemo, useState } from "react";
 import {
   Star,
@@ -38,6 +41,7 @@ import {
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
+  ContextMenuSeparator,
 } from "@/components/ui/context-menu";
 import { cn } from "@/lib/utils";
 import { chat } from "@/lib/api";
@@ -421,6 +425,36 @@ export function MessageBubble({
   const { t } = useTranslation();
   const setError = useChat((s) => s.setError);
   const installedPacks = usePacks((s) => s.packs);
+  const conversation = useChat((s) => s.active);
+  const generation = useAuth((s) => s.generation);
+  const { hidden, key } = useConcealed(
+    conversation ? convKey(conversation) : undefined,
+    m.id,
+  );
+  const revealKey = JSON.stringify([key, generation]);
+  const [revealed, setRevealed] = useState("");
+  const showing = hidden && revealed === revealKey;
+  const masked = hidden && !showing && !m.protection;
+  useLayoutEffect(() => {
+    if (!showing) {
+      setRevealed("");
+      return;
+    }
+    const close = () => setRevealed("");
+    const visibility = () => {
+      if (document.hidden) close();
+    };
+    const timer = window.setTimeout(close, 30_000);
+    window.addEventListener("blur", close);
+    window.addEventListener("protected-message-reveal", close);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("blur", close);
+      window.removeEventListener("protected-message-reveal", close);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [showing]);
   const displayedText = m.protection ? t("protectedMessage.label") : m.text;
   const codeBlock = useMemo(
     () => decodeCodeBlock(displayedText),
@@ -428,7 +462,7 @@ export function MessageBubble({
   );
   const mine = m.fromMe;
   const localPreview = useOutgoingMediaPreview(
-    mine && !readOnly && !m.protection ? m.clientId : undefined,
+    mine && !masked && !readOnly && !m.protection ? m.clientId : undefined,
   );
   const isFile = !!m.file;
   // Resource-backed expressions use the same compact message frame as text.
@@ -439,7 +473,9 @@ export function MessageBubble({
     ? stickerSummary(presentation, t("message.sticker"))
     : t("message.sticker");
   const sticker = useStickerAsset(
-    presentation && !mediaSticker ? (m.sticker ?? undefined) : undefined,
+    !masked && presentation && !mediaSticker
+      ? (m.sticker ?? undefined)
+      : undefined,
   );
   const isSticker = !!presentation;
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -469,15 +505,17 @@ export function MessageBubble({
     : m.failed
       ? t(`message.fail.${m.failReason ?? "unknown"}`)
       : "";
-  const body = m.protection
-    ? displayedText
-    : isSticker
-      ? stickerDescription
-      : m.file?.media
-        ? messageSummary(m, t, installedPacks)
-        : isFile
-          ? t("files.sentFile", { name: m.file!.name })
-          : displayedText;
+  const body = masked
+    ? t("protectedMessage.localLabel")
+    : m.protection
+      ? displayedText
+      : isSticker
+        ? stickerDescription
+        : m.file?.media
+          ? messageSummary(m, t, installedPacks)
+          : isFile
+            ? t("files.sentFile", { name: m.file!.name })
+            : displayedText;
   const ariaLabel = `${speaker}: ${body} · ${formatTime(m.wallClock)}${
     status ? ` · ${status}` : ""
   }`;
@@ -633,7 +671,7 @@ export function MessageBubble({
 
         <div className="flex min-w-0 items-center gap-1">
           {/* hover actions (left of bubble for own messages) */}
-          {mine && (
+          {mine && !masked && (
             <Actions
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
@@ -668,7 +706,20 @@ export function MessageBubble({
                   m.pending && !m.file && "opacity-75",
                 )}
               >
-                {m.protection ? (
+                {masked ? (
+                  <button
+                    className="rounded px-2 py-1 underline"
+                    onClick={() => {
+                      window.dispatchEvent(
+                        new Event("protected-message-reveal"),
+                      );
+                      setRevealed(revealKey);
+                    }}
+                  >
+                    {t("protectedMessage.localLabel")} ·{" "}
+                    {t("protectedMessage.open")}
+                  </button>
+                ) : m.protection ? (
                   <ProtectedMessage
                     id={m.id}
                     protection={m.protection}
@@ -732,107 +783,137 @@ export function MessageBubble({
               </div>
             </ContextMenuTrigger>
             <ContextMenuContent data-testid="message-context-menu">
-              {onForward && canForward(m) && (
-                <ContextMenuItem
-                  data-testid="msg-forward"
-                  onSelect={() => onForward(m)}
-                >
-                  <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                  {t("messageForwarding.forward")}
-                </ContextMenuItem>
-              )}
-              {onLanReview &&
-                canCollect(m) &&
-                !m.file &&
-                !m.sticker &&
-                !!m.text.trim() && (
+              {!masked && (
+                <>
                   <ContextMenuItem
-                    data-testid="msg-lan-review"
-                    onSelect={() => onLanReview(m)}
+                    data-testid="msg-copy"
+                    disabled={!m.text || !!m.protection}
+                    onSelect={() => void copyText()}
                   >
-                    <Link2 className="h-3.5 w-3.5 opacity-70" />
-                    {t("lanReview.title")}
+                    <Copy className="h-3.5 w-3.5 opacity-70" />
+                    {t("common.copy")}
                   </ContextMenuItem>
-                )}
-              {onCollect && canCollect(m) && (
+                  <ContextMenuItem
+                    data-testid="msg-reply"
+                    disabled={!m.id || readOnly}
+                    onSelect={() => onReply(m)}
+                  >
+                    <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                    {t("message.reply")}
+                  </ContextMenuItem>
+                  {onForward && canForward(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-forward"
+                      onSelect={() => onForward(m)}
+                    >
+                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                      {t("messageForwarding.forward")}
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem
+                    data-testid="msg-react"
+                    disabled={!m.id || readOnly}
+                    // Defer so the menu finishes closing before the picker popover opens
+                    // (avoids a focus/layer fight between the two radix overlays).
+                    onSelect={() => setTimeout(() => setPickerOpen(true), 0)}
+                  >
+                    <Smile className="h-3.5 w-3.5 opacity-70" />
+                    {t("message.react")}
+                  </ContextMenuItem>
+                  {onMoreReactions && (
+                    <ContextMenuItem
+                      data-testid="msg-more-reactions"
+                      onSelect={() => setTimeout(() => onMoreReactions(), 0)}
+                    >
+                      <Ellipsis className="h-3.5 w-3.5 opacity-70" />
+                      {t("message.reactionsMore")}
+                    </ContextMenuItem>
+                  )}
+                  {onCollect && canCollect(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-collect"
+                      onSelect={() => onCollect(m)}
+                    >
+                      <Star className="h-3.5 w-3.5 opacity-70" />
+                      {t(
+                        collected
+                          ? "messageFavorites.saved"
+                          : "messageFavorites.add",
+                      )}
+                    </ContextMenuItem>
+                  )}
+                  {onSelectMessages && canCollect(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-select-messages"
+                      onSelect={() => onSelectMessages(m)}
+                    >
+                      <ListChecks className="h-3.5 w-3.5 opacity-70" />
+                      {t("messageForwarding.selectMessages")}
+                    </ContextMenuItem>
+                  )}
+                  {onLanReview &&
+                    canCollect(m) &&
+                    !m.file &&
+                    !m.sticker &&
+                    !!m.text.trim() && (
+                      <ContextMenuItem
+                        data-testid="msg-lan-review"
+                        onSelect={() => onLanReview(m)}
+                      >
+                        <Link2 className="h-3.5 w-3.5 opacity-70" />
+                        {t("lanReview.title")}
+                      </ContextMenuItem>
+                    )}
+                </>
+              )}
+              {key && !m.recalled && (
                 <ContextMenuItem
-                  data-testid="msg-collect"
-                  onSelect={() => onCollect(m)}
+                  onSelect={async () => {
+                    try {
+                      await setConcealed(key, !hidden);
+                      window.dispatchEvent(
+                        new Event("protected-message-reveal"),
+                      );
+                      setRevealed("");
+                    } catch (error) {
+                      setError(errorMessage(error));
+                    }
+                  }}
                 >
-                  <Star className="h-3.5 w-3.5 opacity-70" />
                   {t(
-                    collected
-                      ? "messageFavorites.saved"
-                      : "messageFavorites.add",
+                    hidden
+                      ? "protectedMessage.removeLocal"
+                      : "protectedMessage.hideLocal",
                   )}
                 </ContextMenuItem>
               )}
-              {onSelectMessages && canCollect(m) && (
-                <ContextMenuItem
-                  data-testid="msg-select-messages"
-                  onSelect={() => onSelectMessages(m)}
-                >
-                  <ListChecks className="h-3.5 w-3.5 opacity-70" />
-                  {t("messageForwarding.selectMessages")}
-                </ContextMenuItem>
+              {!masked && (
+                <>
+                  <ContextMenuSeparator />
+                  {canRecall && (
+                    <ContextMenuItem
+                      data-testid="msg-recall"
+                      onSelect={() => onRecall(m)}
+                    >
+                      <Undo2 className="h-3.5 w-3.5 opacity-70" />
+                      {t("message.recall")}
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem
+                    data-testid="msg-delete"
+                    className="text-destructive focus:text-destructive"
+                    disabled={!m.id}
+                    onSelect={() => onDelete(m)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 opacity-70" />
+                    {t("message.deleteLocalAction")}
+                  </ContextMenuItem>
+                </>
               )}
-              <ContextMenuItem
-                data-testid="msg-copy"
-                disabled={!m.text || !!m.protection}
-                onSelect={() => void copyText()}
-              >
-                <Copy className="h-3.5 w-3.5 opacity-70" />
-                {t("common.copy")}
-              </ContextMenuItem>
-              <ContextMenuItem
-                data-testid="msg-reply"
-                disabled={!m.id || readOnly}
-                onSelect={() => onReply(m)}
-              >
-                <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                {t("message.reply")}
-              </ContextMenuItem>
-              {onMoreReactions && (
-                <ContextMenuItem
-                  data-testid="msg-more-reactions"
-                  onSelect={() => setTimeout(() => onMoreReactions(), 0)}
-                >
-                  <Ellipsis className="h-3.5 w-3.5 opacity-70" />
-                  {t("message.reactionsMore")}
-                </ContextMenuItem>
-              )}
-              <ContextMenuItem
-                data-testid="msg-react"
-                disabled={!m.id || readOnly}
-                // Defer so the menu finishes closing before the picker popover opens
-                // (avoids a focus/layer fight between the two radix overlays).
-                onSelect={() => setTimeout(() => setPickerOpen(true), 0)}
-              >
-                <Smile className="h-3.5 w-3.5 opacity-70" />
-                {t("message.react")}
-              </ContextMenuItem>
-              {canRecall && (
-                <ContextMenuItem
-                  data-testid="msg-recall"
-                  onSelect={() => onRecall(m)}
-                >
-                  <Undo2 className="h-3.5 w-3.5 opacity-70" />
-                  {t("message.recall")}
-                </ContextMenuItem>
-              )}
-              <ContextMenuItem
-                data-testid="msg-delete"
-                className="text-destructive focus:text-destructive"
-                disabled={!m.id}
-                onSelect={() => onDelete(m)}
-              >
-                <Trash2 className="h-3.5 w-3.5 opacity-70" />
-                {t("message.deleteLocalAction")}
-              </ContextMenuItem>
             </ContextMenuContent>
           </ContextMenu>
 
-          {!mine && (
+          {!mine && !masked && (
             <Actions
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
@@ -843,7 +924,12 @@ export function MessageBubble({
           )}
         </div>
 
-        {m.replyTo && (
+        {showing && (
+          <button onClick={() => setRevealed("")}>
+            {t("protectedMessage.hide")}
+          </button>
+        )}
+        {!masked && m.replyTo && (
           <button
             type="button"
             data-testid="message-parent-snippet"

@@ -20,7 +20,8 @@ import {
 } from "@/lib/api/reception";
 import { createReceptionDelivery } from "./receptionDelivery";
 import {
-  loadReceptionSnapshot,
+  restoreReceptionSnapshot,
+  type ReceptionSnapshot,
   saveReceptionSnapshot,
 } from "@/lib/receptionSnapshot";
 import type { NodeIdentity, PersonalConversationState } from "@/lib/types";
@@ -147,6 +148,8 @@ export type {
 const INCOMING_FILES_CAP = 300;
 
 export interface IncomingFile {
+  conversationKey?: string;
+  messageId?: string | null;
   protection?: import("@/lib/types").MessageProtection | null;
   expiresAtMs?: number | null;
   fromName: string;
@@ -180,18 +183,10 @@ function applyVerifiedIdentity(
   set: Set,
   identity: NodeIdentity,
   ready: boolean,
+  committed: ReceptionSnapshot | null = null,
 ) {
   const owner = identity.owner;
   const acct = identity.account_id;
-  const committed =
-    identity.supports_bounded_delivery && identity.runtime_id
-      ? loadReceptionSnapshot({
-          owner,
-          account_id: acct,
-          device_id: identity.device_id,
-          runtime_id: identity.runtime_id,
-        })
-      : null;
   const persistedUnread = committed?.unread ?? loadUnread(owner, acct);
   const persistedPendingUnread =
     committed?.pendingUnknownUnread ?? loadPendingUnread(owner, acct);
@@ -206,11 +201,16 @@ function applyVerifiedIdentity(
       invalidateScope ||
       (state.myAccountId !== "" && state.myAccountId !== acct);
     if (replacedScope) resetOutgoingMediaPreviews();
-    const hydrated = sameScope
+    const retainLive =
+      sameScope &&
+      (!committed || state.deliveryRuntime === identity.runtime_id);
+    const hydrated = retainLive
       ? state
       : mergeReception(
           { ...persistedReception, unread: persistedUnread },
-          replacedScope ? { ...emptyReception(), unread: {} } : state,
+          replacedScope || committed
+            ? { ...emptyReception(), unread: {} }
+            : state,
         );
     const expiryPatch = receptionPatch(
       hydrated,
@@ -218,7 +218,7 @@ function applyVerifiedIdentity(
     );
     const reception = { ...hydrated, ...expiryPatch };
     const unread = reception.unread;
-    const pendingUnknownUnread = sameScope
+    const pendingUnknownUnread = retainLive
       ? state.pendingUnknownUnread
       : { ...persistedPendingUnread };
     if (!sameScope && !replacedScope)
@@ -230,7 +230,7 @@ function applyVerifiedIdentity(
     return {
       ...(invalidateScope ? invalidateConversationIdentity(state) : {}),
       ...expiryPatch,
-      ...(!sameScope
+      ...(!retainLive
         ? {
             ...reception,
             accountSeen: reception.accountSeen,
@@ -250,6 +250,11 @@ function applyVerifiedIdentity(
       unread,
       pendingUnknownUnread,
       unreadOwner: owner,
+      receptionCursor:
+        committed?.cursor ??
+        (state.deliveryRuntime && state.deliveryRuntime === identity.runtime_id
+          ? state.receptionCursor
+          : null),
       deliveryRuntime: identity.supports_bounded_delivery
         ? (identity.runtime_id ?? null)
         : null,
@@ -323,7 +328,21 @@ async function pollUntilReady(
             ? { ...state.user, display_name: identity.display_name! }
             : null,
         }));
-      applyVerifiedIdentity(set, identity, true);
+      let committed: ReceptionSnapshot | null = null;
+      if (
+        identity.supports_bounded_delivery &&
+        identity.runtime_id &&
+        get().deliveryRuntime !== identity.runtime_id
+      ) {
+        committed = await restoreReceptionSnapshot({
+          owner,
+          account_id: identity.account_id,
+          device_id: identity.device_id,
+          runtime_id: identity.runtime_id,
+        });
+        if (superseded() || performance.now() >= deadline) return false;
+      }
+      applyVerifiedIdentity(set, identity, true, committed);
       const acct = identity.account_id;
       setPushStateSupport(identity.supports_push_state ? owner : null);
       syncChatAvatarIdentity(
@@ -441,6 +460,7 @@ export interface ChatState
   bootRequest: number;
   /** Native startup ticket; distinct from the frontend run and account identity. */
   startupId: string | null;
+  receptionCursor: ReceptionCursor | null;
   deliveryRuntime: string | null;
   rosterRequest: number;
   favoritesRequest: number;
@@ -575,6 +595,7 @@ function emptySessionData() {
     bootBusy: false,
     bootRequest: 0,
     startupId: null,
+    receptionCursor: null,
     deliveryRuntime: null,
     statusBusy: false,
     groupOperations: {},
@@ -1298,6 +1319,31 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
       const message = `Couldn't save received messages: ${errorMessage(error)}`;
       if (lease.current() && get().error !== message) set({ error: message });
     };
+    // Coalesce read-state edits behind one outstanding profile write. Page
+    // persistence waits for the same lane before confirming native delivery.
+    let running: Promise<void> | null = null;
+    let queued: { scope: ReceptionScope; value: ReceptionSnapshot } | null =
+      null;
+    function persistSnapshot(
+      scope: ReceptionScope,
+      value: ReceptionSnapshot,
+    ): Promise<void> {
+      queued = { scope, value };
+      if (running) return running;
+      running = Promise.resolve().then(async () => {
+        try {
+          while (queued) {
+            const next = queued;
+            queued = null;
+            if (receiptScope === next.scope && lease.current())
+              await saveReceptionSnapshot(next.scope, next.value);
+          }
+        } finally {
+          running = null;
+        }
+      });
+      return running;
+    }
     const synchronizeDelivery = () => {
       const state = get();
       const runtime = state.ready ? state.deliveryRuntime : null;
@@ -1317,7 +1363,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         runtime_id: runtime,
       };
       try {
-        receiptCursor = loadReceptionSnapshot(scope)?.cursor ?? null;
+        receiptCursor = state.receptionCursor ?? null;
         receiptScope = scope;
         // A restored cursor proves the saved snapshot, not equality with live
         // state changed while delivery was unavailable. Establish that once.
@@ -1350,15 +1396,21 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
               throw error;
             }
           },
-          apply: (page) => {
+          prepare: async (page) => {
             receiptPending = true;
             if (receiptCursor === null) {
-              // Establish recovery state before the first effects can touch
-              // older per-field persistence, including legacy rows without IDs.
-              saveReceptionSnapshot(scope, snapshot(page.after));
-              receiptCursor = page.after;
               receiptDirty = false;
+              try {
+                await persistSnapshot(scope, snapshot(page.after));
+              } catch (error) {
+                if (receiptScope === scope) receiptDirty = true;
+                throw error;
+              }
+              if (receiptScope !== scope) return;
+              receiptCursor = page.after;
             }
+          },
+          apply: (page) => {
             for (const receipt of page.receipts) {
               switch (receipt.kind) {
                 case "dm":
@@ -1396,7 +1448,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
               );
             }
           },
-          persist: (cursor) => {
+          persist: async (cursor) => {
             // Observation-only wakes can reserve an empty page at the already
             // committed prefix. They still ACK, without rewriting the ledger.
             if (
@@ -1404,11 +1456,19 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
               receiptCursor?.epoch !== cursor.epoch ||
               receiptCursor?.sequence !== cursor.sequence
             ) {
-              saveReceptionSnapshot(scope, snapshot(cursor));
               receiptDirty = false;
+              try {
+                await persistSnapshot(scope, snapshot(cursor));
+              } catch (error) {
+                if (receiptScope === scope) receiptDirty = true;
+                throw error;
+              }
+              if (receiptScope !== scope) return;
             }
             receiptCursor = cursor;
             receiptPending = false;
+            set({ receptionCursor: cursor });
+            if (receiptDirty) void delivery?.wake();
           },
           acknowledge: (page) => receptionApi.acknowledge(scope, page),
           failed: failReception,
@@ -1429,12 +1489,15 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         lease.current() &&
         changed
       ) {
-        try {
-          saveReceptionSnapshot(receiptScope, snapshot(receiptCursor));
-          receiptDirty = false;
-        } catch (error) {
-          failReception(error);
-        }
+        const scope = receiptScope;
+        receiptDirty = false;
+        void persistSnapshot(scope, snapshot(receiptCursor)).catch((error) => {
+          if (receiptScope === scope && lease.current()) {
+            receiptDirty = true;
+            failReception(error);
+            void delivery?.wake();
+          }
+        });
       }
     });
     const wakeReception = () => {
@@ -2746,6 +2809,8 @@ function get_handleFile(set: Set, get: Get, e: FileReceivedEvent) {
       incomingFiles: [
         {
           fromName: peer?.name || e.from,
+          conversationKey: key ?? undefined,
+          messageId: e.event_id,
           expiresAtMs: e.expires_at_ms,
           name: e.name,
           size: e.size,
@@ -2780,7 +2845,8 @@ useChat.subscribe((state, previous) => {
     state.runEpoch !== previous.runEpoch
   )
     flushReceptionPersistence();
-  if (!state.unreadOwner || !state.myAccountId) return;
+  // Bounded runtimes persist the ledger and cursor together in the native profile.
+  if (state.deliveryRuntime || !state.unreadOwner || !state.myAccountId) return;
   queueReceptionPersistence(state.unreadOwner, state.myAccountId, {
     ...(state.unread !== previous.unread ? { unread: state.unread } : {}),
     ...(state.pendingUnknownUnread !== previous.pendingUnknownUnread

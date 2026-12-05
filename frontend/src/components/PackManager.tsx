@@ -364,9 +364,13 @@ export function PackManager({
                   <button
                     type="button"
                     className="text-destructive underline"
-                    onClick={() => {
-                      registry.remove(source);
-                      setReplacement(undefined);
+                    onClick={async () => {
+                      try {
+                        await registry.remove(source);
+                        setReplacement(undefined);
+                      } catch (cause) {
+                        setError(errorMessage(cause));
+                      }
                     }}
                   >
                     {t("packs.marketRemoveSource")}
@@ -433,10 +437,11 @@ export function PackManager({
               <button
                 type="button"
                 className="text-primary underline"
-                onClick={() => {
+                onClick={async () => {
                   try {
                     if (!preview.current()) return;
-                    registry.save(preview.source, preview.replacing);
+                    await registry.save(preview.source, preview.replacing);
+                    if (!preview.current()) return;
                     registry.cache(preview.source, preview.entries);
                     setFilter(preview.source.id);
                     setPreview(undefined);
@@ -569,9 +574,9 @@ export function PackManager({
             </button>
           </div>
         ))}
-      {error && (
+      {(error || registry.error) && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {error || registry.error}
         </p>
       )}
       <a

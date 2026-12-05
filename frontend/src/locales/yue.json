@@ -1580,6 +1580,9 @@
     "source": "備份來源"
   },
   "protectedMessage": {
+    "localLabel": "內容已隱藏",
+    "hideLocal": "喺呢部裝置隱藏",
+    "removeLocal": "取消本機隱藏",
     "label": "受保護嘅訊息",
     "nextSend": "下一則訊息",
     "normal": "一般",

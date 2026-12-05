@@ -46,6 +46,29 @@ own format selection and verification.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Recover a manual attachment export without repeating an overwrite
+
+A manual save authorizes one publication to the selected destination. Persist
+the operation before publication. After interruption the native host can finish
+a receipt and transfer completion from verified publication evidence. A previous
+file with identical contents cannot establish that the operation took place.
+A later save of the same attachment takes precedence over older pending receipts.
+See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports).
+
+## Keep recoverable desktop business state in its native profile
+
+Desktop receipts, pending file exports, private reminder and visibility markers,
+and user-installed libraries must survive clearing the WebView. Their native
+owner validates the complete record before acknowledging a mutation. Account
+synchronization has a separate scope and may be disabled. Browsers may cache
+refetchable catalogs, bundled artwork and layout hints. During migration the
+native record wins, including an empty list or tombstone. Import the matching
+legacy scope once and retire its copy only after successful native commit.
+Use the [storage ownership rule](ai-coding-reliability.md#choose-the-storage-owner)
+when adding a field, cache or native store.
+[Customization packs](CUSTOMIZATION_PACKS.md) and [privacy controls](privacy-controls.md)
+describe the feature-specific recovery behavior.
+
 ## Distinguish group voice invitations from connected calls
 
 Group voice uses a quiet invitation in the conversation list and a visible join
@@ -115,8 +138,8 @@ service adds deployment and recovery work to every installation. Legacy import
 exists to preserve earlier profiles and is independent of the engine choice.
 Keep the vendored OpenSSL provider on macOS. In an Apple silicon comparison
 using 600,000 KDF iterations, CommonCrypto reopened the same database but took
-about 56% more median process CPU over ten opens per provider. Revisit connection sharing if foreground work
-queues behind sync, and assess a
+about 56% more median process CPU over ten opens per provider.
+Revisit connection sharing if foreground work queues behind sync, and assess a
 dedicated post-office backend if sustained custody traffic exhausts one writer
 after transaction and checkpoint costs have been measured. See the
 [storage design](ARCHITECTURE.md#local-storage-design).
@@ -438,3 +461,21 @@ the watch token. The indexed post office adapts its storage to the existing
 mailbox service port. Participant sessions own request policy and response
 validation. Preserve connection-scoped negotiation, resource admission and
 legacy fallback when changing either side.
+
+## Keep local GUI validation off the developer’s foreground desktop
+
+Local automation shares the developer’s keyboard and pointer. Select background-safe
+fixtures and agent-desktop accessibility actions for routine native checks. Run
+focus-dependent acceptance scenarios on a dedicated desktop to preserve their
+coverage. The [platform validation guide](platform-validation.md#run-routine-checks-without-activating-the-desktop) owns the execution rule.
+
+## Viewer-controlled message concealment
+
+Desktop users can mark individual messages for temporary, explicit viewing on
+their current device. The local display marker applies across content types and
+leaves sender protection and synchronized message history intact. The Rust desktop
+host commits these markers in the local user's profile. The renderer holds an
+in-memory projection and imports old WebView markers only when the host has no
+record. Delivery also commits its scoped ledger and cursor in the host before
+acknowledging a new prefix. See
+[Hide a message on this device](privacy-controls.md#hide-a-message-on-this-device).
