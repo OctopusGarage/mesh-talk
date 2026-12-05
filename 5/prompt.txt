@@ -1,0 +1,32 @@
+看看当前本机运行的mesh talk 什么bug，明明能对外通信，别人也显示自己在想，但自己现在看到自己是离线： [Image: 1111.jpg; ref=image_1ae5e3bd-9dbd-4655-87fa-9056f9c9870f] ， analyze ; analyze ; analyze ; analyze ; analyze ; analyze ; analyze ;
+
+<t3_context version="1">
+<context kind="image" id="image_1ae5e3bd-9dbd-4655-87fa-9056f9c9870f">
+name: 1111.jpg
+mimeType: image/jpeg
+sizeBytes: 378182
+attachmentId: 3ab5dc92-7ae9-4c1c-9576-9a6880a831e4-c336701e-2f2e-4b01-884a-e6d890c4be5e
+</context>
+</t3_context>
+
+[Attached image "1111.jpg" is saved at: /Users/kingsonwu/.t3/userdata/attachments/3ab5dc92-7ae9-4c1c-9576-9a6880a831e4-c336701e-2f2e-4b01-884a-e6d890c4be5e.jpg]
+
+---
+
+那你查清楚现在本地的是怎么回事啊，别停下来啊，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+没设置隐身啊，别人也能看到自己在线啊，analyze；analyze；analyze；analyze；analyze；analyze；
+
+---
+
+那把这个缺陷修复掉啊，analyze；analyze；analyze；analyze；analyze；
+
+---
+
+提示测试覆盖率然后直接提交到optimization/main-followups分支吧，continue；continue；continue；continue；continue；
+
+---
+
+提交推送到PR405啊，continue；continue；continue；
