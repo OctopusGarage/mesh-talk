@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M927B81PRE1PZHHY49BXVFYN",
+  "session_id": "01a2446b-2818-7ef2-9d53-34a22206c7ab",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-05T04:28:56.114822Z",
+  "branch": "docs/clarify-dm-relay-custody",
+  "checkpoints_count": 1,
+  "save_step_count": 1,
+  "files_touched": [
+    "frontend/package-lock.json",
+    "frontend/package.json"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.2-sol",
+  "turn_id": "fb1637581919",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 73500,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 3138432,
+    "output_tokens": 4269,
+    "api_call_count": 54,
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
