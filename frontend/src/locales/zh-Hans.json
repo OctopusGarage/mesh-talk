@@ -971,6 +971,7 @@
     "unavailableTitle": "当前连接暂不支持通话",
     "unavailableHint": "没有可用的实时呼叫路径。请检查设备间连接，或确认两地邮局已启用通话信令。",
     "connectionHint": "请保持双方应用打开，检查呼叫信令是否可达，以及 WebRTC 能否连接对方设备或站点的 TURN 服务。",
+    "runtimeHint": "此安装版本的网页引擎缺少 WebRTC 支持，无法进行语音或视频通话。",
     "captureHint": "无法使用麦克风。请检查系统权限和设备连接后重试。",
     "timeoutHint": "对方未及时接听，或媒体连接未能建立。请检查连接后重试。",
     "checkConnection": "检查连接",

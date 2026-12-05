@@ -85,7 +85,7 @@ export interface CallTarget {
   deviceIds: string[];
 }
 
-export type CallFailureKind = "capture" | "connection" | "timeout";
+export type CallFailureKind = "runtime" | "capture" | "connection" | "timeout";
 
 interface CallState {
   phase: CallPhase;
@@ -410,8 +410,17 @@ export const useCalls = create<CallState>((set, get) => {
       hasVideo: false,
       endedReason: reason,
       failureKind: reason === "failed" ? failureKind : null,
-      retryTarget: reason === "failed" ? get().retryTarget : null,
+      retryTarget:
+        reason === "failed" && failureKind !== "runtime"
+          ? get().retryTarget
+          : null,
     });
+  }
+
+  function canPrepareMedia() {
+    if (typeof RTCPeerConnection === "function") return true;
+    end("failed", "failed", "runtime");
+    return false;
   }
 
   function armConnectTimeout() {
@@ -471,6 +480,7 @@ export const useCalls = create<CallState>((set, get) => {
           generation: useAuth.getState().generation,
         },
       });
+      if (!canPrepareMedia()) return;
       let captured = false;
       let preparation: AbortSignal | null = null;
       try {
@@ -559,6 +569,7 @@ export const useCalls = create<CallState>((set, get) => {
       const offer = pendingOffer;
       boardPeer = offer.peer;
       pendingOffer = null;
+      if (!canPrepareMedia()) return;
       let captured = false;
       let preparation: AbortSignal | null = null;
       try {

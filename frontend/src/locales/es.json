@@ -971,6 +971,7 @@
     "unavailableTitle": "Llamadas no disponibles con esta conexión",
     "unavailableHint": "No hay una ruta de llamada disponible. Comprueba la conexión entre dispositivos o activa la señalización en las oficinas de ambos sitios.",
     "connectionHint": "Mantén ambas aplicaciones abiertas. Comprueba la señalización y la conexión WebRTC al otro dispositivo o al servicio TURN del sitio.",
+    "runtimeHint": "El motor web de esta instalación carece de compatibilidad con WebRTC para llamadas de voz y vídeo.",
     "captureHint": "No se pudo usar el micrófono. Comprueba sus permisos del sistema y la conexión del dispositivo, e inténtalo de nuevo.",
     "timeoutHint": "El contacto no respondió a tiempo o no se pudo establecer la conexión multimedia. Comprueba la conexión e inténtalo de nuevo.",
     "checkConnection": "Comprobar conexión",

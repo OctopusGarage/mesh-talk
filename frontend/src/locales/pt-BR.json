@@ -971,6 +971,7 @@
     "unavailableTitle": "Chamadas indisponíveis nesta conexão",
     "unavailableHint": "Nenhuma rota de chamada disponível. Verifique a conexão entre os dispositivos ou ative a sinalização nas agências dos dois locais.",
     "connectionHint": "Mantenha os dois aplicativos abertos. Verifique a sinalização e a conexão WebRTC com o outro dispositivo ou com o serviço TURN local.",
+    "runtimeHint": "O mecanismo web desta instalação não oferece suporte a WebRTC para chamadas de voz e vídeo.",
     "captureHint": "Não foi possível usar o microfone. Verifique as permissões do sistema e a conexão do dispositivo e tente novamente.",
     "timeoutHint": "O contato não atendeu a tempo ou não foi possível estabelecer a conexão de mídia. Verifique a conexão e tente novamente.",
     "checkConnection": "Verificar conexão",

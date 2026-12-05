@@ -971,6 +971,7 @@
     "unavailableTitle": "目前連線暫不支援通話",
     "unavailableHint": "沒有可用的即時通話路徑。請檢查裝置間連線，或確認兩地郵局已啟用通話訊號。",
     "connectionHint": "請保持雙方應用程式開啟，並檢查通話訊號及 WebRTC 到對方裝置或站點 TURN 服務的連線。",
+    "runtimeHint": "此安裝版本的網頁引擎缺少 WebRTC 支援，無法進行語音或視訊通話。",
     "captureHint": "無法使用麥克風。請檢查系統權限和裝置連線後重試。",
     "timeoutHint": "對方未及時接聽，或媒體連線未能建立。請檢查連線後重試。",
     "checkConnection": "檢查連線",

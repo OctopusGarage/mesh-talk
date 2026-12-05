@@ -407,6 +407,10 @@ clocks synchronized. Endpoints allow two seconds of clock skew and wait four
 seconds after startup or opting in before acquiring a new call receive lease. Restart drops pending calls. Normal mailbox custody and
 group voice retain their existing protocols.
 
+Both desktop clients need a web engine that exposes `RTCPeerConnection`. On Linux,
+verify that capability in the installed app as well as microphone capture. The
+client checks for the WebRTC API before opening capture on dial or answer.
+
 Media can use host routes, including a permitted site VPN. To provide a fallback,
 deploy coturn separately on the office host or another reachable site machine.
 Configure coturn for time-limited REST credentials (`use-auth-secret`,

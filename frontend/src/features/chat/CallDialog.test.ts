@@ -168,6 +168,21 @@ it("keeps a failed call explanation until it is dismissed", async () => {
   ).not.toBeNull();
 });
 
+it("explains an unsupported media runtime without offering a network repair", async () => {
+  useCalls.setState({
+    phase: "idle",
+    endedReason: "failed",
+    failureKind: "runtime",
+  });
+  await act(async () => root.render(createElement(CallDialog)));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "call.runtimeHint",
+  );
+  expect(
+    document.querySelector('[data-testid="call-check-connection"]'),
+  ).toBeNull();
+});
+
 it("retries the original call kind using fresh routes", async () => {
   const startCall = vi.fn();
   useCalls.setState({

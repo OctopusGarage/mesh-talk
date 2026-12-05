@@ -971,6 +971,7 @@
     "unavailableTitle": "Calling unavailable on this connection",
     "unavailableHint": "No live call route is available. Check device connectivity or enable signaling on both sites’ post offices.",
     "connectionHint": "Keep both apps open. Check the signaling route and whether WebRTC can reach the other device or the site’s TURN service.",
+    "runtimeHint": "This installation’s web engine lacks WebRTC support for voice and video calls.",
     "captureHint": "Couldn’t use the microphone. Check its system permissions and device connection, then try again.",
     "timeoutHint": "The contact didn’t answer in time, or the media connection couldn’t be established. Check the connection and try again.",
     "checkConnection": "Check connection",

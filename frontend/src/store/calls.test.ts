@@ -1218,6 +1218,39 @@ describe("terminal negotiation and timer ownership", () => {
     expect(useCalls.getState().retryTarget).toBeNull();
   });
 
+  it.each(["outgoing", "incoming"])(
+    "reports a missing WebRTC runtime before %s capture",
+    async (direction) => {
+      vi.stubGlobal("RTCPeerConnection", undefined);
+      if (direction === "incoming") {
+        useCalls.getState().onSignal(offer("bob", "unsupported"));
+        await useCalls.getState().accept();
+        expect(invoke).toHaveBeenCalledWith("send_call_signal", {
+          target: "bob",
+          payload: JSON.stringify({
+            callId: "unsupported",
+            kind: "bye",
+            reason: "failed",
+          }),
+        });
+      } else {
+        await useCalls
+          .getState()
+          .startCall(
+            { name: "Bob", accountId: "bob", deviceIds: ["bob"] },
+            true,
+          );
+        expect(invoke).not.toHaveBeenCalled();
+      }
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        failureKind: "runtime",
+        retryTarget: null,
+      });
+    },
+  );
+
   it("distinguishes capture denial from connection failure", async () => {
     getUserMedia.mockRejectedValue(new Error("microphone denied"));
     await useCalls
