@@ -44,6 +44,11 @@ Use **Stop check** when finished. Leaving the category, closing Settings, lockin
 signing out, disabling calling or starting a call releases the check's devices.
 Checks are unavailable during an active or incoming/outgoing call.
 
+On Linux, the desktop asks before granting microphone or camera access. Choose
+**Yes** to allow the devices named in the prompt for that request. A microphone
+check can succeed on a WebKitGTK build that lacks WebRTC. Use **Check local
+media connection** to verify that the installed desktop can also receive media.
+
 **Advanced diagnostics** is collapsed by default. With a device check running,
 **Check local media connection** verifies advancing received audio samples or
 decoded video frames through a same-app WebRTC connection. A track event alone

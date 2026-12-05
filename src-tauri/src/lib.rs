@@ -43,6 +43,8 @@ mod integrations;
 mod lan_review;
 mod lan_review_http;
 mod linked_account;
+#[cfg(any(target_os = "linux", test))]
+mod linux_media_permissions;
 pub mod logger;
 mod marketplace;
 pub mod message_favorites;
@@ -278,6 +280,8 @@ pub fn run_tauri_configured(
             // would otherwise show the traditional title bar. Drop their native decorations
             // so the app provides its own (custom window controls live in the frontend).
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                linux_media_permissions::install(&window)?;
                 #[cfg(not(target_os = "macos"))]
                 let _ = window.set_decorations(false);
                 // The window-state plugin restores saved pixel sizes without

@@ -2,6 +2,18 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "linux-media-permissions",
+      "paths": ["src-tauri/src/linux_media_permissions.rs"],
+      "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],
+      "capability": {
+        "summary": "Ask for microphone and camera access in the Linux desktop webview.",
+        "guide": "docs/help/topics/calls.md#check-microphone-and-camera",
+        "invariants": [
+          {"name": "The trusted app document requests named devices from an unlocked session. User denial, navigation and a changed lock or session reject the pending request.", "reference": "docs/ai-coding-reliability.md"}
+        ]
+      }
+    },
+    {
       "id": "desktop-site-call-configuration",
       "paths": [
         "src-tauri/src/chat_commands/messaging.rs",
