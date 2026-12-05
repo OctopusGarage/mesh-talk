@@ -421,6 +421,14 @@ the local LAN and bidirectional UDP between the advertised relay addresses and
 allocation port ranges. For two sites, advertise each relay's transit/VPN
 address to the opposite relay. Keep media bandwidth available for federation.
 
+Size quotas for allocations per device, including overlapping calls and
+allocations left until expiry after the WebView closes. A single call can
+allocate on multiple interfaces. If redial fails, check authenticated TURN
+Allocate responses for error 486 before changing signaling timeouts. Keep
+allocation quotas finite and the relay port pool large enough for that budget.
+When tuning the maximum allocation lifetime, verify repeated short calls and
+bidirectional media across a lease refresh on the installed clients.
+
 The dedicated post-office process accepts an optional
 `--turn-issuer-config /path/to/turn-issuer.json` argument. Provision a private file owned by the
 service account with this JSON shape. Supply the actual coturn secret (at
