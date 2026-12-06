@@ -59,12 +59,11 @@ impl Node {
                     return std::future::pending().await;
                 }
                 let mut buf = [0; voice_fanout::MAX_MEDIA_BYTES + 128];
-                let mut highest = None;
+                let mut seen = voice_fanout::SequenceWindow::default();
                 while let Ok(n) = socket.recv(&mut buf).await {
                     if let Some((sequence, bytes)) = voice_fanout::receive_packet(&cap, &buf[..n])
-                        && highest.is_none_or(|old| sequence > old)
+                        && seen.accept(sequence)
                     {
-                        highest = Some(sequence);
                         receive(&event_handle, sequence, bytes);
                     }
                 }

@@ -1,6 +1,8 @@
 //! One ephemeral relay per audio-track generation. The control plane owns
 //! meeting authorization, lease replacement and retirement on membership loss.
 //! Every destination proves receipt of a challenge at its observed UDP tuple.
+mod sequence;
+pub use sequence::SequenceWindow;
 mod wire;
 use rand_core::{OsRng, RngCore};
 use std::{
@@ -42,7 +44,7 @@ struct Track {
     publisher_enabled: bool,
     upstream: Option<Upstream>,
     subscribers: HashMap<[u8; 16], Subscriber>,
-    last_sequence: Option<u64>,
+    sequences: SequenceWindow,
     window: Instant,
     media_count: u16,
     output: Vec<u8>,
@@ -80,7 +82,7 @@ impl FanoutRelay {
             publisher_enabled: true,
             upstream: None,
             subscribers: HashMap::new(),
-            last_sequence: None,
+            sequences: SequenceWindow::default(),
             window: Instant::now(),
             media_count: 0,
             output: Vec::with_capacity(wire::MAX_PACKET),
@@ -301,12 +303,11 @@ impl Track {
         };
         if (hops == 0) != self.upstream.is_none()
             || hops >= MAX_HOPS
-            || self.last_sequence.is_some_and(|last| last >= seq)
             || self.media_count >= 128
+            || !self.sequences.accept(seq)
         {
             return;
         }
-        self.last_sequence = Some(seq);
         self.media_count += 1;
         // One reusable buffer per track. The opaque payload is copied once
         // irrespective of the number of subscribers.

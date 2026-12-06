@@ -202,3 +202,28 @@ async fn endpoint_proof_covers_role_and_fresh_client_challenge() {
     responder.abort();
     let _ = responder.await;
 }
+
+#[tokio::test]
+async fn cascade_delivers_reordered_audio_once_and_rejects_old_frames() {
+    let source = relay().await;
+    let site = relay().await;
+    site.attach_upstream(source.local_addr(), source.subscribe().unwrap())
+        .await
+        .unwrap();
+    let (receiver, key) = listener(&site).await;
+    let sender = connected(&source).await;
+    let publisher = source.publisher();
+    for seq in [100, 102, 101, 101, 39, 38, 102, 167, 103, 166, 166] {
+        sender
+            .send(&publish_packet(&publisher, seq, b"sealed").unwrap())
+            .await
+            .unwrap();
+    }
+    for seq in [100, 102, 101, 39, 167, 166] {
+        assert_eq!(
+            receive_packet(&key, &packet(&receiver).await),
+            Some((seq, &b"sealed"[..]))
+        );
+    }
+    quiet(&receiver).await;
+}

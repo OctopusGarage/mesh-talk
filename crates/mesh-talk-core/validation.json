@@ -5,6 +5,7 @@
       "id": "core-live-relay-calls",
       "paths": [
         "crates/mesh-talk-core/src/voice_fanout/mod.rs",
+        "crates/mesh-talk-core/src/voice_fanout/sequence.rs",
         "crates/mesh-talk-core/src/voice_fanout/tests.rs",
         "crates/mesh-talk-core/src/voice_fanout/wire.rs",
         "crates/mesh-talk-core/src/node/call/conference.rs",
