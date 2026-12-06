@@ -45,3 +45,11 @@ condition = "AND"
 paths = ['''(^|/)vendor/mesh-foundation/SNAPSHOT\.json$''']
 regexTarget = "secret"
 regexes = ['''^4ec30300db3cc93d4ceffc144ccf857b9d92481848ac301f4fdc1fa18f3ea2c1$''']
+
+[[allowlists]]
+description = "RFC 5769 section 2.1 public STUN request test-vector password"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^crates/mesh-talk-core/src/node/call/member_media\.rs$''']
+regexTarget = "secret"
+regexes = ['''^VOkJxbRl1RmTxUk/WvJxBt$''']
