@@ -462,8 +462,9 @@ legacy fallback when changing either side.
 Keep one-to-one signaling transient and addressed to authenticated devices.
 Use negotiated post-office directory support for one live federation hop.
 Keep media in WebRTC with optional site-managed TURN credentials and no
-per-call changes to host routing tables. Group meetings retain their LAN
-contract. See [call deployment](post-office-federation.md#one-to-one-call-deployment).
+per-call changes to host routing tables. Group meetings reuse the sealed
+device-addressed envelope and independently require both devices to have
+accepted membership in the named group at each endpoint. See [call deployment](post-office-federation.md#one-to-one-call-deployment).
 
 ## Keep local GUI validation off the developer’s foreground desktop
 

@@ -30,6 +30,10 @@
         "guide": "docs/post-office-federation.md#one-to-one-call-deployment",
         "invariants": [
           {
+            "name": "Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
+            "reference": "docs/help/topics/calls.md#group-voice-meetings"
+          },
+          {
             "name": "A call may use the exact live endpoint of its authenticated introducing office after the office changes preferred address.",
             "reference": "docs/post-office-federation.md#one-to-one-call-deployment"
           },

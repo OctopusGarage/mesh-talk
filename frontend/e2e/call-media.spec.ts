@@ -1,5 +1,7 @@
 import { test, expect } from "@playwright/test";
 
+import { randomBytes } from "node:crypto";
+import { openCallSignalingHost } from "./helpers/call-signaling-host";
 import { prepareCallMedia } from "./helpers/call-media-harness";
 
 // Production call engine and real Chromium capture/ICE/DTLS-SRTP. The backend
@@ -470,24 +472,55 @@ for (const count of [2, 3])
     baseURL,
   }) => {
     const turn = process.env.MESH_TALK_GROUP_TEST_TURN_URL;
-    const ids = ["a", "b", "c"].slice(0, count).map((id) => id.repeat(32));
-    const group = "c".repeat(64);
+    const binary =
+      count === 2 ? process.env.MESH_TALK_GROUP_SDK_HOST : undefined;
     const contexts = await Promise.all(
-      ids.map(() => browser.newContext({ permissions: ["microphone"] })),
+      Array.from({ length: count }, () =>
+        browser.newContext({ permissions: ["microphone"] }),
+      ),
     );
+    const sdk = binary
+      ? openCallSignalingHost(
+          binary,
+          Array.from({ length: 2 }, () => ({
+            listener: "127.0.0.1",
+            credential:
+              process.env.MESH_TALK_GROUP_TEST_TURN_SECRET ??
+              randomBytes(32).toString("hex"),
+            url: turn,
+          })),
+        )
+      : undefined;
     try {
+      const ids = sdk
+        ? await sdk.ids
+        : ["a", "b", "c"].slice(0, count).map((id) => id.repeat(32));
+      const group = sdk ? await sdk.createGroup() : "c".repeat(64);
       const pages = await Promise.all(
         contexts.map((context) => context.newPage()),
       );
       for (const [index, page] of pages.entries()) {
         const peers = ids.filter((id) => id !== ids[index]);
+        if (sdk) {
+          await page.exposeFunction(
+            "__meetingMember",
+            (group: string, device: string) => sdk.member(index, group, device),
+          );
+          if (turn)
+            await page.exposeFunction("__getCallIceServers", () =>
+              sdk.ice(index),
+            );
+        }
         await page.exposeFunction(
           "__deliverCallSignal",
           async ({ target, payload }: Signal) => {
             expect(peers).toContain(target);
+            const received = sdk
+              ? await sdk.signal(index, target, payload)
+              : { from: ids[index], payload };
             await pages[ids.indexOf(target)].evaluate(
               ([from, data]) => window.__groupVoiceHarness.signal(from, data),
-              [ids[index], payload],
+              [received.from, received.payload],
             );
           },
         );
@@ -534,12 +567,14 @@ for (const count of [2, 3])
               args: { groupId: string; deviceId: string },
             ) =>
               command === "group_voice_member"
-                ? Promise.resolve(
-                    args.groupId === group &&
-                      [self, ...peers].includes(args.deviceId)
-                      ? args.deviceId
-                      : null,
-                  )
+                ? window.__meetingMember
+                  ? window.__meetingMember(args.groupId, args.deviceId)
+                  : Promise.resolve(
+                      args.groupId === group &&
+                        [self, ...peers].includes(args.deviceId)
+                        ? args.deviceId
+                        : null,
+                    )
                 : original(command, args);
             const path = "/e2e/call-dialog-harness.tsx";
             window.__groupVoiceHarness = await (
@@ -610,12 +645,17 @@ for (const count of [2, 3])
         await expect(page.locator("audio")).toHaveCount(0);
       }
     } finally {
-      await Promise.all(contexts.map((context) => context.close()));
+      try {
+        await Promise.all(contexts.map((context) => context.close()));
+      } finally {
+        await sdk?.close();
+      }
     }
   });
 
 declare global {
   interface Window {
+    __meetingMember?: (group: string, device: string) => Promise<string | null>;
     __groupVoiceHarness: Awaited<
       ReturnType<typeof import("./call-dialog-harness").mountGroupVoice>
     >;

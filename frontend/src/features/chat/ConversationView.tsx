@@ -154,7 +154,8 @@ function reachableGroupVoiceDevices(members: readonly ChannelMemberInfo[]) {
     .peers.filter(
       (peer) =>
         !peer.post_office &&
-        peer.directly_reachable !== false &&
+        (peer.directly_reachable !== false ||
+          peer.relay_call_available === true) &&
         (devices.has(peer.user_id) ||
           (peer.account_id && accounts.has(peer.account_id))),
     )

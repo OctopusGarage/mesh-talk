@@ -1,4 +1,4 @@
-# Experimental direct calls and LAN group voice meetings
+# Experimental direct calls and group voice meetings
 
 Experimental calling is off by default. Enable it in settings to use direct voice and video calls or group voice meetings.
 
@@ -25,7 +25,7 @@ when it signs back in after the call ends. While the caller is still ringing, a 
 
 ## Group voice meetings
 
-Open an existing group with reachable devices on the same LAN. Start a voice
+Open an existing group with members reachable directly or through a call-capable post office. Start a voice
 meeting from the group, or choose to join an available meeting. Each participant
 needs experimental calling enabled and must choose to join before the app
 requests microphone access. Invitations go to up to 64 known reachable group
@@ -39,8 +39,7 @@ this before opening the microphone.
 Group voice currently supports up to four participating devices. Each device
 establishes a separate audio connection to each other participant and plays their
 audio locally. These connections can use the site's configured STUN/TURN servers
-when direct media is unavailable. Meeting invitations and negotiation still
-require reachable devices. A group member does not forward another member's audio.
+when direct media is unavailable. Meeting invitations and negotiation can use the same live post-office routes as personal calls when both devices run a client that supports group signaling. Both devices check accepted membership in the specified group. A group member does not forward another member's audio.
 Existing group membership is required. A working group chat can coexist with
 a blocked direct audio connection, for example on a Wi-Fi network that isolates
 clients.

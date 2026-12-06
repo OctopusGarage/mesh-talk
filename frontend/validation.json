@@ -2488,6 +2488,7 @@
         ]
       },
       "escalation": [
+        "Set MESH_TALK_GROUP_SDK_HOST to the core libtest binary for the two-member group browser scenario to use authenticated two-office signals and real membership queries. For relay-only media, supply MESH_TALK_GROUP_TEST_TURN_URL and MESH_TALK_GROUP_TEST_TURN_SECRET matching the test TURN service.",
         "Run e2e/call-media.spec.ts for two and three independent group members joining from the controls with advancing inbound audio samples on every leg, real browser voice/video/fallback playback and hangup cleanup. A participant without a camera must decode the other camera in either dialing direction. Synthetic capture and substituted signaling do not establish native permissions, speaker audibility or physical cross-LAN acceptance.",
         "From frontend run MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 with Docker. Confirm relay/relay ICE, bidirectional decoded media and the blocked-transit negative. The default fixture substitutes signaling IPC and uses fixture credentials. Set MESH_TALK_TURN_SDK_HOST to the core libtest executable to exercise the two-office Rust signaling and credential issuer together.",
         "Use opt-in call-media-physical.spec.ts with prepared SDK fixtures and exact LAN addresses (MESH_TALK_MEDIA_TOPOLOGY=lan) for two-machine voice/video acceptance, or Tailscale addresses for routed media evidence; check physical microphone, camera, acoustic playback and hangup in each claimed native WebView separately."

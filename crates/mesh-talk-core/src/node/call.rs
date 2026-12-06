@@ -23,6 +23,7 @@ struct CallScope<'a> {
     kind: &'a str,
     protocol: Option<&'a str>,
     group: Option<&'a str>,
+    meeting: Option<&'a str>,
 }
 
 /// The wire form: an opaque application payload (the app's JSON — call id, kind, SDP). The
@@ -64,17 +65,22 @@ impl Node {
         let proof = if device_id == self.user_id() {
             own.clone()
         } else {
-            let public = self
-                .roster
-                .lock()
-                .expect("roster lock not poisoned")
-                .get(device_id)
-                .map(|peer| peer.public.clone());
-            let Some(public) = public else {
-                return Ok(None);
+            let (public, live) = {
+                let roster = self.roster.lock().expect("roster lock not poisoned");
+                let Some(peer) = roster.get(device_id) else {
+                    return Ok(None);
+                };
+                (
+                    peer.public.clone(),
+                    roster.announcement(&peer.public).cloned(),
+                )
             };
+            if !self.known_account_allowed(&public) {
+                return Ok(None);
+            }
             let Some(proof) = self
                 .historical_author(&public.ed25519_pub)
+                .or(live)
                 .filter(|proof| proof.public() == public && !proof.post_office)
             else {
                 return Ok(None);
@@ -140,27 +146,28 @@ impl Node {
             )));
         }
         let direct = peer.has_direct_route() || peer.routes.is_empty();
-        let relay = relayed::personal_call(payload) && self.has_relay_call_route(&peer);
+        let relay =
+            relayed::RelayScope::parse(payload).filter(|_| self.has_relay_call_route(&peer));
         if !direct {
-            return if relay {
-                self.send_relay_call(&peer, payload, directory, &mut authorize)
+            return if let Some(scope) = relay {
+                self.send_relay_call(&peer, payload, directory, scope, &mut authorize)
                     .await
             } else {
                 Err(NodeError::CallRouteUnavailable)
             };
         }
         let dial = self.privacy_dial_interactive(peer.addr, &peer.public);
-        let channel = if relay {
+        let channel = if let Some(scope) = relay {
             // A departed LAN route cannot consume the entire ringing window.
             match tokio::time::timeout(std::time::Duration::from_secs(2), dial).await {
                 Err(_) => {
                     return self
-                        .send_relay_call(&peer, payload, directory, &mut authorize)
+                        .send_relay_call(&peer, payload, directory, scope, &mut authorize)
                         .await;
                 }
                 Ok(Err(crate::transport::TransportError::Io(error))) if unreachable(&error) => {
                     return self
-                        .send_relay_call(&peer, payload, directory, &mut authorize)
+                        .send_relay_call(&peer, payload, directory, scope, &mut authorize)
                         .await;
                 }
                 Ok(result) => result,

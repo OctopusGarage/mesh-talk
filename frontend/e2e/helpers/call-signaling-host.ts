@@ -6,7 +6,7 @@ import { once } from "node:events";
 // Stdio substitutes the desktop's IPC/event bridge at the two browser boundaries.
 export function openCallSignalingHost(
   binary: string,
-  sites: { listener: string; credential: string }[],
+  sites: { listener: string; credential: string; url?: string }[],
 ) {
   const child = spawn(
     binary,
@@ -21,7 +21,7 @@ export function openCallSignalingHost(
         ...process.env,
         MESH_TEST_TURN_SITES: JSON.stringify(
           sites.map((site) => ({
-            url: `turn:${site.listener}:3478?transport=udp`,
+            url: site.url ?? `turn:${site.listener}:3478?transport=udp`,
             secret: site.credential,
           })),
         ),
@@ -56,6 +56,9 @@ export function openCallSignalingHost(
   }
   return {
     ids,
+    createGroup: () => request<string>({ op: "create_group" }),
+    member: (site: number, group: string, device: string) =>
+      request<string | null>({ op: "member", site, group, device }),
     ice: (site: number) => request<RTCIceServer[]>({ op: "ice", site }),
     signal: (site: number, target: string, payload: string) =>
       request<{ from: string; payload: string }>({

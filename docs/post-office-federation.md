@@ -404,8 +404,13 @@ leg can therefore add up to one refresh period before network and scheduling
 delay. The office accepts up to 64 queued frames of 48 KiB with a limit of
 eight per source or destination and a 20-second lifetime. Keep
 clocks synchronized. Endpoints allow two seconds of clock skew and wait four
-seconds after startup or opting in before acquiring a new call receive lease. Restart drops pending calls. Normal mailbox custody and
-group voice retain their existing protocols.
+seconds after startup or opting in before acquiring a new call receive lease. Restart drops pending calls. Group meetings can also use these live routes
+for announcements, joins, roster updates and device-to-device negotiation.
+Both clients must support relayed group voice. They check the signed device
+binding and accepted membership of both parties in the exact group before
+sending or delivering a group signal. The office handles the same opaque
+envelope with the same per-device bounds. Media uses independent WebRTC
+connections and site TURN configuration.
 
 A multi-homed office may advertise several addresses. When its preferred address
 changes, a client may still send through the endpoint that authenticated the

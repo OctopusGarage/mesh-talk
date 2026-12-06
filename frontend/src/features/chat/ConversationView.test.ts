@@ -190,7 +190,7 @@ it("retains invitation actions for a current pending group", () => {
   );
 });
 
-it("starts group voice with current directly reachable accepted member devices", () => {
+it("starts group voice with direct or office-reachable accepted member devices", () => {
   authState.user = { id: "local", display_name: "Local", username: "local" };
   chatState.active = { kind: "channel", id: "group", name: "Group" };
   chatState.channels = [
@@ -224,12 +224,22 @@ it("starts group voice with current directly reachable accepted member devices",
   chatState.peers = [
     peer("legacy", null),
     peer("new-device", "member"),
+    {
+      ...peer("remote", "member"),
+      directly_reachable: false,
+      relay_call_available: true,
+    },
+    {
+      ...peer("remote-pending", "invitee"),
+      directly_reachable: false,
+      relay_call_available: true,
+    },
     peer("pending", "invitee"),
     { ...peer("old-device", "member"), directly_reachable: false },
     { ...peer("relay", "member"), post_office: true },
     peer("other", null),
   ];
-  expect(memberDevices()).toEqual(["legacy", "new-device"]);
+  expect(memberDevices()).toEqual(["legacy", "new-device", "remote"]);
 });
 
 beforeEach(async () => {

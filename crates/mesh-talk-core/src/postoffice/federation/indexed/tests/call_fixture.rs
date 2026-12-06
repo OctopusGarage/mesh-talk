@@ -5,6 +5,56 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+#[tokio::test]
+async fn group_voice_relay_call_checks_membership_at_both_sites() {
+    with_sites(false, None, async |[host, guest], _| {
+        let group = host.install_voice_group_for_test(&guest, true);
+        let absent_at_guest = host.install_voice_group_for_test(&guest, false);
+        let packet = |group: ConversationId, kind: &str| {
+            serde_json::json!({
+                "protocol": "group-voice-1", "group": hex::encode(group.as_bytes()),
+                "meeting": "live-test", "kind": kind,
+            })
+            .to_string()
+            .into_bytes()
+        };
+        let mut guest_inbox = guest.take_call_signal_receiver().unwrap();
+        let mut host_inbox = host.take_call_signal_receiver().unwrap();
+        let target = guest.user_id();
+        assert!(
+            host.send_call_signal(&target, &packet(ConversationId::new([99; 32]), "announce"))
+                .await
+                .is_err()
+        );
+        assert!(
+            host.send_call_signal(&target, &packet(group, "unknown"))
+                .await
+                .is_err()
+        );
+        host.send_call_signal(&target, &packet(absent_at_guest, "announce"))
+            .await
+            .unwrap();
+        guest.refresh_bridge_directory().await;
+        assert!(guest_inbox.try_recv().is_err());
+        for kind in ["announce", "leave"] {
+            let payload = packet(group, kind);
+            host.send_call_signal(&target, &payload).await.unwrap();
+            guest.refresh_bridge_directory().await;
+            let received = guest_inbox.try_recv().unwrap();
+            assert_eq!((received.from, received.payload), (host.user_id(), payload));
+        }
+        let join = packet(group, "join");
+        guest
+            .send_call_signal(&host.user_id(), &join)
+            .await
+            .unwrap();
+        host.refresh_bridge_directory().await;
+        let received = host_inbox.try_recv().unwrap();
+        assert_eq!((received.from, received.payload), (guest.user_id(), join));
+    })
+    .await;
+}
+
 #[derive(Deserialize)]
 pub(super) struct TurnSite {
     url: String,
@@ -251,6 +301,12 @@ pub(super) async fn with_sites(
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    CreateGroup,
+    Member {
+        site: usize,
+        group: String,
+        device: String,
+    },
     Ice {
         site: usize,
     },
@@ -289,6 +345,23 @@ async fn serve_browser(nodes: [Arc<Node>; 2], offices: [String; 2]) {
     let mut input = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = input.next_line().await.unwrap() {
         match serde_json::from_str::<Request>(&line).unwrap() {
+            Request::CreateGroup => {
+                let group = nodes[0].install_voice_group_for_test(&nodes[1], true);
+                reply(json!(hex::encode(group.as_bytes())));
+            }
+            Request::Member {
+                site,
+                group,
+                device,
+            } => {
+                let mut id = [0; 32];
+                hex::decode_to_slice(group, &mut id).unwrap();
+                reply(json!(
+                    nodes[site]
+                        .group_voice_member(ConversationId::new(id), &device)
+                        .unwrap()
+                ));
+            }
             Request::Ice { site } => {
                 let servers = nodes[site]
                     .call_turn_credentials(&offices[site])

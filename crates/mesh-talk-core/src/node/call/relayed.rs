@@ -98,16 +98,50 @@ pub(in crate::node) struct RelayCallClient {
     seen: HashMap<([u8; 32], [u8; 16]), u64>,
 }
 
-pub(super) fn personal_call(payload: &[u8]) -> bool {
-    serde_json::from_slice::<CallScope<'_>>(payload).is_ok_and(|scope| {
-        scope.protocol.is_none()
-            && scope.group.is_none()
-            && matches!(scope.kind, "offer" | "answer" | "bye" | "ringing")
-    })
+#[derive(Clone, Copy)]
+pub(super) enum RelayScope {
+    Personal,
+    Group(ConversationId),
+}
+
+impl RelayScope {
+    pub(super) fn parse(payload: &[u8]) -> Option<Self> {
+        let scope: CallScope<'_> = serde_json::from_slice(payload).ok()?;
+        match (scope.protocol, scope.group, scope.kind) {
+            (None, None, "offer" | "answer" | "bye" | "ringing") => Some(Self::Personal),
+            (
+                Some("group-voice-1"),
+                Some(group),
+                "announce" | "join" | "ready" | "roster" | "offer" | "answer" | "leave" | "end",
+            ) if scope
+                .meeting
+                .is_some_and(|meeting| !meeting.is_empty() && meeting.len() <= 128) =>
+            {
+                let mut id = [0; 32];
+                hex::decode_to_slice(group, &mut id).ok()?;
+                Some(Self::Group(ConversationId::new(id)))
+            }
+            _ => None,
+        }
+    }
+
+    fn admits(self, node: &Node, peer: &PublicIdentity, proof: Option<&Announce>) -> bool {
+        match self {
+            Self::Personal => node.personal_peer_allowed(peer, proof),
+            Self::Group(group) => proof.is_some_and(|p| {
+                p.public() == *peer
+                    && !p.post_office
+                    && p.account_id().is_some_and(|account| {
+                        node.group_voice_member(group, &peer.user_id())
+                            .is_ok_and(|current| current.as_deref() == Some(account.as_str()))
+                    })
+            }),
+        }
+    }
 }
 
 impl Node {
-    /// Enable device-addressed post-office signaling for one-to-one calls.
+    /// Enable device-addressed post-office signaling for eligible live calls.
     /// Re-negotiate the existing directory lease when local consent changes.
     pub fn set_relay_calls_enabled(&self, enabled: bool) {
         {
@@ -248,15 +282,11 @@ impl Node {
         target: &PeerRecord,
         payload: &[u8],
         directory: u64,
+        scope: RelayScope,
         authorize: &mut (
                  impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send
              ),
     ) -> Result<(), NodeError> {
-        if !personal_call(payload) {
-            return Err(NodeError::InvalidInput(
-                "relay signaling requires a one-to-one call".into(),
-            ));
-        }
         let (offices, proof) = {
             let roster = self.roster.lock().expect("roster lock");
             (
@@ -265,6 +295,13 @@ impl Node {
             )
         };
         let privacy = self.privacy.generation.load(Ordering::Acquire);
+        // Refuse unauthorized submissions locally, before opening an office session.
+        // Recheck after dial at the guarded write below.
+        if !scope.admits(self, &target.public, proof.as_ref()) {
+            return Err(NodeError::Session(SessionError::Transport(
+                TransportError::AdmissionDenied,
+            )));
+        }
         let sealed = seal(&self.identity, &target.public, self.expiry_now(), payload)?;
         let request = relay_call::submit(&target.public, &sealed);
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
@@ -282,7 +319,7 @@ impl Node {
                         if self.privacy.generation.load(Ordering::Acquire) != privacy
                             || self.bridge_generation.load(Ordering::Acquire) != directory
                             || self.call_office_endpoint(target, Some(&relay)) != Some(relay.addr)
-                            || !self.personal_peer_allowed(&target.public, proof.as_ref())
+                            || !scope.admits(self, &target.public, proof.as_ref())
                             || !self.known_account_allowed(&target.public)
                         {
                             return Err(crate::transport::TransportError::AdmissionDenied);
@@ -413,7 +450,9 @@ impl Node {
         let Some(body) = open(&self.identity, sender, sealed, since, now) else {
             return;
         };
-        if !personal_call(&body.payload) || !self.personal_peer_allowed(sender, Some(&proof)) {
+        if !RelayScope::parse(&body.payload)
+            .is_some_and(|scope| scope.admits(self, sender, Some(&proof)))
+        {
             return;
         }
         let mut state = self.relay_calls.lock().expect("relay calls lock");
