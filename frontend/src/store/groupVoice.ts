@@ -108,6 +108,16 @@ export const useGroupVoice = create<State>(() => ({
 }));
 let session: Session | null = null;
 let generation = 0;
+// Closing the carrier's own audio cannot revoke a host withdrawal already in flight.
+let closingCarrier: {
+  group: string;
+  meeting: string;
+  host: string;
+  self: string;
+  owner: string;
+  targets: Set<string>;
+  expires: number;
+} | null = null;
 // An authenticated withdrawal can arrive while membership IPC is still pending.
 const pendingInvites = new Map<string, symbol>();
 const inviteKey = (group: string, host: string, meeting: string) =>
@@ -195,6 +205,7 @@ async function send(
             group,
             meeting,
             kind: "via",
+            ...(kind === "end" ? { ending: true } : {}),
             origin: room.self,
             target: to,
             sealed,
@@ -240,6 +251,7 @@ async function carryNegotiation(
         inner &&
         inner.group === packet.group &&
         inner.meeting === packet.meeting &&
+        (!packet.ending || inner.kind === "end") &&
         carriable(inner.kind)
       )
         await applyPacket(inner, origin, room.self);
@@ -397,6 +409,7 @@ function closeLeg(room: Session, device: string) {
 export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
   const room = session;
   generation++;
+  closingCarrier = null;
   pendingInvites.clear();
   session = null;
   if (room) {
@@ -473,6 +486,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
     legs: new Map(),
     expected: new Map(),
   };
+  closingCarrier = null;
   session = room;
   useGroupVoice.setState({
     active: { group: invite.group, host: invite.host === self, joining: true },
@@ -1168,6 +1182,34 @@ async function applyAnswer(
 async function applyPacket(packet: Packet, from: string, self: string) {
   if (!self || from === self || !useSettings.getState().callsEnabled) return;
   const room = session;
+  const closing = closingCarrier;
+  if (
+    !room &&
+    packet.kind === "via" &&
+    packet.ending &&
+    closing &&
+    Date.now() < closing.expires &&
+    self === closing.self &&
+    closing.group === packet.group &&
+    closing.meeting === packet.meeting &&
+    from === closing.host &&
+    packet.origin === from &&
+    packet.target !== self &&
+    useAuth.getState().user?.id === closing.owner &&
+    closing.targets.delete(packet.target)
+  ) {
+    if (
+      (await member(packet.group, packet.target)) &&
+      closingCarrier === closing &&
+      Date.now() < closing.expires &&
+      useAuth.getState().user?.id === closing.owner
+    )
+      await calls.signal(
+        packet.target,
+        JSON.stringify({ protocol: PROTOCOL, ...packet }),
+      );
+    return;
+  }
   if (
     packet.kind === "via" &&
     !room &&
@@ -1247,7 +1289,18 @@ async function applyPacket(packet: Packet, from: string, self: string) {
   const host = room.invite.host;
   switch (packet.kind) {
     case "end":
-      if (from === host) stopGroupVoice();
+      if (from === host) {
+        stopGroupVoice();
+        closingCarrier = {
+          group: packet.group,
+          meeting: packet.meeting,
+          host,
+          self,
+          owner: room.owner,
+          targets: new Set([...room.roster.keys(), ...room.referrals]),
+          expires: Date.now() + 8000,
+        };
+      }
       return;
     case "ready":
       if (self === host) room.confirm?.(from, packet.revision);

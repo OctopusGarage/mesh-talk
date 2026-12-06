@@ -9,6 +9,7 @@ import {
   parseGroupVoice,
   useGroupVoice,
 } from "./groupVoice";
+import { useAuth } from "./auth";
 import { useSettings } from "./settings";
 import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -233,6 +234,45 @@ describe("group voice lifecycle", () => {
     expect(sent().some((item) => item.packet?.kind === "offer")).toBe(false);
     await vi.advanceTimersByTimeAsync(4000);
     expect(sent().some((item) => item.packet?.kind === "offer")).toBe(true);
+  });
+
+  it("forwards a late host withdrawal once per admitted target after releasing the microphone", async () => {
+    const original = useAuth.getState().user;
+    useAuth.setState({
+      user: { id: "owner", username: "carrier", display_name: "Carrier" },
+    });
+    try {
+      await joinGroupVoice(invite(), "local", "owner", ["leaf", "late"]);
+      signal("host", "roster", {
+        devices: ["host", "local", "leaf"],
+        revision: 1,
+      });
+      await flush();
+      signal("host", "end");
+      await flush();
+      expect(track.stop).toHaveBeenCalledOnce();
+      const withdrawal = {
+        origin: "host",
+        target: "leaf",
+        sealed: "opaque",
+        ending: true,
+      };
+      signal("stranger", "via", withdrawal);
+      signal("host", "via", { ...withdrawal, target: "outsider" });
+      signal("host", "via", withdrawal);
+      signal("host", "via", withdrawal);
+      await flush();
+      await vi.advanceTimersByTimeAsync(8100);
+      signal("host", "via", { ...withdrawal, target: "late" });
+      await flush();
+      expect(
+        sent()
+          .filter((x) => x.packet?.kind === "via")
+          .map((x) => x.to),
+      ).toEqual(["leaf"]);
+    } finally {
+      useAuth.setState({ user: original });
+    }
   });
 
   it("carries sealed negotiation through the host only after the endpoint send fails", async () => {

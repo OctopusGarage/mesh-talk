@@ -478,6 +478,8 @@ for (const count of [2, 3])
   }) => {
     const turn = process.env.MESH_TALK_GROUP_TEST_TURN_URL;
     const memberPath = count === 3 && !!process.env.MESH_TALK_GROUP_MEMBER_HOST;
+    const leafHost = memberPath && !!process.env.MESH_TALK_GROUP_LEAF_HOST;
+    const hostIndex = leafHost ? 1 : 0;
     const binary =
       count === 2
         ? process.env.MESH_TALK_GROUP_SDK_HOST
@@ -727,16 +729,20 @@ for (const count of [2, 3])
               await import(path)
             ).mountGroupVoice(self, peers, group);
           },
-          { self: ids[index], peers, group },
+          {
+            self: ids[index],
+            peers: leafHost && index !== 0 ? [ids[0]] : peers,
+            group,
+          },
         );
       }
-      await pages[0]
+      await pages[hostIndex]
         .getByRole("button", { name: /groupVoice.start|Start group voice/i })
         .click();
-      await expect(pages[0].getByRole("status")).toContainText(
+      await expect(pages[hostIndex].getByRole("status")).toContainText(
         /groupVoice.waiting|Waiting for others/i,
       );
-      for (const joiner of pages.slice(1)) {
+      for (const joiner of pages.filter((_, index) => index !== hostIndex)) {
         await joiner
           .getByRole("button", { name: /groupVoice.join|Join group voice/i })
           .click();
@@ -775,7 +781,11 @@ for (const count of [2, 3])
               remoteType: "relay",
               dtls: true,
             });
-          if (memberPath && pages.indexOf(page) > 0 && leg === 1) {
+          if (
+            memberPath &&
+            pages.indexOf(page) > 0 &&
+            leg === (leafHost && page === pages[2] ? 0 : 1)
+          ) {
             await expect
               .poll(
                 async () => mappedPorts.has(Number((await stats()).remotePort)),
@@ -846,7 +856,7 @@ for (const count of [2, 3])
         const previousPorts = new Set(mappedPorts);
         await pages[2].evaluate(
           (index) => window.__callMediaHarness.failConnection(index),
-          other,
+          leafHost ? 0 : other,
         );
         for (const [page, index] of [
           [pages[2], 2],
@@ -880,7 +890,7 @@ for (const count of [2, 3])
             .toBeGreaterThan(previous);
         }
       }
-      await pages[0]
+      await pages[hostIndex]
         .getByRole("button", { name: /groupVoice.end|End meeting/i })
         .click();
       for (const page of pages) {

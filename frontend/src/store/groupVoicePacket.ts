@@ -44,7 +44,13 @@ export type Packet = {
       revision: number;
     }
   | { kind: "introduce"; devices: string[] }
-  | { kind: "via"; origin: string; target: string; sealed: string }
+  | {
+      kind: "via";
+      origin: string;
+      target: string;
+      sealed: string;
+      ending?: true;
+    }
   | { kind: "repair"; connection: string; revision: number }
   | { kind: "ready"; revision: number }
   | { kind: "roster"; devices: string[]; revision: number }
@@ -81,6 +87,7 @@ export function parseGroupVoice(raw: string): Packet | null {
       origin,
       target,
       sealed,
+      ending,
     } = value as Record<string, unknown>;
     const validId = (id: unknown): id is string =>
       typeof id === "string" && id.length > 0 && id.length <= 128;
@@ -134,7 +141,15 @@ export function parseGroupVoice(raw: string): Packet | null {
           typeof sealed === "string" &&
           sealed.length > 0 &&
           sealed.length <= 65536
-          ? { group, meeting, kind, origin, target, sealed }
+          ? {
+              group,
+              meeting,
+              kind,
+              origin,
+              target,
+              sealed,
+              ...(ending === true ? { ending } : {}),
+            }
           : null;
       case "announce":
       case "join":
