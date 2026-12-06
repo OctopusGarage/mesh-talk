@@ -97,6 +97,7 @@ export function useConversationViewport(
   );
   const userInteractionUntil = useRef(0);
   const pendingUserAnchor = useRef(false);
+  const wheelDirection = useRef(0);
   const pendingScrollIntent = useRef(false);
   const stationaryMediaAnchor = useRef(false);
   const initialList = useRef<{
@@ -136,26 +137,34 @@ export function useConversationViewport(
       });
     else scroller.scrollTop = top;
   }, [key, exactSearch]);
-  const restoreVisibleAnchor = useCallback(() => {
-    const scroller = scrollerRef.current;
-    const anchor = anchors.current.get(key);
-    if (!scroller || !anchor || pendingScrollIntent.current) return;
-    const bounds = scroller.getBoundingClientRect();
-    const row = [
-      ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
-    ].find((element) => element.dataset.messageId === anchor.id);
-    if (!row) return;
-    const delta = row.getBoundingClientRect().top - bounds.top - anchor.offset;
-    if (Math.abs(delta) > 0.5) {
-      // This movement belongs to layout restoration, not the previous gesture.
-      // Its delayed scroll event must not replace the retained reader anchor.
-      userInteractionUntil.current = 0;
-      scroller.scrollTop += delta;
-    }
-    anchor.viewportTop = bounds.top;
-    anchor.viewportHeight = bounds.bottom - bounds.top;
-    exactScrollPositions.current.set(key, scroller.scrollTop);
-  }, [key]);
+  const restoreVisibleAnchor = useCallback(
+    (wheelStep = 0) => {
+      const scroller = scrollerRef.current;
+      const anchor = anchors.current.get(key);
+      if (!scroller || !anchor || (!wheelStep && pendingScrollIntent.current))
+        return;
+      const bounds = scroller.getBoundingClientRect();
+      const row = [
+        ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
+      ].find((element) => element.dataset.messageId === anchor.id);
+      if (!row) return;
+      const delta =
+        row.getBoundingClientRect().top - bounds.top - anchor.offset;
+      // The row moves opposite the wheel delta. Preserve forward progress,
+      // but do not adopt a virtualizer correction that reverses the gesture.
+      if (wheelStep && delta * wheelStep <= 0) return;
+      if (Math.abs(delta) > 0.5) {
+        // This movement belongs to layout restoration, not the previous gesture.
+        // Its delayed scroll event must not replace the retained reader anchor.
+        if (!wheelStep) userInteractionUntil.current = 0;
+        scroller.scrollTop += delta;
+      }
+      anchor.viewportTop = bounds.top;
+      anchor.viewportHeight = bounds.bottom - bounds.top;
+      exactScrollPositions.current.set(key, scroller.scrollTop);
+    },
+    [key],
+  );
   const viewedRef = useRef(onViewed);
   viewedRef.current = onViewed;
   const measureRows = useCallback(
@@ -519,7 +528,11 @@ export function useConversationViewport(
     scrollerRef(element: HTMLElement | Window | null) {
       scrollerRef.current = element instanceof HTMLElement ? element : null;
     },
-    stopRestoring() {
+    stopRestoring(event?: React.SyntheticEvent) {
+      wheelDirection.current =
+        event?.type === "wheel"
+          ? Math.sign((event as React.WheelEvent).deltaY)
+          : 0;
       // Input arrives before the virtualizer's scrolling notification. Keep
       // decode deferred across that gap and short pauses within one gesture.
       setUserGestureActive(true);
@@ -641,6 +654,8 @@ export function useConversationViewport(
       // Restore before observing rows when the viewport changed under the reader.
       if (geometryChanged || (!userScrolling && anchor)) restoreVisibleAnchor();
       if (userScrolling && !geometryChanged) {
+        if (anchor && wheelDirection.current)
+          restoreVisibleAnchor(wheelDirection.current);
         anchors.current.delete(key);
         pendingUserAnchor.current = true;
       }
