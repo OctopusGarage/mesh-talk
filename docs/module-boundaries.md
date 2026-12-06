@@ -1696,6 +1696,22 @@ presence semantics. Hostnames reuse encrypted account-document persistence and t
 existing certified sibling transport; public discovery and profiles never carry
 them. See [private account synchronization](network-design-reference.md#g-linking-and-ongoing-account-synchronization).
 
+## Desktop license notices
+
+The About dialog owns a single secondary entry for licenses. It reads the local
+catalog only after navigation, aborts the read when closed, and releases expanded
+text and search state on exit. Startup, idle and ordinary messaging do no notice work.
+
+The Vite desktop notice plugin collects emitted application and worker modules,
+bundled font licenses, the project license and flag artwork sources. Tauri supplies
+the target triple for its pre-build hook. The builder adds normal Cargo dependencies
+for that target and deduplicates original legal texts. Browser-only builds contain
+renderer notices. The five tested macOS, Windows and Linux target manifests
+produced 0.76–0.84 MiB of local JSON (72–81 KiB gzip). This measures the catalog
+independently of installer compression. Keep upstream license files in their packages. When a publisher
+omits a license file, record its source in `frontend/scripts/notices/`. Validate
+target builds and the offline disclosure flow when changing these boundaries.
+
 ## Windows country flag presentation
 
 `frontend/src/lib/platform.ts` selects the Windows-only country-flag family before
@@ -1704,14 +1720,15 @@ Unicode coverage; `frontend/tailwind.config.js` prepends it to sans, display and
 mono stacks. Native title-bar selection stays independent. macOS and Linux keep
 their existing stacks and do not request the font.
 
-The bundled font's provenance and licenses live in `frontend/src/assets/fonts/`;
-the About dialog exposes artwork attribution and its CC BY 4.0 license link.
+The editable flag sheet and offline font builder live in `scripts/flags/`.
+The bundled font's reference sources and rebuild instructions live in
+[`frontend/src/assets/fonts/NOTICE.md`](../frontend/src/assets/fonts/NOTICE.md).
 Messages, storage, transport, clipboard and composer values retain original Unicode;
 there is no emoji-to-image conversion. Font failure falls back to readable system
 text via `font-display: swap`. New emoji outside the pinned font remain dependent
 on platform coverage; this is not a full cross-platform emoji implementation.
 
-Font work is demand-driven by matching visible glyphs: one 77 KiB-class local asset,
+Font work is demand-driven by matching visible glyphs: one 35 KiB-class local asset,
 no business-data writes, scans, timers or observers, and no per-message retained
 state. Browsers own decoded font lifetime. Platform selection tests and the
 country-flags browser scenario protect selection, local loading, ligature shaping

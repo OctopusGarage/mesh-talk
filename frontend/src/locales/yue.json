@@ -1202,7 +1202,11 @@
     "tagline": "在你的區域網絡中進行的端對端加密點對點通訊。",
     "version": "版本 {{version}}",
     "sourceRepo": "原始碼儲存庫",
-    "license": "授權（MIT）",
+    "license": "授權與聲明",
+    "projectLicense": "項目授權條款（MIT）",
+    "thirdParty": "第三方聲明",
+    "filter": "篩選元件",
+    "noMatches": "冇符合嘅元件。",
     "updates": {
       "title": "更新",
       "manual": "檢查所選渠道嘅新版本。由你決定幾時下載同安裝。",
