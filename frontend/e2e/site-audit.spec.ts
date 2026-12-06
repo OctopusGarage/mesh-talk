@@ -33,7 +33,7 @@ for (const width of [320, 390, 721, 1280]) {
     await page.goto(site);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(
-      page.getByRole("heading", { name: "Across LANs, when you choose." }),
+      page.getByRole("heading", { name: "Chat across subnets and offices" }),
     ).toBeVisible();
     await expect(page.locator(".marketplace-grid img")).toHaveCount(3);
     for (const image of await page
@@ -257,7 +257,7 @@ test("unknown Pages routes offer working recovery paths without JavaScript", asy
     ).toHaveAttribute("href", "/mesh-talk/help/index.html");
     await page.getByRole("link", { name: "Back to home", exact: true }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      "Your conversations.On your terms.",
+      "Serverless LAN chat Decentralized. Encrypted.",
     );
   } finally {
     await context.close();

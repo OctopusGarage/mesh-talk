@@ -7,7 +7,7 @@ import { requiredBrowserPaths } from "../evals/browser-report.mjs";
 const complete = () => ({ stats: { expected: 1, unexpected: 0, skipped: 0, flaky: 0 }, errors: [], suites: [{ title: "portable-core.spec.ts", specs: [{ id: "fixture-id", title: "fixture case", ok: true, tests: [{ projectName: "chromium", status: "expected", results: [{ status: "passed", attachments: ["portable-browser-evidence", "portable-browser-screenshot", "trace"].map(name => ({ name, path: `/tmp/evidence/${name}` })) }] }] }] }] });
 test("portable matrix requires existing receipt and media cases in both tiers", async () => {
   const { requiredBrowserPaths } = await import("../evals/browser-report.mjs");
-  for (const [tier, count] of [["core", 105], ["extended", 106]]) {
+  for (const [tier, count] of [["core", 106], ["extended", 107]]) {
     const paths = requiredBrowserPaths(tier);
     assert.equal(paths.length, count);
     assert.ok(paths.some(path => path[0] === "browser-error-evidence.spec.ts" && path[1] === "browser evidence retains nested causes and preserves the strict error gate"));
@@ -34,7 +34,7 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "automatic-delivery.spec.ts" && path[1] === "delivery recovery survives its receipt and returns focus safely, then retires on logout"));
     assert.equal(paths.filter(path => path[0] === "media-recovery.spec.ts").length, 1);
     assert.equal(paths.filter(path => path[0] === "media-lifecycle.spec.ts").length, 4);
-    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 15);
+    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 16);
     assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "legacy decode preserves the first visible message while reading history"));
     for (const metadata of ["dimensioned", "legacy"]) {
       assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === `scrolling upward through cold mixed ${metadata} image rows keeps visible messages moving in the gesture direction`));

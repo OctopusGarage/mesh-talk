@@ -185,6 +185,13 @@ make the marketplace and installation guide discoverable without making appearan
 the product's main story. Captures use deterministic demo data and must load all
 avatars and messages before publication. The public footer credits OctopusGarage.
 
+The landing page, repository introduction and public help overview identify
+Mesh-Talk as an open-source, decentralized LAN messenger. Put encrypted chat
+and file sharing, offline LAN operation and routed cross-subnet messaging in
+the opening copy. Explain optional post-office custody and authorized group
+history recovery in their own sections. The public help catalog supplies the
+summary used by the generated SoftwareApplication metadata and root AI index.
+
 The shared [language owner](../site/i18n.js) provides English, Simplified Chinese,
 Traditional Chinese, Japanese, Spanish, Cantonese, Portuguese and Korean
 via complete local JSON

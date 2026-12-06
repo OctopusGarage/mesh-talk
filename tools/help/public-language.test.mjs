@@ -42,8 +42,8 @@ test("public translations cover the complete English contract and preserve place
     );
     if (language !== "en")
       assert.notEqual(
-        messages["Your conversations."],
-        english["Your conversations."],
+        messages["Serverless LAN chat"],
+        english["Serverless LAN chat"],
       );
   }
 });

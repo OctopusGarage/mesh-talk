@@ -191,6 +191,9 @@ test("installs a verified marketplace download", async ({ page }) => {
   ).toBeVisible();
   await manager.getByRole("button", { name: "Remove Football stars" }).click();
   await manager.getByRole("button", { name: "Install", exact: true }).click();
+  await expect(
+    manager.getByRole("button", { name: "Reinstall", exact: true }),
+  ).toBeEnabled();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Football", exact: true }),

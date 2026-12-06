@@ -473,21 +473,26 @@ async fn native_login_persistence_keeps_auth_order_after_cancellation_and_rechec
 }
 
 async fn start(root: &Path, owner: &str, name: &str, password: &str) -> NodeRuntime {
-    // Bind once: the runtime retains the OS-assigned discovery endpoint.
-    NodeRuntime::start(
-        root,
-        owner,
-        name,
+    use mesh_talk_core::node::{RuntimeConfig, RuntimeStartup};
+
+    // The fixture sends one unicast challenge. Keep its exact loopback endpoint
+    // through launch instead of sharing a wildcard LAN discovery socket.
+    let socket = tokio::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let startup = RuntimeStartup::bounded(RuntimeConfig {
+        base_dir: root,
+        account_id: owner,
+        display_name: name,
         password,
-        0,
-        |_| {},
-        |_| {},
-        |_| {},
-        |_| {},
-        |_| {},
-    )
-    .await
-    .unwrap()
+        discovery_port: socket.local_addr().unwrap().port(),
+        post_office_enabled: true,
+        candidate_source: None,
+    })
+    .with_discovery_socket(socket);
+    NodeRuntime::start_owned(startup, |_| Ok(()), |launch| launch(name))
+        .await
+        .unwrap()
 }
 
 async fn initialize(fixture: &Fixture) -> AccountAccessSnapshot {
@@ -517,7 +522,10 @@ async fn discover(source: &NodeRuntime, target: &NodeRuntime) -> std::io::Result
                 .cached_peer_snapshot_async()
                 .await?
                 .iter()
-                .any(|peer| peer.public.user_id() == source.user_id())
+                .any(|peer| {
+                    peer.public.user_id() == source.user_id()
+                        && peer.account_id.as_deref() == Some(source.account_id())
+                })
             {
                 return Ok(());
             }
@@ -539,6 +547,18 @@ async fn discovery_fixture_reports_peer_cache_failure_before_its_deadline() {
     let target = Fixture::new("discovery-target", "target-password").await;
     let source_guard = source.node.0.read().await;
     let target_guard = target.node.0.read().await;
+    // Linux permits another reusable wildcard socket to bind the same port
+    // as a multicast listener, splitting unicast traffic across both sockets.
+    #[cfg(target_os = "linux")]
+    for runtime in [&source_guard, &target_guard] {
+        let port = runtime.as_ref().unwrap().discovery_port();
+        assert_eq!(
+            mesh_talk_core::transport::net::discovery_socket(port)
+                .expect_err("the fixture must own its loopback discovery port")
+                .kind(),
+            std::io::ErrorKind::AddrInUse,
+        );
+    }
     let cache = target
         .root
         .path()
