@@ -1884,20 +1884,32 @@
     "collapse": "Contraer código"
   },
   "totp": {
+    "retryCode": "Prueba con el código actual de tu autenticador. Si la configuración ha caducado, cancela y vuelve a empezar.",
+    "addApp": "Añadir un autenticador",
+    "saveCodes": "Guardar códigos de recuperación",
+    "verify": "Verificar y activar",
+    "scan": "Abre Ente Auth, Google Authenticator u otra aplicación de autenticación en tu teléfono. Elige añadir una cuenta y escanear un código QR. Apunta al código de abajo y continúa cuando veas Mesh-Talk con seis dígitos.",
+    "download": "Descargar códigos (.txt)",
+    "saved": "Códigos guardados.",
+    "sixDigits": "Código de seis dígitos de la aplicación",
+    "back": "Atrás",
+    "next": "Continuar",
     "title": "Autenticación de dos factores de la cuenta",
     "scope": "Desactivada por defecto. Configúrala una vez para la cuenta y sus dispositivos de confianza. Los dispositivos sin conexión reciben cambios al reconectarse. No protege todas las acciones sensibles.",
     "on": "Activada localmente",
     "off": "Desactivada",
     "failed": "No se pudo completar la acción. Si falló la confirmación, reinicia la configuración con un código nuevo.",
     "pending": "Guardado localmente. La sincronización de la cuenta está pendiente; reintenta la publicación.",
-    "seed": "Clave de configuración manual",
-    "recovery": "Guarda estos códigos de recuperación de un solo uso en un lugar seguro. Solo se muestran durante la configuración.",
+    "seed": "¿No puedes escanearlo? Usa una clave de configuración",
+    "recovery": "Si pierdes el acceso a tu aplicación de autenticación, podrás iniciar sesión con uno de estos códigos. Guárdalos en un lugar seguro. Cada código sirve una sola vez.",
     "ack": "He guardado mis códigos de recuperación.",
     "code": "Código del autenticador o de recuperación",
     "confirm": "Confirmar configuración",
     "disable": "Desactivar",
     "enable": "Configurar",
     "required": "Introduce el código de seis dígitos del autenticador o un código de recuperación.",
-    "invalid": "Código inválido o ya usado. Prueba uno nuevo."
+    "invalid": "Código inválido o ya usado. Prueba uno nuevo.",
+    "manualHelp": "En la aplicación, elige la entrada manual, escribe Mesh-Talk como nombre y pega la clave de abajo. Si te pide un tipo, elige basado en tiempo (TOTP).",
+    "codeHelp": "Abre la entrada Mesh-Talk que acabas de añadir y escribe aquí los seis dígitos que muestra. Si cambian, usa el código nuevo."
   }
 }

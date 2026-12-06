@@ -9,6 +9,10 @@ it("reads status without secrets and routes mutations through native reauthentic
   expect(invoke).toHaveBeenCalledWith("account_totp_status", {
     owner: "owner",
   });
+  await accountTotp.saveRecovery("owner");
+  expect(invoke).toHaveBeenLastCalledWith("account_totp_save_recovery", {
+    owner: "owner",
+  });
   await accountTotp.confirm("owner", "123456");
   expect(invokeSensitive).toHaveBeenCalledWith("account_totp_confirm", {
     owner: "owner",

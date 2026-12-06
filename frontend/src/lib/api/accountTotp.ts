@@ -16,6 +16,8 @@ export interface TotpMutation {
 export const accountTotp = {
   status: (owner: string) =>
     invoke<TotpStatus>("account_totp_status", { owner }),
+  saveRecovery: (owner: string) =>
+    invoke<boolean>("account_totp_save_recovery", { owner }),
   begin: (owner: string) =>
     invokeSensitive<TotpSetup>("account_totp_begin", { owner }),
   confirm: (owner: string, code: string) =>

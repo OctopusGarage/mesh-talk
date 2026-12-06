@@ -1,3 +1,4 @@
+import zhHans from "../src/locales/zh-Hans.json" with { type: "json" };
 import type { Page } from "@playwright/test";
 import { test, expect } from "./tauri-mock";
 import { enterChat } from "./helpers/session";
@@ -454,3 +455,85 @@ for (const viewport of [
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(viewport.width);
   });
 }
+
+test("recovery codes fit their rows at supported settings widths", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const ipc = Reflect.get(window, "__TAURI_INTERNALS__");
+    const original = ipc.invoke.bind(ipc);
+    ipc.invoke = (command: string, args: unknown) => {
+      if (command === "account_totp_status")
+        return Promise.resolve({
+          enabled: false,
+          generation: 0,
+          recovery_remaining: 0,
+        });
+      if (command === "account_totp_begin")
+        return Promise.resolve({
+          otpauth_uri: "otpauth://totp/test?secret=TEST",
+          manual_seed: "TEST",
+          recovery_codes: Array.from({ length: 10 }, (_, i) =>
+            i.toString(16).padStart(64, "a"),
+          ),
+        });
+      return original(command, args);
+    };
+  });
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await selectSettingsCategory(page, "appearance");
+  await page.getByTestId("settings-language-select").selectOption("zh-Hans");
+  await selectSettingsCategory(page, "privacy");
+  const panel = page.getByTestId("settings-page-privacy");
+  await panel
+    .getByRole("button", { name: zhHans.totp.enable, exact: true })
+    .click();
+  await expect(
+    panel.getByText(zhHans.totp.scan, { exact: true }),
+  ).toBeVisible();
+  await panel.getByText(zhHans.totp.seed, { exact: true }).click();
+  await expect(
+    panel.getByText(zhHans.totp.manualHelp, { exact: true }),
+  ).toBeVisible();
+  await panel
+    .getByRole("button", { name: zhHans.totp.next, exact: true })
+    .click();
+  await expect(
+    panel.getByText(zhHans.totp.recovery, { exact: true }),
+  ).toBeVisible();
+  const rows = panel
+    .getByRole("listitem")
+    .filter({ hasText: /^[a-f0-9]{64}$/ });
+  await expect(rows).toHaveCount(10);
+  for (const width of [760, 1040, 1440]) {
+    await page.setViewportSize({ width, height: 720 });
+    expect(
+      await rows.evaluateAll((elements) =>
+        elements.every((element, i) => {
+          const row = element.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(element);
+          return (
+            Array.from(text.getClientRects()).every(
+              (rect) =>
+                rect.left >= row.left - 1 && rect.right <= row.right + 1,
+            ) &&
+            (i === 0 ||
+              elements[i - 1].getBoundingClientRect().bottom <= row.top + 1)
+          );
+        }),
+      ),
+    ).toBe(true);
+    const content = page.locator("#settings-category-panel");
+    expect(
+      await content.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+  }
+  await panel
+    .getByRole("button", { name: zhHans.totp.ack, exact: true })
+    .click();
+  await expect(
+    panel.getByRole("textbox", { name: zhHans.totp.sixDigits }),
+  ).toHaveAccessibleDescription(zhHans.totp.codeHelp);
+});

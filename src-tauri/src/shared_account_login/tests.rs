@@ -1410,6 +1410,75 @@ async fn explicit_joiner_category_choices_override_source_full_sync_default() {
 }
 
 #[tokio::test]
+async fn actual_totp_recovery_export_checks_enrollment_after_picker_and_writes_only_codes() {
+    use crate::account_security::{mutate, save_pending_recovery};
+    let fixture = Fixture::new("totp-export", "private-password").await;
+    let owner = fixture.admission.lease().owner().to_owned();
+    let save = |picker: Picker| {
+        save_pending_recovery(
+            owner.clone(),
+            fixture.app.clone(),
+            fixture.node.clone(),
+            picker,
+        )
+    };
+    type Picker = Box<dyn FnOnce() -> Option<tauri_plugin_dialog::FilePath> + Send>;
+    use tauri::Manager;
+    let shell = tauri::test::mock_builder()
+        .manage(fixture.app.clone())
+        .manage(fixture.node.clone())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let unavailable = crate::account_security::account_totp_save_recovery(
+        owner.clone(),
+        shell.handle().clone(),
+        shell.state(),
+        shell.state(),
+    )
+    .await
+    .unwrap_err();
+    assert!(unavailable.to_string().contains("Enrollment expired"));
+    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
+    let setup = mutate(
+        owner.clone(),
+        None,
+        None,
+        0,
+        fixture.app.clone(),
+        fixture.node.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(!save(Box::new(|| None)).await.unwrap());
+    let output = fixture.root.path().join("recovery.txt");
+    let choose = || {
+        let path = output.clone();
+        Box::new(move || Some(path.into())) as Picker
+    };
+    let missing = fixture.root.path().join("missing").join("codes.txt");
+    assert!(save(Box::new(move || Some(missing.into()))).await.is_err());
+    assert!(!output.exists());
+    assert!(save(choose()).await.unwrap());
+    let text = std::fs::read_to_string(&output).unwrap();
+    let codes: Vec<String> = serde_json::from_value(setup["recovery_codes"].clone()).unwrap();
+    assert_eq!(text.lines().skip(3).collect::<Vec<_>>(), codes);
+    assert!(!text.contains(setup["manual_seed"].as_str().unwrap()));
+    let app = fixture.app.clone();
+    let path = output.clone();
+    std::fs::write(&output, "preserve").unwrap();
+    assert!(
+        save(Box::new(move || {
+            app.session().clear();
+            Some(path.into())
+        }))
+        .await
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(output).unwrap(), "preserve");
+    fixture.stop().await;
+}
+
+#[tokio::test]
 async fn actual_totp_begin_preparation_does_not_block_logout_or_release_stale_secrets() {
     let fixture = Fixture::new("totp-stalled-begin", "private-password").await;
     fixture.app.app_lock().set_identity_verifier(|| Ok(()));

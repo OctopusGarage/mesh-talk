@@ -3129,7 +3129,7 @@
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Optional account TOTP enrollment and login with session-local secrets and explicit publication retry.",
+        "summary": "Guided account TOTP enrollment with authenticator setup, user-selected recovery-code export, confirmation, and explicit publication retry.",
         "guide": "SECURITY.md#optional-account-two-factor-authentication",
         "invariants": [
           {

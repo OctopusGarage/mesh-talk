@@ -64,6 +64,103 @@ pub struct Setup {
     pub otpauth_uri: String,
     pub recovery_codes: Vec<String>,
 }
+#[tauri::command]
+pub async fn account_totp_save_recovery<R: tauri::Runtime>(
+    owner: String,
+    handle: tauri::AppHandle<R>,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<bool, CommandError> {
+    use tauri_plugin_dialog::DialogExt;
+    save_pending_recovery(
+        owner,
+        app.inner().clone(),
+        node.inner().clone(),
+        move || {
+            handle
+                .dialog()
+                .file()
+                .set_file_name("mesh-talk-recovery-codes.txt")
+                .add_filter("Text", &["txt"])
+                .blocking_save_file()
+        },
+    )
+    .await
+}
+
+pub(crate) async fn save_pending_recovery(
+    owner: String,
+    app: AppState,
+    node: NodeState,
+    choose: impl FnOnce() -> Option<tauri_plugin_dialog::FilePath> + Send + 'static,
+) -> Result<bool, CommandError> {
+    use std::io::Write;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let revision = app.app_lock().authorization_revision()?;
+    tokio::task::spawn_blocking(move || {
+        let pending_id = || {
+            let slot = app
+                .totp_pending
+                .lock()
+                .map_err(|_| CommandError::Internal("Enrollment unavailable".into()))?;
+            slot.as_ref()
+                .filter(|p| {
+                    p.lease == *admission.lease()
+                        && p.revision == revision
+                        && p.expires > std::time::Instant::now()
+                })
+                .map(|p| p.expires)
+                .ok_or_else(|| CommandError::Validation("Enrollment expired".into()))
+        };
+        let enrollment = pending_id()?;
+        let Some(destination) = choose() else {
+            return Ok(false);
+        };
+        let path = destination
+            .into_path()
+            .map_err(|_| CommandError::Validation("Invalid destination".into()))?;
+        let guard = node.0.blocking_read();
+        let runtime = guard.as_ref().ok_or_else(CommandError::not_started)?;
+        let codes = admission.checked_at_lock_revision(runtime, revision, || {
+            let slot = app
+                .totp_pending
+                .lock()
+                .map_err(|_| CommandError::Internal("Enrollment unavailable".into()))?;
+            let p = slot
+                .as_ref()
+                .filter(|p| p.expires == enrollment && p.expires > std::time::Instant::now())
+                .ok_or_else(|| CommandError::Validation("Enrollment expired".into()))?;
+            Ok(p.enrollment.recovery_codes.to_vec())
+        })?;
+        drop(guard);
+        let failure = |_| CommandError::Service("Could not save recovery codes".into());
+        let mut file = tempfile::NamedTempFile::new_in(
+            path.parent()
+                .ok_or_else(|| CommandError::Validation("Invalid destination".into()))?,
+        )
+        .map_err(failure)?;
+        writeln!(
+            file,
+            "Mesh-Talk recovery codes\nKeep these codes private. Each code can be used once.\n\n{}",
+            codes.join("\n")
+        )
+        .map_err(failure)?;
+        file.as_file().sync_all().map_err(failure)?;
+        let _auth = app.auth_operation.blocking_lock();
+        let guard = node.0.blocking_read();
+        let runtime = guard.as_ref().ok_or_else(CommandError::not_started)?;
+        admission.checked_at_lock_revision(runtime, revision, || {
+            if pending_id()? != enrollment {
+                return Err(CommandError::Validation("Enrollment changed".into()));
+            }
+            file.persist(path)
+                .map_err(|_| CommandError::Service("Could not save recovery codes".into()))?;
+            Ok(true)
+        })
+    })
+    .await
+    .map_err(|e| CommandError::Internal(e.to_string()))?
+}
 fn base32(bytes: &[u8]) -> String {
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     let mut out = String::new();
