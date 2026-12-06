@@ -23,6 +23,7 @@ import {
   verifyIdentity,
   archiveProducerAttempt,
   macShardAttempts,
+  linuxExecutionAttempts,
   verifyTargets,
   validateProfilePath,
   verifyLayout,
@@ -858,4 +859,22 @@ test("a failed symbol job drains its sibling and stops admitting binaries", asyn
     events.push("drained");
   }), /symbol failure/);
   assert.deepEqual(events, ["fail", "sibling", "drained"]);
+});
+
+test("Linux partial reruns resolve both default shards and the ignored execution", () => {
+  const env = { GITHUB_RUN_ATTEMPT: "2", MESH_LINUX_PRODUCER_ATTEMPT: "1" };
+  const job = (name, runner_id, run_attempt) => ({
+    name, runner_id, run_attempt, conclusion: "success",
+    started_at: "2026-12-06T11:30:00Z", completed_at: "2026-12-06T11:40:00Z",
+  });
+  const first = job("Linux default tests (1/2) / execute", 1, 2);
+  const second = job("Linux default tests (2/2) / execute", 2, 1);
+  const ignored = job("Linux ignored acceptance / execute", 3, 1);
+  const pages = [{ jobs: [second, ignored] }, { jobs: [
+    first, { ...second, run_attempt: 2 }, { ...ignored, run_attempt: 2 },
+  ] }];
+  assert.deepEqual(linuxExecutionAttempts(pages, env), ["2", "1", "1"]);
+  assert.throws(() => linuxExecutionAttempts(pages, { ...env, MESH_LINUX_PRODUCER_ATTEMPT: "2" }), /predates producer/u);
+  pages[1].jobs[2].conclusion = "failure";
+  assert.throws(() => linuxExecutionAttempts(pages, env), /Unsuccessful latest attempt for Linux ignored acceptance/u);
 });

@@ -615,7 +615,7 @@ async function identity(
       ? archiveProducerAttempt(process.env)
       : profile.name === "macos-remaining"
         ? archiveProducerAttempt(process.env, "MESH_MACOS_PRODUCER_ATTEMPT")
-        : process.env.GITHUB_RUN_ATTEMPT,
+        : archiveProducerAttempt(process.env, "MESH_LINUX_PRODUCER_ATTEMPT"),
   };
 }
 async function list(args, options) {
@@ -1214,7 +1214,7 @@ export async function consume(
     sourceSha: manifest.identity.sourceSha,
     runId: manifest.identity.runId,
     runAttempt: manifest.identity.runAttempt,
-    ...(profile.name === "macos-remaining" ? { executionAttempt: process.env.GITHUB_RUN_ATTEMPT } : {}),
+    ...(profile.name !== "windows" ? { executionAttempt: process.env.GITHUB_RUN_ATTEMPT } : {}),
     shard,
     archiveSha256: manifest.archiveSha256,
     manifestSha256: await fileHash(path.join(directory, "manifest.json")),
@@ -1383,7 +1383,7 @@ export async function collectDefaultArchive(
       "Missing or duplicate consumer shard",
     );
     seen.add(receipt.shard);
-    if (!linux) assert.equal(receipt.executionAttempt, trusted.executionAttempts?.[receipt.shard - 1] ?? trusted.runAttempt, "Wrong shard execution attempt");
+    assert.equal(receipt.executionAttempt, trusted.executionAttempts?.[receipt.shard - 1] ?? trusted.runAttempt, "Wrong shard execution attempt");
     if (linux) {
       const coverage = path.join(output, "coverage.lcov");
       assert.equal(
@@ -1472,7 +1472,17 @@ function requireDigest(value) {
 }
 
 export function macShardAttempts(pages, env) {
-  const producer = Number(archiveProducerAttempt(env, "MESH_MACOS_PRODUCER_ATTEMPT"));
+  const names = archiveProfile("macos-remaining").partitions.map(shard => `macOS remaining tests (${shard}/2)`);
+  return executionAttempts(pages, env, "MESH_MACOS_PRODUCER_ATTEMPT", names);
+}
+
+export function linuxExecutionAttempts(pages, env) {
+  const names = archiveProfile("linux-workspace").partitions.map(shard => `Linux default tests (${shard}/2) / execute`);
+  return executionAttempts(pages, env, "MESH_LINUX_PRODUCER_ATTEMPT", [...names, "Linux ignored acceptance / execute"]);
+}
+
+function executionAttempts(pages, env, producerKey, names) {
+  const producer = Number(archiveProducerAttempt(env, producerKey));
   const current = Number(env.GITHUB_RUN_ATTEMPT);
   assert.ok(Array.isArray(pages) && pages.length > 0, "Expected paginated GitHub jobs");
   const jobs = pages.flatMap(page => {
@@ -1484,8 +1494,7 @@ export function macShardAttempts(pages, env) {
     if (page.total_count !== undefined)
       assert.equal(jobs.length, page.total_count, "Incomplete GitHub jobs response");
   }
-  return archiveProfile("macos-remaining").partitions.map(shard => {
-    const name = `macOS remaining tests (${shard}/2)`;
+  return names.map(name => {
     const candidates = jobs.filter(job => job.name === name);
     assert.ok(candidates.length > 0, `Missing jobs for ${name}`);
     const latest = Math.max(...candidates.map(job => job.run_attempt));
@@ -1509,6 +1518,11 @@ export function macShardAttempts(pages, env) {
 
 async function main(args) {
   const [mode, ...values] = args;
+  if (mode === "resolve-linux-attempts" && values.length === 0) {
+    const [first, second, ignored] = linuxExecutionAttempts(JSON.parse(readFileSync(0, "utf8")), process.env);
+    console.log(`MESH_LINUX_SHARD_1_ATTEMPT=${first}\nMESH_LINUX_SHARD_2_ATTEMPT=${second}\nMESH_LINUX_IGNORED_ATTEMPT=${ignored}`);
+    return;
+  }
   if (mode === "resolve-macos-attempts" && values.length === 0) {
     const attempts = macShardAttempts(JSON.parse(readFileSync(0, "utf8")), process.env);
     attempts.forEach((attempt, index) => console.log(`MESH_MACOS_SHARD_${index + 1}_ATTEMPT=${attempt}`));

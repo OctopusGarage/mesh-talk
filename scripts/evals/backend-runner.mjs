@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { prepareArchive, verifyPreparedArchive, validateLcov, collectDefaultArchive, verifyIdentity, verifyLayout } from "../ci/windows-coverage.mjs";
+import { archiveProducerAttempt, prepareArchive, verifyPreparedArchive, validateLcov, collectDefaultArchive, verifyIdentity, verifyLayout } from "../ci/windows-coverage.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -206,6 +206,7 @@ export function verifyArchivedBackendEvidence(directory, output, trusted) {
   assert.equal(receipt.schema, manifest.schema); assert.equal(receipt.kind, "linux-ignored");
   assert.equal(receipt.channelRedaction, "recognizable-passwords-v1", "Ignored channel redaction contract missing");
   verifyIdentity(manifest.identity, receipt.identity);
+  assert.equal(receipt.executionAttempt, trusted.ignoredExecutionAttempt ?? trusted.runAttempt, "Wrong ignored execution attempt");
   for (const key of ["archiveSha256", "manifestSha256"]) assert.equal(receipt[key], trusted[key]);
   assert.equal(receipt.adapterSha256, executableHash(fileURLToPath(import.meta.url)), "Ignored adapter source changed");
   assert.equal(receipt.featureResolutionSha256, manifest.featureResolutionSha256);
@@ -329,8 +330,8 @@ export async function runArchivedBackend(directory, output, options = {}) {
     assert.ok(!coverageResult.failure && coverageResult.code === 0 && !coverageResult.cleanupUnverified, coverageResult.failure || "Ignored coverage reporting failed");
     const coverage = validateLcov(await readFile(coverageFile, "utf8"));
     await verifyPreparedArchive(prepared);
-    await writeFile(join(output, "receipt.json"), JSON.stringify({ schema: prepared.manifest.schema, kind: "linux-ignored", channelRedaction: "recognizable-passwords-v1", identity: prepared.manifest.identity, archiveSha256: options.archiveSha256, manifestSha256: options.manifestSha256, adapterSha256: executableHash(fileURLToPath(import.meta.url)), featureResolutionSha256: prepared.manifest.featureResolutionSha256, inventoryFiles: prepared.manifest.inventoryFiles, selectedInventorySha256: sha256(await readFile(join(output, "ignored-inventory.json"))), suites: executionSuites, executedTests: plan.reduce((sum, item) => sum + item.expected.length, 0), coverage, coverageSha256: sha256(await readFile(coverageFile)) }, null, 2));
-    verifyArchivedBackendEvidence(directory, output, { ...options, sourceSha: prepared.manifest.identity.sourceSha, runId: prepared.manifest.identity.runId, runAttempt: prepared.manifest.identity.runAttempt });
+    await writeFile(join(output, "receipt.json"), JSON.stringify({ schema: prepared.manifest.schema, kind: "linux-ignored", executionAttempt: process.env.GITHUB_RUN_ATTEMPT, channelRedaction: "recognizable-passwords-v1", identity: prepared.manifest.identity, archiveSha256: options.archiveSha256, manifestSha256: options.manifestSha256, adapterSha256: executableHash(fileURLToPath(import.meta.url)), featureResolutionSha256: prepared.manifest.featureResolutionSha256, inventoryFiles: prepared.manifest.inventoryFiles, selectedInventorySha256: sha256(await readFile(join(output, "ignored-inventory.json"))), suites: executionSuites, executedTests: plan.reduce((sum, item) => sum + item.expected.length, 0), coverage, coverageSha256: sha256(await readFile(coverageFile)) }, null, 2));
+    verifyArchivedBackendEvidence(directory, output, { ...options, sourceSha: prepared.manifest.identity.sourceSha, runId: prepared.manifest.identity.runId, runAttempt: prepared.manifest.identity.runAttempt, ignoredExecutionAttempt: process.env.GITHUB_RUN_ATTEMPT });
   } catch (error) { report.failure = String(error.message); await rm(join(output, "receipt.json"), { force: true }); throw error; }
   finally { report.finishedAt = new Date().toISOString(); await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2)); }
   return report;
@@ -375,7 +376,22 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         await runArchivedBackend(resolve(args[0]), resolve(args[1]), { manifestSha256: args[2], archiveSha256: args[3] });
       } else {
         assert.equal(args.length, 6, "Usage: --collect-linux METADATA_DIR DEFAULT_1_DIR DEFAULT_2_DIR IGNORED_DIR MANIFEST_SHA ARCHIVE_SHA");
-        console.log(JSON.stringify(await collectLinuxWorkspace(resolve(args[0]), args.slice(1, 3).map(value=>resolve(value)), resolve(args[3]), { manifestSha256: args[4], archiveSha256: args[5], sourceSha: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID, runAttempt: process.env.GITHUB_RUN_ATTEMPT, jobResults: { producer: process.env.MESH_LINUX_PRODUCER_RESULT, consumers: process.env.MESH_LINUX_CONSUMERS_RESULT, ignored: process.env.MESH_LINUX_IGNORED_RESULT } })));
+        const trusted = {
+          manifestSha256: args[4],
+          archiveSha256: args[5],
+          sourceSha: process.env.GITHUB_SHA,
+          runId: process.env.GITHUB_RUN_ID,
+          runAttempt: archiveProducerAttempt(process.env, "MESH_LINUX_PRODUCER_ATTEMPT"),
+          executionAttempts: [1, 2].map(shard => process.env[`MESH_LINUX_SHARD_${shard}_ATTEMPT`] ?? process.env.GITHUB_RUN_ATTEMPT),
+          ignoredExecutionAttempt: process.env.MESH_LINUX_IGNORED_ATTEMPT ?? process.env.GITHUB_RUN_ATTEMPT,
+          jobResults: {
+            producer: process.env.MESH_LINUX_PRODUCER_RESULT,
+            consumers: process.env.MESH_LINUX_CONSUMERS_RESULT,
+            ignored: process.env.MESH_LINUX_IGNORED_RESULT,
+          },
+        };
+        const result = await collectLinuxWorkspace(resolve(args[0]), args.slice(1, 3).map(value => resolve(value)), resolve(args[3]), trusted);
+        console.log(JSON.stringify(result));
       }
     } catch(error) { console.error(error.stack); process.exitCode=1; }
   } else if (process.argv[2] === "--build-native" && process.argv.length === 3) {

@@ -832,7 +832,8 @@ test("macOS archives bind transient binaries and shard receipts to their produci
   for (const role of ["binariesId", "metadataId"]) {
     assert.ok(consumers.includes(`artifact-ids: ${"$"}{{ needs.macos-remaining-build.outputs.${role} }}`));
   }
-  assert.ok(collector.includes("node scripts/ci/windows-coverage.mjs resolve-macos-attempts"));
+  assert.ok(collector.includes("ARCHIVE_PLATFORM: macos"));
+  assert.ok(collector.includes("run: *resolve_archive_attempts"));
   for (const shard of [1, 2]) assert.ok(collector.includes(`env.MESH_MACOS_SHARD_${shard}_ATTEMPT || github.run_attempt`));
   assert.equal((collector.match(/uses: actions\/download-artifact@/gu) ?? []).length, 3);
 });
@@ -1003,10 +1004,25 @@ test("macOS native notification coverage is appended once after defaults and bef
   assert.match(native, /--test-concurrency=1 [^\n]*scripts\/ci\/notification-native\.test\.mjs/u);
 });
 
-test("Linux archive consumers reuse the producer's pinned tools across consumer attempts", () => {
+test("Linux archive consumers bind tools, binaries, metadata and receipts to their producing attempts", () => {
   const producer = read("ci.yml");
   const consumer = read("linux-workspace-consumer.yml");
   assert.match(producer, /toolsArtifactId: \$\{\{ steps\.validation_tools\.outputs\.artifact-id \}\}/u);
+  const aggregate = workflowJob(producer, "checks-linux");
+  for (const id of ["binaries", "metadata"]) {
+    assert.ok(workflowJob(producer, "checks").includes(`${id}Id: \${{ steps.linux_${id}.outputs.artifact-id }}`));
+    for (const caller of ["linux-default-tests", "linux-ignored-tests"]) {
+      assert.ok(workflowJob(producer, caller).includes(`${id}_id: \${{ needs.checks.outputs.${id}Id }}`));
+      assert.ok(workflowJob(producer, caller).includes("producer_attempt: ${{ needs.checks.outputs.producerAttempt }}"));
+    }
+    assert.ok(consumer.includes(`artifact-ids: \${{ inputs.${id}_id }}`));
+  }
+  assert.ok(consumer.includes("MESH_LINUX_PRODUCER_ATTEMPT: ${{ inputs.producer_attempt }}"));
+  assert.ok(aggregate.includes("artifact-ids: ${{ needs.checks.outputs.metadataId }}"));
+  assert.ok(aggregate.includes("ARCHIVE_PLATFORM: linux"));
+  for (const role of ["SHARD_1", "SHARD_2", "IGNORED"]) {
+    assert.ok(aggregate.includes(`env.MESH_LINUX_${role}_ATTEMPT || github.run_attempt`));
+  }
   assert.match(consumer, /artifact-ids: \$\{\{ inputs\.tools_artifact_id \}\}/u);
   assert.match(consumer, /sha256sum --check --strict SHA256SUMS/u);
   assert.match(consumer, /diff -u identity/u);
@@ -1023,15 +1039,15 @@ test("Linux sealed tool identity permits a consumer rerun without accepting anot
   assert.ok(validation, "producer attempt validation must be present");
   const script = "set -e\n" + validation.replace(/^          /gm, "");
   const sha = "a".repeat(40);
-  for (const [identity, expected] of [
-    [`${sha} 123 1`, 0], [`${sha} 123 2`, 0],
+  for (const [identity, expected, producerAttempt = "1"] of [
+    [`${sha} 123 1`, 0], [`${sha} 123 2`, 0, "2"], [`${sha} 123 1`, 1, "2"],
     [`${sha} 123 3`, 1], [`${sha} 456 1`, 1],
     [`${"b".repeat(40)} 123 1`, 1], [`${sha} 123 0`, 1],
     [`${sha} 123 999999999999999999999999999999`, 1], [`${sha} 123 invalid`, 1], [`${sha} 123 1 extra`, 1],
   ]) {
     const result = spawnSync("bash", ["-c", script.replace("< identity", "<<< \"$TEST_IDENTITY\"").replace("diff -u identity", "diff -u <(printf '%s\\n' \"$TEST_IDENTITY\")")], {
       encoding: "utf8",
-      env: { ...process.env, GITHUB_SHA: sha, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", TEST_IDENTITY: identity },
+      env: { ...process.env, GITHUB_SHA: sha, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", TEST_IDENTITY: identity, MESH_LINUX_PRODUCER_ATTEMPT: producerAttempt },
     });
     assert.equal(result.status === 0 ? 0 : 1, expected, `${identity}: ${result.stderr}`);
   }

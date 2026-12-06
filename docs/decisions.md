@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Reuse Linux workspace archives on partial CI reruns
+
+A Linux test shard can rerun against the successful producer from the same source
+and workflow run. The aggregate must validate which attempt executed each required
+shard and which archive it used. The [CI maintenance guide](ci-maintenance.md)
+owns the artifact and receipt checks.
+
 ## Scope scanner configuration acceptance on pull requests
 
 Use the exact PR merge delta to select scanner acceptance for an isolated

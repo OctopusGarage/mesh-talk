@@ -310,8 +310,9 @@ cannot supply the new session's peers. The [peer-query controls](../src-tauri/sr
 exercise real cache failure/recovery through the managed command and separately
 hold its observer boundary to verify slot progress and stale-result rejection.
 The [account-login fixture](../src-tauri/src/shared_account_login/tests.rs) retains
-its single signed loopback probe and original deadline, and a real cache-path
-failure must preserve the cache API's error chain rather than time out. This
+an exclusively bound loopback socket through runtime startup. Its single signed
+probe must identify the source device and account within the existing deadline.
+A real cache-path failure must preserve the cache API's error chain rather than time out. This
 control proves error visibility, not the cause of an earlier hosted timeout.
 
 An empty discovery snapshot admits no blocking cache task. A relay drain with
