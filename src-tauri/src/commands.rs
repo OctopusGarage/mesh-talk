@@ -320,6 +320,8 @@ pub async fn login<R: tauri::Runtime>(
 /// cleared so it can't keep failing on every launch.
 #[tauri::command]
 pub async fn auto_login<R: tauri::Runtime>(
+    show_saved_login: Option<bool>,
+    totp: Option<String>,
     app_handle: tauri::AppHandle<R>,
     app_state: tauri::State<'_, AppState>,
     node_state: tauri::State<'_, crate::chat_commands::NodeState>,
@@ -347,6 +349,15 @@ pub async fn auto_login<R: tauri::Runtime>(
     let Some(username) = settings.last_user else {
         return Ok(None);
     };
+    let retry_or_manual = || {
+        if show_saved_login == Some(true) {
+            Err(CommandError::Authentication(
+                "SAVED_LOGIN_UNAVAILABLE".into(),
+            ))
+        } else {
+            Ok(None)
+        }
+    };
     #[cfg(any(test, target_os = "macos"))]
     if settings.startup_verification {
         // Startup verification is explicit and independent of Keychain ACL prompts.
@@ -355,7 +366,7 @@ pub async fn auto_login<R: tauri::Runtime>(
             .await
             .is_err()
         {
-            return Ok(None);
+            return retry_or_manual();
         }
     }
     #[cfg(test)]
@@ -385,7 +396,7 @@ pub async fn auto_login<R: tauri::Runtime>(
         None
     });
     let Some(password) = saved else {
-        return Ok(None);
+        return retry_or_manual();
     };
     #[cfg(test)]
     {
@@ -395,9 +406,10 @@ pub async fn auto_login<R: tauri::Runtime>(
             let _ = release.await;
         }
     }
-    match login_impl_guarded(
+    match login_impl_with_totp(
         username.clone(),
-        password.clone(),
+        password,
+        totp,
         app_state.inner(),
         Some((entry_generation, settings_state.inner())),
     )
@@ -421,10 +433,18 @@ pub async fn auto_login<R: tauri::Runtime>(
             );
             Ok(Some(user_info))
         }
-        Err(CommandError::InvalidInput(ref message)) if message == "TOTP_REQUIRED" => Ok(None),
+        Err(CommandError::InvalidInput(message))
+            if matches!(message.as_str(), "TOTP_REQUIRED" | "TOTP_INVALID") =>
+        {
+            if show_saved_login == Some(true) {
+                Err(CommandError::InvalidInput(message))
+            } else {
+                Ok(None)
+            }
+        }
         // Stored secret no longer authenticates (e.g. password changed elsewhere): forget it
         // and fall back to manual login rather than surfacing a hard error on every launch.
-        _ => {
+        Err(CommandError::Auth(message)) if message == "Invalid username or password" => {
             forget_saved_session_owned(
                 app_handle,
                 app_state.inner().clone(),
@@ -436,6 +456,7 @@ pub async fn auto_login<R: tauri::Runtime>(
             .await?;
             Ok(None)
         }
+        _ => retry_or_manual(),
     }
 }
 
@@ -698,16 +719,7 @@ async fn login_impl(
     password: String,
     app_state: &AppState,
 ) -> CommandResult<AuthOutcome> {
-    login_impl_guarded(username, password, app_state, None).await
-}
-
-async fn login_impl_guarded(
-    username: String,
-    password: String,
-    app_state: &AppState,
-    saved_login: Option<(u64, &crate::settings::SettingsState)>,
-) -> CommandResult<AuthOutcome> {
-    login_impl_with_totp(username, password, None, app_state, saved_login).await
+    login_impl_with_totp(username, password, None, app_state, None).await
 }
 
 async fn login_impl_with_totp(
@@ -2402,6 +2414,55 @@ mod tests {
             fixture.settings.get().last_user.as_deref(),
             Some(fixture.bob.as_str())
         );
+    }
+
+    #[test]
+    fn registered_auto_login_completes_second_factor_without_reentering_password() {
+        use mesh_talk_core::identity::account_security::{AccountSecurity, TotpEnrollment};
+        use sha2::{Digest, Sha256};
+        let fixture = AuthFixture::new("saved-code");
+        let recovery = "fixture-recovery";
+        fixture
+            .app_state
+            .auth_service()
+            .identity_manager()
+            .import_account_security(
+                &fixture.alice,
+                "password-a",
+                0,
+                AccountSecurity {
+                    version: 1,
+                    generation: 1,
+                    totp: Some(TotpEnrollment {
+                        secret: [1; 20],
+                        recovery_hashes: vec![Sha256::digest(recovery.as_bytes()).into()],
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        logout_impl(&fixture.app_state).unwrap();
+        for (code, expected) in [(None, "TOTP_REQUIRED"), (Some("wrong"), "TOTP_INVALID")] {
+            let error = invoke_auth(
+                &fixture.webview,
+                "auto_login",
+                serde_json::json!({"showSavedLogin": true, "totp": code}),
+            )
+            .unwrap_err();
+            assert_eq!(error["message"], expected);
+            assert!(fixture.app_state.session().capture().is_err());
+            assert_eq!(
+                fixture.settings.get().last_user.as_deref(),
+                Some(fixture.alice.as_str())
+            );
+        }
+        let user = invoke_auth(
+            &fixture.webview,
+            "auto_login",
+            serde_json::json!({"showSavedLogin": true, "totp": recovery}),
+        )
+        .unwrap();
+        assert_eq!(user["username"], fixture.alice);
     }
 
     #[test]

@@ -55,7 +55,11 @@ export const auth = {
   logout: () => invoke<LogoutResult>("logout"),
   adoptLinkedAccount: () => invoke<void>("adopt_linked_account"),
   /** "Stay signed in": resume a saved session from the OS keychain (null = none). */
-  autoLogin: () => invoke<UserInfo | null>("auto_login"),
+  autoLogin: (totp?: string) =>
+    invoke<UserInfo | null>("auto_login", {
+      showSavedLogin: true,
+      ...(totp ? { totp } : {}),
+    }),
   /** Forget the saved keychain session so the next launch won't auto-login. */
   clearSavedSession: () => invoke<void>("clear_saved_session"),
   lock: () => invoke<void>("lock_app"),

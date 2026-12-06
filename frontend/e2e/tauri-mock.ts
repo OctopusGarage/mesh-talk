@@ -2426,7 +2426,18 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           },
 
           // persistent login: no saved session in the mock → show the login screen
-          auto_login: () => null,
+          auto_login: (args) => {
+            if (sessionStorage.getItem("fixture-saved-login") !== "code")
+              return null;
+            if (!args.totp) throw new Error("TOTP_REQUIRED");
+            if (args.totp !== "fixture-recovery-code")
+              throw new Error("TOTP_INVALID");
+            return {
+              id: "saved-user",
+              username: "saved-user",
+              display_name: "Saved User",
+            };
+          },
           lock_app: () => {
             nativeLocked = true;
             return null;

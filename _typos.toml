@@ -21,6 +21,14 @@ UPnP = "UPnP"
 # PNG filter 4 uses the Paeth predictor (a proper algorithm name).
 paeth = "paeth"
 
+[type.country-flags]
+extend-glob = ["flags.svg", "country-flags.spec.ts"]
+
+[type.country-flags.extend-identifiers]
+# ISO 3166-1 codes for Bosnia and Herzegovina and the Faroe Islands.
+BA = "BA"
+FO = "FO"
+
 [type.swift.extend-identifiers]
 # CoreBluetooth's CBAttributePermissions.writeable is the SDK's API spelling.
 writeable = "writeable"

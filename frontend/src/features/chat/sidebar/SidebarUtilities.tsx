@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   LogOut,
+  UsersRound,
   BookOpen,
   Info,
   LockKeyhole,
@@ -179,6 +180,19 @@ export function SidebarUtilities() {
                   : t("sidebar.lightMode")}
               </span>
             </button>
+            <Button
+              variant="ghost"
+              size="sm"
+              data-testid="sidebar-switch-account"
+              className="w-full justify-start gap-2.5 px-2"
+              onClick={() => {
+                setOpen(false);
+                void logout("switch");
+              }}
+            >
+              <UsersRound className="h-4 w-4" />
+              {t("sidebar.switchAccount")}
+            </Button>
             <button
               type="button"
               data-testid="sidebar-sign-out"

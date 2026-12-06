@@ -2419,7 +2419,10 @@ needs the open menu; preserve default cleanup for other callers. The
 navigation and activation controls in both themes.
 Visibility during an exit animation does not certify an open popup. Check the
 semantic open state and complete the new action; observing the transient shell
-alone can accept an already dismissed interaction.
+alone can accept an already dismissed interaction. Retire live call controls and players
+when their session ends. A hidden WebView can suspend exit animation frames;
+[the call dialog regression](../frontend/src/features/chat/CallDialog.test.ts)
+checks that teardown removes its controls in the same React commit.
 
 For repeated lifecycle or memory churn, distinguish cumulative input-driver waits
 from the invariant being measured. The [memory guardrail](../frontend/e2e/memory.spec.ts)

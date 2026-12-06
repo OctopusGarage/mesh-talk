@@ -16,6 +16,10 @@ The **More** button beside your account and connection status opens **Link a dev
 
 Settings groups preferences by task, including Agent access for local automation permissions, and saves ordinary changes automatically after the backend acknowledges them. Read any confirmation before changing a privacy preset or shortening history retention.
 
+## Switch accounts on this computer
+
+Choose **More → Switch account**, then sign in to another local account or choose **Create identity**. Switching ends the current session. Have its password and, if enabled, its second factor ready before switching. To return, choose **Switch account** again. During the same app run, the sign-in form suggests the previous login name. Each account keeps its own local conversations.
+
 ## Keep access to your identity
 
 Create an [encrypted backup](backup.md) before relying on the app for important history. To use one identity on another computer, [link your devices](link-devices.md); creating a second identity does not link it to the first.
@@ -54,6 +58,8 @@ If creation succeeds but sign-in fails, the form explains that the account
 already exists and lets you retry sign-in with the entry you just supplied.
 It does not create the account again. Passwords are not retained in browser
 storage, and switching between sign-in and creation clears the field.
+
+When a saved password is accepted and two-factor authentication is enabled, enter only the authenticator code or a recovery code. If device verification is canceled or the credential store is unavailable, choose **Continue with saved login** to try again or **Use a username and password**. Saved credentials belong to that computer.
 
 Saved login is a convenience on this device, not a recovery method. The
 optional **Create encrypted backup** action opens the existing

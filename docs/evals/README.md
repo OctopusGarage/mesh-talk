@@ -323,3 +323,6 @@ energy and CPU require separate packaged-app measurements.
 ```bash
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/scheduled-work-ai-eval-suite.json --report target/ai-eval/scheduled-work-report.json
 ```
+
+The [one-to-one window sharing suite](window-sharing-ai-eval-suite.json) reviews
+viewer controls, capture scope, recovery, and the limits of browser evidence.

@@ -23,7 +23,8 @@ interface AuthState {
   error: string | null;
   clearError: () => void;
   /** Restore the live native session, or cold saved login when "stay signed in" is on. */
-  tryAutoLogin: () => Promise<void>;
+  savedLoginPrompt: "retry" | "code" | null;
+  tryAutoLogin: (totp?: string) => Promise<void>;
   login: (
     username: string,
     password: string,
@@ -38,7 +39,10 @@ interface AuthState {
   ) => Promise<boolean>;
   /** Change the editable display name (nickname). Returns true on success. */
   rename: (newDisplayName: string) => Promise<boolean>;
-  logout: () => Promise<void>;
+  /** Login-name hints live only in this process and never authorize a session. */
+  previousLoginName: string | null;
+  suggestedLoginName: string | null;
+  logout: (mode?: "switch") => Promise<void>;
 }
 
 /** All successful native authentication paths publish through one generation owner. */
@@ -67,6 +71,8 @@ async function enterAuthenticatedSession(
     if (!res.success || !res.user) throw new Error("Unable to sign in");
     set({
       user: res.user,
+      savedLoginPrompt: null,
+      suggestedLoginName: null,
       loading: false,
       booting: false,
       newAccount,
@@ -106,21 +112,38 @@ export const useAuth = create<AuthState>((set, get) => ({
   error: null,
   clearError: () => set({ error: null }),
 
-  tryAutoLogin: async () => {
+  savedLoginPrompt: null,
+  tryAutoLogin: async (totp) => {
     const generation = get().generation;
     const operation = get().operation + 1;
-    set({ operation, loggingOut: false });
+    set({ operation, loggingOut: false, loading: true, error: null });
     try {
-      const user = await auth.autoLogin();
+      const user = await auth.autoLogin(totp);
       if (get().generation !== generation || get().operation !== operation)
         return;
       // Stale/absent secret resolves to null → fall through to the login screen.
-      set({ user: user ?? null, booting: false });
-    } catch {
+      set({
+        user: user ?? null,
+        booting: false,
+        loading: false,
+        savedLoginPrompt: null,
+      });
+    } catch (cause) {
       if (get().generation !== generation || get().operation !== operation)
         return;
       // Auto-login is best-effort; any failure just means manual login.
-      set({ booting: false });
+      const message = errMsg(cause);
+      const code = message === "TOTP_REQUIRED" || message === "TOTP_INVALID";
+      set({
+        booting: false,
+        loading: false,
+        savedLoginPrompt: code
+          ? "code"
+          : message === "SAVED_LOGIN_UNAVAILABLE"
+            ? "retry"
+            : null,
+        error: message === "TOTP_INVALID" ? message : null,
+      });
     }
   },
 
@@ -201,7 +224,10 @@ export const useAuth = create<AuthState>((set, get) => ({
     }
   },
 
-  logout: async () => {
+  previousLoginName: null,
+  suggestedLoginName: null,
+  logout: async (mode) => {
+    const { user, previousLoginName } = get();
     const owner = get().user?.id;
     // Invalidate before native retirement awaits, including a same-UUID relogin.
     set((s) => ({
@@ -209,6 +235,12 @@ export const useAuth = create<AuthState>((set, get) => ({
       createdUsername: null,
       newAccount: false,
       savedSession: null,
+      savedLoginPrompt: null,
+      previousLoginName: mode === "switch" ? (user?.username ?? null) : null,
+      suggestedLoginName:
+        mode === "switch" && previousLoginName !== user?.username
+          ? previousLoginName
+          : null,
       generation: s.generation + 1,
       operation: s.operation + 1,
       loading: false,

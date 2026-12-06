@@ -3,6 +3,10 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Use the system picker for window sharing
+
+Offer outgoing window capture on Mac when the native system window picker is available (macOS 14 or later). Older embedded WebKit versions can expose the JavaScript capture method and reject every request. Keep receiving, enlarging and scrolling remote video available independently. Preserve the [single-window capture contract](help/topics/calls.md#share-a-window).
+
 ## Centralize desktop license notices
 
 Keep one secondary entry in About for the project license, shipped component

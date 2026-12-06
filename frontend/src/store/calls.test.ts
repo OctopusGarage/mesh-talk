@@ -1256,6 +1256,7 @@ describe("window sharing", () => {
       kind: "video",
       readyState: "live",
       stop: vi.fn(),
+      contentHint: "",
       getSettings: () => ({ displaySurface: surface }),
     });
     return {
@@ -1263,6 +1264,29 @@ describe("window sharing", () => {
       stream: { getTracks: () => [track], getVideoTracks: () => [track] },
     };
   }
+
+  it("stops the active window capture when the user locks the app", async () => {
+    const { useAppLock } = await import("./appLock");
+    await connectedVideo();
+    const { track, stream } = capture("window");
+    // Some capture implementations omit the optional encoding hint.
+    Reflect.deleteProperty(track, "contentHint");
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia: async () => stream },
+    });
+    try {
+      await useCalls.getState().startWindowShare();
+      expect(useCalls.getState().sharedWindow).toBe(stream);
+      await useAppLock.getState().lock();
+      expect(track.stop).toHaveBeenCalledOnce();
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        sharedWindow: null,
+      });
+    } finally {
+      useAppLock.setState({ locked: false });
+    }
+  });
 
   it("restores the camera when the selected window ends", async () => {
     const { sender, camera } = await connectedVideo();
@@ -1273,6 +1297,7 @@ describe("window sharing", () => {
     });
 
     await useCalls.getState().startWindowShare();
+    expect(track.contentHint).toBe("detail");
     expect(getDisplayMedia).toHaveBeenCalledWith({
       video: { displaySurface: "window", frameRate: { max: 15 } },
       audio: false,
@@ -1301,6 +1326,22 @@ describe("window sharing", () => {
     expect(useCalls.getState().windowShareError).toBe("windowRequired");
   });
 
+  it("keeps video connected without opening capture on hosts without a system picker", async () => {
+    vi.stubGlobal("window", { __MESH_TALK_SYSTEM_WINDOW_PICKER__: false });
+    const { sender } = await connectedVideo();
+    const getDisplayMedia = vi.fn();
+    vi.stubGlobal("navigator", {
+      mediaDevices: { getUserMedia, getDisplayMedia },
+    });
+    await useCalls.getState().startWindowShare();
+    expect(useCalls.getState()).toMatchObject({
+      phase: "connected",
+      windowShareAvailable: false,
+    });
+    expect(getDisplayMedia).not.toHaveBeenCalled();
+    expect(sender.replaceTrack).not.toHaveBeenCalled();
+  });
+
   it("does not request capture if video was never negotiated for sending", async () => {
     const { sender } = await connectedVideo("inactive");
     const getDisplayMedia = vi.fn();
@@ -1313,13 +1354,17 @@ describe("window sharing", () => {
     expect(sender.replaceTrack).not.toHaveBeenCalled();
   });
 
-  it("preserves the active call when the picker rejects capture", async () => {
+  it.each([
+    ["NotAllowedError", "shareNotStarted"],
+    ["AbortError", "shareNotStarted"],
+    ["NotReadableError", "shareFailed"],
+  ])("preserves the active call after %s", async (name, expected) => {
     const { sender } = await connectedVideo();
     vi.stubGlobal("navigator", {
       mediaDevices: {
         getUserMedia,
         getDisplayMedia: async () => {
-          throw new DOMException("Denied", "NotAllowedError");
+          throw new DOMException("Capture failed", name);
         },
       },
     });
@@ -1329,7 +1374,7 @@ describe("window sharing", () => {
       phase: "connected",
       sharedWindow: null,
       windowShareBusy: false,
-      windowShareError: "shareFailed",
+      windowShareError: expected,
     });
   });
 

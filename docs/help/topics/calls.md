@@ -76,11 +76,17 @@ Replacing a stream or closing its view pauses playback and detaches the old stre
 Hangup and media connection failure stop local capture and close the peer
 connection. A failed media connection shows the call failure notice.
 
+If a Windows device can ring its contact but the call times out after the contact accepts, check inbound access for the **running Mesh-Talk executable** on the active network profile. Signaling needs a return path to the caller. An explicit Windows Firewall block on the executable takes precedence over an allow rule.
+
 ## Share a window
 
-During an established one-to-one video call, choose **Share window** when the app offers it. The control requires a client with window capture and an outgoing video track negotiated for the call. Select one application window in the system picker. The shared window replaces your outgoing camera picture. Your microphone setting still applies, and sharing does not capture system audio.
+If you are in a voice call, end it and start a one-to-one video call to share a window. During an established one-to-one video call, choose **Share window** when the app offers it. The control requires a client with window capture and an outgoing video track negotiated for the call. Select one application window in the system picker. The shared window replaces your outgoing camera picture. Your microphone setting still applies, and sharing does not capture system audio.
+
+If the Mac window picker never appears, check Mesh-Talk’s Screen Recording access in the macOS privacy settings. Mesh-Talk uses the system window picker on macOS 14 and later. Earlier Mac versions can receive and enlarge a shared window.
 
 **Sharing a window** appears while your window is being sent. Choose **Stop sharing**, close the shared window, or use the system stop control to end the share. The call restores the camera to its previous state. Hanging up, losing the call, or locking the app ends the capture. If the picker returns a display or browser tab, choose a window instead.
+
+On the receiving device, choose **Expand video** to use the app window for the presentation. Your own preview is hidden in this view so it does not cover the shared content. Use the preview control to bring it back. **Restore view** or **Esc** returns to the call layout. For small text, choose **Actual size (1:1)** and scroll the received frame. Keyboard users can focus the picture and use the arrow keys. **Fit to view** shows the whole frame again. These controls only change your view. The detail available at 1:1 depends on the received video resolution. If you dismiss the window picker, the call continues and you can choose **Share window** again.
 
 ## Sketch together on a whiteboard
 

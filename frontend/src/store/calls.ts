@@ -1,3 +1,4 @@
+import { lacksSystemWindowPicker } from "@/lib/platform";
 import { callWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { useGroupVoice } from "./groupVoice";
 import { create } from "zustand";
@@ -86,7 +87,12 @@ interface CallState {
   sharedWindow: MediaStream | null;
   windowShareAvailable: boolean;
   windowShareBusy: boolean;
-  windowShareError: "windowRequired" | "shareFailed" | "restoreFailed" | null;
+  windowShareError:
+    | "windowRequired"
+    | "shareNotStarted"
+    | "shareFailed"
+    | "restoreFailed"
+    | null;
   micOn: boolean;
   camOn: boolean;
   /** Whether the LOCAL capture has a video track (false = audio-only fallback). */
@@ -266,7 +272,11 @@ export const useCalls = create<CallState>((set, get) => {
       if (s === "connected") {
         if (connectTimer) clearTimeout(connectTimer);
         connectTimer = null;
-        set({ phase: "connected", windowShareAvailable: !!windowSender(conn) });
+        set({
+          phase: "connected",
+          windowShareAvailable:
+            !lacksSystemWindowPicker() && !!windowSender(conn),
+        });
       } else if (s === "failed") {
         end("failed", "failed");
       }
@@ -595,7 +605,8 @@ export const useCalls = create<CallState>((set, get) => {
         !hasVideo ||
         windowShareBusy ||
         share ||
-        !media?.getDisplayMedia
+        !media?.getDisplayMedia ||
+        lacksSystemWindowPicker()
       )
         return;
       const sender = windowSender(conn);
@@ -621,6 +632,7 @@ export const useCalls = create<CallState>((set, get) => {
           set({ windowShareError: "windowRequired" });
           return;
         }
+        if ("contentHint" in track) track.contentHint = "detail";
         share = {
           sender,
           camera,
@@ -638,10 +650,16 @@ export const useCalls = create<CallState>((set, get) => {
         }
         track.addEventListener("ended", share.ended, { once: true });
         set({ sharedWindow: stream });
-      } catch {
+      } catch (error) {
         if (!currentConnection(conn)) return;
+        const pickerDismissed =
+          !share &&
+          error instanceof DOMException &&
+          (error.name === "NotAllowedError" || error.name === "AbortError");
         releaseWindow();
-        set({ windowShareError: "shareFailed" });
+        set({
+          windowShareError: pickerDismissed ? "shareNotStarted" : "shareFailed",
+        });
       } finally {
         if (currentConnection(conn)) set({ windowShareBusy: false });
       }

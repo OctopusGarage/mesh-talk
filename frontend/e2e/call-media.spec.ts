@@ -9,6 +9,9 @@ test.use({
     args: [
       "--use-fake-device-for-media-stream",
       "--use-fake-ui-for-media-stream",
+      // Decode audio in both headless clients without competing for the host speaker.
+      "--disable-audio-output",
+      "--autoplay-policy=no-user-gesture-required",
     ],
   },
 });
@@ -383,8 +386,8 @@ for (const scenario of [
         await a.evaluate(() => {
           navigator.mediaDevices.getDisplayMedia = async () => {
             const canvas = document.createElement("canvas");
-            canvas.width = 640;
-            canvas.height = 480;
+            canvas.width = 1920;
+            canvas.height = 1080;
             const context = canvas.getContext("2d")!;
             const stream = canvas.captureStream(10);
             const track =
@@ -398,6 +401,9 @@ for (const scenario of [
               context.fillStyle = alternate ? "#eb00eb" : "#ff00ff";
               alternate = !alternate;
               context.fillRect(0, 0, canvas.width, canvas.height);
+              context.fillStyle = "black";
+              context.font = "16px sans-serif";
+              context.fillText("Quarterly report", 64, 64);
               track.requestFrame();
               window.setTimeout(draw, 100);
             };
@@ -423,6 +429,55 @@ for (const scenario of [
               return red > 200 && green < 60 && blue > 200;
             });
         await expect.poll(receivesWindow).toBe(true);
+        const player = b.locator("video").first();
+        const remoteElement = await player.elementHandle();
+        const compact = await player.boundingBox();
+        const expand = b.getByRole("button", { name: "Expand video" });
+        await expand.click();
+        await expect
+          .poll(async () => (await player.boundingBox())?.width ?? 0)
+          .toBeGreaterThan(compact!.width);
+        await expect(
+          b.getByRole("button", { name: "Show my preview" }),
+        ).toBeVisible();
+        await expect.poll(receivesWindow).toBe(true);
+        await b.getByRole("button", { name: "Show my preview" }).click();
+        await expect(b.locator("video")).toHaveCount(2);
+        await b.getByRole("button", { name: "Hide my preview" }).click();
+        await expect(b.locator("video")).toHaveCount(1);
+        expect(
+          await player.evaluate(
+            (current, original) => current === original,
+            remoteElement,
+          ),
+        ).toBe(true);
+        const viewport = b.viewportSize()!;
+        await b.setViewportSize({ width: 390, height: 720 });
+        await b
+          .getByRole("button", { name: "Actual size (1:1)", exact: true })
+          .click();
+        const readingPane = b.getByRole("region", {
+          name: "Actual size (1:1)",
+        });
+        await expect
+          .poll(() =>
+            readingPane.evaluate((el) => el.scrollWidth > el.clientWidth),
+          )
+          .toBe(true);
+        await readingPane.focus();
+        await b.keyboard.press("ArrowRight");
+        await expect
+          .poll(() => readingPane.evaluate((el) => el.scrollLeft))
+          .toBeGreaterThan(0);
+        await expect(b.getByTestId("call-hangup")).toBeInViewport();
+        await b.getByRole("button", { name: "Fit to view" }).click();
+        await expect(readingPane).toHaveCount(0);
+        await b.setViewportSize(viewport);
+        await b.keyboard.press("Escape");
+        await expect(expand).toBeFocused();
+        await expect
+          .poll(async () => (await player.boundingBox())?.width)
+          .toBe(compact!.width);
         await share.click();
         await expect(a.getByText("Sharing a window")).toHaveCount(0);
         await expect
