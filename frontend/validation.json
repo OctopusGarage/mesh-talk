@@ -76,6 +76,7 @@
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"
@@ -3127,6 +3128,7 @@
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"

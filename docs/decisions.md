@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Maintain the Windows flag font with the client
+
+Keep the 261 supported flag sequences in a project-maintained color font.
+Edit the local vector master and rebuild the WOFF2 offline. Preserve Unicode
+in all chat surfaces and continue using native fonts on other platforms.
+The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
+owns selection, provenance and acceptance.
+
 ## Reuse desktop Chromium evidence after verified squash merges
 
 Keep a main push acceptance gate. A recent, successful full PR UI run may supply

@@ -12,7 +12,7 @@ vi.mock("@/lib/api", () => ({
 vi.mock("./UpdatePanel", () => ({ UpdatePanel: () => null }));
 import { AboutDialog } from "./AboutDialog";
 
-it("credits the bundled emoji artwork and opens its license on request", async () => {
+it("opens the project license on request", async () => {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
@@ -23,15 +23,14 @@ it("credits the bundled emoji artwork and opens its license on request", async (
       );
     });
     const dialog = document.querySelector('[data-testid="about-dialog"]')!;
-    expect(dialog.textContent).toContain("Twemoji © Twitter and contributors");
     const license = Array.from(dialog.querySelectorAll("button")).find(
-      (button) => button.textContent === "CC BY 4.0",
+      (button) => button.textContent?.includes("MIT"),
     );
     expect(license).toBeDefined();
     expect(openUrl).not.toHaveBeenCalled();
     await act(async () => license!.click());
     expect(openUrl).toHaveBeenCalledWith(
-      "https://creativecommons.org/licenses/by/4.0/",
+      "https://github.com/OctopusGarage/mesh-talk/blob/main/LICENSE",
     );
   } finally {
     await act(async () => root.unmount());

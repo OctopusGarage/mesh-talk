@@ -1,14 +1,25 @@
-# Country flag font provenance
+# Mesh Talk Country Flags
 
-`TwemojiCountryFlags.woff2` is vendored unchanged from
-[`country-flag-emoji-polyfill` 0.1.8](https://www.npmjs.com/package/country-flag-emoji-polyfill/v/0.1.8),
-`dist/TwemojiCountryFlags.woff2`. No polyfill JavaScript is copied or executed.
+The Windows client bundles `MeshTalkCountryFlags.woff2`. Its editable
+[SVG master](../../../../scripts/flags/flags.svg) contains 258 regional-indicator
+pairs and the England, Scotland and Wales tag sequences. Each group is named
+by region and uses local 60 × 40 coordinates. The group translations arrange
+the drawings on a sheet for editing. Heraldic details are simplified for chat
+text sizes.
 
-The font is a TalkJS subset of [Mozilla twemoji-colr](https://github.com/mozilla/twemoji-colr).
-Artwork is Twemoji by Twitter and contributors, licensed under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-See [the upstream license](LICENSE.md). Mozilla's font-generation code is
-[Apache 2.0](https://github.com/mozilla/twemoji-colr/blob/master/LICENSE.md).
-Attribution and the CC BY 4.0 license link are available in the About dialog.
+Mesh Talk's drawings, lettering for standalone regional indicators, and font
+builder are maintained in this repository under the [project license](../../../../LICENSE).
+Flag designs and national symbols retain their respective status. The visual
+reference was the [Flagpedia collection](https://flagpedia.net/download), which
+its publisher describes as public domain. To preserve the actual inscriptions,
+the Saudi white device and Iraqi green lettering use normalized paths from
+[Saudi Arabia](https://flagcdn.com/sa.svg) and [Iraq](https://flagcdn.com/iq.svg).
+Their reference SVG SHA-256 digests are
+`7176d38f2e39fa7c96608f5ae85bb51ba964f1b9a972b33b0d04796fe4487f71` and
+`b0de86ef9c1cfb0067e0989bffa6f15579e0c78b331fc29a9e3469aea3cbec20`,
+respectively.
 
-SHA-256: `9f04f14429bb6a9f415c7a4dd902a918d7e81a4f7526c415496fdb063954e3b8`.
+To rebuild offline, run `python3 scripts/flags/build.py` from the repository root
+with fontTools 4.62.1 and Brotli 1.0.9 installed. The builder emits TrueType
+outlines, COLR v0/CPAL color layers and required ligatures with fixed timestamps.
+Only the WOFF2 is imported by the client.
