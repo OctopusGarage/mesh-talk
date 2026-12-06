@@ -525,42 +525,36 @@ it("keeps copy and delivered states icon-only until explicitly expanded inline",
       isChannel: true,
       label: "Copy status unavailable",
       detail: "Another linked device may have newer information.",
-      count: "?",
     },
     {
       message: { ...base, replicas: 0 },
       isChannel: true,
       label: "No member copy confirmed",
       detail: "not a delivery or read receipt",
-      count: "",
     },
     {
       message: { ...base, replicas: 1 },
       isChannel: true,
       label: "Last confirmed: 1 member copy",
       detail: "not a delivery or read receipt",
-      count: "1",
     },
     {
       message: { ...base, replicas: 8 },
       isChannel: true,
       label: "Last confirmed: 2+ member copies",
       detail: "not a delivery or read receipt",
-      count: "2+",
     },
     {
       message: { ...base, replicas: 0, postOfficeCopies: 1 },
       isChannel: true,
       label: "Post office confirmed a stored copy",
       detail: "Recipient delivery, downloads and reading are separate.",
-      count: "",
     },
     {
       message: { ...base, delivery: "delivered" as const },
       isChannel: false,
       label: "Delivered",
       detail: "Not a read receipt.",
-      count: "",
     },
   ];
   for (const [index, variant] of variants.entries()) {
@@ -582,9 +576,7 @@ it("keeps copy and delivered states icon-only until explicitly expanded inline",
     expect(host.querySelector('[role="tooltip"]')).toBeNull();
     expect(host.textContent).not.toContain(variant.detail);
     expect(button.querySelector("svg")).not.toBeNull();
-    expect(button.querySelector("[data-status-count]")?.textContent ?? "").toBe(
-      variant.count,
-    );
+    expect(button.querySelector("[data-status-count]")).toBeNull();
     if (variant.isChannel)
       expect(button.querySelector(".lucide-check")).toBeNull();
     button.focus();

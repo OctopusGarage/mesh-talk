@@ -210,15 +210,6 @@ export function DeliveryFooter({
               <Copy className="h-3 w-3" aria-hidden="true" />
             )
           }
-          count={
-            custody === "unknown"
-              ? "?"
-              : !postOfficeOnly && custody > 0
-                ? custody === 1
-                  ? "1"
-                  : "2+"
-                : undefined
-          }
         >
           {() => (
             <p>

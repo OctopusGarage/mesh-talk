@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep ordinary chat composition compact
+
+Use the composer’s existing tools control for protected messages and expiry.
+Show active choices beside the draft so they can be reviewed before sending.
+Expose confirmed member copy counts in the group message’s status details.
+The [channel guide](help/topics/channels.md#understand-message-copy-status)
+describes member and post-office custody.
+
 ## Reuse desktop Chromium evidence after verified squash merges
 
 Keep a main push acceptance gate. A recent, successful full PR UI run may supply
