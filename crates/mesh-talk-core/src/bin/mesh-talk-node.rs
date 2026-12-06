@@ -314,7 +314,7 @@ fn initialize_node_logger() {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let result = run().await;
+    let result = Box::pin(run()).await;
     if let Err(error) = &result
         && service_output::managed()
     {
