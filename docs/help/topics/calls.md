@@ -29,7 +29,7 @@ Open an existing group with members reachable directly or through a call-capable
 meeting from the group, or choose to join an available meeting. Each participant
 needs experimental calling enabled and must choose to join before the app
 requests microphone access. Invitations go to up to 64 known reachable group
-devices when the meeting starts and expire after two minutes. A headphones
+devices and expire after two minutes. After joining, a participant can introduce reachable group devices to the initiator. The initiator checks membership and sends each additional invitation. A headphones
 indicator beside the group name identifies an available invitation. Open that
 group and choose **Join group voice**. On the initiating device, **Waiting for
 others to join** means an invitation was sent. The other member still needs to
@@ -39,10 +39,12 @@ this before opening the microphone.
 Group voice currently supports up to four participating devices. Each device
 establishes a separate audio connection to each other participant and plays their
 audio locally. These connections can use the site's configured STUN/TURN servers
-when direct media is unavailable. Meeting invitations and negotiation can use the same live post-office routes as personal calls when both devices run a client that supports group signaling. Both devices check accepted membership in the specified group. A group member does not forward another member's audio.
+when direct media is unavailable. Meeting invitations and negotiation can use the same live post-office routes as personal calls when both devices run a client that supports group signaling. Both devices check accepted membership in the specified group. In a meeting with three or more participating devices, a member with routes to both endpoints can also carry their sealed negotiation and encrypted media. Both endpoints grant the same meeting connection before the member forwards media. Microphones and playback stay on the endpoints.
 Existing group membership is required. A working group chat can coexist with
 a blocked direct audio connection, for example on a Wi-Fi network that isolates
 clients.
+
+If a connection fails, two devices that support recovery can renegotiate that pair with fresh site ICE settings. A short disconnection gets time to recover on its own. Other participants keep their audio connections during the retry. When a connected pair sees sustained loss or high latency, supporting devices can test another route while the original audio keeps playing. The offerer compares both streams and asks the peer to switch after the alternate delivers better audio statistics.
 
 Leaving releases your microphone. If the initiator leaves, existing
 connections can continue and new joins pause.

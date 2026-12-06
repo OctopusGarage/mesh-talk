@@ -1,6 +1,8 @@
 //! Ephemeral device-addressed WebRTC signaling. Direct calls bind the sender to
 //! the pinned Noise channel. A directory-introduced route carries an endpoint-
 //! signed and sealed signal through an opted-in post office.
+mod member_media;
+pub use member_media::MeetingMediaGrant;
 mod relayed;
 use crate::discovery::Announce;
 use crate::identity::device::PublicIdentity;
@@ -59,37 +61,45 @@ impl Node {
         group: ConversationId,
         device_id: &str,
     ) -> Result<Option<String>, NodeError> {
+        Ok(self
+            .accepted_voice_device(group, device_id)?
+            .and_then(|proof| proof.account_id()))
+    }
+
+    fn accepted_voice_device(
+        &self,
+        group: ConversationId,
+        device_id: &str,
+    ) -> Result<Option<Announce>, NodeError> {
         use super::account_group::AccountGroupRole;
 
         let own = self.own_group_proof();
         let proof = if device_id == self.user_id() {
             own.clone()
         } else {
-            let (public, live) = {
+            let live = {
                 let roster = self.roster.lock().expect("roster lock not poisoned");
-                let Some(peer) = roster.get(device_id) else {
-                    return Ok(None);
-                };
-                (
-                    peer.public.clone(),
-                    roster.announcement(&peer.public).cloned(),
-                )
+                roster.get(device_id).map(|peer| {
+                    (
+                        peer.public.clone(),
+                        roster.announcement(&peer.public).cloned(),
+                    )
+                })
             };
-            if !self.known_account_allowed(&public) {
-                return Ok(None);
-            }
+            let public = live.as_ref().map(|(public, _)| public);
             let Some(proof) = self
-                .historical_author(&public.ed25519_pub)
-                .or(live)
-                .filter(|proof| proof.public() == public && !proof.post_office)
+                .historical_identity_proof(device_id)
+                .filter(|proof| public.is_none_or(|public| *public == proof.public()))
+                .or_else(|| live.and_then(|(_, proof)| proof))
+                .filter(|proof| !proof.post_office && self.known_account_allowed(&proof.public()))
             else {
                 return Ok(None);
             };
             proof
         };
-        let Some(account) = proof.account_id().filter(|_| proof.verify()) else {
+        if proof.account_id().is_none() || !proof.verify() {
             return Ok(None);
-        };
+        }
         let log = self.log.lock().expect("log lock not poisoned");
         let projection = match self.account_group_projection_with_log(&log, group) {
             Ok(projection) => projection,
@@ -105,7 +115,7 @@ impl Node {
                     )
                 })
         };
-        Ok((accepted(&own) && accepted(&proof)).then_some(account))
+        Ok((accepted(&own) && accepted(&proof)).then_some(proof))
     }
 
     /// Send to one exact device via a direct channel or fresh post-office introduction.

@@ -7,11 +7,14 @@ import { once } from "node:events";
 export function openCallSignalingHost(
   binary: string,
   sites: { listener: string; credential: string; url?: string }[],
+  memberPath = false,
 ) {
   const child = spawn(
     binary,
     [
-      "postoffice::federation::indexed::tests::call_fixture::browser_turn_signaling_host",
+      memberPath
+        ? "node::account_group::tests::member_voice::browser_member_media_host"
+        : "postoffice::federation::indexed::tests::call_fixture::browser_turn_signaling_host",
       "--exact",
       "--ignored",
       "--nocapture",
@@ -19,6 +22,9 @@ export function openCallSignalingHost(
     {
       env: {
         ...process.env,
+        MESH_TEST_GROUP_IPS:
+          process.env.MESH_TALK_GROUP_MEDIA_IPS ??
+          "127.0.0.1,127.0.0.1,127.0.0.1",
         MESH_TEST_TURN_SITES: JSON.stringify(
           sites.map((site) => ({
             url: site.url ?? `turn:${site.listener}:3478?transport=udp`,
@@ -44,7 +50,7 @@ export function openCallSignalingHost(
       if (value.startsWith("mesh-call ")) return JSON.parse(value.slice(10));
     }
   }
-  const ids = read<[string, string]>();
+  const ids = read<string[]>();
   let pending: Promise<unknown> = ids;
   function request<T>(message: object): Promise<T> {
     const next = pending.then(() => {
@@ -56,6 +62,8 @@ export function openCallSignalingHost(
   }
   return {
     ids,
+    native: (site: number, op: string, args: unknown) =>
+      request<unknown>({ site, op, args }),
     createGroup: () => request<string>({ op: "create_group" }),
     member: (site: number, group: string, device: string) =>
       request<string | null>({ op: "member", site, group, device }),

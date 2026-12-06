@@ -4201,3 +4201,22 @@ Do not close a healthy framed stream or acknowledge the obsolete comparison as
 complete. Staleness before admission, staleness with no admitted record, and
 non-staleness storage failures retain their explicit error paths. No invalidated
 view may serve further exports or publish a retained cursor.
+
+
+### Group meeting member media paths
+
+A path is scoped to one group, meeting, connection and unordered pair of admitted devices.
+Both devices grant their own ICE credentials to the same participating carrier. The carrier
+selects interfaces from direct peer routes and pins each source address and UDP port after an
+authenticated ICE Binding request. An endpoint signs and seals negotiation routed by a member.
+Only the endpoints terminate DTLS-SRTP. A carrier holds at most six pairs, each with two UDP sockets,
+a 2 KiB datagram limit and a 256 packet/second budget per direction. A busy output drops the
+datagram. Meeting exit, retiring a device, runtime or lock changes and a 30-second idle deadline
+release the path. An inactive meeting has no packet worker. For adaptive peers the original
+offerer samples one connected audio leg every four seconds. Three consecutive active windows
+above 8% loss or 450 ms RTT can initiate one alternative per minute. During a trial both
+connections use the same microphone and only one remote stream plays. A two-second comparison
+requires advancing audio on both connections and either halved loss or a 30% RTT improvement
+within the loss guard. The participants acknowledge a switch before retiring the original.
+An unsuccessful trial restores the original leg. Old clients use ordinary ICE negotiation. Browser acceptance must check both
+directions of an isolated pair and continued audio at the third device across recovery.

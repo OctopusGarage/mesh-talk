@@ -246,6 +246,114 @@ pub async fn send_call_signal(
         .await
 }
 
+#[tauri::command]
+pub async fn group_voice_media_grant(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    settings: tauri::State<'_, crate::settings::SettingsState>,
+    owner: String,
+    group: String,
+    grant: mesh_talk_core::node::MeetingMediaGrant,
+) -> Result<(String, u16), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let group = parse_channel_id(&group)?;
+    let lock = app.app_lock().subscribe_authorization()?;
+    admission
+        .with_runtime(|runtime| {
+            if !settings.get_for_owner(&owner)?.calls_enabled {
+                return Err(CommandError::Authorization("Calls disabled".into()));
+            }
+            let address = runtime.handle().meeting_media_grant(group, grant, lock)?;
+            Ok((address.ip().to_string(), address.port()))
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn group_voice_media_retire(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    group: String,
+    meeting: String,
+    device: Option<String>,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let group = parse_channel_id(&group)?;
+    admission
+        .with_runtime(|runtime| {
+            runtime
+                .handle()
+                .retire_meeting_media(group, &meeting, device.as_deref());
+            Ok(())
+        })
+        .await
+}
+
+/// Transform only exact-meeting negotiation at its originating or receiving device.
+#[tauri::command]
+pub async fn group_voice_envelope(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    settings: tauri::State<'_, crate::settings::SettingsState>,
+    owner: String,
+    request: GroupVoiceEnvelope,
+) -> Result<String, CommandError> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let group = parse_channel_id(&request.group)?;
+    admission
+        .with_runtime(|runtime| {
+            if !settings.get_for_owner(&owner)?.calls_enabled
+                || request.peer.len() != 32
+                || request.meeting.len() > 128
+                || request.data.len() > 65536
+            {
+                return Err(CommandError::InvalidInput(
+                    "Invalid meeting envelope".into(),
+                ));
+            }
+            let node = runtime.handle();
+            match request.direction {
+                EnvelopeDirection::Seal => Ok(STANDARD.encode(node.seal_group_voice_signal(
+                    group,
+                    &request.meeting,
+                    &request.peer,
+                    request.data.as_bytes(),
+                )?)),
+                EnvelopeDirection::Open => {
+                    let sealed = STANDARD.decode(request.data.as_bytes()).map_err(|_| {
+                        CommandError::InvalidInput("Invalid meeting envelope".into())
+                    })?;
+                    String::from_utf8(node.open_group_voice_signal(
+                        group,
+                        &request.meeting,
+                        &request.peer,
+                        &sealed,
+                    )?)
+                    .map_err(|_| CommandError::InvalidInput("Invalid meeting negotiation".into()))
+                }
+            }
+        })
+        .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct GroupVoiceEnvelope {
+    group: String,
+    meeting: String,
+    peer: String,
+    direction: EnvelopeDirection,
+    data: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum EnvelopeDirection {
+    Seal,
+    Open,
+}
+
 /// Read the exact group's current signed membership for a meeting device.
 #[tauri::command]
 pub async fn group_voice_member(

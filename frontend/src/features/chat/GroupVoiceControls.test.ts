@@ -61,7 +61,7 @@ const click = async (label: string) =>
       )!
       .click(),
   );
-it("starts and joins invitations without resolving members for joins", async () => {
+it("resolves reachable devices when starting or joining a meeting", async () => {
   const members = vi.fn(() => ["peer"]);
   const render = () =>
     act(async () =>
@@ -81,8 +81,8 @@ it("starts and joins invitations without resolving members for joins", async () 
   f.state.invites.g = invite;
   await render();
   await click("groupVoice.join");
-  expect(f.join).toHaveBeenCalledWith(invite, "me", "owner");
-  expect(members).toHaveBeenCalledOnce();
+  expect(f.join).toHaveBeenCalledWith(invite, "me", "owner", ["peer"]);
+  expect(members).toHaveBeenCalledTimes(2);
   for (const conflict of ["disabled", "direct", "active"]) {
     f.enabled = conflict !== "disabled";
     f.phase = conflict === "direct" ? "active" : "idle";
@@ -110,7 +110,7 @@ it("keeps a visible join action from starting another meeting at expiry", async 
     expect(host.textContent).toContain("groupVoice.join");
     vi.setSystemTime(invite.expires);
     await click("groupVoice.join");
-    expect(f.join).toHaveBeenCalledWith(invite, "me", "owner");
+    expect(f.join).toHaveBeenCalledWith(invite, "me", "owner", []);
     expect(f.start).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(1000));
     expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(

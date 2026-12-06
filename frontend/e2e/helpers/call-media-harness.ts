@@ -9,6 +9,7 @@ export type Harness = {
   start: (target: string, video?: boolean, devices?: string[]) => Promise<void>;
   accept: () => Promise<void>;
   hangup: () => void;
+  failConnection: (index: number) => void;
   stats: (
     connectionIndex?: number,
   ) => Promise<Record<string, number | boolean | string>>;
@@ -111,22 +112,32 @@ export async function prepareCallMedia(
         start: (target, video = true, devices = [target]) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: devices }, video),
         accept: () => useCalls.getState().accept(),
         hangup: () => useCalls.getState().hangup(),
+        // Inject the browser's terminal state notification on one established leg.
+        failConnection: index => {
+          const pc = connections[index];
+          if (pc.connectionState !== 'connected') throw new Error('Expected connected leg');
+          Object.defineProperty(pc, 'connectionState', { value: 'failed', configurable: true });
+          pc.dispatchEvent(new Event('connectionstatechange'));
+        },
         stats: async (connectionIndex = 0) => {
-          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, localAddress: '', remoteAddress: '', localType: '', remoteType: '' };
+          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, audioLoss:0, audioPackets:0, rtt:0, localAddress: '', remoteAddress: '', remotePort: 0, localType: '', remoteType: '' };
           const all = await connections[connectionIndex].getStats();
           for (const report of all.values()) {
             if (report.type === 'transport' && report.selectedCandidatePairId) {
               const pair = all.get(report.selectedCandidatePairId);
+              result.rtt=pair.currentRoundTripTime ?? 0;
               result.localType = all.get(pair.localCandidateId)?.candidateType ?? '';
               result.remoteType = all.get(pair.remoteCandidateId)?.candidateType ?? '';
               result.localAddress = all.get(pair.localCandidateId)?.address ?? '';
               result.remoteAddress = all.get(pair.remoteCandidateId)?.address ?? '';
+              result.remotePort = all.get(pair.remoteCandidateId)?.port ?? 0;
             }
             if (report.type === 'inbound-rtp') {
               if (report.kind === 'video') result.videoFrames += report.framesDecoded ?? 0;
               if (report.kind === 'audio') {
                 result.audioSamples += report.totalSamplesReceived ?? 0;
                 result.audioEnergy += report.totalAudioEnergy ?? 0;
+                result.audioLoss+=report.packetsLost??0; result.audioPackets+=report.packetsReceived??0;
               }
             }
           }

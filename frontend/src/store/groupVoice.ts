@@ -1,99 +1,55 @@
+import {
+  monitorGroupVoiceQuality,
+  measureGroupPath,
+  improvedGroupPath,
+  selectRouteCandidates,
+  type MediaRoute,
+} from "./groupVoiceQuality";
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { calls } from "@/lib/api/calls";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 import type { CallSignalEvent } from "@/lib/types";
 import { gatherComplete, useCalls } from "./calls";
+import {
+  addMemberMediaCandidate,
+  meetingIceCredential,
+  type MemberMediaAddress,
+} from "./groupVoiceMediaRoute";
+import { useAuth } from "./auth";
 import { useSettings } from "./settings";
 
-const PROTOCOL = "group-voice-1";
-const CAPACITY = 4;
+import {
+  PROTOCOL,
+  CAPACITY,
+  ANNOUNCEMENT_LIMIT,
+  parseGroupVoice,
+  type Kind,
+  type Packet,
+} from "./groupVoicePacket";
+export { parseGroupVoice } from "./groupVoicePacket";
 const TIMEOUT = 20_000;
-const ANNOUNCEMENT_LIMIT = 64;
-type Kind =
-  | "announce"
-  | "join"
-  | "ready"
-  | "roster"
-  | "offer"
-  | "answer"
-  | "leave"
-  | "end";
-type Packet = {
+type Invite = {
   group: string;
   meeting: string;
-} & (
-  | { kind: "announce" | "join" | "leave" | "end" }
-  | { kind: "ready"; revision: number }
-  | { kind: "roster"; devices: string[]; revision: number }
-  | {
-      kind: "offer" | "answer";
-      sdp: string;
-      connection: string;
-      revision: number;
-    }
-);
-
-export function parseGroupVoice(raw: string): Packet | null {
-  if (raw.length > 32_768) return null;
-  try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== "object") return null;
-    const {
-      protocol,
-      group,
-      meeting,
-      kind,
-      devices,
-      sdp,
-      revision,
-      connection,
-    } = value as Record<string, unknown>;
-    const validId = (id: unknown): id is string =>
-      typeof id === "string" && id.length > 0 && id.length <= 128;
-    if (protocol !== PROTOCOL || !validId(group) || !validId(meeting))
-      return null;
-    const validRevision =
-      typeof revision === "number" &&
-      Number.isSafeInteger(revision) &&
-      revision > 0;
-    switch (kind) {
-      case "announce":
-      case "join":
-      case "leave":
-      case "end":
-        return { group, meeting, kind };
-      case "ready":
-        return validRevision ? { group, meeting, kind, revision } : null;
-      case "roster":
-        return validRevision &&
-          Array.isArray(devices) &&
-          devices.length <= CAPACITY &&
-          devices.every(validId) &&
-          new Set(devices).size === devices.length
-          ? { group, meeting, kind, devices, revision }
-          : null;
-      case "offer":
-      case "answer": {
-        const sections = typeof sdp === "string" ? sdp.match(/^m=.*$/gm) : null;
-        return validRevision &&
-          validId(connection) &&
-          typeof sdp === "string" &&
-          sections?.length === 1 &&
-          sections[0].startsWith("m=audio ")
-          ? { group, meeting, kind, sdp, connection, revision }
-          : null;
-      }
-      default:
-        return null;
-    }
-  } catch {
-    return null;
-  }
-}
-
-type Invite = { group: string; meeting: string; host: string; expires: number };
+  host: string;
+  expires: number;
+  carrier?: string;
+};
 type Leg = {
+  adaptive: boolean;
+  siteRelay: boolean;
+  standby?: Leg;
+  incoming?: MediaStream;
+  stopQuality?: () => void;
+  nextTrial: number;
+  lastTrial?: MediaRoute;
+  selection?: "measuring" | "select" | "ack";
+  trialTimer?: ReturnType<typeof setTimeout>;
+  sampleTimer?: ReturnType<typeof setTimeout>;
+  offering: boolean;
+  recoverable: boolean;
+  repair: "available" | "requested" | "cooldown";
   connection: string;
   revision: number;
   pc: RTCPeerConnection;
@@ -105,10 +61,23 @@ type Session = {
   self: string;
   owner: string;
   iceLookup?: Promise<RTCIceServer[]>;
+  referrals: Set<string>;
+  carriers: Map<string, string>;
+  forwarding: number;
+  carrying: boolean;
+  mappings: Map<
+    string,
+    {
+      carrier: string;
+      target: string;
+      finish: (address: MemberMediaAddress | null) => void;
+    }
+  >;
   microphone: MediaStream | null;
   roster: Map<string, string>;
   invited: Set<string>;
   pending: Set<string>;
+  joinQueue: Map<string, string>;
   canceledJoin?: string;
   revision: number;
   confirm?: (sender: string, revision: number) => void;
@@ -151,17 +120,262 @@ function member(groupId: string, deviceId: string) {
   }).catch(() => null);
 }
 
-function send(to: string, { group, meeting }: Invite, kind: Kind, extra = {}) {
-  return calls.signal(
-    to,
-    JSON.stringify({ protocol: PROTOCOL, group, meeting, kind, ...extra }),
+function envelope(
+  room: Pick<Session, "owner" | "invite">,
+  direction: "open" | "seal",
+  peer: string,
+  data: string,
+) {
+  const { group, meeting } = room.invite;
+  return invoke<string>("group_voice_envelope", {
+    owner: room.owner,
+    request: { direction, peer, group, meeting, data },
+  });
+}
+
+const carriable = (kind: Kind) =>
+  [
+    "announce",
+    "join",
+    "ready",
+    "roster",
+    "leave",
+    "end",
+    "offer",
+    "answer",
+    "repair",
+    "route",
+  ].includes(kind);
+
+async function send(
+  to: string,
+  invite: Invite,
+  kind: Kind,
+  extra = {},
+  closing?: Session,
+) {
+  const { group, meeting } = invite;
+  const payload = JSON.stringify({
+    protocol: PROTOCOL,
+    group,
+    meeting,
+    kind,
+    ...extra,
+  });
+  const room = closing ?? session;
+  const turn = generation;
+  const current = () =>
+    closing ? generation === turn && !session : session === room;
+  try {
+    await calls.signal(to, payload);
+  } catch (error) {
+    if (
+      !room ||
+      !current() ||
+      room.invite !== invite ||
+      !(room.roster.has(to) || room.carriers.has(to)) ||
+      !carriable(kind)
+    )
+      throw error;
+    const preferred = room.carriers.get(to);
+    const carriers = [
+      ...new Set([...(preferred ? [preferred] : []), ...room.roster.keys()]),
+    ].filter((id) => id !== room.self && id !== to);
+    if (!carriers.length) throw error;
+    const sealed = await envelope(room, "seal", to, payload);
+    for (const carrier of carriers) {
+      if (!current() || !(room.roster.has(to) || room.carriers.has(to)))
+        throw error;
+      if (!room.roster.has(carrier) && carrier !== preferred) continue;
+      try {
+        await calls.signal(
+          carrier,
+          JSON.stringify({
+            protocol: PROTOCOL,
+            group,
+            meeting,
+            kind: "via",
+            origin: room.self,
+            target: to,
+            sealed,
+          }),
+        );
+        return;
+      } catch {
+        /* Try the remaining admitted member. */
+      }
+    }
+    throw error;
+  }
+}
+
+async function carryNegotiation(
+  room: Session,
+  from: string,
+  packet: Extract<Packet, { kind: "via" }>,
+) {
+  const { origin, target, sealed } = packet;
+  const known = (id: string) =>
+    room.roster.has(id) ||
+    room.carriers.has(id) ||
+    room.referrals.has(id) ||
+    room.invite.carrier === id;
+  if (
+    room.forwarding >= CAPACITY ||
+    room.self === origin ||
+    !known(from) ||
+    !known(origin) ||
+    !known(target)
+  )
+    return;
+  room.forwarding++;
+  try {
+    if (target === room.self) {
+      const inner = parseGroupVoice(
+        await envelope(room, "open", origin, sealed),
+      );
+      if (
+        session === room &&
+        known(from) &&
+        inner &&
+        inner.group === packet.group &&
+        inner.meeting === packet.meeting &&
+        carriable(inner.kind)
+      )
+        await applyPacket(inner, origin, room.self);
+    } else if (origin === from) {
+      const targetAccount = await member(packet.group, target);
+      if (
+        session === room &&
+        known(origin) &&
+        targetAccount &&
+        (room.roster.get(target) === targetAccount ||
+          room.referrals.has(target))
+      )
+        await calls.signal(
+          target,
+          JSON.stringify({ protocol: PROTOCOL, ...packet }),
+        );
+    }
+  } finally {
+    room.forwarding--;
+  }
+}
+
+function retireMedia(room: Session, device?: string) {
+  if (room.carrying)
+    void invoke("group_voice_media_retire", {
+      owner: room.owner,
+      group: room.invite.group,
+      meeting: room.invite.meeting,
+      device,
+    }).catch(() => {});
+}
+
+function requestMemberMedia(
+  room: Session,
+  target: string,
+  leg: Leg,
+  sdp: string,
+) {
+  const ice = meetingIceCredential(sdp);
+  const carriers = [...room.roster.keys()]
+    .filter((id) => id !== target && id !== room.self)
+    .sort();
+  if (!ice || leg.abort.signal.aborted) return Promise.resolve([]);
+  return Promise.all(
+    carriers.map(
+      (carrier) =>
+        new Promise<MemberMediaAddress | null>((resolve) => {
+          const key = JSON.stringify([leg.connection, carrier]);
+          const cancel = () => finish(null);
+          const finish = (path: MemberMediaAddress | null) => {
+            clearTimeout(timer);
+            leg.abort.signal.removeEventListener("abort", cancel);
+            room.mappings.delete(key);
+            resolve(path);
+          };
+          const timer = setTimeout(cancel, 1500);
+          room.mappings.set(key, { carrier, target, finish });
+          leg.abort.signal.addEventListener("abort", cancel, { once: true });
+          void send(carrier, room.invite, "assist", {
+            target,
+            connection: leg.connection,
+            ...ice,
+          }).catch(cancel);
+        }),
+    ),
+  ).then((paths) =>
+    paths.filter((path): path is MemberMediaAddress => path !== null),
   );
+}
+
+async function grantMemberMedia(
+  room: Session,
+  from: string,
+  packet: Extract<Packet, { kind: "assist" }>,
+) {
+  if (
+    room.forwarding >= CAPACITY ||
+    packet.target === from ||
+    packet.target === room.self ||
+    !room.roster.has(packet.target)
+  )
+    return;
+  room.forwarding++;
+  try {
+    const { group, meeting, connection, target, username, password } = packet;
+    room.carrying = true;
+    const [address, port] = await invoke<[string, number]>(
+      "group_voice_media_grant",
+      {
+        owner: room.owner,
+        group,
+        grant: {
+          meeting,
+          connection,
+          origin: from,
+          target,
+          ice: { username, password },
+        },
+      },
+    );
+    if (
+      session !== room ||
+      !room.roster.has(from) ||
+      !room.roster.has(target)
+    ) {
+      retireMedia(room, from);
+      return;
+    }
+    await send(from, room.invite, "mapped", {
+      connection,
+      target,
+      address,
+      port,
+    });
+  } finally {
+    room.forwarding--;
+  }
 }
 
 function hasConnectedPeer(room: Session) {
   return [...room.legs.values()].some(
-    ({ pc }) => pc.connectionState === "connected",
+    (leg) =>
+      leg.pc.connectionState === "connected" ||
+      leg.standby?.pc.connectionState === "connected",
   );
+}
+
+function releasePeer(leg: Leg) {
+  clearTimeout(leg.trialTimer);
+  clearTimeout(leg.sampleTimer);
+  leg.stopQuality?.();
+  clearTimeout(leg.timer);
+  leg.abort.abort();
+  leg.pc.ontrack = null;
+  leg.pc.onconnectionstatechange = null;
+  leg.pc.close();
 }
 
 function closeLeg(room: Session, device: string) {
@@ -170,11 +384,8 @@ function closeLeg(room: Session, device: string) {
   const leg = room.legs.get(device);
   if (!leg) return;
   room.legs.delete(device);
-  clearTimeout(leg.timer);
-  leg.abort.abort();
-  leg.pc.ontrack = null;
-  leg.pc.onconnectionstatechange = null;
-  leg.pc.close();
+  releasePeer(leg);
+  if (leg.standby) releasePeer(leg.standby);
   useGroupVoice.setState(({ audio }) => ({
     connected: hasConnectedPeer(room),
     audio: Object.fromEntries(
@@ -189,10 +400,11 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
   pendingInvites.clear();
   session = null;
   if (room) {
+    retireMedia(room);
     if (notify && room.self === room.invite.host)
       for (const device of room.invited)
         if (!room.roster.has(device))
-          void send(device, room.invite, "end").catch(() => {});
+          void send(device, room.invite, "end", {}, room).catch(() => {});
     if (notify)
       for (const device of new Set([...room.roster.keys(), room.invite.host]))
         if (device !== room.self)
@@ -200,6 +412,8 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
             device,
             room.invite,
             end && room.self === room.invite.host ? "end" : "leave",
+            {},
+            room,
           ).catch(() => {});
     room.unsubscribe?.();
     room.cancelConfirm?.();
@@ -245,11 +459,17 @@ async function openRoom(invite: Invite, self: string, owner: string) {
     invite,
     self,
     owner,
+    referrals: new Set(),
+    carriers: new Map(invite.carrier ? [[invite.host, invite.carrier]] : []),
+    forwarding: 0,
+    carrying: false,
+    mappings: new Map(),
     microphone: null,
     roster: new Map(),
     revision: 0,
     invited: new Set(),
     pending: new Set(),
+    joinQueue: new Map(),
     legs: new Map(),
     expected: new Map(),
   };
@@ -298,6 +518,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
           if (device === self) {
             fail(room, "groupVoice.access");
           } else {
+            retireMedia(room, device);
             room.roster.delete(device);
             closeLeg(room, device);
             closeIfAlone(room);
@@ -369,6 +590,7 @@ export async function joinGroupVoice(
   invite: Invite,
   self: string,
   owner: string,
+  reachable: string[] = [],
 ) {
   if (Date.now() >= invite.expires) {
     useGroupVoice.setState({
@@ -378,6 +600,8 @@ export async function joinGroupVoice(
   }
   const room = await openRoom(invite, self, owner);
   if (!room || session !== room) return;
+  for (const id of reachable.slice(0, ANNOUNCEMENT_LIMIT))
+    if (id !== self && id !== invite.host) room.referrals.add(id);
   room.timer = setTimeout(() => fail(room, "groupVoice.denied"), TIMEOUT);
   try {
     await send(invite.host, invite, "join");
@@ -403,19 +627,37 @@ function makeLeg(
   device: string,
   connection: string,
   revision: number,
+  offering: boolean,
+  recoverable: boolean,
+  repairing: boolean,
+  standby?: Leg,
 ) {
-  if (!room.microphone || room.legs.has(device)) return null;
+  if (!room.microphone || room.legs.get(device) !== standby) return null;
   clearTimeout(room.expected.get(device)?.timer);
   room.expected.delete(device);
   const pc = new RTCPeerConnection({ iceServers: [] });
   const abort = new AbortController();
   const leg: Leg = {
+    adaptive: false,
+    siteRelay: false,
+    standby,
+    nextTrial: standby?.nextTrial ?? 0,
+    lastTrial: standby?.lastTrial,
+    offering,
+    recoverable,
+    repair: repairing ? "cooldown" : "available",
     connection,
     revision,
     pc,
     abort,
     timer: setTimeout(() => legFailed(room, device), TIMEOUT),
   };
+  standby?.stopQuality?.();
+  if (standby) {
+    leg.trialTimer = setTimeout(() => rejectTrial(room, device, leg), TIMEOUT);
+    standby.stopQuality = undefined;
+    clearTimeout(standby.timer);
+  }
   room.legs.set(device, leg);
   try {
     for (const track of room.microphone.getAudioTracks())
@@ -427,29 +669,166 @@ function makeLeg(
         event.track.kind !== "audio"
       )
         return;
-      useGroupVoice.setState(({ audio }) => ({
-        audio: {
-          ...audio,
-          [device]: new MediaStream([event.track]),
-        },
-      }));
+      leg.incoming = new MediaStream([event.track]);
+      publishAudio(room, device, leg);
     };
     pc.onconnectionstatechange = () => {
       if (session !== room || room.legs.get(device) !== leg) return;
       useGroupVoice.setState({ connected: hasConnectedPeer(room) });
-      if (pc.connectionState === "connected") clearTimeout(leg.timer);
-      if (pc.connectionState === "disconnected") {
-        clearTimeout(leg.timer);
-        leg.timer = setTimeout(() => legFailed(room, device), TIMEOUT);
+      if (pc.connectionState !== "connected") {
+        leg.stopQuality?.();
+        leg.stopQuality = undefined;
       }
-      if (pc.connectionState === "failed" || pc.connectionState === "closed")
-        legFailed(room, device);
+      if (pc.connectionState === "connected") {
+        publishAudio(room, device, leg);
+        observeQuality(room, device, leg);
+        clearTimeout(leg.timer);
+        if (leg.repair === "requested") leg.repair = "available";
+        // A flapping path gets one attempt until its replacement stays connected.
+        if (leg.repair === "cooldown")
+          leg.timer = setTimeout(() => {
+            leg.repair = "available";
+          }, TIMEOUT);
+      }
+      if (pc.connectionState === "disconnected" && leg.repair !== "requested") {
+        clearTimeout(leg.timer);
+        leg.timer = setTimeout(() => recoverLeg(room, device, leg), TIMEOUT);
+      }
+      if (pc.connectionState === "failed") recoverLeg(room, device, leg);
+      if (pc.connectionState === "closed") legFailed(room, device);
     };
     return leg;
   } catch (error) {
-    closeLeg(room, device);
+    if (leg.standby) legFailed(room, device);
+    else closeLeg(room, device);
     throw error;
   }
+}
+
+function publishAudio(room: Session, device: string, leg: Leg) {
+  if (!leg.incoming || (leg.standby && leg.pc.connectionState !== "connected"))
+    return;
+  if (leg.standby && leg.selection !== "ack") {
+    if (leg.offering && !leg.selection) void evaluateTrial(room, device, leg);
+    if (!leg.offering && leg.selection === "select") {
+      leg.selection = "ack";
+      publishAudio(room, device, leg);
+      clearTimeout(leg.trialTimer);
+      leg.trialTimer = setTimeout(() => retireStandby(leg), TIMEOUT * 2);
+      void routeDecision(room, device, leg, "ack");
+    }
+    return;
+  }
+  const stream = leg.incoming;
+  if (session === room && useGroupVoice.getState().audio[device] !== stream)
+    useGroupVoice.setState(({ audio }) => ({
+      audio: { ...audio, [device]: stream },
+    }));
+}
+
+function routeDecision(
+  room: Session,
+  device: string,
+  leg: Leg,
+  phase: "select" | "ack" | "keep" | "retire",
+) {
+  return send(device, room.invite, "route", {
+    phase,
+    connection: leg.connection,
+    revision: leg.revision,
+  }).catch(() => {});
+}
+function retireStandby(leg: Leg) {
+  clearTimeout(leg.trialTimer);
+  clearTimeout(leg.sampleTimer);
+  if (leg.standby) {
+    releasePeer(leg.standby);
+    leg.standby = undefined;
+  }
+}
+function rejectTrial(room: Session, device: string, leg: Leg) {
+  if (session !== room || room.legs.get(device) !== leg || !leg.standby) return;
+  void routeDecision(room, device, leg, "keep");
+  legFailed(room, device);
+}
+async function evaluateTrial(room: Session, device: string, leg: Leg) {
+  const old = leg.standby;
+  if (!old) return;
+  leg.selection = "measuring";
+  const snapshots = () =>
+    Promise.all([measureGroupPath(old.pc), measureGroupPath(leg.pc)]);
+  try {
+    const before = await snapshots();
+    if (leg.abort.signal.aborted) return;
+    // DTLS may connect before the first inbound RTP report is published.
+    if (before.some((sample) => !sample || sample.received === 0)) {
+      leg.sampleTimer = setTimeout(() => {
+        if (!leg.abort.signal.aborted && leg.standby)
+          void evaluateTrial(room, device, leg);
+      }, 350);
+      return;
+    }
+    leg.sampleTimer = setTimeout(async () => {
+      try {
+        const after = await snapshots();
+        if (leg.abort.signal.aborted || !leg.standby) return;
+        if (!improvedGroupPath(before, after)) {
+          rejectTrial(room, device, leg);
+          return;
+        }
+        leg.selection = "select";
+        void routeDecision(room, device, leg, "select");
+        leg.sampleTimer = setTimeout(() => {
+          if (leg.standby && leg.selection === "select")
+            void routeDecision(room, device, leg, "select");
+        }, 2500);
+      } catch {
+        rejectTrial(room, device, leg);
+      }
+    }, 2000);
+  } catch {
+    rejectTrial(room, device, leg);
+  }
+}
+
+function observeQuality(room: Session, device: string, leg: Leg) {
+  if (
+    !leg.adaptive ||
+    !leg.offering ||
+    leg.standby ||
+    leg.stopQuality ||
+    leg.pc.connectionState !== "connected" ||
+    typeof leg.pc.getStats !== "function"
+  )
+    return;
+  leg.stopQuality = monitorGroupVoiceQuality(leg.pc, (current) => {
+    if (
+      session !== room ||
+      room.legs.get(device) !== leg ||
+      Date.now() < leg.nextTrial ||
+      leg.pc.connectionState !== "connected"
+    )
+      return;
+    const alternatives: MediaRoute[] = [];
+    if (leg.siteRelay) alternatives.push("turn");
+    if (room.roster.size >= 3) alternatives.push("member");
+    alternatives.push("direct");
+    const choices = alternatives.filter((route) => route !== current);
+    const route =
+      choices.find((route) => route !== leg.lastTrial) ?? choices[0];
+    if (!route) return;
+    leg.lastTrial = route;
+    leg.nextTrial = Date.now() + 60000;
+    void negotiate(
+      room,
+      device,
+      leg.revision,
+      undefined,
+      leg.connection,
+      leg,
+      route,
+    );
+  });
 }
 
 function closeIfAlone(room: Session) {
@@ -463,22 +842,72 @@ function closeIfAlone(room: Session) {
 
 function legFailed(room: Session, device: string) {
   if (session !== room) return;
+  const failed = room.legs.get(device),
+    old = failed?.standby;
+  if (failed && old?.pc.connectionState === "connected") {
+    releasePeer(failed);
+    failed.standby = undefined;
+    room.legs.set(device, old);
+    publishAudio(room, device, old);
+    observeQuality(room, device, old);
+    useGroupVoice.setState({ connected: true });
+    return;
+  }
+  retireMedia(room, device);
   room.roster.delete(device);
   closeLeg(room, device);
   closeIfAlone(room);
   useGroupVoice.setState({ error: "groupVoice.failed" });
 }
 
+function recoverLeg(room: Session, device: string, leg: Leg) {
+  if (session !== room || room.legs.get(device) !== leg) return;
+  if (leg.repair === "requested") return;
+  if (!leg.recoverable || leg.repair === "cooldown") {
+    legFailed(room, device);
+    return;
+  }
+  if (leg.offering) {
+    closeLeg(room, device);
+    void negotiate(room, device, leg.revision, undefined, leg.connection);
+  } else {
+    leg.repair = "requested";
+    clearTimeout(leg.timer);
+    leg.timer = setTimeout(() => legFailed(room, device), TIMEOUT);
+    void send(device, room.invite, "repair", {
+      connection: leg.connection,
+      revision: leg.revision,
+    }).catch(() => {});
+  }
+}
+
 async function negotiate(
   room: Session,
   device: string,
   revision: number,
-  offer?: { sdp: string; connection: string },
+  offer?: {
+    sdp: string;
+    connection: string;
+    recovery?: true;
+    replaces?: string;
+  },
+  replaces?: string,
+  standby?: Leg,
+  probe?: MediaRoute,
 ) {
   let leg: Leg | null = null;
   try {
     const connection = offer?.connection ?? crypto.randomUUID();
-    leg = makeLeg(room, device, connection, revision);
+    leg = makeLeg(
+      room,
+      device,
+      connection,
+      revision,
+      !offer,
+      !!offer?.recovery,
+      !!(replaces || offer?.replaces),
+      standby,
+    );
     if (!leg) return;
     const { pc, abort } = leg;
     // Concurrent legs share the lookup, but later joins obtain fresh credentials.
@@ -487,32 +916,51 @@ async function negotiate(
     });
     const servers = await room.iceLookup;
     if (abort.signal.aborted) return;
+    leg.siteRelay = !!servers?.some((server) =>
+      [server.urls].flat().some((url) => /^turns?:/i.test(url)),
+    );
     if (servers?.length) pc.setConfiguration({ iceServers: servers });
     if (offer) await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
     await pc.setLocalDescription(
       offer ? await pc.createAnswer() : await pc.createOffer(),
     );
-    const sdp = await gatherComplete(pc, abort.signal);
+    const [gathered, paths] = await Promise.all([
+      gatherComplete(pc, abort.signal, 4000),
+      requestMemberMedia(room, device, leg, pc.localDescription?.sdp ?? ""),
+    ]);
+    const sdp = paths.reduce(
+      (result, path, index) => addMemberMediaCandidate(result, path, index),
+      gathered,
+    );
     if (session === room && room.legs.get(device) === leg)
       await send(device, room.invite, offer ? "answer" : "offer", {
-        sdp,
+        sdp: probe ? selectRouteCandidates(sdp, probe) : sdp,
+        adaptive: true,
+        ...(!offer && probe ? { probe } : {}),
+        recovery: true,
+        ...(replaces ? { replaces } : {}),
         connection,
         revision,
       });
   } catch {
-    if (!leg || room.legs.get(device) === leg) legFailed(room, device);
+    if ((!leg && !standby) || (leg && room.legs.get(device) === leg))
+      legFailed(room, device);
   }
 }
 
 async function admitParticipant(room: Session, from: string, account: string) {
   const { self } = room;
   if (
-    room.roster.size + room.pending.size >= CAPACITY ||
-    room.pending.size ||
+    room.pending.has(from) ||
     room.roster.has(from) ||
-    [...room.roster.values()].includes(account)
+    [...room.roster.values()].includes(account) ||
+    room.roster.size + room.pending.size + room.joinQueue.size >= CAPACITY
   )
     return;
+  if (room.pending.size) {
+    room.joinQueue.set(from, account);
+    return;
+  }
   room.pending.add(from);
   const existing = [...room.roster.keys()];
   const devices = [...existing, from];
@@ -561,6 +1009,7 @@ async function admitParticipant(room: Session, from: string, account: string) {
     expectOffer(room, from, revision);
     await send(from, room.invite, "roster", { devices, revision });
   } catch {
+    retireMedia(room, from);
     room.roster.delete(from);
     closeLeg(room, from);
     if (session === room) {
@@ -575,6 +1024,11 @@ async function admitParticipant(room: Session, from: string, account: string) {
   } finally {
     room.pending.delete(from);
     room.canceledJoin = undefined;
+    const next = room.joinQueue.entries().next().value;
+    if (session === room && next) {
+      room.joinQueue.delete(next[0]);
+      void admitParticipant(room, next[0], next[1]);
+    }
   }
 }
 
@@ -609,6 +1063,7 @@ async function applyHostRoster(
   room.revision = packet.revision;
   for (const device of room.roster.keys()) {
     if (!packet.devices.includes(device)) {
+      retireMedia(room, device);
       room.roster.delete(device);
       closeLeg(room, device);
     }
@@ -626,6 +1081,10 @@ async function applyHostRoster(
   useGroupVoice.setState({
     active: { group: packet.group, host: false, joining: false },
   });
+  if (initial && room.referrals.size)
+    void send(host, room.invite, "introduce", {
+      devices: [...room.referrals].filter((id) => !room.roster.has(id)),
+    }).catch(() => {});
   // The joining device alone offers to existing members.
   if (initial)
     for (const device of packet.devices)
@@ -637,6 +1096,7 @@ async function receiveAnnouncement(
   from: string,
   self: string,
   turn: number,
+  carrier?: string,
 ) {
   const key = inviteKey(packet.group, from, packet.meeting);
   if (pendingInvites.size >= 16 || pendingInvites.has(key)) return;
@@ -667,6 +1127,7 @@ async function receiveAnnouncement(
                 group: packet.group,
                 meeting: packet.meeting,
                 host: from,
+                ...(carrier ? { carrier } : {}),
                 expires: now + 120_000,
               },
             ],
@@ -684,7 +1145,7 @@ async function applyAnswer(
   from: string,
   packet: Pick<
     Extract<Packet, { sdp: string }>,
-    "connection" | "revision" | "sdp"
+    "connection" | "revision" | "sdp" | "recovery" | "adaptive"
   >,
 ) {
   const leg = room.legs.get(from);
@@ -696,14 +1157,56 @@ async function applyAnswer(
     return;
   try {
     await leg.pc.setRemoteDescription({ type: "answer", sdp: packet.sdp });
+    leg.recoverable = packet.recovery === true;
+    leg.adaptive = packet.adaptive === true;
+    observeQuality(room, from, leg);
   } catch {
-    legFailed(room, from);
+    if (room.legs.get(from) === leg) legFailed(room, from);
   }
 }
 
 async function applyPacket(packet: Packet, from: string, self: string) {
   if (!self || from === self || !useSettings.getState().callsEnabled) return;
   const room = session;
+  if (
+    packet.kind === "via" &&
+    !room &&
+    packet.target === self &&
+    packet.origin !== self &&
+    packet.origin !== from
+  ) {
+    const owner = useAuth.getState().user?.id,
+      turn = generation;
+    const key = inviteKey(packet.group, from, packet.meeting);
+    if (!owner || pendingInvites.size >= 16 || pendingInvites.has(key)) return;
+    const token = Symbol();
+    pendingInvites.set(key, token);
+    try {
+      if (!(await member(packet.group, from)) || turn !== generation) return;
+      const invite = {
+        group: packet.group,
+        meeting: packet.meeting,
+        host: packet.origin,
+        expires: 0,
+      };
+      const inner = parseGroupVoice(
+        await envelope({ owner, invite }, "open", packet.origin, packet.sealed),
+      );
+      if (
+        turn !== generation ||
+        session ||
+        inner?.group !== packet.group ||
+        inner.meeting !== packet.meeting
+      )
+        return;
+      if (inner.kind === "announce")
+        await receiveAnnouncement(inner, packet.origin, self, turn, from);
+      if (inner.kind === "end") await applyPacket(inner, packet.origin, self);
+    } finally {
+      if (pendingInvites.get(key) === token) pendingInvites.delete(key);
+    }
+    return;
+  }
   if (packet.kind === "end" && !room) {
     pendingInvites.delete(inviteKey(packet.group, from, packet.meeting));
     const invites = useGroupVoice.getState().invites;
@@ -726,12 +1229,14 @@ async function applyPacket(packet: Packet, from: string, self: string) {
     room.invite.meeting !== packet.meeting
   )
     return;
+  if (packet.kind === "leave" && room.joinQueue.delete(from)) return;
   if (packet.kind === "leave" && room.pending.has(from)) {
     room.canceledJoin = from;
     room.cancelConfirm?.();
     return;
   }
   if (packet.kind === "leave" && room.roster.has(from)) {
+    retireMedia(room, from);
     room.roster.delete(from);
     closeLeg(room, from);
     closeIfAlone(room);
@@ -753,11 +1258,141 @@ async function applyPacket(packet: Packet, from: string, self: string) {
     case "roster":
       if (from === host) await applyHostRoster(room, packet);
       return;
+    case "route": {
+      const leg = room.legs.get(from);
+      if (
+        room.roster.get(from) !== account ||
+        leg?.connection !== packet.connection ||
+        leg.revision !== packet.revision ||
+        !leg.standby
+      )
+        return;
+      if (packet.phase === "keep") {
+        legFailed(room, from);
+        return;
+      }
+      if (!leg.offering && packet.phase === "select") {
+        if (leg.selection === "ack") void routeDecision(room, from, leg, "ack");
+        else {
+          leg.selection = "select";
+          publishAudio(room, from, leg);
+        }
+      }
+      if (
+        leg.offering &&
+        leg.selection === "select" &&
+        packet.phase === "ack"
+      ) {
+        leg.selection = "ack";
+        publishAudio(room, from, leg);
+        retireStandby(leg);
+        void routeDecision(room, from, leg, "retire");
+        observeQuality(room, from, leg);
+      }
+      if (!leg.offering && leg.selection === "ack" && packet.phase === "retire")
+        retireStandby(leg);
+      return;
+    }
+    case "introduce":
+      if (self !== host || room.roster.get(from) !== account) return;
+      for (const id of packet.devices) {
+        if (
+          room.invited.size >= ANNOUNCEMENT_LIMIT ||
+          session !== room ||
+          !room.roster.has(from)
+        )
+          return;
+        if (
+          id === self ||
+          room.roster.has(id) ||
+          room.invited.has(id) ||
+          !(await member(packet.group, id)) ||
+          session !== room ||
+          !room.roster.has(from) ||
+          room.invited.has(id)
+        )
+          continue;
+        room.carriers.set(id, from);
+        room.invited.add(id);
+        try {
+          await send(id, room.invite, "announce");
+        } catch {
+          room.invited.delete(id);
+          room.carriers.delete(id);
+        }
+      }
+      return;
+    case "assist":
+      if (room.roster.get(from) === account)
+        await grantMemberMedia(room, from, packet);
+      return;
+    case "mapped": {
+      const mapping = room.mappings.get(
+        JSON.stringify([packet.connection, from]),
+      );
+      if (
+        room.roster.get(from) === account &&
+        mapping?.carrier === from &&
+        mapping.target === packet.target
+      )
+        mapping.finish(packet);
+      return;
+    }
+    case "via":
+      if (
+        room.roster.get(from) === account ||
+        room.referrals.has(from) ||
+        room.invite.carrier === from
+      )
+        await carryNegotiation(room, from, packet);
+      return;
+    case "repair": {
+      const leg = room.legs.get(from);
+      if (
+        room.roster.get(from) === account &&
+        leg?.offering &&
+        leg.recoverable &&
+        leg.repair === "available" &&
+        leg.connection === packet.connection &&
+        leg.revision === packet.revision
+      )
+        recoverLeg(room, from, leg);
+      return;
+    }
     case "offer":
     case "answer":
       if (room.roster.get(from) !== account) return;
       if (packet.kind === "offer") {
-        if (room.expected.get(from)?.revision === packet.revision)
+        if (packet.replaces) {
+          const old = room.legs.get(from);
+          if (
+            !old ||
+            old.offering ||
+            !old.recoverable ||
+            old.repair === "cooldown" ||
+            old.connection !== packet.replaces ||
+            old.revision !== packet.revision
+          )
+            return;
+          if (
+            packet.probe &&
+            old.pc.connectionState === "connected" &&
+            !old.standby
+          ) {
+            await negotiate(
+              room,
+              from,
+              packet.revision,
+              packet,
+              undefined,
+              old,
+              packet.probe,
+            );
+          } else {
+            closeLeg(room, from);
+            await negotiate(room, from, packet.revision, packet);
+          }
+        } else if (room.expected.get(from)?.revision === packet.revision)
           await negotiate(room, from, packet.revision, packet);
       } else {
         await applyAnswer(room, from, packet);

@@ -242,10 +242,15 @@ async function getLocalMedia(
 export function gatherComplete(
   conn: RTCPeerConnection,
   signal: AbortSignal,
+  relaySnapshotAfterMs?: number,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false;
+    let allowRelaySnapshot = false;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     const cleanup = () => {
+      clearTimeout(deadline);
+      conn.removeEventListener("icecandidate", check);
       conn.removeEventListener("icegatheringstatechange", check);
       signal.removeEventListener("abort", cancelled);
     };
@@ -261,16 +266,31 @@ export function gatherComplete(
         cancelled();
         return;
       }
-      if (conn.iceGatheringState !== "complete") return;
+      const sdp = conn.localDescription?.sdp;
+      if (
+        conn.iceGatheringState !== "complete" &&
+        !(
+          allowRelaySnapshot &&
+          sdp &&
+          /^a=candidate:[^\r\n]+ typ relay(?: |\r?$)/m.test(sdp)
+        )
+      )
+        return;
       settled = true;
       cleanup();
-      const sdp = conn.localDescription?.sdp;
       if (!sdp || !/^a=candidate:\S+/m.test(sdp)) {
         reject(new Error("ICE gathering completed without a media candidate"));
         return;
       }
       resolve(sdp);
     };
+    if (relaySnapshotAfterMs !== undefined) {
+      conn.addEventListener("icecandidate", check);
+      deadline = setTimeout(() => {
+        allowRelaySnapshot = true;
+        check();
+      }, relaySnapshotAfterMs);
+    }
     conn.addEventListener("icegatheringstatechange", check);
     signal.addEventListener("abort", cancelled, { once: true });
     check();

@@ -2398,6 +2398,9 @@
         "frontend/src/features/chat/settings/MediaDeviceCheck.test.ts",
         "frontend/e2e/media-device-check.spec.ts",
         "frontend/src/store/groupVoice.ts",
+        "frontend/src/store/groupVoiceMediaRoute.ts",
+        "frontend/src/store/groupVoiceQuality.ts",
+        "frontend/src/store/groupVoicePacket.ts",
         "frontend/src/store/groupVoice.test.ts",
         "frontend/src/store/groupVoice.lifecycle.test.ts",
         "frontend/src/features/chat/GroupVoiceControls.tsx",
@@ -2422,6 +2425,7 @@
         "frontend/e2e/call-media-turn.spec.ts",
         "frontend/e2e/helpers/docker-chromium.sh",
         "frontend/e2e/helpers/call-signaling-host.ts",
+        "frontend/e2e/helpers/group-voice-loss.ts",
         "frontend/e2e/call-media-physical.spec.ts",
         "docs/help/topics/calls.md"
       ],
@@ -2458,7 +2462,7 @@
             "reference": "docs/help/topics/calls.md#check-microphone-and-camera"
           },
           {
-            "name": "Concurrent group voice legs share an in-flight owner-scoped ICE lookup. A retired leg cannot reuse the result. With MESH_TALK_GROUP_TEST_TURN_URL, MESH_TALK_GROUP_TEST_TURN_USER and MESH_TALK_GROUP_TEST_TURN_PASSWORD configured for a test relay, the group controls browser case requires relay candidates, connected DTLS and advancing received audio at both endpoints.",
+            "name": "Concurrent group voice legs share an in-flight owner-scoped ICE lookup. A retired leg cannot reuse the result. After a failed connection the original offerer replaces only that leg. The three-member media case checks resumed samples in both directions and continued playback at the unaffected participant. MESH_TALK_GROUP_CDP can supply two remote test browsers. A member-path run checks both selected UDP ports against real grants. The opt-in loss fixture drops RTP on this path while leaving the site TURN route available. With MESH_TALK_GROUP_TEST_TURN_URL, MESH_TALK_GROUP_TEST_TURN_USER and MESH_TALK_GROUP_TEST_TURN_PASSWORD configured for a test relay, the group controls browser case requires relay candidates, connected DTLS and advancing received audio at both endpoints.",
             "reference": "docs/help/topics/calls.md#group-voice-meetings"
           },
           {

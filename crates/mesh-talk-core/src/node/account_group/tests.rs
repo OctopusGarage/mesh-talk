@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 #[path = "tests/message_actions.rs"]
 mod message_actions;
 
+mod member_voice;
 #[path = "tests/message_action_reference.rs"]
 mod message_action_reference;
 

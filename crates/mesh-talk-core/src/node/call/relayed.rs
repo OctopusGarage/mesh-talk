@@ -93,6 +93,7 @@ fn open(
 
 #[derive(Default)]
 pub(in crate::node) struct RelayCallClient {
+    pub(super) media: HashMap<super::member_media::PathKey, super::member_media::MediaPath>,
     offices: HashMap<SocketAddr, (PublicIdentity, Instant, u64)>,
     receive_since_ms: u64,
     seen: HashMap<([u8; 32], [u8; 16]), u64>,
@@ -112,7 +113,8 @@ impl RelayScope {
             (
                 Some("group-voice-1"),
                 Some(group),
-                "announce" | "join" | "ready" | "roster" | "offer" | "answer" | "leave" | "end",
+                "announce" | "join" | "ready" | "route" | "introduce" | "assist" | "mapped" | "via"
+                | "repair" | "roster" | "offer" | "answer" | "leave" | "end",
             ) if scope
                 .meeting
                 .is_some_and(|meeting| !meeting.is_empty() && meeting.len() <= 128) =>
@@ -140,7 +142,78 @@ impl RelayScope {
     }
 }
 
+fn meeting_negotiation(group: ConversationId, meeting: &str, payload: &[u8]) -> bool {
+    !meeting.is_empty()
+        && meeting.len() <= 128
+        && payload.len() <= 32768
+        && serde_json::from_slice::<CallScope<'_>>(payload).is_ok_and(|s| {
+            s.protocol == Some("group-voice-1")
+                && s.group == Some(hex::encode(group.as_bytes()).as_str())
+                && s.meeting == Some(meeting)
+                && matches!(
+                    s.kind,
+                    "route"
+                        | "announce"
+                        | "join"
+                        | "ready"
+                        | "roster"
+                        | "leave"
+                        | "end"
+                        | "offer"
+                        | "answer"
+                        | "repair"
+                )
+        })
+}
+
 impl Node {
+    /// Protect negotiation for one admitted meeting peer before another member carries it.
+    pub fn seal_group_voice_signal(
+        &self,
+        group: ConversationId,
+        meeting: &str,
+        target: &str,
+        payload: &[u8],
+    ) -> Result<Vec<u8>, NodeError> {
+        if !meeting_negotiation(group, meeting, payload) {
+            return Err(NodeError::CallRouteUnavailable);
+        }
+        let peer = self
+            .accepted_voice_device(group, target)?
+            .ok_or(NodeError::CallRouteUnavailable)?;
+        seal(&self.identity, &peer.public(), self.expiry_now(), payload)
+    }
+
+    /// Validate the original author, recipient, meeting, expiry and nonce independently of the carrier.
+    pub fn open_group_voice_signal(
+        &self,
+        group: ConversationId,
+        meeting: &str,
+        sender: &str,
+        sealed: &[u8],
+    ) -> Result<Vec<u8>, NodeError> {
+        let peer = self
+            .accepted_voice_device(group, sender)?
+            .ok_or(NodeError::CallRouteUnavailable)?;
+        let now = self.expiry_now();
+        let body = open(&self.identity, &peer.public(), sealed, 0, now)
+            .ok_or(NodeError::CallRouteUnavailable)?;
+        if !meeting_negotiation(group, meeting, &body.payload) {
+            return Err(NodeError::CallRouteUnavailable);
+        }
+        let mut state = self.relay_calls.lock().expect("relay calls lock");
+        state.seen.retain(|_, until| *until > now);
+        let key = (peer.public().ed25519_pub, body.nonce);
+        if state.seen.len() >= MAX_REPLAY_IDS || state.seen.contains_key(&key) {
+            return Err(NodeError::CallRouteUnavailable);
+        }
+        state.seen.insert(
+            key,
+            body.issued_ms.saturating_add(LIFETIME_MS + CLOCK_SKEW_MS),
+        );
+        Ok(body.payload)
+    }
+
     /// Enable device-addressed post-office signaling for eligible live calls.
     /// Re-negotiate the existing directory lease when local consent changes.
     pub fn set_relay_calls_enabled(&self, enabled: bool) {
@@ -149,6 +222,7 @@ impl Node {
             if self.relay_calls_enabled.swap(enabled, Ordering::AcqRel) == enabled {
                 return;
             }
+            state.media.clear();
             state.offices.clear();
             state.receive_since_ms = self.expiry_now();
 
@@ -537,6 +611,62 @@ mod tests {
         );
         *sealed.last_mut().unwrap() ^= 1;
         assert!(open(&b, &a.public(), &sealed, 1, issued).is_none());
+    }
+
+    #[tokio::test]
+    async fn member_carried_negotiation_requires_recipient_meeting_and_fresh_nonce() {
+        let root = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "peer", 1);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let group = node
+            .create_channel("Meeting", vec![peer.public()])
+            .await
+            .unwrap();
+        crate::node::test_support::settle_group_metadata(&node, group);
+        let payload = serde_json::json!({"protocol":"group-voice-1","group":hex::encode(group.as_bytes()),"kind":"offer","meeting":"room"}).to_string();
+        let outgoing = node
+            .seal_group_voice_signal(group, "room", &peer.user_id(), payload.as_bytes())
+            .unwrap();
+        assert!(
+            open(
+                &peer,
+                &node.identity.public(),
+                &outgoing,
+                0,
+                node.expiry_now()
+            )
+            .is_some()
+        );
+        assert!(
+            node.seal_group_voice_signal(group, "elsewhere", &peer.user_id(), payload.as_bytes())
+                .is_err()
+        );
+        let received = seal(
+            &peer,
+            &node.identity.public(),
+            node.expiry_now(),
+            payload.as_bytes(),
+        )
+        .unwrap();
+        assert!(
+            node.open_group_voice_signal(group, "elsewhere", &peer.user_id(), &received)
+                .is_err()
+        );
+        assert_eq!(
+            node.open_group_voice_signal(group, "room", &peer.user_id(), &received)
+                .unwrap(),
+            payload.as_bytes()
+        );
+        assert!(
+            node.open_group_voice_signal(group, "room", &peer.user_id(), &received)
+                .is_err()
+        );
     }
 
     #[tokio::test]

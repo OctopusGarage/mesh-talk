@@ -1,6 +1,7 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, chromium, type Browser } from "@playwright/test";
 
 import { randomBytes } from "node:crypto";
+import { GroupVoiceLoss } from "./helpers/group-voice-loss";
 import { openCallSignalingHost } from "./helpers/call-signaling-host";
 import { prepareCallMedia } from "./helpers/call-media-harness";
 
@@ -14,7 +15,11 @@ test.use({
       // Keep the synthetic playout clock independent of the Mac speaker device.
       "--disable-audio-output",
       // The local relay fixture exposes a single site interface.
-      ...(process.env.MESH_TALK_GROUP_TEST_TURN_URL
+      ...(process.env.MESH_TALK_GROUP_MEMBER_HOST
+        ? ["--disable-features=WebRtcHideLocalIpsWithMdns"]
+        : []),
+      ...(process.env.MESH_TALK_GROUP_TEST_TURN_URL &&
+      !process.env.MESH_TALK_GROUP_MEMBER_HOST
         ? ["--force-webrtc-ip-handling-policy=default_public_interface_only"]
         : []),
     ],
@@ -472,13 +477,51 @@ for (const count of [2, 3])
     baseURL,
   }) => {
     const turn = process.env.MESH_TALK_GROUP_TEST_TURN_URL;
+    const memberPath = count === 3 && !!process.env.MESH_TALK_GROUP_MEMBER_HOST;
     const binary =
-      count === 2 ? process.env.MESH_TALK_GROUP_SDK_HOST : undefined;
-    const contexts = await Promise.all(
-      Array.from({ length: count }, () =>
-        browser.newContext({ permissions: ["microphone"] }),
-      ),
-    );
+      count === 2
+        ? process.env.MESH_TALK_GROUP_SDK_HOST
+        : process.env.MESH_TALK_GROUP_MEMBER_HOST;
+    const siteUrls =
+      count === 3
+        ? process.env.MESH_TALK_GROUP_SITE_TURN_URLS?.split(",")
+        : undefined;
+    if (siteUrls && (!turn || siteUrls.length !== count))
+      throw new Error(
+        "Expected one TURN URL per participant and a configured relay",
+      );
+    const loss =
+      memberPath && process.env.MESH_TALK_GROUP_LOSS_BIND
+        ? new GroupVoiceLoss()
+        : undefined;
+    if (loss) test.setTimeout(150000);
+    const bindIps = process.env.MESH_TALK_GROUP_LOSS_BIND?.split(",");
+    const sourceIps = process.env.MESH_TALK_GROUP_LOSS_SOURCES?.split(",");
+    const trials = new Set<string>();
+    let switchAck = false;
+    const mappedPorts = new Set<number>();
+    const remoteBrowsers: Browser[] = [];
+    const endpoints =
+      count === 3 ? process.env.MESH_TALK_GROUP_CDP?.split(",") : undefined;
+    if (endpoints && endpoints.length !== 2)
+      throw new Error("Expected two remote browser endpoints");
+    const contexts: import("@playwright/test").BrowserContext[] = [];
+    try {
+      for (let i = 0; i < count; i++) {
+        const remote =
+          i > 0 && endpoints
+            ? await chromium.connectOverCDP(endpoints[i - 1])
+            : undefined;
+        if (remote) remoteBrowsers.push(remote);
+        contexts.push(
+          await (remote ?? browser).newContext({ permissions: ["microphone"] }),
+        );
+      }
+    } catch (error) {
+      await Promise.all(contexts.map((context) => context.close()));
+      await Promise.all(remoteBrowsers.map((remote) => remote.close()));
+      throw error;
+    }
     const sdk = binary
       ? openCallSignalingHost(
           binary,
@@ -489,6 +532,7 @@ for (const count of [2, 3])
               randomBytes(32).toString("hex"),
             url: turn,
           })),
+          memberPath,
         )
       : undefined;
     try {
@@ -506,7 +550,73 @@ for (const count of [2, 3])
             "__meetingMember",
             (group: string, device: string) => sdk.member(index, group, device),
           );
-          if (turn)
+          if (memberPath) {
+            await page.exposeFunction(
+              "__meetingNative",
+              async (command: string, args: Record<string, unknown>) => {
+                if (command === "group_voice_envelope") {
+                  const request = args.request as {
+                    direction: string;
+                    data: string;
+                  };
+                  if (request.direction === "seal") {
+                    const packet = JSON.parse(request.data);
+                    if (loss && (packet.probe || packet.kind === "route"))
+                      console.info(
+                        "Group path trial",
+                        index,
+                        packet.probe ?? packet.phase,
+                        loss.droppedPackets,
+                      );
+                    if (packet.kind === "offer" && packet.probe)
+                      trials.add(packet.connection);
+                    if (
+                      packet.kind === "route" &&
+                      packet.phase === "ack" &&
+                      trials.has(packet.connection)
+                    )
+                      switchAck = true;
+                    if (packet.sdp && !trials.has(packet.connection)) {
+                      expect(packet.sdp).toContain("a=candidate:meshmember");
+                      packet.sdp = packet.sdp
+                        .split("\r\n")
+                        .filter(
+                          (line: string) =>
+                            !line.startsWith("a=candidate:") ||
+                            line.startsWith("a=candidate:meshmember"),
+                        )
+                        .join("\r\n");
+                      request.data = JSON.stringify(packet);
+                    }
+                  }
+                }
+                let result = await sdk.native(index, command, args);
+                if (
+                  command === "group_voice_media_grant" &&
+                  index === 0 &&
+                  Array.isArray(result)
+                ) {
+                  if (loss && sourceIps && bindIps) {
+                    const target = ids.indexOf(
+                      (args.grant as { target: string }).target,
+                    );
+                    result = await loss.map(
+                      Number(result[1]),
+                      bindIps[target],
+                      sourceIps[target],
+                    );
+                  }
+                  mappedPorts.add(Number((result as [string, number])[1]));
+                }
+                if (result === null)
+                  throw new Error(
+                    "Native meeting operation declined: " + command,
+                  );
+                return result;
+              },
+            );
+          }
+          if (turn && !memberPath)
             await page.exposeFunction("__getCallIceServers", () =>
               sdk.ice(index),
             );
@@ -515,9 +625,12 @@ for (const count of [2, 3])
           "__deliverCallSignal",
           async ({ target, payload }: Signal) => {
             expect(peers).toContain(target);
-            const received = sdk
-              ? await sdk.signal(index, target, payload)
-              : { from: ids[index], payload };
+            if (memberPath && index !== 0 && target !== ids[0])
+              throw new Error("No endpoint signaling route");
+            const received =
+              sdk && !memberPath
+                ? await sdk.signal(index, target, payload)
+                : { from: ids[index], payload };
             await pages[ids.indexOf(target)].evaluate(
               ([from, data]) => window.__groupVoiceHarness.signal(from, data),
               [received.from, received.payload],
@@ -527,7 +640,7 @@ for (const count of [2, 3])
         const servers = turn
           ? [
               {
-                urls: turn,
+                urls: siteUrls?.[index] ?? turn,
                 username: process.env.MESH_TALK_GROUP_TEST_TURN_USER,
                 credential: process.env.MESH_TALK_GROUP_TEST_TURN_PASSWORD,
               },
@@ -542,7 +655,33 @@ for (const count of [2, 3])
           undefined,
           servers,
         );
-        if (turn) {
+        if (endpoints) {
+          page.on("console", (message) => {
+            if (message.text().startsWith("group-test ICE "))
+              console.log(index, message.text());
+          });
+          await page.evaluate(() => {
+            const Peer = window.RTCPeerConnection;
+            window.RTCPeerConnection = class extends Peer {
+              constructor(config?: RTCConfiguration) {
+                super(config);
+                this.addEventListener("icecandidate", (event) =>
+                  console.info(
+                    "group-test ICE candidate",
+                    event.candidate?.type ?? "complete",
+                  ),
+                );
+                this.addEventListener("icecandidateerror", (event) =>
+                  console.info("group-test ICE error", event.errorCode),
+                );
+                this.addEventListener("connectionstatechange", () =>
+                  console.info("group-test ICE state", this.connectionState),
+                );
+              }
+            };
+          });
+        }
+        if (turn && !memberPath) {
           await page.evaluate(() => {
             const Native = window.RTCPeerConnection;
             window.RTCPeerConnection = class extends Native {
@@ -575,7 +714,14 @@ for (const count of [2, 3])
                         ? args.deviceId
                         : null,
                     )
-                : original(command, args);
+                : window.__meetingNative &&
+                    [
+                      "group_voice_envelope",
+                      "group_voice_media_grant",
+                      "group_voice_media_retire",
+                    ].includes(command)
+                  ? window.__meetingNative(command, args)
+                  : original(command, args);
             const path = "/e2e/call-dialog-harness.tsx";
             window.__groupVoiceHarness = await (
               await import(path)
@@ -623,16 +769,115 @@ for (const count of [2, 3])
               (index) => window.__callMediaHarness.stats(index),
               leg,
             );
-          if (turn)
+          if (turn && !memberPath)
             await expect.poll(stats).toMatchObject({
               localType: "relay",
               remoteType: "relay",
               dtls: true,
             });
+          if (memberPath && pages.indexOf(page) > 0 && leg === 1) {
+            await expect
+              .poll(
+                async () => mappedPorts.has(Number((await stats()).remotePort)),
+                { timeout: 20000 },
+              )
+              .toBe(true);
+          }
           const first = Number((await stats()).audioSamples);
           await expect
             .poll(async () => Number((await stats()).audioSamples))
             .toBeGreaterThan(first);
+        }
+      }
+      if (loss) {
+        loss.enabled = true;
+        const timer = setInterval(() => {
+          void pages[2]
+            .evaluate(async () => {
+              const reports = await Promise.all(
+                [1, 2].map((i) =>
+                  window.__callMediaHarness.stats(i).catch(() => null),
+                ),
+              );
+              return reports.map(
+                (row) =>
+                  row && [
+                    row.remoteType,
+                    row.remotePort,
+                    row.audioSamples,
+                    row.audioLoss,
+                    row.audioPackets,
+                    row.rtt,
+                  ],
+              );
+            })
+            .then((values) =>
+              console.info(
+                "Group path measurements",
+                loss.droppedPackets,
+                values,
+              ),
+            )
+            .catch(() => {});
+        }, 4000);
+        try {
+          await expect.poll(() => switchAck, { timeout: 60000 }).toBe(true);
+        } finally {
+          clearInterval(timer);
+        }
+        expect(loss.droppedPackets).toBeGreaterThan(0);
+        for (const page of pages.slice(1)) {
+          const stats = () =>
+            page.evaluate(() => window.__callMediaHarness.stats(2));
+          await expect
+            .poll(stats)
+            .toMatchObject({ dtls: true, remoteType: "relay" });
+          expect(mappedPorts.has(Number((await stats()).remotePort))).toBe(
+            false,
+          );
+          const samples = Number((await stats()).audioSamples);
+          await expect
+            .poll(async () => Number((await stats()).audioSamples))
+            .toBeGreaterThan(samples);
+        }
+      } else if (count === 3) {
+        const other = memberPath ? 1 : 0;
+        const unaffected = memberPath ? 0 : 1;
+        const previousPorts = new Set(mappedPorts);
+        await pages[2].evaluate(
+          (index) => window.__callMediaHarness.failConnection(index),
+          other,
+        );
+        for (const [page, index] of [
+          [pages[2], 2],
+          [pages[other], 2],
+          [pages[unaffected], 0],
+          [pages[unaffected], 1],
+        ] as const) {
+          const stats = () =>
+            page.evaluate(
+              (index) => window.__callMediaHarness.stats(index),
+              index,
+            );
+          await expect
+            .poll(
+              async () =>
+                await stats().then(
+                  (result) => result.dtls,
+                  () => false,
+                ),
+              { timeout: 20000 },
+            )
+            .toBe(true);
+          if (memberPath && index === 2) {
+            const port = Number((await stats()).remotePort);
+            expect(mappedPorts.has(port)).toBe(true);
+            expect(previousPorts.has(port)).toBe(false);
+          }
+          const previous = Number((await stats()).audioSamples);
+          await expect
+            .poll(async () => Number((await stats()).audioSamples))
+            .toBeGreaterThan(previous);
         }
       }
       await pages[0]
@@ -648,6 +893,8 @@ for (const count of [2, 3])
       try {
         await Promise.all(contexts.map((context) => context.close()));
       } finally {
+        loss?.close();
+        await Promise.all(remoteBrowsers.map((remote) => remote.close()));
         await sdk?.close();
       }
     }
@@ -655,6 +902,10 @@ for (const count of [2, 3])
 
 declare global {
   interface Window {
+    __meetingNative?: (
+      command: string,
+      args: Record<string, unknown>,
+    ) => Promise<unknown>;
     __meetingMember?: (group: string, device: string) => Promise<string | null>;
     __groupVoiceHarness: Awaited<
       ReturnType<typeof import("./call-dialog-harness").mountGroupVoice>

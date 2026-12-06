@@ -167,6 +167,214 @@ describe("group voice lifecycle", () => {
     }
   });
 
+  it("reconnects only the failed peer with fresh ICE and rejects an obsolete answer", async () => {
+    await joinGroupVoice(invite(), "local", "owner");
+    signal("host", "roster", {
+      devices: ["host", "other", "local"],
+      revision: 1,
+    });
+    await flush();
+    const first = sent().find(
+      ({ to, packet }) => to === "host" && packet?.kind === "offer",
+    )?.packet;
+    if (first?.kind !== "offer") throw new Error("missing offer");
+    signal("host", "answer", {
+      sdp,
+      revision: 1,
+      connection: first.connection,
+      recovery: true,
+    });
+    await flush();
+    const [host, other] = Peer.all;
+    for (const pc of [host, other]) {
+      pc.connectionState = "connected";
+      pc.onconnectionstatechange?.();
+    }
+    host.connectionState = "failed";
+    host.onconnectionstatechange?.();
+    await flush();
+    expect(Peer.all).toHaveLength(3);
+    expect(other.close).not.toHaveBeenCalled();
+    expect(useGroupVoice.getState().connected).toBe(true);
+    const replacement = sent()
+      .filter(({ to, packet }) => to === "host" && packet?.kind === "offer")
+      .pop()?.packet;
+    expect(replacement).toMatchObject({ replaces: first.connection });
+    signal("host", "answer", {
+      sdp,
+      revision: 1,
+      connection: first.connection,
+    });
+    await flush();
+    expect(Peer.all[2].setRemoteDescription).not.toHaveBeenCalled();
+    expect(track.stop).not.toHaveBeenCalled();
+  });
+
+  it("publishes a gathered TURN candidate when another interface keeps gathering", async () => {
+    let release!: (servers: RTCIceServer[]) => void;
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "call_ice_servers"
+        ? new Promise<RTCIceServer[]>((resolve) => {
+            release = resolve;
+          })
+        : command === "group_voice_member"
+          ? String(fields(args).deviceId)
+          : undefined,
+    );
+    await joined();
+    const pc = Peer.all[0];
+    pc.iceGatheringState = "gathering";
+    pc.createOffer.mockResolvedValueOnce({
+      type: "offer",
+      sdp: sdp.replace("typ host", "typ relay"),
+    });
+    release([]);
+    await flush();
+    expect(sent().some((item) => item.packet?.kind === "offer")).toBe(false);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(sent().some((item) => item.packet?.kind === "offer")).toBe(true);
+  });
+
+  it("carries sealed negotiation through the host only after the endpoint send fails", async () => {
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "group_voice_member")
+        return String(fields(args).deviceId);
+      if (command === "group_voice_envelope") return "opaque";
+      if (command === "send_call_signal" && fields(args).target === "other")
+        throw new Error("no direct path");
+    });
+    await joinGroupVoice(invite(), "local", "owner");
+    signal("host", "roster", {
+      devices: ["host", "other", "local"],
+      revision: 1,
+    });
+    await flush();
+    expect(sent()).toContainEqual({
+      to: "host",
+      packet: {
+        group: "g",
+        meeting: "meeting",
+        kind: "via",
+        origin: "local",
+        target: "other",
+        sealed: "opaque",
+      },
+    });
+  });
+
+  it.each([true, false])(
+    "keeps existing audio until a measured route improvement is acknowledged (%s)",
+    async (improves) => {
+      const withRelay =
+        sdp + "\r\na=candidate:turn 1 udp 100 192.0.2.8 4000 typ relay";
+      class MeasuredPeer extends Peer {
+        packets = 0;
+        override createOffer = vi.fn(async () => ({
+          type: "offer",
+          sdp: withRelay,
+        }));
+        getStats = vi.fn(async () => {
+          this.packets += 100;
+          const replacement = Peer.all[0] !== this;
+          return new Map<string, unknown>([
+            [
+              "in",
+              {
+                type: "inbound-rtp",
+                kind: "audio",
+                id: "in",
+                packetsReceived: this.packets,
+                packetsLost: replacement && improves ? 0 : this.packets / 5,
+              },
+            ],
+            [
+              "transport",
+              { type: "transport", selectedCandidatePairId: "pair" },
+            ],
+            [
+              "pair",
+              {
+                localCandidateId: "local",
+                remoteCandidateId: "remote",
+                currentRoundTripTime: 0.1,
+              },
+            ],
+            ["local", { candidateType: "host" }],
+            ["remote", { candidateType: replacement ? "relay" : "host" }],
+          ]);
+        });
+      }
+      vi.stubGlobal("RTCPeerConnection", MeasuredPeer);
+      vi.mocked(invoke).mockImplementation(async (cmd, args) =>
+        cmd === "call_ice_servers"
+          ? [{ urls: "turn:example" }]
+          : cmd === "group_voice_member"
+            ? String(fields(args).deviceId)
+            : undefined,
+      );
+      await joined();
+      const first = sent().find(
+        ({ packet }) => packet?.kind === "offer",
+      )?.packet;
+      if (first?.kind !== "offer") throw new Error("initial offer missing");
+      signal("host", "answer", {
+        connection: first.connection,
+        revision: 1,
+        sdp,
+        adaptive: true,
+        recovery: true,
+      });
+      await flush();
+      const old = Peer.all[0];
+      old.connectionState = "connected";
+      old.onconnectionstatechange?.();
+      old.ontrack?.({ track: { kind: "audio" } });
+      const originalAudio = useGroupVoice.getState().audio.host;
+      await vi.advanceTimersByTimeAsync(16000);
+      const probe = sent().find(
+        ({ packet }) =>
+          packet?.kind === "offer" && packet.replaces === first.connection,
+      )?.packet;
+      if (probe?.kind !== "offer") throw new Error("quality offer missing");
+      expect(probe.probe).toBe("turn");
+      expect(probe.sdp).not.toContain("typ host");
+      signal("host", "answer", {
+        connection: probe.connection,
+        revision: 1,
+        sdp,
+        recovery: true,
+        adaptive: true,
+      });
+      await flush();
+      const trial = Peer.all[1];
+      trial.connectionState = "connected";
+      trial.onconnectionstatechange?.();
+      trial.ontrack?.({ track: { kind: "audio" } });
+      await flush();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(useGroupVoice.getState().audio.host).toBe(originalAudio);
+      expect(old.close).not.toHaveBeenCalled();
+      const decision = sent()
+        .filter(({ packet }) => packet?.kind === "route")
+        .pop()?.packet;
+      expect(decision).toMatchObject({
+        phase: improves ? "select" : "keep",
+        connection: probe.connection,
+      });
+      if (improves) {
+        signal("host", "route", {
+          phase: "ack",
+          connection: probe.connection,
+          revision: 1,
+        });
+        await flush();
+        expect(useGroupVoice.getState().audio.host).not.toBe(originalAudio);
+        expect(old.close).toHaveBeenCalledOnce();
+      } else expect(trial.close).toHaveBeenCalledOnce();
+      expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+    },
+  );
+
   it("retires the affected leg when the owner-scoped ICE configuration is denied", async () => {
     vi.mocked(invoke).mockImplementation(async (command, args) => {
       if (command === "call_ice_servers") throw new Error("owner unavailable");

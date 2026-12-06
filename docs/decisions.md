@@ -80,7 +80,7 @@ Group voice uses a quiet invitation in the conversation list and a visible join
 action in the group. Report waiting only after an announcement succeeds and
 show an active call once a peer connection is connected. Check both independent
 browser participants for advancing inbound audio samples when changing this
-flow. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
+flow. For an indirect pair, keep the original devices as the WebRTC endpoints. A participating member can carry their sealed signaling and offer a scoped UDP candidate. The original offerer owns recovery of that pair. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
 
 ## Recover an accepted account DM when its mailbox becomes available
 

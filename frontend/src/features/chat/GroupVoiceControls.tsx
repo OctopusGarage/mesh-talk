@@ -65,7 +65,7 @@ export function GroupVoiceEntry({
       aria-label={label}
       title={label}
       onClick={() => {
-        if (canJoin) void joinGroupVoice(invite, self, owner);
+        if (canJoin) void joinGroupVoice(invite, self, owner, memberDevices());
         else void startGroupVoice(group, self, owner, memberDevices());
       }}
     >
