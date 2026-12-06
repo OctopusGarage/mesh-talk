@@ -19,9 +19,15 @@ export function memberMediaAddress(
     return null;
   if (!/^[0-9a-f:.]{2,45}$/i.test(address)) return null;
   try {
-    const literal = address.includes(":") ? "[" + address + "]" : address;
-    const url = new URL("http://" + literal);
-    if (url.hostname.toLowerCase() !== literal.toLowerCase()) return null;
+    if (address.includes(":")) {
+      // Parsing the bracketed literal also accepts IPv4-mapped IPv6 from Rust.
+      new URL("http://[" + address + "]");
+    } else if (
+      !/^\d+(?:\.\d+){3}$/.test(address) ||
+      new URL("http://" + address).hostname !== address
+    ) {
+      return null;
+    }
   } catch {
     return null;
   }

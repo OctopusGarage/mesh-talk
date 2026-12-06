@@ -7,6 +7,11 @@ import {
   stopGroupVoice,
   useGroupVoice,
 } from "./groupVoice";
+import {
+  addMemberMediaCandidate,
+  memberMediaAddress,
+  meetingIceCredential,
+} from "./groupVoiceMediaRoute";
 import { useSettings } from "./settings";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -230,5 +235,58 @@ describe("group voice signaling", () => {
     expect(
       parseGroupVoice(JSON.stringify({ ...packet, kind: "join" })),
     ).toMatchObject({ kind: "join" });
+  });
+});
+
+describe("member media candidates", () => {
+  it("accepts native IP socket addresses without resolving names or abbreviated IPv4", () => {
+    for (const address of ["192.0.2.17", "2001:db8::1", "::ffff:192.0.2.1"])
+      expect(memberMediaAddress(address, 65535)).toEqual({
+        address,
+        port: 65535,
+      });
+    for (const address of [
+      "bad.cafe",
+      "deadbeef",
+      "127.1",
+      "010.0.0.1",
+      "256.0.0.1",
+      ":::",
+      "fe80::1%en0",
+      "1.2.3.4\r\na=candidate:x",
+    ])
+      expect(memberMediaAddress(address, 1)).toBeNull();
+    for (const port of [0, -1, 65536, 2.5, "9"])
+      expect(memberMediaAddress("192.0.2.1", port)).toBeNull();
+  });
+  it("preserves the endpoint fingerprint and places each candidate inside the audio section", () => {
+    const audio =
+      "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 11:22\r\n";
+    const v4 = addMemberMediaCandidate(
+      audio + "a=end-of-candidates\r\n",
+      { address: "192.0.2.1", port: 42 },
+      0,
+    );
+    expect(v4).toBe(
+      audio +
+        "a=candidate:meshmember0 1 udp 65535 192.0.2.1 42 typ relay raddr 0.0.0.0 rport 0\r\na=end-of-candidates\r\n",
+    );
+    expect(
+      addMemberMediaCandidate(audio, { address: "2001:db8::1", port: 43 }, 1),
+    ).toBe(
+      audio +
+        "a=candidate:meshmember1 1 udp 65279 2001:db8::1 43 typ relay raddr :: rport 0\r\n",
+    );
+  });
+  it("requires both ICE credentials with their protocol lengths", () => {
+    const password = "a".repeat(22);
+    const lines = (user: string, pass: string) =>
+      `a=ice-ufrag:${user}\r\na=ice-pwd:${pass}\r\n`;
+    expect(meetingIceCredential(lines("Ab+/", password))).toEqual({
+      username: "Ab+/",
+      password,
+    });
+    expect(meetingIceCredential(lines("abc", password))).toBeNull();
+    expect(meetingIceCredential(lines("Ab+/", password.slice(1)))).toBeNull();
   });
 });
