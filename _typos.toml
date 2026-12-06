@@ -25,6 +25,14 @@ paeth = "paeth"
 # CoreBluetooth's CBAttributePermissions.writeable is the SDK's API spelling.
 writeable = "writeable"
 
+[type.flag-inventory]
+extend-glob = ["flags.svg", "country-flags.spec.ts"]
+
+[type.flag-inventory.extend-identifiers]
+# ISO 3166-1 codes for Bosnia and Herzegovina and the Faroe Islands.
+BA = "BA"
+FO = "FO"
+
 [type.changelog]
 extend-glob = ["CHANGELOG.md"]
 # Release-please commit-link labels are identifiers, not English words.
