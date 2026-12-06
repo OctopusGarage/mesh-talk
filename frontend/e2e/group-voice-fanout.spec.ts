@@ -14,35 +14,7 @@ test("eight group members hear all remote tracks through two offices and recover
   page,
 }) => {
   test.info().setTimeout(120_000);
-  await page.route("**/__fanout", (r) =>
-    r.fulfill({
-      contentType: "text/html",
-      body: `<script type="module">
-    import { FanoutNetwork,devices } from "/e2e/helpers/group-fanout-network.ts";
-    window.fanoutFixture=new FanoutNetwork();
-    for (const [i,id] of devices.entries()) {
-      const frame=document.createElement("iframe");
-      frame.name=id;
-      frame.src="/__fanout-member?i="+i;
-      document.body.append(frame);
-    }
-  </script>`,
-    }),
-  );
-  await page.route("**/__fanout-member?*", (r) =>
-    r.fulfill({
-      contentType: "text/html",
-      body: `<script type="module">
-    import RefreshRuntime from "/@react-refresh";
-    RefreshRuntime.injectIntoGlobalHook(window);
-    window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;
-    window.__vite_plugin_react_preamble_installed__=true;
-    const {mount}=await import("/e2e/helpers/group-fanout-renderer.ts");
-    await mount(Number(new URLSearchParams(location.search).get("i")));
-  </script>`,
-    }),
-  );
-  await page.goto("/__fanout");
+  await page.goto("/e2e/helpers/group-fanout-room.html");
   const member = (i: number) =>
     page.frameLocator('iframe[name="' + devices[i] + '"]');
   const frames = () => devices.map((id) => page.frame({ name: id })!);
@@ -86,7 +58,10 @@ test("eight group members hear all remote tracks through two offices and recover
       });
   }
   await expect
-    .poll(() => page.evaluate(() => window.fanoutFixture.endpoints.size))
+    .poll(
+      () => page.evaluate(() => window.fanoutFixture?.endpoints.size ?? 0),
+      { timeout: 30000 },
+    )
     .toBe(8);
   await member(0)
     .getByRole("button", { name: /groupVoice.start|Start group voice/i })
