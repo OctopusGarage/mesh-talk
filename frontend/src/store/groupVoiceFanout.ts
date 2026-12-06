@@ -56,6 +56,7 @@ export async function openVoiceFanout(
     version = 0,
     revision = 0,
     working = false,
+    rebuildQueued = false,
     inFlight = 0;
   let hosts: string[] = [];
   let captureSequence = 0;
@@ -74,6 +75,10 @@ export async function openVoiceFanout(
   const latest = new Map<string, number>();
   const lastWant = new Map<string, number>();
   const avoided = new Map<string, number>();
+  const listenerFailures = new Map<
+    string,
+    { host: string; until: number; retryBranch?: boolean }
+  >();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const native = <T>(op: string, extra: Record<string, unknown> = {}) =>
     invoke<T>("group_voice_fanout_" + op, { ...scope, ...extra });
@@ -231,7 +236,6 @@ export async function openVoiceFanout(
   }
   function schedule(delay = 180) {
     if (closed) return;
-    version++;
     clearTimeout(timer);
     timer = setTimeout(() => {
       timer = undefined;
@@ -280,7 +284,11 @@ export async function openVoiceFanout(
     });
   }
   async function rebuild() {
-    if (working || closed || !demand.size) return;
+    if (closed || !demand.size) return;
+    if (working) {
+      rebuildQueued = true;
+      return;
+    }
     dropRetiring();
     working = true;
     const v = version;
@@ -290,6 +298,7 @@ export async function openVoiceFanout(
         .filter(([d]) => roster.has(d))
         .map(([device, h]) => ({
           device,
+          failedHost: listenerFailures.get(device)?.host,
           hosts: h.filter((x) => (avoided.get(x) ?? 0) < now()),
         }));
       if (!listeners.length) return;
@@ -334,22 +343,36 @@ export async function openVoiceFanout(
       };
       if (!live(v)) return;
       building = p;
-      const root = await grant(ingress.delegate, p, ingress.host, [
-        ...plan.direct,
-        ...plan.branches.map((b) => b.delegate),
-      ]);
+      // A dormant root ticket permits direct fallback without uploading a second
+      // copy. Only subscribers that authenticate a UDP binding receive packets.
+      const root = await grant(
+        ingress.delegate,
+        p,
+        ingress.host,
+        listeners.map((l) => l.device),
+      );
       if (!live(v)) return;
       const tickets = { ...root.subscribers };
       for (const b of plan.branches) {
-        attempted = b.host;
-        const leaf = await grant(
-          b.delegate,
-          p,
-          b.host,
-          b.devices,
-          root.subscribers[b.delegate],
-        );
-        Object.assign(tickets, leaf.subscribers);
+        try {
+          const leaf = await grant(
+            b.delegate,
+            p,
+            b.host,
+            b.devices,
+            root.subscribers[b.delegate],
+          );
+          Object.assign(tickets, leaf.subscribers);
+        } catch {
+          for (const device of b.devices) {
+            p.routes.set(device, ingress.host);
+            listenerFailures.set(device, {
+              host: b.host,
+              retryBranch: true,
+              until: now() + 12000,
+            });
+          }
+        }
         if (!live(v)) return;
       }
       attempted = ingress.host;
@@ -392,7 +415,8 @@ export async function openVoiceFanout(
       if (p && p !== publication) cleanupPublication(p);
       building = undefined;
       working = false;
-      if (!closed && v !== version && !timer) schedule();
+      if (rebuildQueued && !timer) schedule();
+      rebuildQueued = false;
     }
   }
   function want(to: string, retry = false) {
@@ -400,16 +424,21 @@ export async function openVoiceFanout(
     void send(to, {
       op: "want",
       hosts: offered(),
-      ...(retry ? { retry: true } : {}),
+      ...(retry ? { retry: true, generation: latest.get(to) } : {}),
     }).catch(() => {});
   }
   async function control(from: string, m: TrackControl) {
     if (closed || !roster.has(from) || from === self) return;
     if (m.op === "want") {
       if (m.retry && publication) {
+        if (m.generation !== undefined && m.generation < publication.revision) {
+          const current = publication.messages.get(from);
+          if (current) await send(from, current);
+          return;
+        }
         const bad = publication.routes.get(from);
         if (bad && now() - publication.born > 3000)
-          avoided.set(bad, now() + 12000);
+          listenerFailures.set(from, { host: bad, until: now() + 12000 });
       }
       const cached = publication?.messages.get(from);
       if (
@@ -508,7 +537,8 @@ export async function openVoiceFanout(
       });
       lastWant.set(from, now());
     } catch {
-      if (!closed && roster.has(from)) want(from, true);
+      if (!closed && roster.has(from) && latest.get(from) === m.generation)
+        want(from, true);
     }
   }
   function sync(devices: Iterable<string>) {
@@ -517,6 +547,7 @@ export async function openVoiceFanout(
     for (const d of roster)
       if (!next.has(d)) {
         demand.delete(d);
+        listenerFailures.delete(d);
         latest.delete(d);
         lastRepair.delete(d);
         lastWant.delete(d);
@@ -529,6 +560,7 @@ export async function openVoiceFanout(
           }
       }
     if (removed) {
+      version++;
       dropPublication();
       schedule();
     }
@@ -569,6 +601,12 @@ export async function openVoiceFanout(
         want(d, !!s || latest.has(d));
     }
     let recovered = false;
+    for (const [id, failure] of listenerFailures) {
+      if (now() >= failure.until) {
+        listenerFailures.delete(id);
+        if (failure.retryBranch) recovered = true;
+      }
+    }
     for (const [host, until] of avoided)
       if (now() >= until) {
         avoided.delete(host);
@@ -589,6 +627,7 @@ export async function openVoiceFanout(
       if (share === enabled) return;
       share = enabled;
       if (!share) {
+        version++;
         for (const [s] of hosted) {
           hosted.delete(s);
           void release(s);

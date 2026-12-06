@@ -26,6 +26,17 @@ describe("site audio distribution", () => {
       ]),
     ).toEqual({ direct: ["a", "b"], branches: [] });
   });
+  it("keeps a healthy ingress for other listeners while one needs its site office", () => {
+    expect(
+      distributionPlan("west", [
+        { device: "a", hosts: ["west"] },
+        { device: "b", hosts: ["west", "east"], failedHost: "west" },
+      ]),
+    ).toEqual({
+      direct: ["a"],
+      branches: [{ host: "east", delegate: "b", devices: ["b"] }],
+    });
+  });
   it("authenticates the track, frame number and bytes with an endpoint-only key", async () => {
     const k = await createVoiceKey();
     const data = new Uint8Array([219, 99]);

@@ -1,22 +1,25 @@
 // A subscriber may advertise its site office and, with consent, its own device.
-// Only aggregate when at least two subscribers can use the same downstream.
-export type Listener = { device: string; hosts: string[] };
+// A single listener can also use its site office after its direct route fails.
+export type Listener = { device: string; hosts: string[]; failedHost?: string };
 export function distributionPlan(ingress: string, listeners: Listener[]) {
   const direct: string[] = [];
   const sites = new Map<string, string[]>();
-  for (const { device, hosts } of listeners) {
+  const needsBranch = new Set<string>();
+  for (const { device, hosts: offered, failedHost } of listeners) {
+    const hosts = offered.filter((host) => host !== failedHost);
     if (!hosts.length || hosts.includes(ingress)) {
       direct.push(device);
       continue;
     }
     const host = hosts[0];
+    if (failedHost === ingress) needsBranch.add(host);
     const members = sites.get(host) ?? [];
     members.push(device);
     sites.set(host, members);
   }
   const branches = [];
   for (const [host, devices] of sites) {
-    if (devices.length === 1) direct.push(devices[0]);
+    if (devices.length === 1 && !needsBranch.has(host)) direct.push(devices[0]);
     else branches.push({ host, delegate: devices[0], devices });
   }
   return { direct, branches };
