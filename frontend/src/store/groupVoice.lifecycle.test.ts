@@ -22,6 +22,7 @@ class Peer extends EventTarget {
   localDescription: { type: string; sdp: string } | null = null;
   ontrack: ((event: { track: { kind: string } }) => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
+  setConfiguration = vi.fn();
   addTrack = vi.fn();
   close = vi.fn();
   createOffer = vi.fn(async () => ({ type: "offer", sdp }));
@@ -125,6 +126,79 @@ async function joined() {
   });
 }
 describe("group voice lifecycle", () => {
+  it("uses one owner-scoped site configuration lookup for concurrently negotiated peers", async () => {
+    let resolve!: (servers: RTCIceServer[]) => void;
+    const lookup = new Promise<RTCIceServer[]>((done) => {
+      resolve = done;
+    });
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "call_ice_servers"
+        ? lookup
+        : command === "group_voice_member"
+          ? `account:${fields(args).deviceId}`
+          : undefined,
+    );
+    await joinGroupVoice(invite(), "local", "owner");
+    signal("host", "roster", {
+      devices: ["host", "other", "local"],
+      revision: 1,
+    });
+    await flush();
+    expect(Peer.all).toHaveLength(2);
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "call_ice_servers"),
+    ).toEqual([["call_ice_servers", { owner: "owner" }]]);
+    const servers = [
+      {
+        urls: "turn:office.example",
+        username: "participant",
+        credential: "temporary",
+      },
+    ];
+    resolve(servers);
+    await flush();
+    for (const pc of Peer.all) {
+      expect(pc.setConfiguration).toHaveBeenCalledWith({ iceServers: servers });
+      expect(pc.setConfiguration.mock.invocationCallOrder[0]).toBeLessThan(
+        pc.createOffer.mock.invocationCallOrder[0],
+      );
+    }
+  });
+
+  it("retires the affected leg when the owner-scoped ICE configuration is denied", async () => {
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "call_ice_servers") throw new Error("owner unavailable");
+      if (command === "group_voice_member")
+        return `account:${fields(args).deviceId}`;
+    });
+    await joinGroupVoice(invite(), "local", "owner");
+    signal("host", "roster", { devices: ["host", "local"], revision: 1 });
+    await flush();
+    expect(Peer.all[0].close).toHaveBeenCalledOnce();
+    expect(Peer.all[0].createOffer).not.toHaveBeenCalled();
+    expect(sent().some((entry) => entry.packet?.kind === "offer")).toBe(false);
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
+  it("does not negotiate after leaving during the site configuration lookup", async () => {
+    let grant!: (servers: RTCIceServer[]) => void;
+    vi.mocked(invoke).mockImplementation(async (cmd, args) =>
+      cmd === "call_ice_servers"
+        ? new Promise<RTCIceServer[]>((resolve) => {
+            grant = resolve;
+          })
+        : cmd === "group_voice_member"
+          ? `account:${fields(args).deviceId}`
+          : undefined,
+    );
+    await joined();
+    stopGroupVoice();
+    grant([{ urls: "stun:office.example" }]);
+    await flush();
+    expect(Peer.all[0].createOffer).not.toHaveBeenCalled();
+    expect(Peer.all[0].setConfiguration).not.toHaveBeenCalled();
+  });
   it("expires invites without capture and retires unanswered joins", async () => {
     await joinGroupVoice(
       { ...invite(), expires: Date.now() },

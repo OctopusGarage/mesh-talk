@@ -37,8 +37,10 @@ open the group and join. If no other group device is reachable, the app explains
 this before opening the microphone.
 
 Group voice currently supports up to four participating devices. Each device
-sends its microphone audio directly to the other participants and plays their
-audio locally. Group messages and post offices carry no meeting audio.
+establishes a separate audio connection to each other participant and plays their
+audio locally. These connections can use the site's configured STUN/TURN servers
+when direct media is unavailable. Meeting invitations and negotiation still
+require reachable devices. A group member does not forward another member's audio.
 Existing group membership is required. A working group chat can coexist with
 a blocked direct audio connection, for example on a Wi-Fi network that isolates
 clients.

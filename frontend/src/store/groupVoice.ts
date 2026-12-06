@@ -103,6 +103,8 @@ type Leg = {
 type Session = {
   invite: Invite;
   self: string;
+  owner: string;
+  iceLookup?: Promise<RTCIceServer[]>;
   microphone: MediaStream | null;
   roster: Map<string, string>;
   invited: Set<string>;
@@ -242,6 +244,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
   const room: Session = {
     invite,
     self,
+    owner,
     microphone: null,
     roster: new Map(),
     revision: 0,
@@ -472,11 +475,19 @@ async function negotiate(
   revision: number,
   offer?: { sdp: string; connection: string },
 ) {
+  let leg: Leg | null = null;
   try {
     const connection = offer?.connection ?? crypto.randomUUID();
-    const leg = makeLeg(room, device, connection, revision);
+    leg = makeLeg(room, device, connection, revision);
     if (!leg) return;
     const { pc, abort } = leg;
+    // Concurrent legs share the lookup, but later joins obtain fresh credentials.
+    room.iceLookup ??= calls.iceServers(room.owner).finally(() => {
+      room.iceLookup = undefined;
+    });
+    const servers = await room.iceLookup;
+    if (abort.signal.aborted) return;
+    if (servers?.length) pc.setConfiguration({ iceServers: servers });
     if (offer) await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
     await pc.setLocalDescription(
       offer ? await pc.createAnswer() : await pc.createOffer(),
@@ -489,7 +500,7 @@ async function negotiate(
         revision,
       });
   } catch {
-    legFailed(room, device);
+    if (!leg || room.legs.get(device) === leg) legFailed(room, device);
   }
 }
 

@@ -9,6 +9,12 @@ test.use({
     args: [
       "--use-fake-device-for-media-stream",
       "--use-fake-ui-for-media-stream",
+      // Keep the synthetic playout clock independent of the Mac speaker device.
+      "--disable-audio-output",
+      // The local relay fixture exposes a single site interface.
+      ...(process.env.MESH_TALK_GROUP_TEST_TURN_URL
+        ? ["--force-webrtc-ip-handling-policy=default_public_interface_only"]
+        : []),
     ],
   },
 });
@@ -458,103 +464,155 @@ for (const scenario of [
   });
 }
 
-test("two group members join from the controls, play audio both ways and end the meeting", async ({
-  browser,
-  baseURL,
-}) => {
-  const ids = ["a".repeat(32), "b".repeat(32)];
-  const group = "c".repeat(64);
-  const contexts = await Promise.all(
-    ids.map(() => browser.newContext({ permissions: ["microphone"] })),
-  );
-  try {
-    const pages = await Promise.all(
-      contexts.map((context) => context.newPage()),
+for (const count of [2, 3])
+  test(`${count} group members join, hear every peer and end the meeting`, async ({
+    browser,
+    baseURL,
+  }) => {
+    const turn = process.env.MESH_TALK_GROUP_TEST_TURN_URL;
+    const ids = ["a", "b", "c"].slice(0, count).map((id) => id.repeat(32));
+    const group = "c".repeat(64);
+    const contexts = await Promise.all(
+      ids.map(() => browser.newContext({ permissions: ["microphone"] })),
     );
-    for (const [index, page] of pages.entries()) {
-      const peer = 1 - index;
-      await page.exposeFunction(
-        "__deliverCallSignal",
-        async ({ target, payload }: Signal) => {
-          expect(target).toBe(ids[peer]);
-          await pages[peer].evaluate(
-            ([from, data]) => window.__groupVoiceHarness.signal(from, data),
-            [ids[index], payload],
-          );
-        },
+    try {
+      const pages = await Promise.all(
+        contexts.map((context) => context.newPage()),
       );
-      await prepareCallMedia(page, baseURL!, ids[index]);
-      await page.evaluate(
-        async ([self, peer, group]) => {
-          const internals = Reflect.get(window, "__TAURI_INTERNALS__");
-          const original = internals.invoke;
-          internals.invoke = (
-            command: string,
-            args: { groupId: string; deviceId: string },
-          ) =>
-            command === "group_voice_member"
-              ? Promise.resolve(
-                  args.groupId === group && [self, peer].includes(args.deviceId)
-                    ? args.deviceId
-                    : null,
-                )
-              : original(command, args);
-          const path = "/e2e/call-dialog-harness.tsx";
-          window.__groupVoiceHarness = await (
-            await import(path)
-          ).mountGroupVoice(self, peer, group);
-        },
-        [ids[index], ids[peer], group],
-      );
-    }
-    await pages[0]
-      .getByRole("button", { name: /groupVoice.start|Start group voice/i })
-      .click();
-    await expect(pages[0].getByRole("status")).toContainText(
-      /groupVoice.waiting|Waiting for others/i,
-    );
-    await pages[1]
-      .getByRole("button", { name: /groupVoice.join|Join group voice/i })
-      .click();
-    for (const page of pages) {
-      await expect
-        .poll(() =>
-          page
-            .locator("audio")
-            .evaluateAll((elements) =>
-              elements.some(
-                (audio) =>
-                  audio instanceof HTMLAudioElement &&
-                  !audio.paused &&
-                  audio.currentTime > 0,
-              ),
-            ),
-        )
-        .toBe(true);
-      await expect(page.getByRole("status")).toContainText(
-        /call.inCall|In call/i,
-      );
-      const samples = () =>
-        page.evaluate(
-          async () =>
-            (await window.__callMediaHarness.stats()).audioSamples as number,
+      for (const [index, page] of pages.entries()) {
+        const peers = ids.filter((id) => id !== ids[index]);
+        await page.exposeFunction(
+          "__deliverCallSignal",
+          async ({ target, payload }: Signal) => {
+            expect(peers).toContain(target);
+            await pages[ids.indexOf(target)].evaluate(
+              ([from, data]) => window.__groupVoiceHarness.signal(from, data),
+              [ids[index], payload],
+            );
+          },
         );
-      const first = await samples();
-      await expect.poll(samples).toBeGreaterThan(first);
+        const servers = turn
+          ? [
+              {
+                urls: turn,
+                username: process.env.MESH_TALK_GROUP_TEST_TURN_USER,
+                credential: process.env.MESH_TALK_GROUP_TEST_TURN_PASSWORD,
+              },
+            ]
+          : [];
+        await prepareCallMedia(
+          page,
+          baseURL!,
+          ids[index],
+          false,
+          false,
+          undefined,
+          servers,
+        );
+        if (turn) {
+          await page.evaluate(() => {
+            const Native = window.RTCPeerConnection;
+            window.RTCPeerConnection = class extends Native {
+              constructor(config?: RTCConfiguration) {
+                super({ ...config, iceTransportPolicy: "relay" });
+              }
+              override setConfiguration(config: RTCConfiguration) {
+                super.setConfiguration({
+                  ...config,
+                  iceTransportPolicy: "relay",
+                });
+              }
+            };
+          });
+        }
+        await page.evaluate(
+          async ({ self, peers, group }) => {
+            const internals = Reflect.get(window, "__TAURI_INTERNALS__");
+            const original = internals.invoke;
+            internals.invoke = (
+              command: string,
+              args: { groupId: string; deviceId: string },
+            ) =>
+              command === "group_voice_member"
+                ? Promise.resolve(
+                    args.groupId === group &&
+                      [self, ...peers].includes(args.deviceId)
+                      ? args.deviceId
+                      : null,
+                  )
+                : original(command, args);
+            const path = "/e2e/call-dialog-harness.tsx";
+            window.__groupVoiceHarness = await (
+              await import(path)
+            ).mountGroupVoice(self, peers, group);
+          },
+          { self: ids[index], peers, group },
+        );
+      }
+      await pages[0]
+        .getByRole("button", { name: /groupVoice.start|Start group voice/i })
+        .click();
+      await expect(pages[0].getByRole("status")).toContainText(
+        /groupVoice.waiting|Waiting for others/i,
+      );
+      for (const joiner of pages.slice(1)) {
+        await joiner
+          .getByRole("button", { name: /groupVoice.join|Join group voice/i })
+          .click();
+        await expect(joiner.getByRole("status")).toContainText(
+          /call.inCall|In call/i,
+          { timeout: 20_000 },
+        );
+      }
+      for (const page of pages) {
+        await expect
+          .poll(
+            () =>
+              page
+                .locator("audio")
+                .evaluateAll(
+                  (elements) =>
+                    elements.filter(
+                      (audio) =>
+                        audio instanceof HTMLAudioElement &&
+                        !audio.paused &&
+                        audio.currentTime > 0,
+                    ).length,
+                ),
+            { timeout: 20_000 },
+          )
+          .toBe(count - 1);
+        for (let leg = 0; leg < count - 1; leg++) {
+          const stats = () =>
+            page.evaluate(
+              (index) => window.__callMediaHarness.stats(index),
+              leg,
+            );
+          if (turn)
+            await expect.poll(stats).toMatchObject({
+              localType: "relay",
+              remoteType: "relay",
+              dtls: true,
+            });
+          const first = Number((await stats()).audioSamples);
+          await expect
+            .poll(async () => Number((await stats()).audioSamples))
+            .toBeGreaterThan(first);
+        }
+      }
+      await pages[0]
+        .getByRole("button", { name: /groupVoice.end|End meeting/i })
+        .click();
+      for (const page of pages) {
+        await expect
+          .poll(() => page.evaluate(() => window.__groupVoiceHarness.idle()))
+          .toBe(true);
+        await expect(page.locator("audio")).toHaveCount(0);
+      }
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
     }
-    await pages[0]
-      .getByRole("button", { name: /groupVoice.end|End meeting/i })
-      .click();
-    for (const page of pages) {
-      await expect
-        .poll(() => page.evaluate(() => window.__groupVoiceHarness.idle()))
-        .toBe(true);
-      await expect(page.locator("audio")).toHaveCount(0);
-    }
-  } finally {
-    await Promise.all(contexts.map((context) => context.close()));
-  }
-});
+  });
 
 declare global {
   interface Window {

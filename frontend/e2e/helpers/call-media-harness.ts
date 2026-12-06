@@ -9,7 +9,9 @@ export type Harness = {
   start: (target: string, video?: boolean, devices?: string[]) => Promise<void>;
   accept: () => Promise<void>;
   hangup: () => void;
-  stats: () => Promise<Record<string, number | boolean | string>>;
+  stats: (
+    connectionIndex?: number,
+  ) => Promise<Record<string, number | boolean | string>>;
   cleaned: () => boolean;
   neverCaptured: () => boolean;
   playback: () => { playing: boolean; videoTracks: number; players: number };
@@ -109,9 +111,9 @@ export async function prepareCallMedia(
         start: (target, video = true, devices = [target]) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: devices }, video),
         accept: () => useCalls.getState().accept(),
         hangup: () => useCalls.getState().hangup(),
-        stats: async () => {
+        stats: async (connectionIndex = 0) => {
           const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, localAddress: '', remoteAddress: '', localType: '', remoteType: '' };
-          const all = await connections[0].getStats();
+          const all = await connections[connectionIndex].getStats();
           for (const report of all.values()) {
             if (report.type === 'transport' && report.selectedCandidatePairId) {
               const pair = all.get(report.selectedCandidatePairId);
@@ -128,7 +130,7 @@ export async function prepareCallMedia(
               }
             }
           }
-          for (const entry of (await connections[0].getStats()).values()) {
+          for (const entry of (await connections[connectionIndex].getStats()).values()) {
             if (entry.type === 'transport' && entry.dtlsState === 'connected') result.dtls = true;
             if (entry.kind === 'audio' || entry.kind === 'video') {
               if (entry.type === 'outbound-rtp') result[entry.kind + 'Sent'] += entry.bytesSent ?? 0;
