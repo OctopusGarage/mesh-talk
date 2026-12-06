@@ -76,6 +76,13 @@ impl Node {
         use super::account_group::AccountGroupRole;
 
         let own = self.own_group_proof();
+        let log = self.log.lock().expect("log lock not poisoned");
+        let projection = match self.account_group_projection_with_log(&log, group) {
+            Ok(projection) => projection,
+            Err(LogError::StaleCursor) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        drop(log);
         let proof = if device_id == self.user_id() {
             own.clone()
         } else {
@@ -92,7 +99,16 @@ impl Node {
             let Some(proof) = self
                 .historical_identity_proof(device_id)
                 .filter(|proof| public.is_none_or(|public| *public == proof.public()))
-                .or_else(|| live.and_then(|(_, proof)| proof))
+                .or_else(|| live.as_ref().and_then(|(_, proof)| proof.clone()))
+                .or_else(|| {
+                    // The signed group grant can identify a participant that this
+                    // device has never discovered across the site boundary.
+                    projection
+                        .authority
+                        .accepted_device_proof(device_id)
+                        .cloned()
+                })
+                .filter(|proof| public.is_none_or(|public| *public == proof.public()))
                 .filter(|proof| !proof.post_office && self.known_account_allowed(&proof.public()))
             else {
                 return Ok(None);
@@ -102,12 +118,6 @@ impl Node {
         if proof.account_id().is_none() || !proof.verify() {
             return Ok(None);
         }
-        let log = self.log.lock().expect("log lock not poisoned");
-        let projection = match self.account_group_projection_with_log(&log, group) {
-            Ok(projection) => projection,
-            Err(LogError::StaleCursor) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
         let accepted = |proof: &crate::discovery::Announce| {
             Self::public_account_group_source(group, &projection, &proof.public(), proof)
                 .is_some_and(|source| {

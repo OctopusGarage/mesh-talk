@@ -410,6 +410,12 @@ impl AccountAuthority {
         grants.sort_by_key(|grant| grant.id().map(|id| id.account_pub));
         grants
     }
+    pub(in crate::node) fn accepted_device_proof(&self, device_id: &str) -> Option<&Announce> {
+        self.originals.iter().find(|proof| {
+            let public = proof.public();
+            public.user_id() == device_id && self.is_member(&public, proof)
+        })
+    }
     pub(crate) fn original_device_proofs(&self) -> Vec<Announce> {
         self.originals
             .iter()
@@ -1940,12 +1946,18 @@ mod tests {
         for removals in [[&a, &b], [&b, &a]] {
             let mut state = AccountAuthority::default();
             state.apply(&upgrade, &context, &graph).unwrap();
+            let device = f.a.public().user_id();
+            assert_eq!(
+                state.accepted_device_proof(&device).map(Announce::public),
+                Some(f.a.public())
+            );
             state.apply(removals[0], &context, &graph).unwrap();
             state
                 .apply(removals[1], &context, &graph)
                 .expect("concurrent removal must survive stale full snapshot");
             assert_eq!(state.grants().len(), 1);
             assert_eq!(state.revoked().len(), 2);
+            assert!(state.accepted_device_proof(&device).is_none());
             assert_eq!(state.key_epoch(), Some(9));
             assert!(!state.is_member(
                 &f.a.public(),

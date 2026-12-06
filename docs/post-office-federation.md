@@ -529,5 +529,8 @@ For 1:1 NAT, set the optional `advertise_ip` to the public address and preserve 
 list authorizes site-to-site subscriptions. Enrollment authorizes allocation
 through the office's Noise control session. The office never receives the
 speaker's media decryption key. Closing the owning connection retires its track.
+Endpoints can verify a previously undiscovered device using its signed proof in the
+current group membership. Both endpoints must be accepted members and local privacy
+policy still applies. This proof identifies the participant independently of its network address.
 Clients probe directly reachable offices for enrollment when joining a distributed
 meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.
