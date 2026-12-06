@@ -223,3 +223,24 @@ jobs:
       - name: Verify every actual shard and complete exact-source union
         if: ${{ steps.scope.outputs.full == 'true' }}
         run: node scripts/ci/asan.mjs verify tmp/asan-union
+
+  reuse-audit:
+    name: Observe recent main ASan comparisons
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - name: Compare retained PR evidence with independent main executions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/asan-reuse-audit.mjs >> "$GITHUB_STEP_SUMMARY"

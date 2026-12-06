@@ -13,3 +13,24 @@ A same-repository PR can supply its 16 macOS and four Windows Chromium shards af
 The repository Actions variable `DESKTOP_UI_REUSE` controls rollout. Its default records eligibility while running both sets. Compare the linked PR report with the fresh main results before setting it to `enabled`. Set it to `off` to force fresh execution without a lookup. Investigate any divergent result before enabling or expanding reuse. A manual UI dispatch runs fresh tests for diagnosis. Release eligibility remains tied to the main push workflow.
 
 See [CI maintenance](ci-maintenance.md) for scope and runner policy and [Git standards](../specifications/git_standards.md#pull-request-merge-strategy) for merge strategy.
+
+## ASan reuse pilot
+
+The weekly sanitizer workflow samples the five most recent main push sanitizer
+runs; supply explicit merge SHAs to inspect other runs locally:
+
+```sh
+node scripts/ci/asan-reuse-audit.mjs MAIN_MERGE_SHA
+```
+
+Use an authenticated GitHub CLI with read access. Each row checks the squash
+parents and tree, the successful full PR union, and retained reports from all
+eight producing attempts. It records first-attempt and latest main conclusions
+separately so a successful retry does not erase a discrepancy. PR shard runner
+minutes exclude the archive build, queue and unsuccessful attempts. Final tail
+minutes measure how far the sanitizer workflow finished after all other push
+workflows on that commit, including reruns. A pending workflow leaves the
+metric unknown. This retrospective estimate does not model changed queue
+contention. Expired or unavailable evidence yields an unverified observation.
+PR metadata and artifact names alone cannot certify identical host or compiler
+binaries across runs. Main continues to execute the full sanitizer acceptance.
