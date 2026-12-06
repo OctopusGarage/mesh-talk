@@ -74,7 +74,19 @@ impl FanoutRelay {
             ));
         }
         let permit = TRACKS.try_acquire().map_err(|_| unavailable())?;
-        let socket = Arc::new(UdpSocket::bind(bind).await?);
+        let socket = if bind.ip() == std::net::Ipv6Addr::UNSPECIFIED {
+            // A multi-interface member may issue both IPv4 and IPv6 tickets.
+            // Set this explicitly: the platform default differs on Windows.
+            use socket2::{Domain, Protocol, Socket, Type};
+            let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
+            socket.set_only_v6(false)?;
+            socket.set_nonblocking(true)?;
+            socket.bind(&bind.into())?;
+            UdpSocket::from_std(socket.into())?
+        } else {
+            UdpSocket::bind(bind).await?
+        };
+        let socket = Arc::new(socket);
         let address = socket.local_addr()?;
         let weak = Arc::downgrade(&socket);
         let deadline = Instant::now() + lease;

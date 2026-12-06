@@ -10,6 +10,7 @@
         "crates/mesh-talk-core/src/voice_fanout/wire.rs",
         "crates/mesh-talk-core/src/node/call/conference.rs",
         "crates/mesh-talk-core/src/node/call/conference/endpoint.rs",
+        "crates/mesh-talk-core/src/node/call/conference/member_routes.rs",
         "crates/mesh-talk-core/src/postoffice/conference.rs",
         "crates/mesh-talk-core/src/node/call/relayed.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture/live_offices.rs",
@@ -46,7 +47,7 @@
         "guide": "docs/post-office-federation.md#one-to-one-call-deployment",
         "invariants": [
           {
-            "name": "Each cascading audio track shares one route-selected upstream binding across downstream listeners and releases it with the track lease.",
+            "name": "Each cascading audio track shares one route-selected upstream binding across downstream listeners and releases it with the track lease. Multi-homed member relays sign route-specific addresses for the same track port.",
             "reference": "docs/post-office-federation.md#distribute-conference-audio-at-a-site"
           },
           {

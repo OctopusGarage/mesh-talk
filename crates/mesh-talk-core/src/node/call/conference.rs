@@ -16,6 +16,7 @@ use tokio::{
     time::{Duration, timeout},
 };
 mod endpoint;
+mod member_routes;
 pub use endpoint::ConferenceMode;
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -383,22 +384,29 @@ impl Node {
                 upstream,
             };
             if host.host == self.user_id() {
-                let route = host
-                    .listeners
-                    .iter()
-                    .chain(std::iter::once(&publisher))
-                    .filter(|d| **d != self.user_id())
-                    .find_map(|d| self.routing_peer(d).filter(|p| p.has_direct_route()))
-                    .ok_or_else(unavailable)?;
-                let bind = super::member_media::bind_for(route.addr)
-                    .map_err(|_| unavailable())?
-                    .local_addr()
-                    .map_err(|_| unavailable())?
-                    .ip();
-                let (relay, allocation) = office::allocate(bind, request)
+                let mut addresses = BTreeMap::new();
+                for device in host.listeners.iter().chain(std::iter::once(&publisher)) {
+                    if self.user_id() == *device || addresses.contains_key(device) {
+                        continue;
+                    }
+                    if let Some(peer) = self.routing_peer(device).filter(|p| p.has_direct_route())
+                        && let Ok(socket) = super::member_media::bind_for(peer.addr)
+                        && let Ok(local) = socket.local_addr()
+                    {
+                        addresses.insert(device.clone(), local.ip());
+                    }
+                }
+                let routes = member_routes::MemberRoutes::new(addresses)?;
+                let (relay, allocation) = office::allocate(routes.bind_ip(), request)
                     .await
                     .map_err(|_| unavailable())?;
-                return Ok((allocation, Some(relay), None, self.identity.public()));
+                return Ok((
+                    allocation,
+                    Some(routes),
+                    Some(relay),
+                    None,
+                    self.identity.public(),
+                ));
             }
             let peer = self.conference_office(&host.host)?;
             let permit = self
@@ -422,20 +430,23 @@ impl Node {
                 return Err(unavailable());
             }
             channel.retain_connection_permits(vec![permit]);
-            Ok((allocation, None, Some(channel), peer.public))
+            Ok((allocation, None, None, Some(channel), peer.public))
         };
-        let (allocation, relay, mut channel, host_public) = tokio::select! {
+        let (allocation, routes, relay, mut channel, host_public) = tokio::select! {
             biased; _=&mut cancelled=>return Err(unavailable()),
             result=timeout(Duration::from_secs(8),establish)=>result.map_err(|_|unavailable())??,
         };
         let ticket = |recipient: String, mode, cap| {
+            let addr = routes.as_ref().map_or(allocation.addr, |r| {
+                r.address(&recipient, allocation.addr.port())
+            });
             self.conference_ticket(Ticket {
                 scope: scope.clone(),
                 issuer: self.user_id(),
                 host: host_public.clone(),
                 recipient,
                 mode,
-                addr: allocation.addr,
+                addr,
                 cap,
             })
         };

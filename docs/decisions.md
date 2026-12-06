@@ -12,6 +12,14 @@ Selection cancels outstanding branches.
 Decline and busy apply to the responding device. Preserve the legacy hangup
 signal when adding the sibling pickup explanation. See [one-to-one calls](help/topics/calls.md#answer-on-any-device).
 
+## Advertise member relay addresses per participant
+
+A consenting group voice participant can relay one encrypted publication to
+listeners on different interfaces. Sign the local address selected for each
+directly reachable device and keep the port, publication and upload shared.
+The [conference deployment guide](post-office-federation.md#distribute-conference-audio-at-a-site)
+describes the corresponding office and member routes.
+
 ## Keep public architecture diagrams reproducible
 
 Publish the Architecture gallery through the existing GitHub Pages build. Keep

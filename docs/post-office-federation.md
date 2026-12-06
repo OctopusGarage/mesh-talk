@@ -545,5 +545,8 @@ other listeners keep their streams. Each listener's grant carries a generation
 so a delayed retry can recover its current assignment. The publisher waits up to
 20 seconds for a remote allocation reply, including directory refresh on both
 legs. Listener stalls have a separate six-second threshold.
+A consenting member on multiple interfaces signs a recipient-specific address
+for each directly routed device. The addresses share one UDP allocation and
+port. Only a successful authenticated binding starts delivery to that listener.
 Clients probe directly reachable offices for enrollment when joining a distributed
 meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.
