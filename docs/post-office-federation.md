@@ -542,6 +542,8 @@ subscriber authenticates its UDP binding. A branch delegate uses its root
 subscription for the upstream connection. A listener reporting loss can switch
 to another offered office with a reserved subscription while the publisher and
 other listeners keep their streams. Each listener's grant carries a generation
-so a delayed retry can recover its current assignment.
+so a delayed retry can recover its current assignment. The publisher waits up to
+20 seconds for a remote allocation reply, including directory refresh on both
+legs. Listener stalls have a separate six-second threshold.
 Clients probe directly reachable offices for enrollment when joining a distributed
 meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.

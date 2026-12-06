@@ -523,6 +523,11 @@ expired preflight has no partial durable mutation. Examples live in
 [privacy runtime tests](../crates/mesh-talk-core/src/node/privacy_runtime_tests.rs)
 and [group invitation tests](../crates/mesh-talk-core/src/node/account_group/tests.rs).
 
+For request/reply negotiation over periodically refreshed routes, budget each
+delivery leg and remote processing separately from media stall detection.
+Exercise a valid reply after both refresh waits. The group voice fanout browser
+scenario checks that two listeners bind to the resulting downstream grant.
+
 ## R05: Bounded work must also make progress
 
 ### Admission and retry deadlines

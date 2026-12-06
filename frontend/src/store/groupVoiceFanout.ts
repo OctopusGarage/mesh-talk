@@ -44,6 +44,9 @@ type Subscription = {
 type Send = (to: string, m: TrackControl) => Promise<void>;
 const now = () => performance.now();
 const expire = 6000;
+// Requests and responses can each wait for a five-second office refresh,
+// plus a direct dial fallback and authenticated media setup.
+const remoteGrantTimeout = 20000;
 
 export async function openVoiceFanout(
   scope: Scope,
@@ -273,7 +276,7 @@ export async function openVoiceFanout(
         if (g) resolve(g);
         else reject(Error("Relay unavailable"));
       };
-      const deadline = setTimeout(() => finish(null), expire);
+      const deadline = setTimeout(() => finish(null), remoteGrantTimeout);
       pending.set(id, finish);
       void send(delegate, {
         op: "allocate",

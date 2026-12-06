@@ -196,3 +196,51 @@ test("eight group members hear all remote tracks through two offices and recover
   for (const frame of frames())
     expect(await frame.evaluate(() => window.captureEnded())).toBe(true);
 });
+
+test("a publisher accepts a downstream grant across two office refresh windows", async ({
+  page,
+}) => {
+  await page.goto("/e2e/helpers/group-fanout-room.html");
+  const member = (i: number) =>
+    page.frameLocator('iframe[name="' + devices[i] + '"]');
+  await expect
+    .poll(() => page.evaluate(() => window.fanoutFixture?.endpoints.size ?? 0))
+    .toBe(8);
+  await page.evaluate(() => {
+    const net = window.fanoutFixture;
+    const deliver = net.signal.bind(net);
+    net.signal = (from, to, data) => {
+      const control = JSON.parse(data).control;
+      const delayed =
+        (from === "1".repeat(32) && control?.op === "allocate") ||
+        (to === "1".repeat(32) && control?.op === "allocated");
+      if (delayed) setTimeout(() => deliver(from, to, data), 4500);
+      else deliver(from, to, data);
+    };
+  });
+  await member(0)
+    .getByRole("button", { name: /groupVoice.start|Start group voice/i })
+    .click();
+  for (const i of [4, 5]) {
+    await member(i)
+      .getByRole("button", { name: /groupVoice.join|Join group voice/i })
+      .click();
+  }
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          ([source, office]) =>
+            [...window.fanoutFixture.handles.values()].filter(
+              (h) =>
+                h.mode === "subscribe" &&
+                h.grant.publisherDevice === source &&
+                h.grant.host === office &&
+                !!h.grant.upstream,
+            ).length,
+          [devices[0], offices[1]],
+        ),
+      { timeout: 24000 },
+    )
+    .toBe(2);
+});
