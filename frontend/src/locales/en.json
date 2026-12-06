@@ -190,7 +190,7 @@
     "stayDescription": "Save your login in this device’s credential store to sign in automatically. Signing out removes the saved login.",
     "protectTitle": "Keep access to your account",
     "saveFailed": "Your login could not be saved. You can use the app now, but will need your account password next time.",
-    "savedOnDevice": "Your login was saved securely on this device. You can reopen the app without re-entering your account password.",
+    "savedOnDevice": "Your login is saved on this device. If two-factor authentication is on, you’ll still need an authenticator code or a recovery code.",
     "notSaved": "Your login is not saved. Keep your account password somewhere safe; you will need it next time.",
     "saveUnknown": "Keep your account password somewhere safe. Saved-login status could not be confirmed.",
     "backupGuidance": "Saved login helps on this device only. For recovery on another device, create an encrypted backup and keep its recovery key separately. You can also do this later in Settings → History & backup.",

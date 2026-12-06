@@ -2436,6 +2436,7 @@ mod tests {
         use sha2::{Digest, Sha256};
         let fixture = AuthFixture::new("saved-code");
         let recovery = "fixture-recovery";
+        let return_code = "fixture-return-recovery";
         fixture
             .app_state
             .auth_service()
@@ -2449,7 +2450,9 @@ mod tests {
                     generation: 1,
                     totp: Some(TotpEnrollment {
                         secret: [1; 20],
-                        recovery_hashes: vec![Sha256::digest(recovery.as_bytes()).into()],
+                        recovery_hashes: [recovery, return_code]
+                            .map(|code| Sha256::digest(code.as_bytes()).into())
+                            .to_vec(),
                     }),
                     ..Default::default()
                 },
@@ -2477,6 +2480,43 @@ mod tests {
         )
         .unwrap();
         assert_eq!(user["username"], fixture.alice);
+        let first_session = fixture.app_state.session().capture().unwrap();
+        let invoke = |command, args| invoke_auth(&fixture.webview, command, args);
+        invoke("logout", serde_json::json!({})).unwrap();
+        let alternate = invoke(
+            "login",
+            serde_json::json!({"username":fixture.bob,"password":"password-b"}),
+        )
+        .unwrap();
+        assert_ne!(alternate["user"]["id"], user["id"]);
+        assert!(
+            fixture
+                .app_state
+                .session()
+                .matching(&first_session, |_| ())
+                .is_err()
+        );
+        invoke("logout", serde_json::json!({})).unwrap();
+        let return_to_first = |code| {
+            invoke(
+                "login",
+                serde_json::json!({"username":fixture.alice,"password":"password-a","totp":code}),
+            )
+        };
+        assert_eq!(
+            return_to_first(recovery).unwrap_err()["message"],
+            "TOTP_INVALID"
+        );
+        assert!(fixture.app_state.session().capture().is_err());
+        let restored = return_to_first(return_code).unwrap();
+        assert_eq!(restored["user"]["id"], user["id"]);
+        assert!(
+            fixture
+                .app_state
+                .session()
+                .matching(&first_session, |_| ())
+                .is_err()
+        );
     }
 
     #[test]

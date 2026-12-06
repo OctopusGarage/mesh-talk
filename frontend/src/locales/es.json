@@ -190,7 +190,7 @@
     "stayDescription": "Guarda tus credenciales en el almacén seguro de este dispositivo para iniciar sesión automáticamente. Al cerrar sesión se eliminan las credenciales guardadas.",
     "protectTitle": "Conserva el acceso a tu cuenta",
     "saveFailed": "No se pudieron guardar tus credenciales. Puedes usar la app ahora, pero necesitarás la contraseña la próxima vez.",
-    "savedOnDevice": "Tus credenciales se han guardado de forma segura en este dispositivo. Podrás volver a abrir la app sin introducir la contraseña.",
+    "savedOnDevice": "Tus credenciales están guardadas en este dispositivo. Si la autenticación en dos pasos está activada, seguirás necesitando un código de la aplicación de autenticación o un código de recuperación.",
     "notSaved": "Tus credenciales no están guardadas. Conserva la contraseña en un lugar seguro; la necesitarás la próxima vez.",
     "saveUnknown": "Conserva la contraseña en un lugar seguro. No se pudo confirmar si las credenciales están guardadas.",
     "backupGuidance": "El inicio de sesión guardado solo sirve en este dispositivo. Para recuperar la cuenta en otro dispositivo, crea una copia cifrada y guarda la clave de recuperación por separado. También puedes hacerlo más tarde en Ajustes → Historial y copias de seguridad.",

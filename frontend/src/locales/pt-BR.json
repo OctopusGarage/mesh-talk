@@ -190,7 +190,7 @@
     "stayDescription": "Salve seu acesso no armazenamento de credenciais deste dispositivo para entrar automaticamente. Sair da conta remove o acesso salvo.",
     "protectTitle": "Preserve o acesso à sua conta",
     "saveFailed": "Não foi possível salvar seu acesso. Você pode usar o aplicativo agora, mas precisará da senha da conta na próxima vez.",
-    "savedOnDevice": "Seu acesso foi salvo com segurança neste dispositivo. Você pode reabrir o aplicativo sem digitar novamente a senha da conta.",
+    "savedOnDevice": "Seu login está salvo neste dispositivo. Se a autenticação de dois fatores estiver ativa, você ainda precisará de um código do autenticador ou de recuperação.",
     "notSaved": "Seu acesso não está salvo. Guarde a senha da conta em um lugar seguro; você precisará dela na próxima vez.",
     "saveUnknown": "Guarde a senha da conta em um lugar seguro. Não foi possível confirmar se o acesso está salvo.",
     "backupGuidance": "O acesso salvo só ajuda neste dispositivo. Para recuperar a conta em outro dispositivo, crie um backup criptografado e guarde a chave de recuperação separadamente. Você também pode fazer isso depois em Configurações → Histórico e backup.",
