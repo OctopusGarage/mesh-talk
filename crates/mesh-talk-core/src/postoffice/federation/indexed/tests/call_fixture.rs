@@ -108,11 +108,20 @@ fn participant(
     office: &DeviceIdentity,
     addr: SocketAddr,
 ) -> (Arc<Node>, Arc<Mutex<crate::discovery::Roster>>, Announce) {
+    let proof =
+        Announce::new_post_office_with_account(office, &Account::generate(), "office", addr.port());
+    participant_with_office(path, id, proof, addr)
+}
+
+fn participant_with_office(
+    path: &std::path::Path,
+    id: DeviceIdentity,
+    office_proof: Announce,
+    addr: SocketAddr,
+) -> (Arc<Node>, Arc<Mutex<crate::discovery::Roster>>, Announce) {
     let account = Account::generate();
     let own = Announce::new_with_account(&id, &account, "participant", 1);
     let roster = Arc::new(Mutex::new(crate::discovery::Roster::default()));
-    let office_proof =
-        Announce::new_post_office_with_account(office, &Account::generate(), "office", addr.port());
     roster
         .lock()
         .unwrap()
@@ -326,6 +335,10 @@ fn reply(result: Value) {
 #[tokio::test]
 #[ignore = "stdio host for the opt-in dual TURN browser acceptance scenario"]
 async fn browser_turn_signaling_host() {
+    if let Ok(offices) = std::env::var("MESH_TEST_LIVE_OFFICES") {
+        live_offices::serve(&offices).await;
+        return;
+    }
     let Ok(config) = std::env::var("MESH_TEST_TURN_SITES") else {
         return;
     };
@@ -382,10 +395,18 @@ async fn serve_browser(nodes: [Arc<Node>; 2], offices: [String; 2]) {
                     .unwrap();
                 // Trigger the recipient's normal directory refresh explicitly. The
                 // browser fixture owns when this SDK scheduling boundary runs.
-                nodes[receiver].refresh_bridge_directory().await;
-                let signal = inboxes[receiver]
-                    .try_recv()
-                    .expect("authenticated relay signal");
+                let signal = tokio::time::timeout(Duration::from_secs(20), async {
+                    loop {
+                        nodes[receiver].refresh_bridge_directory().await;
+                        if let Ok(signal) = inboxes[receiver].try_recv() {
+                            break signal;
+                        }
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                })
+                .await
+                .expect("authenticated relay signal");
+
                 assert_eq!(signal.from, nodes[site].user_id());
                 assert_eq!(signal.payload, payload.as_bytes());
                 reply(
@@ -395,3 +416,5 @@ async fn serve_browser(nodes: [Arc<Node>; 2], offices: [String; 2]) {
         }
     }
 }
+
+mod live_offices;

@@ -491,3 +491,20 @@ and rerun the same Playwright command. This mode requests actual office-issued
 credentials and exchanges call signals through two participant nodes and their
 two offices. The fixture drives directory refreshes explicitly. Its timings do
 not establish production registration latency or native microphone performance.
+
+For group calls through running offices, set `MESH_TALK_GROUP_SDK_HOST` to the
+same test executable. Set `MESH_TEST_LIVE_OFFICES` to two comma-separated
+`device-id@IPv4:discovery-port` entries. Repeat the same entry to exercise a
+single office. The fixture verifies each office's signed discovery response
+and requires a relay-only signaling route in both endpoint rosters. Run
+`npx playwright test e2e/call-media.spec.ts -g '2 group members'` in
+`frontend/`. Set `MESH_TALK_GROUP_PAIR_CDP` to attach the second participant
+to a remote Chromium instance with access to the test frontend. The browsers
+exercise invite, join, playback and end. Candidate types and received audio
+measure the media path independently of the signaling offices.
+
+For a two-browser direct media check, set `MESH_TALK_GROUP_DIRECT_IPS` to the
+two reachable interface addresses in participant order and omit the TURN
+settings. The test constrains the exchanged candidates, checks both selected
+addresses against WebRTC transport statistics, and requires decoded audio in
+both directions. For a tailnet check, use two mutually reachable tailnet IPs.

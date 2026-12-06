@@ -15,7 +15,8 @@ test.use({
       // Keep the synthetic playout clock independent of the Mac speaker device.
       "--disable-audio-output",
       // The local relay fixture exposes a single site interface.
-      ...(process.env.MESH_TALK_GROUP_MEMBER_HOST
+      ...(process.env.MESH_TALK_GROUP_MEMBER_HOST ||
+      process.env.MESH_TALK_GROUP_DIRECT_IPS
         ? ["--disable-features=WebRtcHideLocalIpsWithMdns"]
         : []),
       ...(process.env.MESH_TALK_GROUP_TEST_TURN_URL &&
@@ -471,7 +472,7 @@ for (const scenario of [
   });
 }
 
-for (const count of [2, 3])
+for (const count of [2, 3, 4])
   test(`${count} group members join, hear every peer and end the meeting`, async ({
     browser,
     baseURL,
@@ -483,9 +484,24 @@ for (const count of [2, 3])
     const binary =
       count === 2
         ? process.env.MESH_TALK_GROUP_SDK_HOST
-        : process.env.MESH_TALK_GROUP_MEMBER_HOST;
+        : memberPath
+          ? process.env.MESH_TALK_GROUP_MEMBER_HOST
+          : undefined;
+    const liveOffices = count === 2 && !!process.env.MESH_TEST_LIVE_OFFICES;
+    if (liveOffices) {
+      if (!binary) throw new Error("Live offices require the SDK host");
+      test.setTimeout(180000);
+    }
+    const directIps =
+      count === 2
+        ? process.env.MESH_TALK_GROUP_DIRECT_IPS?.split(",")
+        : undefined;
+    if (directIps && (directIps.length !== count || turn))
+      throw new Error(
+        "Direct path verification requires two endpoint addresses and no TURN server",
+      );
     const siteUrls =
-      count === 3
+      count === 3 || liveOffices
         ? process.env.MESH_TALK_GROUP_SITE_TURN_URLS?.split(",")
         : undefined;
     if (siteUrls && (!turn || siteUrls.length !== count))
@@ -502,11 +518,21 @@ for (const count of [2, 3])
     const trials = new Set<string>();
     let switchAck = false;
     const mappedPorts = new Set<number>();
+    const advertisedTypes = Array.from(
+      { length: count },
+      () => new Set<string>(),
+    );
     const remoteBrowsers: Browser[] = [];
     const endpoints =
-      count === 3 ? process.env.MESH_TALK_GROUP_CDP?.split(",") : undefined;
-    if (endpoints && endpoints.length !== 2)
-      throw new Error("Expected two remote browser endpoints");
+      count === 3
+        ? process.env.MESH_TALK_GROUP_CDP?.split(",")
+        : count === 2 && process.env.MESH_TALK_GROUP_PAIR_CDP
+          ? [process.env.MESH_TALK_GROUP_PAIR_CDP]
+          : undefined;
+    if (endpoints && endpoints.length !== count - 1)
+      throw new Error(
+        "Expected one remote browser endpoint per remote participant",
+      );
     const contexts: import("@playwright/test").BrowserContext[] = [];
     try {
       for (let i = 0; i < count; i++) {
@@ -540,7 +566,7 @@ for (const count of [2, 3])
     try {
       const ids = sdk
         ? await sdk.ids
-        : ["a", "b", "c"].slice(0, count).map((id) => id.repeat(32));
+        : ["a", "b", "c", "d"].slice(0, count).map((id) => id.repeat(32));
       const group = sdk ? await sdk.createGroup() : "c".repeat(64);
       const pages = await Promise.all(
         contexts.map((context) => context.newPage()),
@@ -618,7 +644,7 @@ for (const count of [2, 3])
               },
             );
           }
-          if (turn && !memberPath)
+          if (turn && !memberPath && !liveOffices)
             await page.exposeFunction("__getCallIceServers", () =>
               sdk.ice(index),
             );
@@ -654,11 +680,16 @@ for (const count of [2, 3])
           ids[index],
           false,
           false,
-          undefined,
+          directIps ? [directIps[index]] : undefined,
           servers,
         );
-        if (endpoints) {
+        if (endpoints || liveOffices) {
           page.on("console", (message) => {
+            const candidate =
+              /^group-test ICE candidate (host|srflx|prflx|relay)$/.exec(
+                message.text(),
+              );
+            if (candidate) advertisedTypes[index].add(candidate[1]);
             if (message.text().startsWith("group-test ICE "))
               console.log(index, message.text());
           });
@@ -775,7 +806,27 @@ for (const count of [2, 3])
               (index) => window.__callMediaHarness.stats(index),
               leg,
             );
-          if (turn && !memberPath)
+          if (directIps) {
+            const index = pages.indexOf(page);
+            await expect.poll(stats).toMatchObject({
+              localAddress: directIps[index],
+              remoteAddress: directIps[1 - index],
+              dtls: true,
+            });
+          }
+          if (liveOffices && siteUrls) {
+            // NAT at a TURN site may rewrite the allocation's external source
+            // port. Check the selected local allocation and TURN server at each endpoint.
+            expect([...advertisedTypes[pages.indexOf(page)]]).toEqual([
+              "relay",
+            ]);
+            await expect.poll(stats).toMatchObject({
+              localServer: siteUrls[pages.indexOf(page)].split("?")[0],
+              localType: expect.stringMatching(/^(relay|prflx)$/),
+              remoteType: expect.stringMatching(/^(relay|prflx)$/),
+              dtls: true,
+            });
+          } else if (turn && !memberPath)
             await expect.poll(stats).toMatchObject({
               localType: "relay",
               remoteType: "relay",

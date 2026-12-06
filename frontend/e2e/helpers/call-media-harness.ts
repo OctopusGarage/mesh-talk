@@ -120,12 +120,13 @@ export async function prepareCallMedia(
           pc.dispatchEvent(new Event('connectionstatechange'));
         },
         stats: async (connectionIndex = 0) => {
-          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, audioLoss:0, audioPackets:0, rtt:0, localAddress: '', remoteAddress: '', remotePort: 0, localType: '', remoteType: '' };
+          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, audioLoss:0, audioPackets:0, rtt:0, localAddress: '', remoteAddress: '', remotePort: 0, localServer: '', localType: '', remoteType: '' };
           const all = await connections[connectionIndex].getStats();
           for (const report of all.values()) {
             if (report.type === 'transport' && report.selectedCandidatePairId) {
               const pair = all.get(report.selectedCandidatePairId);
               result.rtt=pair.currentRoundTripTime ?? 0;
+              result.localServer = (all.get(pair.localCandidateId)?.url ?? '').split('?')[0];
               result.localType = all.get(pair.localCandidateId)?.candidateType ?? '';
               result.remoteType = all.get(pair.remoteCandidateId)?.candidateType ?? '';
               result.localAddress = all.get(pair.localCandidateId)?.address ?? '';

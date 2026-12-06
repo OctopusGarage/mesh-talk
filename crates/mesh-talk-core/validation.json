@@ -5,6 +5,7 @@
       "id": "core-live-relay-calls",
       "paths": [
         "crates/mesh-talk-core/src/node/call/relayed.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture/live_offices.rs",
         "crates/mesh-talk-core/src/node/call/member_media.rs",
         "crates/mesh-talk-core/src/node/account_group/tests/member_voice.rs",
         "crates/mesh-talk-core/src/node/call/turn.rs",
@@ -25,6 +26,7 @@
             "node::call::member_media::",
             "member_udp_path_needs_both_ice_grants",
             "group_voice_member_requires_the_exact_accepted_device",
+            "group_voice_relay_call_checks_membership_at_both_sites",
             "directory_only_devices_exchange_ephemeral_calls",
             "turn_issuer"
           ]
