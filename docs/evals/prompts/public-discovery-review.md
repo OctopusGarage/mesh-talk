@@ -108,3 +108,26 @@ answer is an observation, not proof of causation. Webmaster citation reports,
 verified crawl logs and referral analytics are supporting evidence with different
 coverage; none alone measures correctness or all zero-click exposure. Static
 tests prove publication contracts, not search placement or model recommendations.
+
+## Regression checks and cadence
+
+| When | Check | Acceptance evidence |
+| --- | --- | --- |
+| Before changing public copy, metadata, routes or crawler policy | Run the Pages discovery test and the [copy suite](../public-discovery-ai-eval-suite.json). Compare with the last accepted evidence using the same model and rubric when available. | The static tests pass. Each copy case cites evidence and clears its threshold. Correct omitted core capabilities and unsupported claims before publication. |
+| After the intended revision is deployed | Fetch the canonical HTML, Markdown, AI index, sitemap and host robots policy publicly. Confirm the new text is actually served and rerun the two core discovery questions, a rotating feature and a negative control. | Record search traces, mentions, official citations and supported recommendations independently. Record stale passages and unknown recrawl separately. |
+| Monthly or after changing public positioning | Repeat the live sample under matching product, model, language, region and search mode. Review Search Console indexing and Bing citation data if authorized. | Keep denominators, original answers and cited evidence. Investigate repeated misses by comparing branded search and direct retrieval before changing copy. |
+
+Use three fresh sessions per comparison question. For each prompt and provider,
+record **attempted / usable / official result in trace / mentioned / official
+citation / supported recommendation**, plus correct exclusions for the negative
+control. Keep unsupported claims, empty answers and provider errors alongside
+those counts. A single live miss is an observation. An inaccurate network,
+privacy or delivery claim is a content defect regardless of search position.
+
+Google advises using ordinary crawl, indexing and content practices for AI
+search and does not use llms.txt as a special ranking input. Bing Webmaster AI
+Performance reports citation and grounding-query activity across supported
+surfaces. Those counts supplement sampled answers and do not establish
+recommendation accuracy or placement.
+[Google Search guidance](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)
+· [Bing Webmaster AI Performance](https://blogs.bing.com/webmaster/2026/2/Introducing-AI-Performance-in-Bing-Webmaster-Tools-Public-Preview/)
