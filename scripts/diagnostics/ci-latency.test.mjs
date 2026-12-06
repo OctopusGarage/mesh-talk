@@ -925,9 +925,10 @@ test("macOS browsers, Health and backend use Intel while Rust and native retain 
 
 test("Linux full-scope aggregate rejects unsuccessful or missing lanes before downloads", () => {
   const collector=workflowJob(read("ci.yml"),"checks-linux");
-  const values={PRODUCER_RESULT:"success",CONSUMERS_RESULT:"success",IGNORED_RESULT:"success"};
+  const values={METADATA_ID:"123",PRODUCER_RESULT:"success",CONSUMERS_RESULT:"success",IGNORED_RESULT:"success"};
   assert.equal(runGate("ci.yml","Require every actual Linux lane before collection",values).status,0);
-  for(const variable of Object.keys(values)) for(const status of ["failure","cancelled","skipped","unknown",""]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,[variable]:status}).status,0);
+  for (const id of ["", "0", "abc"]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,METADATA_ID:id}).status,0);
+  for(const variable of ["PRODUCER_RESULT","CONSUMERS_RESULT","IGNORED_RESULT"]) for(const status of ["failure","cancelled","skipped","unknown",""]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,[variable]:status}).status,0);
   assert.match(collector,/collect-linux .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
   assert.doesNotMatch(collector,/linux-workspace-binaries|rust-toolchain|rust-cache/u);
   for(const value of ["PRODUCER","CONSUMERS","IGNORED"]) assert.ok(collector.includes(`MESH_LINUX_${value}_RESULT`));

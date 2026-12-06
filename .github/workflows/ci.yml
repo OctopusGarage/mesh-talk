@@ -397,7 +397,7 @@ jobs:
           CONSUMERS_RESULT: ${{ needs.linux-default-tests.result }}
           IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
         run: |
-          [[ "$METADATA_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$METADATA_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
           test "$PRODUCER_RESULT" = success
           test "$CONSUMERS_RESULT" = success
           test "$IGNORED_RESULT" = success
