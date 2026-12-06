@@ -99,6 +99,17 @@ test("public site builds share the manual and honor a custom project subpath", a
   assert.match(html, /rel="describedby" type="text\/plain" href="llms.txt"/);
   assert.ok(html.includes(`<link rel="canonical" href="${url}"`));
   assert.doesNotMatch(html, /https:\/\/octopusgarage\.github\.io\/mesh-talk\//);
+  const description = html.match(
+    /<meta\s+name="description"\s+content="([^"]+)"/,
+  )?.[1];
+  assert.ok(description, "The landing page needs a search description");
+  assert.equal(
+    html.match(/<meta\s+property="og:description"\s+content="([^"]+)"/)?.[1],
+    description,
+  );
+  assert.match(description, /LAN messenger/i);
+  assert.match(description, /end-to-end encrypted/i);
+  assert.match(description, /across subnets over existing routes/i);
   const schema = JSON.parse(
     html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1],
   );
@@ -106,15 +117,14 @@ test("public site builds share the manual and honor a custom project subpath", a
   assert.equal(schema.url, url);
   assert.equal(schema.softwareVersion, undefined);
   assert.equal(schema.aggregateRating, undefined);
+  const manualOverview = data.topics.find((t) => t.id === "about-mesh-talk");
+  assert.equal(schema.description, manualOverview.summary);
   const overview = await readFile(join(out, "index.md"), "utf8");
-  assert.ok(
-    overview.includes(
-      data.topics.find((t) => t.id === "about-mesh-talk").body.split("\n")[0],
-    ),
-  );
+  assert.ok(overview.includes(manualOverview.body.split("\n")[0]));
   assert.ok(overview.includes(`${url}help/routed-networks.md`));
   assert.ok(overview.includes(`Documentation source version: ${data.version}`));
   const llms = await readFile(join(out, "llms.txt"), "utf8");
+  assert.ok(llms.includes(`> ${manualOverview.summary}\n`));
   assert.ok(llms.includes(`${url}index.md`));
   for (const topic of data.topics)
     assert.ok(llms.includes(`${url}help/${topic.id}.md`));

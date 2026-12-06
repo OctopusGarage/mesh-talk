@@ -1,13 +1,18 @@
 # Mesh-Talk
 
-**Encrypted conversations across the networks you control.**
+**An open-source, decentralized LAN messenger for macOS, Windows and Linux.**
 
-Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and
-Linux. On a reachable office network, local accounts can use end-to-end-encrypted
-direct messages, group chat and file sharing without internet or a central server.
-If the original sender goes offline, a returning group member can recover missed
-messages from another reachable, authorized member that shares the retained
-history and holds the required keys. [How group recovery works](docs/help/topics/channels.md#share-retained-history).
+Mesh-Talk sends end-to-end encrypted direct messages, group chats and files
+between reachable devices. On the same LAN, it works without internet access
+or a central messaging server. Connect across subnets or offices using existing
+routes, or configure trusted peer-operated relays over reachable paths.
+[Cross-network setup](docs/help/topics/routed-networks.md)
+
+An optional relay can hold encrypted messages while the recipient is offline.
+A returning group member can also recover missed history directly from another
+reachable, authorized member with sharing enabled and the required messages
+and keys, even if the original sender is offline.
+[How group recovery works](docs/help/topics/channels.md#share-retained-history)
 
 [![Release](https://img.shields.io/github/v/release/OctopusGarage/mesh-talk?sort=semver)](https://github.com/OctopusGarage/mesh-talk/releases)
 [![CI](https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml/badge.svg)](https://github.com/OctopusGarage/mesh-talk/actions/workflows/ci.yml)

@@ -1,6 +1,6 @@
 # About Mesh-Talk
 
-Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. On a reachable office network, people can use local accounts for end-to-end-encrypted group chat, direct messages and file sharing without internet access or a central messaging server.
+Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Local accounts can use end-to-end encrypted group chat, direct messages and file sharing on a reachable LAN without internet access or a central messaging server. Connect across subnets or offices through existing routes or trusted post-office bridges over reachable paths. An optional peer-operated post office can hold encrypted messages for offline recipients.
 
 ## Can I sync missed group messages from another member after the sender goes offline?
 

@@ -16,6 +16,18 @@ citations and claim accuracy separately; source-review model scores do not prove
 search placement. Follow the [publication contract](../help-system.md#public-discovery-and-factual-accuracy)
 for authoritative content ownership and generated exports.
 
+The [public discovery copy suite](public-discovery-ai-eval-suite.json) checks
+the landing page, README and public overview for product fit, distinctive
+features and accurate limits. Use the existing Pages discovery test for
+deterministic checks, then follow the
+[live comparison](prompts/public-discovery-review.md#regression-checks-and-cadence)
+after the updated copy is served publicly.
+
+```bash
+node --test tools/help/discovery.test.mjs
+AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/public-discovery-ai-eval-suite.json --report target/geo/copy-eval.json
+```
+
 These are stable, repeatable cases for both the deterministic AI regression smoke gate and
 the real model-backed AI eval. The canonical executable suite is
 `docs/evals/ai-eval-suite.json`.
