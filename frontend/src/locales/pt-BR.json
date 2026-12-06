@@ -1,5 +1,7 @@
 {
   "whiteboard": {
+    "incomingHint": "Atender fechará o desenho anterior. Salve uma cópia se quiser guardá-lo.",
+    "savePrevious": "Salvar desenho anterior",
     "lost": "A conexão com o quadro foi perdida. Inicie outra chamada para desenharem juntos novamente.",
     "title": "Quadro branco",
     "invite": "Iniciar quadro branco",
@@ -18,7 +20,7 @@
     "textHint": "Digite o texto e clique na tela ou pressione Enter para posicioná-lo com o teclado.",
     "color": "Cor da tinta",
     "undo": "Desfazer minha última marca",
-    "commitError": "Não foi possível adicionar a marca. O quadro pode estar cheio ou desconectado.",
+    "commitError": "A marca não foi adicionada. Aguarde um momento e desenhe ou posicione a marca novamente.",
     "ending": "Encerrando o quadro…",
     "ended": "Quadro encerrado",
     "preview": "Visualizar PNG",
@@ -30,7 +32,7 @@
     "saveError": "Não foi possível salvar o PNG. Confira o espaço e a permissão de gravação na pasta de downloads e tente salvar de novo.",
     "sendError": "Não foi possível enviar o PNG. Tente de novo nesta prévia ou salve uma cópia local.",
     "saved": "Salvo em {{path}}",
-    "sent": "PNG enviado",
+    "sent": "PNG adicionado à conversa",
     "close": "Fechar",
     "partner": "Outra pessoa",
     "marks": "Marcas por autor",

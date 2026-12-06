@@ -257,6 +257,31 @@ export function CallDialog() {
       boardPhase === "active" &&
       collapsedBoard !== boardId);
   const boardVisible = boardOpen && phase !== "incoming";
+  const hasMarks = useCallWhiteboard((s) => s.objects.length > 0);
+  const incomingSketch =
+    phase === "incoming" && boardPhase === "ended" && hasMarks;
+  const incomingControls = (saving: boolean) => (
+    <>
+      <Button
+        onClick={() => void accept()}
+        disabled={saving}
+        data-testid="call-accept"
+        className="gap-2 bg-signal text-white hover:bg-signal/90"
+      >
+        <PhoneIncoming className="h-4 w-4" />
+        {t("call.accept")}
+      </Button>
+      <Button
+        onClick={() => decline()}
+        data-testid="call-decline"
+        variant="destructive"
+        className="gap-2"
+      >
+        <PhoneOff className="h-4 w-4" />
+        {t("call.decline")}
+      </Button>
+    </>
+  );
   const who = rosterName || peerName || t("call.unknown");
   // The caller's name is only trustworthy when it comes from our roster (keyed by the
   // authenticated device id). For an unknown caller the name is self-asserted, so show the
@@ -454,6 +479,7 @@ export function CallDialog() {
             {boardOpen && (
               <CallWhiteboard
                 hidden={!boardVisible}
+                incomingControls={incomingSketch ? incomingControls : undefined}
                 key={`${boardId}-${boardPhase}`}
                 onCollapse={() => setCollapsedBoard(boardId)}
               />
@@ -488,7 +514,7 @@ export function CallDialog() {
               )
             )}
             {/* Controls. */}
-            {phase !== "idle" && (
+            {phase !== "idle" && !incomingSketch && (
               <div className="flex flex-wrap items-center justify-center gap-2 p-4">
                 {phase === "connected" && !boardVisible && (
                   <CallWhiteboardEntry
@@ -544,25 +570,7 @@ export function CallDialog() {
                   </Button>
                 )}
                 {phase === "incoming" ? (
-                  <>
-                    <Button
-                      onClick={() => void accept()}
-                      data-testid="call-accept"
-                      className="gap-2 bg-signal text-white hover:bg-signal/90"
-                    >
-                      <PhoneIncoming className="h-4 w-4" />
-                      {t("call.accept")}
-                    </Button>
-                    <Button
-                      onClick={() => decline()}
-                      data-testid="call-decline"
-                      variant="destructive"
-                      className="gap-2"
-                    >
-                      <PhoneOff className="h-4 w-4" />
-                      {t("call.decline")}
-                    </Button>
-                  </>
+                  incomingControls(false)
                 ) : (
                   <>
                     {!ringing && (

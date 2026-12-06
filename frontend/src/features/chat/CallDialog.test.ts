@@ -9,6 +9,7 @@ import { useChat } from "@/store/chat";
 import { usePresence } from "@/store/presence";
 import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
+import * as snapshot from "./attachments/whiteboardSnapshot";
 import type { PeerInfo } from "@/lib/types";
 
 vi.mock("react-i18next", async (importOriginal) => ({
@@ -316,7 +317,9 @@ it("preserves the unmuted remote player while opening, collapsing and ending a w
   }
 });
 
-it("temporarily hides an ended board for an incoming call and restores it on decline", async () => {
+it("saves the previous sketch from an incoming call, allows retry, and restores it on decline", async () => {
+  const ready = useChat.getState().ready;
+  useChat.setState({ ready: true });
   useCalls.setState({ phase: "idle" });
   useCallWhiteboard.setState({
     phase: "ended",
@@ -349,6 +352,39 @@ it("temporarily hides an ended board for an incoming call and restores it on dec
       }),
     );
     expect(board.hidden).toBe(true);
+    const savePrevious = () =>
+      Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent === "whiteboard.savePrevious",
+      )!;
+    const incomingAccept = host.querySelector<HTMLButtonElement>(
+      '[data-testid="call-accept"]',
+    )!;
+    const png = new Blob(["sketch"], { type: "image/png" });
+    vi.spyOn(snapshot, "renderWhiteboardSnapshot").mockResolvedValue(png);
+    const save = vi
+      .spyOn(snapshot, "saveWhiteboardSnapshot")
+      .mockRejectedValueOnce(new Error("disk full"));
+    await act(async () => savePrevious().click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "whiteboard.saveError",
+    );
+    let finish!: (path: string) => void;
+    save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await act(async () => savePrevious().click());
+    expect(incomingAccept.disabled).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="call-decline"]')!
+        .disabled,
+    ).toBe(false);
+    await act(async () => finish("/Downloads/sketch.png"));
+    expect(savePrevious()).toBeUndefined();
+    expect(incomingAccept.disabled).toBe(false);
+    expect(save).toHaveBeenCalledWith(png, expect.any(Function));
     const caller = Array.from(host.querySelectorAll("p")).find(
       (p) => p.textContent === "New caller",
     );
@@ -365,6 +401,7 @@ it("temporarily hides an ended board for an incoming call and restores it on dec
     expect(board.textContent).toContain("Original sketch");
     expect(useCallWhiteboard.getState().peerAccountId).toBe("previous-peer");
   } finally {
+    useChat.setState({ ready });
     await act(async () =>
       useCallWhiteboard.setState(useCallWhiteboard.getInitialState(), true),
     );

@@ -103,7 +103,7 @@ conversation. The attachment is a static image. **Save PNG** writes the
 preview to your configured download folder, or the system Downloads folder,
 and displays its path. Ending a call keeps the local sketch available to
 export. Save or send it before starting or accepting another direct call,
-discarding the sketch, locking the app or signing out.
+discarding the sketch, locking the app or signing out. If a new call rings, choose **Save previous sketch** to save a PNG directly, then answer. Declining the call returns you to the sketch.
 
 ## Connection limits
 

@@ -290,9 +290,18 @@ it("locates attributed marks on a disconnected retained sketch without editing i
   await click("whiteboard.marks (1)");
   const mark = host.querySelector<HTMLButtonElement>("ol button")!;
   expect(mark.textContent).toContain("Retained");
+  const text = host.querySelector('[data-mark-id="callee-1"] text')!;
+  Object.defineProperty(text, "getBBox", {
+    value: () => ({ x: 24, y: 32, width: 110, height: 36 }),
+  });
   await act(async () => mark.click());
   expect(mark.getAttribute("aria-pressed")).toBe("true");
-  expect(host.querySelector('g[transform="translate(24,32)"]')).toBeTruthy();
+  const outline = host.querySelector("svg[aria-hidden] rect")!;
+  expect(outline.getAttribute("x")).toBe("18");
+  expect(outline.getAttribute("width")).toBe("122");
+  expect(
+    host.querySelector('[data-testid="whiteboard-canvas"] [stroke-dasharray]'),
+  ).toBeNull();
 });
 
 it("holds a read-only finalizing board until the last operations arrive", async () => {

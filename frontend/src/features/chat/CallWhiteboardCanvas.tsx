@@ -106,6 +106,7 @@ export const CallWhiteboardPicture = memo(function CallWhiteboardPicture({
         <g
           key={o.id}
           data-testid="whiteboard-object"
+          data-mark-id={o.id}
           data-kind={o.kind}
           data-author={o.author}
         >
@@ -184,8 +185,12 @@ export function CallWhiteboardCanvas({
   const objects = useCallWhiteboard((s) => s.objects);
   const local = useCallWhiteboard((s) => s.localAuthor);
   const [showMarks, setShowMarks] = useState(false);
-  const [selectedMark, setSelectedMark] = useState<string | null>(null);
-  const selected = selectedMark && objects.find((o) => o.id === selectedMark);
+  const [selectedMark, setSelectedMark] = useState<{
+    id: string;
+    bounds?: DOMRect;
+  } | null>(null);
+  const selected =
+    selectedMark && objects.find((o) => o.id === selectedMark.id);
   const remote = useCallWhiteboard((s) => s.remotePreview);
   const canUndo = useCallWhiteboard((s) =>
     s.objects.some((o) => o.author === s.localAuthor),
@@ -344,10 +349,22 @@ export function CallWhiteboardCanvas({
             <li key={o.id}>
               <button
                 type="button"
-                aria-pressed={selectedMark === o.id}
-                onClick={() =>
-                  setSelectedMark(selectedMark === o.id ? null : o.id)
-                }
+                aria-pressed={selectedMark?.id === o.id}
+                onClick={() => {
+                  if (selectedMark?.id === o.id) {
+                    setSelectedMark(null);
+                    return;
+                  }
+                  const bounds =
+                    o.kind === "text"
+                      ? svgRef.current
+                          ?.querySelector<SVGTextElement>(
+                            `[data-mark-id="${o.id}"] text`,
+                          )
+                          ?.getBBox?.()
+                      : undefined;
+                  setSelectedMark({ id: o.id, bounds });
+                }}
                 className="max-w-full truncate px-2 py-1 aria-pressed:underline"
               >
                 {i + 1}.{" "}
@@ -362,12 +379,29 @@ export function CallWhiteboardCanvas({
       )}
     </div>
   );
-  const highlight = selected && (
-    <g transform={`translate(${selected.points[0].x},${selected.points[0].y})`}>
-      <circle r="17" fill="none" stroke="black" strokeWidth="4" />
-      <circle r="21" fill="none" stroke="white" strokeWidth="3" />
-    </g>
-  );
+  const bounds = selectedMark?.bounds;
+  const highlight =
+    selected &&
+    (selected.kind === "text" && bounds ? (
+      <rect
+        x={bounds.x - 6}
+        y={bounds.y - 6}
+        width={bounds.width + 12}
+        height={bounds.height + 12}
+        rx="4"
+        fill="none"
+        stroke="#1e4d99"
+        strokeWidth="3"
+        strokeDasharray="8 4"
+      />
+    ) : (
+      <g
+        transform={`translate(${selected.points[0].x},${selected.points[0].y})`}
+      >
+        <circle r="17" fill="none" stroke="black" strokeWidth="4" />
+        <circle r="21" fill="none" stroke="white" strokeWidth="3" />
+      </g>
+    ));
   if (readOnly)
     return (
       <>

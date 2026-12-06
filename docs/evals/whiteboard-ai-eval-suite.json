@@ -21,6 +21,7 @@
         "frontend/src/locales/zh-Hans.json",
         "frontend/src/store/calls.ts",
         "frontend/src/features/chat/CallDialog.tsx",
+        "frontend/src/features/chat/CallDialog.test.ts",
         "frontend/src/store/outgoingIntent.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/lib/api/chat.ts",
@@ -35,7 +36,8 @@
         "Reliable commits converge across peers, previews are transient, input and memory are bounded, undo is scoped to the local participant.",
         "Ending, hanging up and changing account respect snapshot ownership. Saving and sending are explicit; stale work cannot leak to another account or recipient.",
         "Controls, accessibility, failure guidance and retained sketches communicate what is possible. Cite actionable gaps and distinguish automated from real evidence.",
-        "Check negotiated and legacy peer interoperability, strict rejection of ambiguous transport limits, keyboard drawing cancellation and placement, per-mark authorship and retained-snapshot guidance."
+        "Check negotiated and legacy peer interoperability, strict rejection of ambiguous transport limits, keyboard drawing cancellation and placement, per-mark authorship and retained-snapshot guidance.",
+        "An incoming call offers local saving before discarding a retained sketch. Check save failure and retry, accepting after save, and declining without losing artwork. A selected text mark must remain legible and its highlight must stay out of the exported PNG."
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [

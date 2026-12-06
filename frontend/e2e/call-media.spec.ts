@@ -426,6 +426,24 @@ for (const scenario of [
         await expect(
           a.getByRole("button", { name: /Keyboard label/ }),
         ).toHaveAttribute("aria-pressed", "true");
+        const surroundsText = await a
+          .getByTestId("whiteboard-canvas")
+          .evaluate((svg) => {
+            const text = svg.querySelector("text")!.getBBox();
+            const outline = svg
+              .parentElement!.querySelector<SVGRectElement>(
+                "svg[aria-hidden] rect",
+              )!
+              .getBBox();
+            return (
+              outline.x < text.x &&
+              outline.y < text.y &&
+              outline.x + outline.width > text.x + text.width &&
+              outline.y + outline.height > text.y + text.height &&
+              !svg.querySelector("[stroke-dasharray]")
+            );
+          });
+        expect(surroundsText).toBe(true);
       }
       if (scenario.name === "video") {
         await a.evaluate(() => {
@@ -547,6 +565,44 @@ for (const scenario of [
         await expect
           .poll(() => page.evaluate(() => window.__callMediaHarness.cleaned()))
           .toBe(true);
+      }
+      if (scenario.name === "voice") {
+        await b.evaluate(() =>
+          window.__callMediaHarness.start("device-a", false),
+        );
+        await expect(
+          a.getByRole("button", { name: "Save previous sketch" }),
+        ).toBeVisible();
+        await a.evaluate(() => {
+          const api = (
+            window as unknown as {
+              __TAURI_INTERNALS__: {
+                invoke: (
+                  cmd: string,
+                  args: { bytes: number[] },
+                ) => Promise<unknown>;
+              };
+            }
+          ).__TAURI_INTERNALS__;
+          const original = api.invoke;
+          api.invoke = async (cmd, args) => {
+            if (cmd !== "save_whiteboard_snapshot") return original(cmd, args);
+            const image = await createImageBitmap(
+              new Blob([new Uint8Array(args.bytes)], { type: "image/png" }),
+            );
+            if (image.width !== 1600 || image.height !== 900)
+              throw Error("Unexpected saved dimensions");
+            image.close();
+            return "/Downloads/previous-sketch.png";
+          };
+        });
+        await a.getByRole("button", { name: "Save previous sketch" }).click();
+        await expect(a.getByText(/previous-sketch\.png/)).toBeVisible();
+        await a.getByTestId("call-accept").click();
+        await expect
+          .poll(() => a.evaluate(() => window.__callMediaHarness.phase()))
+          .toBe("connected");
+        await a.getByTestId("call-hangup").click();
       }
     } finally {
       clearTimeout(answerDelay);

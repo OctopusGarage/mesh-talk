@@ -1,5 +1,7 @@
 {
   "whiteboard": {
+    "incomingHint": "Al contestar se cerrará el dibujo anterior. Guarda una copia si quieres conservarlo.",
+    "savePrevious": "Guardar el dibujo anterior",
     "lost": "Se perdió la conexión con la pizarra. Inicia otra llamada para volver a dibujar juntos.",
     "title": "Pizarra",
     "invite": "Iniciar pizarra",
@@ -18,7 +20,7 @@
     "textHint": "Escribe una etiqueta y pulsa el lienzo, o pulsa Intro para colocarla con el teclado.",
     "color": "Color de tinta",
     "undo": "Deshacer mi último trazo",
-    "commitError": "No se pudo añadir la marca. Puede que la pizarra esté llena o sin conexión.",
+    "commitError": "No se añadió la marca. Espera un momento y vuelve a dibujarla o colocarla.",
     "ending": "Finalizando la pizarra…",
     "ended": "Pizarra finalizada",
     "preview": "Vista previa del PNG",
@@ -30,7 +32,7 @@
     "saveError": "No se pudo guardar el PNG. Comprueba el espacio y los permisos de escritura en la carpeta de descargas y vuelve a guardarlo.",
     "sendError": "No se pudo enviar el PNG. Reintenta desde esta vista previa o guarda una copia local.",
     "saved": "Guardado en {{path}}",
-    "sent": "PNG enviado",
+    "sent": "PNG añadido a la conversación",
     "close": "Cerrar",
     "partner": "Otra persona",
     "marks": "Marcas por autor",
