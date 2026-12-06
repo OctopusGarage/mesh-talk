@@ -1,4 +1,5 @@
 // The caller supplies the trusted main push identity. Query only GitHub metadata.
+import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -6,7 +7,7 @@ import { pathToFileURL } from "node:url";
 const sha = /^[a-f0-9]{40}$/;
 const workflow = ".github/workflows/e2e-ui.yml";
 
-export async function findEvidence({ repo, before, after, read, now = Date.now() }) {
+export async function findEvidence({ repo, before, after, read, now = Date.now, sleep = delay }) {
   assert.ok(sha.test(before) && sha.test(after), "invalid push identity");
   const main = await read(`git/commits/${after}`);
   assert.deepEqual(main.parents.map(p => p.sha), [before], "expected one squash commit");
@@ -18,14 +19,21 @@ export async function findEvidence({ repo, before, after, read, now = Date.now()
     pr.base.repo.full_name === repo && pr.head.repo.full_name === repo &&
     Number.isSafeInteger(pr.number) && sha.test(pr.head.sha), "unverified PR provenance");
 
-  const runs = await read(`actions/workflows/e2e-ui.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=1`);
-  const run = runs.workflow_runs[0];
-  assert.ok(run && Number.isSafeInteger(run.id) && run.path === workflow &&
-    run.repository.full_name === repo && run.head_repository.full_name === repo &&
-    run.event === "pull_request" && run.head_sha === pr.head.sha &&
-    run.status === "completed" && run.conclusion === "success", "latest PR UI run is not successful");
-  const age = now - Date.parse(run.created_at);
-  assert.ok(age >= 0 && age <= 86400000, "PR evidence outside 24-hour window");
+  const latest = `actions/workflows/e2e-ui.yml/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=1`;
+  let run;
+  for (let observation = 0; observation <= 3; observation++) {
+    const [current] = (await read(latest)).workflow_runs;
+    assert.ok(current && Number.isSafeInteger(current.id) && current.path === workflow &&
+      current.repository.full_name === repo && current.head_repository.full_name === repo &&
+      current.event === "pull_request" && current.head_sha === pr.head.sha, "unverified PR UI run");
+    if (run) assert.ok(current.id === run.id && current.run_attempt === run.run_attempt, "PR run replaced while waiting");
+    run = current;
+    const age = now() - Date.parse(run.created_at);
+    assert.ok(age >= 0 && age <= 86400000, "PR evidence outside 24-hour window");
+    if (run.status !== "in_progress" || observation === 3) break;
+    await sleep(15000);
+  }
+  assert.ok(run.status === "completed" && run.conclusion === "success", "latest PR UI run is not successful");
   const page = await read(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
   assert.equal(page.jobs.length, page.total_count, "incomplete jobs response");
   const gates = page.jobs.filter(job => job.name === "Playwright UI E2E");
