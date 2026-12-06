@@ -92,6 +92,7 @@
     "allHidden": "Todos os contatos estão ocultos. Mostre-os novamente nas Configurações."
   },
   "common": {
+    "back": "Voltar",
     "done": "Concluído",
     "cancel": "Cancelar",
     "create": "Criar",
@@ -1337,7 +1338,7 @@
     "reinstall": "Reinstalar",
     "remove": "Remover",
     "browseMarket": "Explorar catálogo",
-    "noAvatars": "Nenhuma biblioteca de avatares instalada. Instale uma abaixo para escolher um avatar pronto.",
+    "noAvatars": "Nenhuma biblioteca de avatares instalada.",
     "noThemes": "Nenhum tema pessoal instalado. Instale um abaixo para personalizar o aplicativo.",
     "marketOfficial": "Oficial",
     "marketSource": "Origem",

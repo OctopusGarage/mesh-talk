@@ -27,10 +27,12 @@ test("starts without avatar and theme libraries but accepts ZIPs", async ({
   await expect(
     page.getByTestId("avatar-gallery").locator("button"),
   ).toHaveCount(0);
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await page
     .getByTestId("pack-manager-avatar")
     .locator('input[type="file"]')
     .setInputFiles(resolve("../site/market/packs/clubs.zip"));
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Clubs", exact: true }),
   ).toBeVisible();

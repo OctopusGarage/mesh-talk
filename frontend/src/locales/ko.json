@@ -92,6 +92,7 @@
     "allHidden": "모든 연락처가 숨겨져 있습니다. 설정에서 숨김을 해제하세요."
   },
   "common": {
+    "back": "뒤로",
     "done": "완료",
     "cancel": "취소",
     "create": "만들기",
@@ -1337,7 +1338,7 @@
     "reinstall": "다시 설치",
     "remove": "삭제",
     "browseMarket": "마켓플레이스 둘러보기",
-    "noAvatars": "설치된 프로필 사진 라이브러리가 없습니다. 기본 이미지를 선택하려면 아래에서 설치하세요.",
+    "noAvatars": "설치된 프로필 사진 라이브러리가 없습니다.",
     "noThemes": "설치된 개인 테마가 없습니다. 앱을 꾸미려면 아래에서 설치하세요.",
     "marketOfficial": "공식",
     "marketSource": "출처",

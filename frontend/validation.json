@@ -1153,6 +1153,8 @@
     {
       "id": "frontend-pack-acceptance",
       "paths": [
+        "frontend/src/components/AvatarGallery.tsx",
+        "frontend/src/components/AvatarGallery.test.ts",
         "frontend/e2e/packs.spec.ts",
         "frontend/e2e/packs-empty.spec.ts",
         "frontend/e2e/stickers.spec.ts",
@@ -1161,7 +1163,7 @@
         "frontend/e2e/avatar-gallery-loading.spec.ts",
         "frontend/e2e/theme-contrast.spec.ts"
       ],
-      "frontend": ["src/lib/pack.test.ts", "src/lib/stickerPacks.test.ts"],
+      "frontend": ["src/components/AvatarGallery.test.ts", "src/lib/pack.test.ts", "src/lib/stickerPacks.test.ts"],
       "escalation": [
         "Pack browser scenario changes require their complete browser spec; unit tests alone do not prove installation or restart persistence."
       ]

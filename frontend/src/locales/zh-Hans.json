@@ -92,6 +92,7 @@
     "allHidden": "所有联系人已隐藏，可在设置中恢复显示。"
   },
   "common": {
+    "back": "返回",
     "done": "完成",
     "cancel": "取消",
     "create": "创建",
@@ -1337,7 +1338,7 @@
     "reinstall": "重新安装",
     "remove": "移除",
     "browseMarket": "浏览资源市场",
-    "noAvatars": "尚未安装头像资源库。请在下方安装后选择头像。",
+    "noAvatars": "尚未安装头像资源库。",
     "noThemes": "尚未安装个性主题。请在下方安装。",
     "marketOfficial": "官方",
     "marketSource": "来源",

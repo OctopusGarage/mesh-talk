@@ -1,0 +1,25 @@
+{
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-AVATAR-001",
+      "name": "Recognize installed libraries and browse in a usable viewport",
+      "subject_file": "frontend/src/components/AvatarGallery.tsx",
+      "context_files": [
+        "frontend/src/lib/usePack.ts",
+        "frontend/e2e/avatar-gallery.spec.ts",
+        "frontend/src/store/packs.ts",
+        "frontend/src/lib/packDemand.test.ts",
+        "frontend/src/components/AvatarGallery.test.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Review desktop and narrow-screen avatar library browsing, management and preview demand from the supplied source. Do not infer native measurements.",
+      "rubric": [
+        "A library can be recognized by its actual first avatar and its accessible translated or imported name before selection.",
+        "Management receives the dialog body and returning preserves the selected installed pack.",
+        "The narrow layout has no horizontal scrolling requirement for pack navigation.",
+        "Offscreen previews retire their demand, selected covers reuse gallery content, and account or entry changes fence stale results."
+      ]
+    }
+  ]
+}

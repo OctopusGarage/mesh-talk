@@ -81,3 +81,40 @@ test("group avatar gallery offers the club pack", async ({ page }) => {
     ).toBeVisible();
   }
 });
+
+test("narrow gallery shows distinct pack covers before switching and restores the selected pack after management", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  await seedMarketPacks(page, ["players", "cat-acrylic-avatars"]);
+  await login(page);
+  await page.getByTestId("open-profile").click();
+  await page.getByRole("button", { name: "Change your photo" }).click();
+  await page.getByText(/Choose from gallery/).click();
+  const nav = page.getByRole("navigation", { name: "Choose an avatar" });
+  const football = nav.getByRole("button", { name: "Football", exact: true });
+  const cats = nav.getByRole("button", { name: "Cat Acrylic", exact: true });
+  for (const pack of [football, cats]) {
+    await expect
+      .poll(() =>
+        pack
+          .locator("img")
+          .evaluate((img: HTMLImageElement) => img.naturalWidth),
+      )
+      .toBeGreaterThan(1);
+  }
+  expect(await football.locator("img").getAttribute("src")).not.toEqual(
+    await cats.locator("img").getAttribute("src"),
+  );
+  expect(await nav.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await cats.click();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
+  await expect(page.getByTestId("pack-manager-avatar")).toBeVisible();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
+  await expect(cats).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByTestId("avatar-gallery").getByRole("button"),
+  ).toHaveCount(50);
+});
