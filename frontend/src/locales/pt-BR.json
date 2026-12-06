@@ -1850,6 +1850,10 @@
     "capturing": "Capturando…"
   },
   "groupVoice": {
+    "options": "Opções da reunião",
+    "distributed": "Rotas compartilhadas · até 8 dispositivos",
+    "compatible": "Reunião compatível · até 4 dispositivos",
+    "shareMedia": "Compartilhar minha conexão",
     "noPeers": "Nenhum dispositivo de outro membro está acessível. Tente novamente quando outro membro estiver online com conexão direta.",
     "starting": "Iniciando a chamada em grupo…",
     "waiting": "Aguardando os outros participantes…",

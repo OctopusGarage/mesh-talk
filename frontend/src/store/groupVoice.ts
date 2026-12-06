@@ -17,10 +17,13 @@ import {
   type MemberMediaAddress,
 } from "./groupVoiceMediaRoute";
 import { useAuth } from "./auth";
+import { openVoiceFanout } from "./groupVoiceFanout";
+import { DISTRIBUTED_CAPACITY } from "./groupVoiceTrackPacket";
 import { useSettings } from "./settings";
 
 import {
   PROTOCOL,
+  DISTRIBUTED_PROTOCOL,
   CAPACITY,
   ANNOUNCEMENT_LIMIT,
   parseGroupVoice,
@@ -30,6 +33,7 @@ import {
 export { parseGroupVoice } from "./groupVoicePacket";
 const TIMEOUT = 20_000;
 type Invite = {
+  extended?: true;
   group: string;
   meeting: string;
   host: string;
@@ -57,6 +61,7 @@ type Leg = {
   timer: ReturnType<typeof setTimeout>;
 };
 type Session = {
+  fanout?: Awaited<ReturnType<typeof openVoiceFanout>>;
   invite: Invite;
   self: string;
   owner: string;
@@ -96,6 +101,8 @@ type State = {
   audio: Record<string, MediaStream>;
   connected: boolean;
   muted: boolean;
+  extended: boolean;
+  sharing: boolean;
   error: string | null;
 };
 export const useGroupVoice = create<State>(() => ({
@@ -103,6 +110,8 @@ export const useGroupVoice = create<State>(() => ({
   invites: {},
   audio: {},
   connected: false,
+  extended: false,
+  sharing: false,
   muted: false,
   error: null,
 }));
@@ -145,6 +154,7 @@ function envelope(
 
 const carriable = (kind: Kind) =>
   [
+    "track",
     "announce",
     "join",
     "ready",
@@ -166,7 +176,7 @@ async function send(
 ) {
   const { group, meeting } = invite;
   const payload = JSON.stringify({
-    protocol: PROTOCOL,
+    protocol: invite.extended ? DISTRIBUTED_PROTOCOL : PROTOCOL,
     group,
     meeting,
     kind,
@@ -201,7 +211,7 @@ async function send(
         await calls.signal(
           carrier,
           JSON.stringify({
-            protocol: PROTOCOL,
+            protocol: invite.extended ? DISTRIBUTED_PROTOCOL : PROTOCOL,
             group,
             meeting,
             kind: "via",
@@ -266,7 +276,10 @@ async function carryNegotiation(
       )
         await calls.signal(
           target,
-          JSON.stringify({ protocol: PROTOCOL, ...packet }),
+          JSON.stringify({
+            protocol: packet.extended ? DISTRIBUTED_PROTOCOL : PROTOCOL,
+            ...packet,
+          }),
         );
     }
   } finally {
@@ -413,6 +426,7 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
   pendingInvites.clear();
   session = null;
   if (room) {
+    room.fanout?.close();
     retireMedia(room);
     if (notify && room.self === room.invite.host)
       for (const device of room.invited)
@@ -439,6 +453,8 @@ export function stopGroupVoice(notify: boolean = false, end: boolean = false) {
     active: null,
     audio: {},
     connected: false,
+    extended: false,
+    sharing: false,
     muted: false,
     invites: {},
     error: null,
@@ -449,6 +465,12 @@ function fail(room: Session, message: string) {
   if (session !== room) return;
   stopGroupVoice(true);
   useGroupVoice.setState({ error: message });
+}
+
+export function shareGroupVoice(enabled: boolean) {
+  if (!session?.fanout) return;
+  session.fanout.setSharing(enabled);
+  useGroupVoice.setState({ sharing: enabled });
 }
 
 export function muteGroupVoice() {
@@ -491,6 +513,8 @@ async function openRoom(invite: Invite, self: string, owner: string) {
   useGroupVoice.setState({
     active: { group: invite.group, host: invite.host === self, joining: true },
     error: null,
+    extended: false,
+    sharing: false,
     muted: false,
   });
   try {
@@ -514,6 +538,27 @@ async function openRoom(invite: Invite, self: string, owner: string) {
     microphone.getAudioTracks().forEach((track) => {
       track.enabled = !useGroupVoice.getState().muted;
     });
+    if (invite.extended) {
+      const fanout = await openVoiceFanout(
+        { owner, group: invite.group, meeting: invite.meeting },
+        self,
+        microphone,
+        (device, control) => send(device, invite, "track", { control }),
+        (connected) => {
+          if (
+            session === room &&
+            connected !== useGroupVoice.getState().connected
+          )
+            useGroupVoice.setState({ connected });
+        },
+      );
+      if (session !== room) {
+        fanout.close();
+        return null;
+      }
+      room.fanout = fanout;
+      useGroupVoice.setState({ extended: true });
+    }
     let checking = false;
     let dirty = false;
     const recheck = async () => {
@@ -532,10 +577,7 @@ async function openRoom(invite: Invite, self: string, owner: string) {
           if (device === self) {
             fail(room, "groupVoice.access");
           } else {
-            retireMedia(room, device);
-            room.roster.delete(device);
-            closeLeg(room, device);
-            closeIfAlone(room);
+            removeParticipant(room, device);
           }
         });
         await Promise.all(checks);
@@ -558,8 +600,14 @@ export async function startGroupVoice(
   self: string,
   owner: string,
   members: string[],
+  mode: "auto" | "mesh" | "distributed" = "auto",
 ) {
-  const invite = {
+  const invite: Invite = {
+    ...(mode === "distributed" ||
+    (mode === "auto" &&
+      new Set(members.filter((d) => d !== self)).size >= CAPACITY)
+      ? { extended: true }
+      : {}),
     group,
     host: self,
     meeting: crypto.randomUUID(),
@@ -845,6 +893,23 @@ function observeQuality(room: Session, device: string, leg: Leg) {
   });
 }
 
+function removeParticipant(room: Session, device: string) {
+  retireMedia(room, device);
+  room.roster.delete(device);
+  room.fanout?.sync(room.roster.keys());
+  closeLeg(room, device);
+  if (room.fanout && room.self === room.invite.host) {
+    const devices = [...room.roster.keys()];
+    const revision = ++room.revision;
+    for (const peer of devices)
+      if (peer !== room.self)
+        void send(peer, room.invite, "roster", { devices, revision }).catch(
+          () => {},
+        );
+  }
+  closeIfAlone(room);
+}
+
 function closeIfAlone(room: Session) {
   if (
     room.self !== room.invite.host &&
@@ -968,7 +1033,8 @@ async function admitParticipant(room: Session, from: string, account: string) {
     room.pending.has(from) ||
     room.roster.has(from) ||
     [...room.roster.values()].includes(account) ||
-    room.roster.size + room.pending.size + room.joinQueue.size >= CAPACITY
+    room.roster.size + room.pending.size + room.joinQueue.size >=
+      (room.invite.extended ? DISTRIBUTED_CAPACITY : CAPACITY)
   )
     return;
   if (room.pending.size) {
@@ -1020,11 +1086,13 @@ async function admitParticipant(room: Session, from: string, account: string) {
     )
       throw new Error("Meeting roster changed");
     room.roster.set(from, account);
-    expectOffer(room, from, revision);
+    if (!room.fanout) expectOffer(room, from, revision);
     await send(from, room.invite, "roster", { devices, revision });
+    room.fanout?.sync(room.roster.keys());
   } catch {
     retireMedia(room, from);
     room.roster.delete(from);
+    room.fanout?.sync(room.roster.keys());
     closeLeg(room, from);
     if (session === room) {
       const rollbackRevision = ++room.revision;
@@ -1083,10 +1151,11 @@ async function applyHostRoster(
     }
   }
   for (const [device, id] of entries) {
-    if (!initial && !room.roster.has(device))
+    if (!room.fanout && !initial && !room.roster.has(device))
       expectOffer(room, device, packet.revision);
     if (id) room.roster.set(device, id);
   }
+  room.fanout?.sync(room.roster.keys());
   if (!initial)
     void send(host, room.invite, "ready", {
       revision: packet.revision,
@@ -1100,13 +1169,13 @@ async function applyHostRoster(
       devices: [...room.referrals].filter((id) => !room.roster.has(id)),
     }).catch(() => {});
   // The joining device alone offers to existing members.
-  if (initial)
+  if (initial && !room.fanout)
     for (const device of packet.devices)
       if (device !== self) void negotiate(room, device, packet.revision);
 }
 
 async function receiveAnnouncement(
-  packet: Pick<Packet, "group" | "meeting">,
+  packet: Pick<Packet, "group" | "meeting" | "extended">,
   from: string,
   self: string,
   turn: number,
@@ -1138,6 +1207,7 @@ async function receiveAnnouncement(
             [
               packet.group,
               {
+                extended: packet.extended,
                 group: packet.group,
                 meeting: packet.meeting,
                 host: from,
@@ -1206,7 +1276,10 @@ async function applyPacket(packet: Packet, from: string, self: string) {
     )
       await calls.signal(
         packet.target,
-        JSON.stringify({ protocol: PROTOCOL, ...packet }),
+        JSON.stringify({
+          protocol: packet.extended ? DISTRIBUTED_PROTOCOL : PROTOCOL,
+          ...packet,
+        }),
       );
     return;
   }
@@ -1228,6 +1301,7 @@ async function applyPacket(packet: Packet, from: string, self: string) {
       const invite = {
         group: packet.group,
         meeting: packet.meeting,
+        extended: packet.extended,
         host: packet.origin,
         expires: 0,
       };
@@ -1268,7 +1342,8 @@ async function applyPacket(packet: Packet, from: string, self: string) {
     !room ||
     room.self !== self ||
     room.invite.group !== packet.group ||
-    room.invite.meeting !== packet.meeting
+    room.invite.meeting !== packet.meeting ||
+    !!room.invite.extended !== !!packet.extended
   )
     return;
   if (packet.kind === "leave" && room.joinQueue.delete(from)) return;
@@ -1278,16 +1353,17 @@ async function applyPacket(packet: Packet, from: string, self: string) {
     return;
   }
   if (packet.kind === "leave" && room.roster.has(from)) {
-    retireMedia(room, from);
-    room.roster.delete(from);
-    closeLeg(room, from);
-    closeIfAlone(room);
+    removeParticipant(room, from);
     return;
   }
   const account = await member(packet.group, from);
   if (!account || session !== room) return;
   const host = room.invite.host;
   switch (packet.kind) {
+    case "track":
+      if (room.roster.get(from) === account)
+        await room.fanout?.control(from, packet.control);
+      return;
     case "end":
       if (from === host) {
         stopGroupVoice();

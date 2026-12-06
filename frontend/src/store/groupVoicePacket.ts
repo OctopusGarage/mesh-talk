@@ -1,9 +1,16 @@
 import type { MediaRoute } from "./groupVoiceQuality";
 import { memberMediaAddress } from "./groupVoiceMediaRoute";
+import {
+  parseTrackControl,
+  DISTRIBUTED_CAPACITY,
+  type TrackControl,
+} from "./groupVoiceTrackPacket";
+export const DISTRIBUTED_PROTOCOL = "group-voice-2";
 export const PROTOCOL = "group-voice-1";
 export const CAPACITY = 4;
 export const ANNOUNCEMENT_LIMIT = 64;
 export type Kind =
+  | "track"
   | "announce"
   | "join"
   | "ready"
@@ -19,9 +26,11 @@ export type Kind =
   | "leave"
   | "end";
 export type Packet = {
+  extended?: true;
   group: string;
   meeting: string;
 } & (
+  | { kind: "track"; control: TrackControl }
   | { kind: "announce" | "join" | "leave" | "end" }
   | {
       kind: "assist";
@@ -91,124 +100,155 @@ export function parseGroupVoice(raw: string): Packet | null {
     } = value as Record<string, unknown>;
     const validId = (id: unknown): id is string =>
       typeof id === "string" && id.length > 0 && id.length <= 128;
-    if (protocol !== PROTOCOL || !validId(group) || !validId(meeting))
+    const extended = protocol === DISTRIBUTED_PROTOCOL;
+    if (
+      (!extended && protocol !== PROTOCOL) ||
+      !validId(group) ||
+      !validId(meeting)
+    )
       return null;
     const validRevision =
       typeof revision === "number" &&
       Number.isSafeInteger(revision) &&
       revision > 0;
     if (kind !== "via" && raw.length > 32768) return null;
-    switch (kind) {
-      case "route": {
-        const { phase } = value as Record<string, unknown>;
-        return validRevision &&
-          validId(connection) &&
-          (phase === "select" ||
-            phase === "ack" ||
-            phase === "keep" ||
-            phase === "retire")
-          ? { group, meeting, kind, connection, revision, phase }
-          : null;
+    if (
+      extended &&
+      ![
+        "announce",
+        "join",
+        "ready",
+        "roster",
+        "via",
+        "introduce",
+        "track",
+        "leave",
+        "end",
+      ].includes(String(kind))
+    )
+      return null;
+    const parse = (): Packet | null => {
+      switch (kind) {
+        case "track": {
+          const control = parseTrackControl(
+            (value as Record<string, unknown>).control,
+          );
+          return extended && control ? { group, meeting, kind, control } : null;
+        }
+        case "route": {
+          const { phase } = value as Record<string, unknown>;
+          return validRevision &&
+            validId(connection) &&
+            (phase === "select" ||
+              phase === "ack" ||
+              phase === "keep" ||
+              phase === "retire")
+            ? { group, meeting, kind, connection, revision, phase }
+            : null;
+        }
+        case "introduce":
+          return Array.isArray(devices) &&
+            devices.length <= ANNOUNCEMENT_LIMIT &&
+            devices.every(validId)
+            ? { group, meeting, kind, devices }
+            : null;
+        case "assist": {
+          const { username, password } = value as Record<string, unknown>;
+          return validId(target) &&
+            validId(connection) &&
+            typeof username === "string" &&
+            /^[a-z0-9+/]{4,256}$/i.test(username) &&
+            typeof password === "string" &&
+            /^[a-z0-9+/]{22,256}$/i.test(password)
+            ? { group, meeting, kind, target, connection, username, password }
+            : null;
+        }
+        case "mapped": {
+          const { address, port } = value as Record<string, unknown>;
+          const path = memberMediaAddress(address, port);
+          return validId(target) && validId(connection) && path
+            ? { group, meeting, kind, target, connection, ...path }
+            : null;
+        }
+        case "via":
+          return validId(origin) &&
+            validId(target) &&
+            origin !== target &&
+            typeof sealed === "string" &&
+            sealed.length > 0 &&
+            sealed.length <= 65536
+            ? {
+                group,
+                meeting,
+                kind,
+                origin,
+                target,
+                sealed,
+                ...(ending === true ? { ending } : {}),
+              }
+            : null;
+        case "announce":
+        case "join":
+        case "leave":
+        case "end":
+          return { group, meeting, kind };
+        case "repair":
+          return validRevision && validId(connection)
+            ? { group, meeting, kind, revision, connection }
+            : null;
+        case "ready":
+          return validRevision ? { group, meeting, kind, revision } : null;
+        case "roster":
+          return validRevision &&
+            Array.isArray(devices) &&
+            devices.length <= (extended ? DISTRIBUTED_CAPACITY : CAPACITY) &&
+            devices.every(validId) &&
+            new Set(devices).size === devices.length
+            ? { group, meeting, kind, devices, revision }
+            : null;
+        case "offer":
+        case "answer": {
+          const sections =
+            typeof sdp === "string" ? sdp.match(/^m=.*$/gm) : null;
+          return validRevision &&
+            validId(connection) &&
+            typeof sdp === "string" &&
+            sections?.length === 1 &&
+            sections[0].startsWith("m=audio ") &&
+            (probe === undefined ||
+              (kind === "offer" &&
+                adaptive === true &&
+                validId(replaces) &&
+                (probe === "turn" ||
+                  probe === "member" ||
+                  probe === "direct"))) &&
+            (replaces === undefined ||
+              (kind === "offer" &&
+                recovery === true &&
+                validId(replaces) &&
+                replaces !== connection))
+            ? {
+                group,
+                meeting,
+                kind,
+                sdp,
+                connection,
+                revision,
+                ...(adaptive === true ? { adaptive: true as const } : {}),
+                ...(probe === "turn" || probe === "member" || probe === "direct"
+                  ? { probe }
+                  : {}),
+                ...(recovery === true ? { recovery: true as const } : {}),
+                ...(validId(replaces) ? { replaces } : {}),
+              }
+            : null;
+        }
+        default:
+          return null;
       }
-      case "introduce":
-        return Array.isArray(devices) &&
-          devices.length <= ANNOUNCEMENT_LIMIT &&
-          devices.every(validId)
-          ? { group, meeting, kind, devices }
-          : null;
-      case "assist": {
-        const { username, password } = value as Record<string, unknown>;
-        return validId(target) &&
-          validId(connection) &&
-          typeof username === "string" &&
-          /^[a-z0-9+/]{4,256}$/i.test(username) &&
-          typeof password === "string" &&
-          /^[a-z0-9+/]{22,256}$/i.test(password)
-          ? { group, meeting, kind, target, connection, username, password }
-          : null;
-      }
-      case "mapped": {
-        const { address, port } = value as Record<string, unknown>;
-        const path = memberMediaAddress(address, port);
-        return validId(target) && validId(connection) && path
-          ? { group, meeting, kind, target, connection, ...path }
-          : null;
-      }
-      case "via":
-        return validId(origin) &&
-          validId(target) &&
-          origin !== target &&
-          typeof sealed === "string" &&
-          sealed.length > 0 &&
-          sealed.length <= 65536
-          ? {
-              group,
-              meeting,
-              kind,
-              origin,
-              target,
-              sealed,
-              ...(ending === true ? { ending } : {}),
-            }
-          : null;
-      case "announce":
-      case "join":
-      case "leave":
-      case "end":
-        return { group, meeting, kind };
-      case "repair":
-        return validRevision && validId(connection)
-          ? { group, meeting, kind, revision, connection }
-          : null;
-      case "ready":
-        return validRevision ? { group, meeting, kind, revision } : null;
-      case "roster":
-        return validRevision &&
-          Array.isArray(devices) &&
-          devices.length <= CAPACITY &&
-          devices.every(validId) &&
-          new Set(devices).size === devices.length
-          ? { group, meeting, kind, devices, revision }
-          : null;
-      case "offer":
-      case "answer": {
-        const sections = typeof sdp === "string" ? sdp.match(/^m=.*$/gm) : null;
-        return validRevision &&
-          validId(connection) &&
-          typeof sdp === "string" &&
-          sections?.length === 1 &&
-          sections[0].startsWith("m=audio ") &&
-          (probe === undefined ||
-            (kind === "offer" &&
-              adaptive === true &&
-              validId(replaces) &&
-              (probe === "turn" ||
-                probe === "member" ||
-                probe === "direct"))) &&
-          (replaces === undefined ||
-            (kind === "offer" &&
-              recovery === true &&
-              validId(replaces) &&
-              replaces !== connection))
-          ? {
-              group,
-              meeting,
-              kind,
-              sdp,
-              connection,
-              revision,
-              ...(adaptive === true ? { adaptive: true as const } : {}),
-              ...(probe === "turn" || probe === "member" || probe === "direct"
-                ? { probe }
-                : {}),
-              ...(recovery === true ? { recovery: true as const } : {}),
-              ...(validId(replaces) ? { replaces } : {}),
-            }
-          : null;
-      }
-      default:
-        return null;
-    }
+    };
+    const packet = parse();
+    return packet && extended ? { ...packet, extended: true } : packet;
   } catch {
     return null;
   }

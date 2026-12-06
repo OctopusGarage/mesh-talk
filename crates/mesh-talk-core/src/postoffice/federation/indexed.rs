@@ -152,6 +152,7 @@ pub enum IndexedRelayTrust {
 #[derive(Clone)]
 pub struct IndexedRelayEndpoint {
     office: IndexedPostOffice,
+    conference: Option<Arc<crate::postoffice::conference::Service>>,
     turn_issuer: Option<Arc<crate::postoffice::turn::Issuer>>,
     directory: Option<FederationDirectory>,
     trust: Option<IndexedRelayTrust>,
@@ -163,6 +164,13 @@ pub struct IndexedRelayEndpoint {
     reuse: Arc<ReuseState>,
 }
 impl IndexedRelayEndpoint {
+    pub fn with_conference_config(mut self, path: &std::path::Path) -> std::io::Result<Self> {
+        self.conference = Some(Arc::new(crate::postoffice::conference::Service::load(
+            path,
+        )?));
+        Ok(self)
+    }
+
     pub fn with_turn_issuer(mut self, path: &std::path::Path) -> std::io::Result<Self> {
         self.turn_issuer = Some(Arc::new(crate::postoffice::turn::Issuer::load(path)?));
         Ok(self)
@@ -175,6 +183,7 @@ impl IndexedRelayEndpoint {
     ) -> Self {
         Self {
             office,
+            conference: None,
             turn_issuer: None,
             directory,
             trust,
@@ -573,6 +582,13 @@ impl IndexedRelayEndpoint {
                 return Err("expected authorized federation inventory request".into());
             }
             network_authorized = true;
+        }
+        if first.starts_with(crate::postoffice::conference::PREFIX) {
+            if let Some(service) = &self.conference {
+                return service.serve(&first, &mut channel).await;
+            }
+            channel.send(crate::postoffice::conference::DENIED).await?;
+            return Ok(());
         }
         if first == crate::postoffice::turn::REQUEST {
             let credential = self

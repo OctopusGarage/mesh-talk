@@ -2397,6 +2397,17 @@
         "frontend/src/features/chat/settings/MediaDeviceCheck.tsx",
         "frontend/src/features/chat/settings/MediaDeviceCheck.test.ts",
         "frontend/e2e/media-device-check.spec.ts",
+        "frontend/e2e/group-voice-fanout.spec.ts",
+        "frontend/e2e/helpers/group-fanout-network.ts",
+        "frontend/e2e/helpers/group-fanout-renderer.ts",
+        "frontend/src/store/groupAudioCodec.test.ts",
+        "frontend/src/store/groupAudioCodec.ts",
+        "frontend/src/store/groupAudioCodecSamples.ts",
+        "frontend/src/store/groupAudioCodecWorklet.js",
+        "frontend/src/store/groupVoiceDistribution.test.ts",
+        "frontend/src/store/groupVoiceDistribution.ts",
+        "frontend/src/store/groupVoiceFanout.ts",
+        "frontend/src/store/groupVoiceTrackPacket.ts",
         "frontend/src/store/groupVoice.ts",
         "frontend/src/store/groupVoiceMediaRoute.ts",
         "frontend/src/store/groupVoiceQuality.ts",
@@ -2432,6 +2443,8 @@
       "frontend": [
         "src/lib/ringtones.test.ts",
         "src/features/chat/settings/NotificationSettings.test.ts",
+        "src/store/groupAudioCodec.test.ts",
+        "src/store/groupVoiceDistribution.test.ts",
         "src/store/groupVoice.test.ts",
         "src/store/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
@@ -2449,6 +2462,7 @@
         "summary": "Play remote voice and video through the shipped call dialog, preserve audio-only fallback, and release playback and capture on termination.",
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
+          {"name":"Eight enrolled devices can play all remote tracks; multiple listeners behind a common site relay consume one cross-site source stream. A retired generation cannot send new audio after roster withdrawal.","reference":"docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"},
           {
             "name": "Account calls display the authenticated account’s avatar across device selection and select one authenticated answering device. A lost pickup confirmation can be retried by the winner without reopening selection. Unreachable or declined branches retire independently, and sibling pickup releases losing devices' capture.",
             "reference": "docs/help/topics/calls.md#answer-on-any-device"
@@ -3793,6 +3807,23 @@
     {
       "id": "frontend-call-media-acceptance",
       "paths": [
+        "frontend/src/store/groupVoice.lifecycle.test.ts",
+        "frontend/src/store/groupVoice.test.ts",
+        "frontend/src/store/groupVoice.ts",
+        "frontend/src/store/groupVoiceDistribution.test.ts",
+        "frontend/src/store/groupVoiceDistribution.ts",
+        "frontend/src/store/groupVoiceFanout.ts",
+        "frontend/src/store/groupVoiceMediaRoute.ts",
+        "frontend/src/store/groupVoicePacket.ts",
+        "frontend/src/store/groupVoiceQuality.ts",
+        "frontend/src/store/groupVoiceTrackPacket.ts",
+        "frontend/src/store/groupAudioCodec.test.ts",
+        "frontend/src/store/groupAudioCodec.ts",
+        "frontend/src/store/groupAudioCodecSamples.ts",
+        "frontend/src/store/groupAudioCodecWorklet.js",
+        "frontend/e2e/group-voice-fanout.spec.ts",
+        "frontend/e2e/helpers/group-fanout-network.ts",
+        "frontend/e2e/helpers/group-fanout-renderer.ts",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.tsx",
@@ -3810,7 +3841,7 @@
         "frontend/e2e/call-media-physical.spec.ts",
         "docs/help/topics/calls.md"
       ],
-      "browser": ["e2e/call-media.spec.ts", "e2e/call-readiness.spec.ts"]
+      "browser": ["e2e/group-voice-fanout.spec.ts", "e2e/call-media.spec.ts", "e2e/call-readiness.spec.ts"]
     },
     {
       "id": "frontend-inline-media-acceptance",

@@ -93,6 +93,7 @@ fn open(
 
 #[derive(Default)]
 pub(in crate::node) struct RelayCallClient {
+    pub(super) conference: super::conference::Entries,
     pub(super) media: HashMap<super::member_media::PathKey, super::member_media::MediaPath>,
     offices: HashMap<SocketAddr, (PublicIdentity, Instant, u64)>,
     receive_since_ms: u64,
@@ -111,13 +112,14 @@ impl RelayScope {
         match (scope.protocol, scope.group, scope.kind) {
             (None, None, "offer" | "answer" | "bye" | "ringing") => Some(Self::Personal),
             (
-                Some("group-voice-1"),
+                Some("group-voice-1" | "group-voice-2"),
                 Some(group),
                 "announce" | "join" | "ready" | "route" | "introduce" | "assist" | "mapped" | "via"
-                | "repair" | "roster" | "offer" | "answer" | "leave" | "end",
-            ) if scope
-                .meeting
-                .is_some_and(|meeting| !meeting.is_empty() && meeting.len() <= 128) =>
+                | "track" | "repair" | "roster" | "offer" | "answer" | "leave" | "end",
+            ) if (scope.kind != "track" || scope.protocol == Some("group-voice-2"))
+                && scope
+                    .meeting
+                    .is_some_and(|meeting| !meeting.is_empty() && meeting.len() <= 128) =>
             {
                 let mut id = [0; 32];
                 hex::decode_to_slice(group, &mut id).ok()?;
@@ -147,12 +149,14 @@ fn meeting_negotiation(group: ConversationId, meeting: &str, payload: &[u8]) -> 
         && meeting.len() <= 128
         && payload.len() <= 32768
         && serde_json::from_slice::<CallScope<'_>>(payload).is_ok_and(|s| {
-            s.protocol == Some("group-voice-1")
+            matches!(s.protocol, Some("group-voice-1" | "group-voice-2"))
+                && (s.kind != "track" || s.protocol == Some("group-voice-2"))
                 && s.group == Some(hex::encode(group.as_bytes()).as_str())
                 && s.meeting == Some(meeting)
                 && matches!(
                     s.kind,
-                    "route"
+                    "track"
+                        | "route"
                         | "announce"
                         | "join"
                         | "ready"
@@ -223,6 +227,7 @@ impl Node {
                 return;
             }
             state.media.clear();
+            state.conference.clear();
             state.offices.clear();
             state.receive_since_ms = self.expiry_now();
 
@@ -253,6 +258,7 @@ impl Node {
         let mut state = self.relay_calls.lock().expect("relay calls lock");
         state.receive_since_ms = self.expiry_now();
         state.offices.clear();
+        state.conference.clear();
     }
 
     #[cfg(test)]

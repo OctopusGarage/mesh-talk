@@ -1,6 +1,8 @@
 //! Ephemeral device-addressed WebRTC signaling. Direct calls bind the sender to
 //! the pinned Noise channel. A directory-introduced route carries an endpoint-
 //! signed and sealed signal through an opted-in post office.
+mod conference;
+pub use conference::{ConferenceGrants, ConferenceHost, ConferenceMode, ConferenceScope};
 mod member_media;
 pub use member_media::MeetingMediaGrant;
 mod relayed;
@@ -225,7 +227,7 @@ impl Node {
             return false;
         };
         let mut id = [0; 32];
-        scope.protocol == Some("group-voice-1")
+        matches!(scope.protocol, Some("group-voice-1" | "group-voice-2"))
             && scope
                 .group
                 .is_some_and(|group| hex::decode_to_slice(group, &mut id).is_ok())

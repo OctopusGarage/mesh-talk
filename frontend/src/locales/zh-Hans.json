@@ -1850,6 +1850,10 @@
     "capturing": "正在拍摄…"
   },
   "groupVoice": {
+    "options": "会议选项",
+    "distributed": "共享路径会议 · 最多 8 台设备",
+    "compatible": "兼容会议 · 最多 4 台设备",
+    "shareMedia": "共享我的网络转发语音",
     "noPeers": "目前没有可直连的群成员设备。等其他成员上线并可直连后再试。",
     "starting": "正在发起群语音…",
     "waiting": "正在等待其他成员加入…",

@@ -1154,3 +1154,98 @@ async fn turn_issuer_checks_the_noise_device_before_releasing_credentials() {
     }
     server.await.unwrap();
 }
+
+#[tokio::test]
+async fn conference_office_enforces_noise_enrollment_and_control_socket_lifetime() {
+    use crate::{
+        postoffice::conference,
+        voice_fanout::{self, Capability},
+    };
+    let enrolled = DeviceIdentity::generate();
+    let stranger = DeviceIdentity::generate();
+    let signer = Arc::new(DeviceIdentity::generate());
+    let (root, db) = office(DeviceIdentity::generate());
+    let config = root.path().join("conference.json");
+    std::fs::write(
+        &config,
+        serde_json::json!({"bind_ip":"127.0.0.1","allowed_devices":[enrolled.user_id()]})
+            .to_string(),
+    )
+    .unwrap();
+    let endpoint = IndexedRelayEndpoint::new(db, None, None)
+        .with_conference_config(&config)
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let expected = signer.public();
+    let server = tokio::spawn(async move {
+        for _ in 0..3 {
+            let stream = listener.accept().await.unwrap().0;
+            let channel = SecureChannel::accept(stream, &signer).await.unwrap();
+            endpoint
+                .serve_connection_checked(channel, None)
+                .await
+                .unwrap();
+        }
+    });
+    let connect = async |device: &DeviceIdentity| {
+        let stream = TcpStream::connect(addr).await.unwrap();
+        SecureChannel::connect(stream, device, Some(&expected))
+            .await
+            .unwrap()
+    };
+    let request = |upstream| {
+        let mut message = conference::PREFIX.to_vec();
+        message.extend(
+            serde_json::to_vec(&conference::Request {
+                listeners: 1,
+                upstream,
+            })
+            .unwrap(),
+        );
+        message
+    };
+    for (peer, req) in [
+        (&stranger, request(None)),
+        (
+            &enrolled,
+            request(Some(("127.0.0.1:1".parse().unwrap(), [0; 32]))),
+        ),
+    ] {
+        let mut channel = connect(peer).await;
+        channel.send(&req).await.unwrap();
+        assert_eq!(channel.recv().await.unwrap(), conference::DENIED);
+    }
+    let mut channel = connect(&enrolled).await;
+    channel.send(&request(None)).await.unwrap();
+    let allocation: conference::Allocation =
+        serde_json::from_slice(&channel.recv().await.unwrap()).unwrap();
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    socket.connect(allocation.addr).await.unwrap();
+    let cap = Capability(allocation.listeners[0]);
+    voice_fanout::bind_subscriber(&socket, &cap).await.unwrap();
+    let packet = voice_fanout::publish_packet(
+        &Capability(allocation.publisher),
+        7,
+        b"private conference audio",
+    )
+    .unwrap();
+    socket.send(&packet).await.unwrap();
+    let mut buf = [0; 256];
+    let n = tokio::time::timeout(Duration::from_secs(2), socket.recv(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        voice_fanout::receive_packet(&cap, &buf[..n]),
+        Some((7, b"private conference audio".as_slice()))
+    );
+    drop(channel);
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::net::UdpSocket::bind(allocation.addr)
+        .await
+        .expect("control EOF releases conference port");
+}

@@ -4,6 +4,12 @@
     {
       "id": "core-live-relay-calls",
       "paths": [
+        "crates/mesh-talk-core/src/voice_fanout/mod.rs",
+        "crates/mesh-talk-core/src/voice_fanout/tests.rs",
+        "crates/mesh-talk-core/src/voice_fanout/wire.rs",
+        "crates/mesh-talk-core/src/node/call/conference.rs",
+        "crates/mesh-talk-core/src/node/call/conference/endpoint.rs",
+        "crates/mesh-talk-core/src/postoffice/conference.rs",
         "crates/mesh-talk-core/src/node/call/relayed.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture/live_offices.rs",
         "crates/mesh-talk-core/src/node/call/member_media.rs",
@@ -21,6 +27,8 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "voice_fanout::",
+            "conference_",
             "relay_call",
             "node::call::relayed::",
             "node::call::member_media::",

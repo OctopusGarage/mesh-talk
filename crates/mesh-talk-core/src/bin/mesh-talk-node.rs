@@ -85,6 +85,9 @@ struct Args {
     /// the post-office role (no DM REPL — it only relays).
     #[arg(long)]
     post_office: bool,
+    /// Opt in to UDP conference fanout for enrolled Noise device identities.
+    #[arg(long, requires = "post_office")]
+    voice_fanout_config: Option<std::path::PathBuf>,
     /// Private JSON path for issuing site TURN credentials to enrolled devices.
     #[arg(long, requires = "post_office")]
     turn_issuer_config: Option<std::path::PathBuf>,
@@ -776,6 +779,10 @@ async fn run_post_office(
     let endpoint = IndexedRelayEndpoint::new(store.clone(), directory.clone(), trust);
     let endpoint = match args.turn_issuer_config.as_deref() {
         Some(path) => endpoint.with_turn_issuer(path)?,
+        None => endpoint,
+    };
+    let endpoint = match args.voice_fanout_config.as_deref() {
+        Some(path) => endpoint.with_conference_config(path)?,
         None => endpoint,
     };
     let outgoing_endpoint = endpoint.clone();

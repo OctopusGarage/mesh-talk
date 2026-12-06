@@ -64,7 +64,7 @@ For sensitive text or images, [require verification to reveal the
 message](docs/help/topics/privacy.md#send-a-message-with-concealed-content).
 [Experimental calls](docs/help/topics/calls.md) support direct voice and video calls
 and [LAN group voice meetings](docs/help/topics/calls.md#group-voice-meetings)
-for up to four participating devices. Calls require live signaling and media paths. [Bots and local agents](docs/bot-integrations.md) use explicitly scoped
+for up to eight participating devices using shared routes, or four in WebRTC compatibility mode. Calls require live signaling and media paths. [Bots and local agents](docs/bot-integrations.md) use explicitly scoped
 local permissions. These features share the same communication and trust boundaries.
 
 <table>

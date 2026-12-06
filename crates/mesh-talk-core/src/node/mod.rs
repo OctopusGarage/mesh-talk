@@ -170,7 +170,10 @@ pub use account_preferences::AccountPreference;
 pub use account_sync::{DeviceSyncStatus, SyncPhase};
 pub use account_sync_policy::{DeviceSyncPolicy, SyncCategory};
 pub use attachment_consent::ReceiveDecision;
-pub use call::{CallSignal, MeetingMediaGrant, ReceivedCallSignal};
+pub use call::{
+    CallSignal, ConferenceGrants, ConferenceHost, ConferenceMode, ConferenceScope,
+    MeetingMediaGrant, ReceivedCallSignal,
+};
 pub use channel::checkpoint::activity::{
     ChannelActivityCursor, ChannelActivityPage, ChannelActivityPageLimit,
 };

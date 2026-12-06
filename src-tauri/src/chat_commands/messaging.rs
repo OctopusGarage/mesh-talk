@@ -161,7 +161,9 @@ pub struct CallIceServer {
     credential: Option<String>,
 }
 
-fn parse_turn_office(value: &str) -> Result<(&str, Option<std::net::SocketAddr>), CommandError> {
+pub(super) fn parse_turn_office(
+    value: &str,
+) -> Result<(&str, Option<std::net::SocketAddr>), CommandError> {
     let (office, address) = match value.split_once('@') {
         Some((id, hint)) => {
             let address: std::net::SocketAddr = hint.parse().map_err(|_| invalid_ice_config())?;

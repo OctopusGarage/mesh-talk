@@ -1850,6 +1850,10 @@
     "capturing": "正在拍攝…"
   },
   "groupVoice": {
+    "options": "會議選項",
+    "distributed": "共享路徑會議 · 最多 8 部裝置",
+    "compatible": "兼容會議 · 最多 4 部裝置",
+    "shareMedia": "分享我嘅網絡轉發語音",
     "noPeers": "暫時冇其他群組成員嘅裝置可以直連。等其他成員上線並可以直連之後再試。",
     "starting": "開緊群組語音…",
     "waiting": "等緊其他成員加入…",

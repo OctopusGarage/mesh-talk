@@ -606,7 +606,7 @@ describe("group voice lifecycle", () => {
     expect(useGroupVoice.getState().active?.host).toBe(true);
   });
   it("does not send a roster update when a fifth device tries to join", async () => {
-    await startGroupVoice("g", "local", "owner", ["a", "b", "c", "d"]);
+    await startGroupVoice("g", "local", "owner", ["a", "b", "c", "d"], "mesh");
     const meeting = sent()[0]?.packet?.meeting;
     expect(meeting).toBeDefined();
 

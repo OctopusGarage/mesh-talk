@@ -37,7 +37,7 @@ pub(super) struct MediaPath {
     credentials: watch::Sender<[Option<MeetingIceCredential>; 2]>,
 }
 
-fn bind_for(peer: SocketAddr) -> std::io::Result<UdpSocket> {
+pub(super) fn bind_for(peer: SocketAddr) -> std::io::Result<UdpSocket> {
     let route = StdSocket::bind(if peer.is_ipv4() {
         "0.0.0.0:0"
     } else {

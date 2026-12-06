@@ -508,3 +508,26 @@ two reachable interface addresses in participant order and omit the TURN
 settings. The test constrains the exchanged candidates, checks both selected
 addresses against WebRTC transport statistics, and requires decoded audio in
 both directions. For a tailnet check, use two mutually reachable tailnet IPs.
+
+### Distribute conference audio at a site
+
+A headless office can serve live encrypted group audio on its existing authenticated
+office listener. Start it with `--voice-fanout-config /path/to/conference.json`.
+For example, replace the documentation address and device ID with this site's
+UDP address and the enrolled client's Noise device ID.
+
+```json
+{
+  "bind_ip": "192.0.2.10",
+  "allowed_devices": ["0123456789abcdef0123456789abcdef"],
+  "upstream_ips": ["198.51.100.20"]
+}
+```
+
+The UDP bind address must be reachable by the receiving site or clients.
+For 1:1 NAT, set the optional `advertise_ip` to the public address and preserve the allocated port. Permit the allocated UDP ports between the relevant peers. The upstream IP
+list authorizes site-to-site subscriptions. Enrollment authorizes allocation
+through the office's Noise control session. The office never receives the
+speaker's media decryption key. Closing the owning connection retires its track.
+Clients probe directly reachable offices for enrollment when joining a distributed
+meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.

@@ -36,7 +36,22 @@ others to join** means an invitation was sent. The other member still needs to
 open the group and join. If no other group device is reachable, the app explains
 this before opening the microphone.
 
-Group voice currently supports up to four participating devices. Each device
+The start button selects a shared-route meeting when four or more other devices
+are known. **Meeting options** also lets you choose **Shared routes** for up to
+eight devices, or **Compatible meeting** for up to four. Choose the compatible
+mode to include clients that predate distributed audio. Meeting mode stays fixed
+after the invitation is sent.
+
+In a shared-route meeting, each speaker publishes one encrypted audio track.
+An enrolled site post office can distribute it to listeners. When several
+listeners select the same remote office, a single upstream subscription serves
+that site. **Share my connection** allows this device to carry other members'
+tracks for this meeting. A device can send its own voice directly without this
+permission. New listeners must be accepted group members. Leaving, disabling
+calls, or locking the session releases its audio resources. See
+[site configuration](../../post-office-federation.md#distribute-conference-audio-at-a-site).
+
+In a compatible meeting, up to four devices use WebRTC. Each device
 establishes a separate audio connection to each other participant and plays their
 audio locally. These connections can use the site's configured STUN/TURN servers
 when direct media is unavailable. Meeting invitations and negotiation can use the same live post-office routes as personal calls when both devices run a client that supports group signaling. Both devices check accepted membership in the specified group. In a meeting with three or more participating devices, a member with routes to both endpoints can also carry their sealed negotiation and encrypted media. Both endpoints grant the same meeting connection before the member forwards media. Microphones and playback stay on the endpoints.

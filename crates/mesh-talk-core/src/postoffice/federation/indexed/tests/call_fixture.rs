@@ -198,6 +198,15 @@ pub(super) async fn with_sites(
     turn: Option<[TurnSite; 2]>,
     run: impl AsyncFnOnce([Arc<Node>; 2], [String; 2]),
 ) {
+    with_site_services(network_mode, turn, false, run).await;
+}
+
+async fn with_site_services(
+    network_mode: bool,
+    turn: Option<[TurnSite; 2]>,
+    conference: bool,
+    run: impl AsyncFnOnce([Arc<Node>; 2], [String; 2]),
+) {
     let west = Arc::new(DeviceIdentity::generate());
     let east = Arc::new(DeviceIdentity::generate());
     let (west_root, wstore) = office(DeviceIdentity::generate());
@@ -229,6 +238,16 @@ pub(super) async fn with_sites(
     let east_device = DeviceIdentity::generate();
     let mut west_endpoint = make(wstore, &west, &east);
     let mut east_endpoint = make(estore, &east, &west);
+    if conference {
+        for (endpoint, root, device) in [
+            (&mut west_endpoint, &west_root, &west_device),
+            (&mut east_endpoint, &east_root, &east_device),
+        ] {
+            let path = root.path().join("fanout.json");
+            std::fs::write(&path,json!({"bind_ip":"127.0.0.1","allowed_devices":[device.user_id()],"upstream_ips":["127.0.0.1"]}).to_string()).unwrap();
+            *endpoint = endpoint.clone().with_conference_config(&path).unwrap();
+        }
+    }
     let browser = turn.is_some();
     if let Some([a, b]) = turn {
         west_endpoint = a.install(west_endpoint, west_root.path(), &west_device);
@@ -418,3 +437,102 @@ async fn serve_browser(nodes: [Arc<Node>; 2], offices: [String; 2]) {
 }
 
 mod live_offices;
+
+#[tokio::test]
+async fn conference_offices_discover_enrolled_local_sites_and_cascade_to_a_directory_only_member() {
+    use crate::node::{ConferenceHost, ConferenceMode, ConferenceScope};
+    with_site_services(false, None, true, async |[west, east], [w, e]| {
+        let group = west.install_voice_group_for_test(&east, true);
+        assert_eq!(west.conference_offices(group, None).await, vec![w.clone()]);
+        assert_eq!(east.conference_offices(group, None).await, vec![e.clone()]);
+        let (lock, _) = tokio::sync::watch::channel(());
+        let scope = ConferenceScope {
+            group,
+            meeting: "conference".into(),
+            stream: format!("{}.{}", west.user_id(), uuid::Uuid::new_v4()),
+        };
+        let root = west
+            .open_conference(
+                scope.clone(),
+                ConferenceHost {
+                    host: w,
+                    listeners: vec![east.user_id()],
+                    upstream: None,
+                },
+                lock.subscribe(),
+            )
+            .await
+            .unwrap();
+        let remote = &root.subscribers[&east.user_id()];
+        let publisher = west
+            .connect_conference(
+                scope.clone(),
+                &root.publisher,
+                ConferenceMode::Publish,
+                lock.subscribe(),
+                |_, _, _| {},
+            )
+            .await
+            .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let connect = async |ticket: &str| {
+            let tx = tx.clone();
+            east.connect_conference(
+                scope.clone(),
+                ticket,
+                ConferenceMode::Subscribe,
+                lock.subscribe(),
+                move |_, seq, bytes| {
+                    let _ = tx.send((seq, bytes.to_vec()));
+                },
+            )
+            .await
+            .unwrap()
+        };
+        let direct = connect(remote).await;
+        west.send_conference(&publisher, 1, b"cross site").unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap(),
+            Some((1, b"cross site".to_vec()))
+        );
+        east.disconnect_conference(&direct);
+        let branch = east
+            .open_conference(
+                scope.clone(),
+                ConferenceHost {
+                    host: e,
+                    listeners: vec![east.user_id()],
+                    upstream: Some(remote.clone()),
+                },
+                lock.subscribe(),
+            )
+            .await
+            .unwrap();
+        let _listener = connect(&branch.subscribers[&east.user_id()]).await;
+        west.send_conference(&publisher, 2, b"cross site once")
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap(),
+            Some((2, b"cross site once".to_vec()))
+        );
+        west.set_post_office_permissions(false, true);
+        assert!(west.send_conference(&publisher, 3, b"revoked").is_err());
+        assert!(west.conference_offices(group, None).await.is_empty());
+        east.set_post_office_permissions(true, false);
+        let denied = east
+            .connect_conference(
+                scope.clone(),
+                remote,
+                ConferenceMode::Subscribe,
+                lock.subscribe(),
+                |_, _, _| {},
+            )
+            .await;
+        assert!(denied.is_err());
+    })
+    .await;
+}

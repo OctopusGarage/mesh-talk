@@ -1850,6 +1850,10 @@
     "capturing": "Capturing…"
   },
   "groupVoice": {
+    "options": "Meeting options",
+    "distributed": "Shared routes · up to 8 devices",
+    "compatible": "Compatible meeting · up to 4 devices",
+    "shareMedia": "Share my connection",
     "noPeers": "No other group device is reachable. Try again when another member is online with a direct connection.",
     "starting": "Starting group voice…",
     "waiting": "Waiting for others to join…",

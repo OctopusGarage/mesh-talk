@@ -188,3 +188,134 @@ async fn member_udp_path_needs_both_ice_grants_and_pins_their_udp_ports() {
     clients[0].send_to(b"after lock", a).await.unwrap();
     assert_not_delivered(&clients[1], b"after lock").await;
 }
+
+#[tokio::test]
+async fn conference_tickets_bind_the_publisher_recipient_epoch_and_retire_on_lock() {
+    use crate::node::{ConferenceHost, ConferenceMode, ConferenceScope};
+    use tokio::{
+        sync::mpsc,
+        time::{Duration, timeout},
+    };
+
+    let (_tmp, [host, source, listener], group) =
+        meeting_fixture(&[std::net::Ipv4Addr::LOCALHOST.into(); 3]);
+    listener.roster.lock().unwrap().update(
+        &source.own_group_proof(),
+        std::net::Ipv4Addr::LOCALHOST.into(),
+        &listener.user_id(),
+    );
+    let (lock, _) = tokio::sync::watch::channel(());
+    let scope = ConferenceScope {
+        group,
+        meeting: "test-conference".into(),
+        stream: format!("{}.{}", source.user_id(), uuid::Uuid::new_v4()),
+    };
+    let grants = host
+        .open_conference(
+            scope.clone(),
+            ConferenceHost {
+                host: host.user_id(),
+                listeners: vec![listener.user_id(), host.user_id()],
+                upstream: None,
+            },
+            lock.subscribe(),
+        )
+        .await
+        .unwrap();
+    let ticket = &grants.subscribers[&listener.user_id()];
+    let noop = |_: &str, _: u64, _: &[u8]| {};
+    assert!(
+        host.connect_conference(
+            scope.clone(),
+            ticket,
+            ConferenceMode::Subscribe,
+            lock.subscribe(),
+            noop
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        listener
+            .connect_conference(
+                scope.clone(),
+                ticket,
+                ConferenceMode::Publish,
+                lock.subscribe(),
+                noop
+            )
+            .await
+            .is_err()
+    );
+    let mut stale = scope.clone();
+    stale.stream = format!("{}.{}", source.user_id(), uuid::Uuid::new_v4());
+    assert!(
+        listener
+            .connect_conference(
+                stale,
+                ticket,
+                ConferenceMode::Subscribe,
+                lock.subscribe(),
+                noop
+            )
+            .await
+            .is_err()
+    );
+    let mut bad = ticket.as_bytes().to_vec();
+    bad[3] = if bad[3] == b'0' { b'1' } else { b'0' };
+    assert!(
+        listener
+            .connect_conference(
+                scope.clone(),
+                std::str::from_utf8(&bad).unwrap(),
+                ConferenceMode::Subscribe,
+                lock.subscribe(),
+                noop
+            )
+            .await
+            .is_err()
+    );
+    let output = source
+        .connect_conference(
+            scope.clone(),
+            &grants.publisher,
+            ConferenceMode::Publish,
+            lock.subscribe(),
+            noop,
+        )
+        .await
+        .unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    for node in [&listener, &host] {
+        let tx = tx.clone();
+        node.connect_conference(
+            scope.clone(),
+            &grants.subscribers[&node.user_id()],
+            ConferenceMode::Subscribe,
+            lock.subscribe(),
+            move |handle, seq, bytes| {
+                tx.send((handle.to_owned(), seq, bytes.to_vec())).unwrap();
+            },
+        )
+        .await
+        .unwrap();
+    }
+    source.send_conference(&output, 1, b"sealed once").unwrap();
+    let mut handles = std::collections::HashSet::new();
+    for _ in 0..2 {
+        let (handle, seq, bytes) = timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(handles.insert(handle));
+        assert_eq!((seq, bytes.as_slice()), (1, b"sealed once".as_slice()));
+    }
+    lock.send(()).unwrap();
+    timeout(Duration::from_secs(2), async {
+        while source.send_conference(&output, 2, b"retired").is_ok() {
+            tokio::task::yield_now().await
+        }
+    })
+    .await
+    .unwrap();
+}

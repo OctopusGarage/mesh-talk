@@ -138,6 +138,15 @@ and [event and scheduling owners](event-driven-design.md#schedule-work-by-purpos
 Record platform, binary, topology, load, sampling window and missing evidence
 alongside every result.
 
+### Distributed group audio
+
+Allocate a worker only for an admitted live track. Use one upstream subscription
+per remote site, capped subscribers, datagrams and leases, with no persistent
+media history. Limit the browser's outstanding encryption and playout work; only
+monitor route health while peers participate. After leave, measure closed UDP
+allocations and released capture. During an eight-device call verify all 56
+receive directions and count cross-site packets independently of listener count.
+
 ## Apply to every feature
 
 Before implementation, identify the owning producer, its meaningful trigger,

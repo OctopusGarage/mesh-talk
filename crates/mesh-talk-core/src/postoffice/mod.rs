@@ -32,6 +32,7 @@ pub use indexed::{
     IndexedPostOffice, IndexedRelayExportCursor, IndexedRelayHaveCursor, IndexedRelayView,
     RelayStorageObservation,
 };
+pub(crate) mod conference;
 pub mod election;
 pub mod federation;
 pub mod gateway;

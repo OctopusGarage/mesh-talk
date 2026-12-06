@@ -1,0 +1,189 @@
+import { expect, test } from "@playwright/test";
+import { devices, offices } from "./helpers/group-fanout-network";
+
+test.use({
+  launchOptions: {
+    args: [
+      "--autoplay-policy=no-user-gesture-required",
+      "--disable-audio-output",
+    ],
+  },
+});
+
+test("eight group members hear all remote tracks through two offices and recover after an office stops", async ({
+  page,
+}) => {
+  test.info().setTimeout(120_000);
+  await page.route("**/__fanout", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<script type="module">
+    import { FanoutNetwork,devices } from "/e2e/helpers/group-fanout-network.ts";
+    window.fanoutFixture=new FanoutNetwork();
+    for (const [i,id] of devices.entries()) {
+      const frame=document.createElement("iframe");
+      frame.name=id;
+      frame.src="/__fanout-member?i="+i;
+      document.body.append(frame);
+    }
+  </script>`,
+    }),
+  );
+  await page.route("**/__fanout-member?*", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: `<script type="module">
+    import RefreshRuntime from "/@react-refresh";
+    RefreshRuntime.injectIntoGlobalHook(window);
+    window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;
+    window.__vite_plugin_react_preamble_installed__=true;
+    const {mount}=await import("/e2e/helpers/group-fanout-renderer.ts");
+    await mount(Number(new URLSearchParams(location.search).get("i")));
+  </script>`,
+    }),
+  );
+  await page.goto("/__fanout");
+  const member = (i: number) =>
+    page.frameLocator('iframe[name="' + devices[i] + '"]');
+  const frames = () => devices.map((id) => page.frame({ name: id })!);
+  async function expectAudible(count: number) {
+    await expect
+      .poll(
+        async () =>
+          Promise.all(
+            frames()
+              .slice(0, count)
+              .map((f) => f.evaluate(() => window.playedTones())),
+          ),
+        { timeout: 30000 },
+      )
+      .toEqual(
+        devices
+          .slice(0, count)
+          .map((_, i) =>
+            Array.from({ length: count }, (_, j) => j).filter((j) => j !== i),
+          ),
+      );
+  }
+  function expectTopology(count: number, timeout: number) {
+    return expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const net = window.fanoutFixture;
+            return {
+              allocations: net.grants.size,
+              handles: net.handles.size,
+              branches: [...net.grants].filter((g) => g.upstream).length,
+            };
+          }),
+        { timeout },
+      )
+      .toEqual({
+        allocations: count * 2,
+        handles: count * count,
+        branches: count,
+      });
+  }
+  await expect
+    .poll(() => page.evaluate(() => window.fanoutFixture.endpoints.size))
+    .toBe(8);
+  await member(0)
+    .getByRole("button", { name: /groupVoice.start|Start group voice/i })
+    .click();
+  for (let i = 1; i < 8; i++) {
+    await member(i)
+      .getByRole("button", { name: /groupVoice.join|Join group voice/i })
+      .click();
+    await expect(member(i).getByRole("status")).toContainText(
+      /call.inCall|In call/i,
+      { timeout: 15000 },
+    );
+  }
+  await expectAudible(8);
+  await expectTopology(8, 18000);
+  await page.evaluate(() => (window.fanoutFixture.measure = true));
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          [...window.fanoutFixture.counts.values()].filter(
+            (c) => c.uploads >= 10,
+          ).length,
+      ),
+    )
+    .toBe(8);
+  const measured = await page.evaluate(() => {
+    const f = window.fanoutFixture;
+    f.measure = false;
+    return {
+      counts: [...f.counts.values()],
+      control: [...f.observed],
+      memberOpens: f.memberRelayOpens,
+      peak: f.peakGenerations,
+    };
+  });
+  await test.info().attach("two-site-traffic", {
+    contentType: "application/json",
+    body: JSON.stringify(measured.counts),
+  });
+  expect(measured.control).toEqual(
+    expect.arrayContaining(["want", "allocate", "allocated", "receive"]),
+  );
+  expect(measured.memberOpens).toBe(0);
+  expect(measured.peak).toBeLessThanOrEqual(2);
+  for (const c of measured.counts) {
+    expect(c.crossings).toBe(c.uploads);
+    expect(c.deliveries).toBe(7 * c.uploads);
+  }
+  await member(7)
+    .getByRole("button", { name: /groupVoice.leave|^Leave$/i })
+    .click();
+  await expectAudible(7);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...window.fanoutFixture.handles.values()].some(
+          (h) => h.device === "8".repeat(32),
+        ),
+      ),
+    )
+    .toBe(false);
+  await page.evaluate(
+    (office) => window.fanoutFixture.stopOffice(office),
+    offices[1],
+  );
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            [...window.fanoutFixture.grants].filter(
+              (g) => g.host === "d".repeat(32) && !g.upstream,
+            ).length,
+        ),
+      { timeout: 30000 },
+    )
+    .toBe(7);
+  await expectAudible(7);
+  await page.evaluate(
+    (office) => window.fanoutFixture.offline.delete(office),
+    offices[1],
+  );
+  await expectTopology(7, 35000);
+  await expectAudible(7);
+  await member(0)
+    .getByRole("button", { name: /groupVoice.end|End meeting/i })
+    .click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => [
+        window.fanoutFixture.grants.size,
+        window.fanoutFixture.handles.size,
+        window.fanoutFixture.memberRelayOpens,
+      ]),
+    )
+    .toEqual([0, 0, 0]);
+  for (const frame of frames())
+    expect(await frame.evaluate(() => window.captureEnded())).toBe(true);
+});

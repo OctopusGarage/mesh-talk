@@ -1690,6 +1690,17 @@ sequenceDiagram
 
 Device-addressed call signals use direct Noise when available or an authenticated, short-lived sealed envelope via a call-capable office and at most one trusted federation hop. A destination device confirms ringing. Signals stay outside durable mailboxes. ICE negotiates WebRTC media independently using host candidates and optional site-managed STUN/TURN. See [deployment and limits](post-office-federation.md#one-to-one-call-deployment).
 
+Distributed group voice negotiates per-speaker UDP tracks through the same
+authenticated group signaling path. Source devices encrypt 20 ms G.711 frames
+with a fresh AES-GCM key per generation and sign the ciphertext with ephemeral
+P-256. The source sends keys only to admitted listeners. A shared relay receives
+a separate transport capability. It verifies subscriber reachability, forwards
+without decoding, and sends at most one upstream copy per active downstream
+site and track. Each native generation has a lease; reducing the roster retires
+the source's previous key before further transmission. An eight-device room
+retains all seven remote voices. The native endpoints keep no packet history.
+See [site configuration](post-office-federation.md#distribute-conference-audio-at-a-site).
+
 The call store owns non-trickle SDP preparation. It sends an offer or answer only
 after native ICE gathering completes with a usable local candidate. The existing
 twenty-second call timer also bounds outgoing preparation after media capture;

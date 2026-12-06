@@ -134,7 +134,7 @@ describe("group voice signaling", () => {
         ? `account:${args.deviceId}`
         : undefined,
     );
-    await startGroupVoice("g", "local", "owner", ["a", "b", "c", "d"]);
+    await startGroupVoice("g", "local", "owner", ["a", "b", "c", "d"], "mesh");
     const sent = () =>
       vi
         .mocked(invoke)
