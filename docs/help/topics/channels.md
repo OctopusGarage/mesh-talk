@@ -110,9 +110,9 @@ devices does not merge two separate accounts' group memberships or ownership.
 
 ## Understand message copy status
 
-A group message's copy icon reports confirmed stored copies held by other
-member accounts. The number beside it is 1 or 2+; a question mark means the
-status is unavailable, and the icon alone means no member copy is confirmed.
+Select a group message's copy icon to see how many other member accounts
+have confirmed storage. The details distinguish one copy, two or more copies,
+no confirmed member copy and unavailable information.
 An inbox icon identifies a post-office copy. Select a status icon to expand its
 explanation below the message; select it again or press Escape to collapse it.
 When both member and post-office copies are confirmed, both icons appear;

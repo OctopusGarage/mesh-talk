@@ -4,7 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { Composer } from "./Composer";
-vi.mock("@/lib/motion", () => ({ useMotionOK: () => false }));
+vi.mock("@/lib/motion", async (original) => ({
+  ...(await original<typeof import("@/lib/motion")>()),
+  useMotionOK: () => false,
+}));
 let root: Root;
 let host: HTMLDivElement;
 const send = vi.fn<(text: string) => boolean | Promise<boolean>>(() => true);
@@ -333,7 +336,7 @@ it("composes literal code without Enter sending and retains it after rejection",
   const entry = host.querySelector<HTMLButtonElement>(
     '[data-testid="composer-code"]',
   )!;
-  const tools = entry.closest('[role="toolbar"]')!;
+  const tools = entry.closest("#composer-tools")!;
   expect(tools).not.toBeNull();
   expect(tools.classList.contains("hidden")).toBe(true);
   await act(async () =>
@@ -459,4 +462,188 @@ it("keeps code paste on the native text path instead of staging clipboard files"
   expect(event.defaultPrevented).toBe(false);
   expect(pasteFiles).not.toHaveBeenCalled();
   expect(host.querySelector("textarea")!.value).toBe("x");
+});
+
+it("lets a writer edit active protection without changing the draft", async () => {
+  const changeExpiry = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        initialDraft: "Keep this draft",
+        placeholder: "Message",
+        mentionNames: [],
+        initialProtection: "authenticate",
+        expiryDurationMs: 60_000,
+        onExpiryDurationChange: changeExpiry,
+      }),
+    ),
+  );
+  const buttonWithText = (text: string) =>
+    Array.from(host.querySelectorAll("button")).find((button) =>
+      button.textContent?.includes(text),
+    )!;
+  await act(async () => buttonWithText("Verify to view").click());
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="composer-protection-click"]',
+      )!
+      .click(),
+  );
+  expect(buttonWithText("Click to view")).toBeDefined();
+  expect(host.querySelector("textarea")!.value).toBe("Keep this draft");
+});
+
+it("reopens an active expiry and clears it without disturbing the draft", async () => {
+  const changeExpiry = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        initialDraft: "Keep this draft",
+        placeholder: "Message",
+        mentionNames: [],
+        expiryDurationMs: 60_000,
+        onExpiryDurationChange: changeExpiry,
+      }),
+    ),
+  );
+  const summary = Array.from(host.querySelectorAll("button")).find((button) =>
+    button.textContent?.includes("1 min"),
+  );
+  await act(async () => summary!.click());
+  const choices = Array.from(
+    document.querySelectorAll<HTMLButtonElement>(
+      "fieldset button[aria-pressed]",
+    ),
+  );
+  expect(
+    choices.map((choice) => choice.getAttribute("aria-pressed") === "true"),
+  ).toEqual([false, true, false, false, false]);
+  await act(async () => choices[0].click());
+  expect(changeExpiry).toHaveBeenCalledExactlyOnceWith(null);
+  expect(host.querySelector("textarea")!.value).toBe("Keep this draft");
+  expect(
+    host
+      .querySelector('[data-testid="composer-more-tools"]')
+      ?.getAttribute("aria-expanded"),
+  ).toBe("false");
+});
+
+it("moves keyboard focus through tools, both expression tabs and screenshot choices", async () => {
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        onSendSticker: vi.fn(),
+        onScreenshot: vi.fn(),
+        screenshotAvailable: true,
+        initialProtection: "click",
+        placeholder: "Message",
+        mentionNames: [],
+      }),
+    ),
+  );
+  const button = (id: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+  const activate = async (id: string, detail = 0) => {
+    await act(async () => {
+      button(id).dispatchEvent(
+        new MouseEvent("click", { bubbles: true, detail }),
+      );
+    });
+  };
+  const key = async (id: string, value: string) => {
+    await act(async () => {
+      button(id).dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: value }),
+      );
+    });
+  };
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="Normal"]')!
+      .click(),
+  );
+  expect(document.activeElement).toBe(host.querySelector("textarea"));
+  await activate("composer-more-tools");
+  await activate("composer-screenshot");
+  expect(button("screenshot-now")).not.toBeNull();
+  await activate("composer-screenshot");
+  await activate("composer-emoji");
+  await key("composer-emoji-tab", "Shift");
+  await key("composer-emoji-tab", "ArrowLeft");
+  expect(button("composer-stickers").getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  await key("composer-stickers", "Shift");
+  await key("composer-stickers", "ArrowRight");
+  expect(button("composer-emoji-tab").getAttribute("aria-selected")).toBe(
+    "true",
+  );
+  await activate("composer-emoji");
+  await activate("composer-more-tools");
+  await activate("composer-more-tools", 1);
+  await activate("composer-screenshot", 1);
+  expect(button("composer-screenshot").getAttribute("aria-expanded")).toBe(
+    "true",
+  );
+  await activate("composer-emoji", 1);
+  expect(button("composer-emoji").getAttribute("aria-expanded")).toBe("true");
+});
+
+it.each(["protection", "expiry"])(
+  "restores the %s trigger when a writer dismisses its choices",
+  async (tool) => {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          onSend: send,
+          placeholder: "Message",
+          mentionNames: [],
+          onExpiryDurationChange: vi.fn(),
+        }),
+      ),
+    );
+    const byId = (id: string) =>
+      host.querySelector<HTMLButtonElement>(`[data-testid="composer-${id}"]`)!;
+    await act(async () => byId("more-tools").click());
+    await act(async () => byId(tool).click());
+    await act(async () =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    await vi.waitFor(() => expect(document.activeElement).toBe(byId(tool)));
+    expect(byId("more-tools").getAttribute("aria-expanded")).toBe("true");
+  },
+);
+
+it("can revert protection to normal from the picker", async () => {
+  const changed = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        placeholder: "Message",
+        mentionNames: [],
+        initialProtection: "click",
+        onProtectionChange: changed,
+      }),
+    ),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="composer-protection"]')!
+      .click(),
+  );
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="composer-protection-normal"]',
+      )!
+      .click(),
+  );
+  expect(changed).toHaveBeenCalledExactlyOnceWith(undefined);
 });

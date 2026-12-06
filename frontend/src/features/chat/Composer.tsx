@@ -5,7 +5,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { StickerThumb } from "./StickerThumb";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerImagePreview } from "./ComposerImagePreview";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -21,6 +21,8 @@ import {
   Mic,
   ScanLine,
   Image as ImageIcon,
+  Check,
+  Timer,
   Plus,
   Shield,
 } from "lucide-react";
@@ -41,6 +43,14 @@ import {
   AttachmentBatchError,
   removeHandedOffFiles,
 } from "./attachments/attachmentBatch";
+
+const expiryOptions = [
+  [null, "composer.keep"],
+  [60_000, "composer.oneMinute"],
+  [300_000, "composer.fiveMinutes"],
+  [3_600_000, "composer.oneHour"],
+  [86_400_000, "composer.oneDay"],
+] as const;
 
 const CODE_LANGUAGES = [
   "javascript",
@@ -222,6 +232,7 @@ export function Composer({
     import("@/lib/types").MessageProtection | undefined
   >(initialProtection);
   const [sendRejected, setSendRejected] = useState(false);
+  const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
@@ -328,6 +339,13 @@ export function Composer({
   }, [prefill?.n]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [showShot, setShowShot] = useState(false);
+
+  const keyboardFocusTarget = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const selector = keyboardFocusTarget.current;
+    keyboardFocusTarget.current = null;
+    if (selector) document.querySelector<HTMLButtonElement>(selector)?.focus();
+  }, [expressionTab, showShot, showTools]);
 
   // Dismiss the expression / screenshot panels on an outside click or Escape — they're
   // plain popovers, so without this they'd only close by clicking their button again. Panels
@@ -579,34 +597,67 @@ export function Composer({
       detectMention(el.value, el.selectionStart ?? el.value.length);
   };
 
+  const expiryLabel = expiryOptions.find(
+    ([duration]) => duration === expiryDurationMs,
+  )?.[1];
   return (
     <div
       data-testid="composer"
       className="composer-dock border-t bg-[hsl(var(--composer-surface))] px-4 pb-3 pt-3"
     >
-      {protection && (
-        <div className="mx-auto mb-2 flex max-w-[820px] items-center gap-2 text-xs">
-          <Shield className="h-3.5 w-3.5 text-signal" />
-          <span>
-            {t(
-              protection === "click"
-                ? "protectedMessage.open"
-                : "protectedMessage.modeVerify",
-            )}{" "}
-            · {t("protectedMessage.textOnly")}
-          </span>
-          <button
-            type="button"
-            aria-label={t("protectedMessage.normal")}
-            disabled={queuing || admissionPending}
-            onClick={() => {
-              setProtection(undefined);
-              onProtectionChange?.(undefined);
-            }}
-            className="rounded p-1 hover:bg-accent"
-          >
-            <X className="h-3 w-3" />
-          </button>
+      {(protection || (onExpiryDurationChange && expiryDurationMs != null)) && (
+        <div className="mx-auto mb-1 flex max-w-[820px] flex-wrap items-center gap-x-3">
+          {onExpiryDurationChange && expiryDurationMs != null && (
+            <button
+              type="button"
+              disabled={queuing || admissionPending}
+              className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-accent"
+              onClick={() => {
+                setShowTools(true);
+                setExpiryOpen(true);
+              }}
+            >
+              <Timer className="h-3.5 w-3.5" />
+              {t("composer.expireAfterSend")} ·{" "}
+              {expiryLabel ? t(expiryLabel) : `${expiryDurationMs / 1000} s`}
+            </button>
+          )}
+          {protection && (
+            <div className="flex items-center gap-1 text-xs">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent"
+                disabled={queuing || admissionPending}
+                onClick={() => {
+                  setShowTools(true);
+                  setProtectionOpen(true);
+                }}
+              >
+                <Shield className="h-3.5 w-3.5 shrink-0 text-signal" />
+                <span>
+                  {t(
+                    protection === "click"
+                      ? "protectedMessage.open"
+                      : "protectedMessage.modeVerify",
+                  )}{" "}
+                  · {t("protectedMessage.textOnly")}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={t("protectedMessage.normal")}
+                disabled={queuing || admissionPending}
+                onClick={() => {
+                  setProtection(undefined);
+                  onProtectionChange?.(undefined);
+                  ref.current?.focus();
+                }}
+                className="rounded p-1 hover:bg-accent"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
         </div>
       )}
       {replyTo && (
@@ -718,7 +769,10 @@ export function Composer({
                   aria-controls="composer-emoji-panel"
                   onClick={() => setExpressionTab("emoji")}
                   onKeyDown={(event) => {
-                    if (event.key === "ArrowRight" && onSendSticker) {
+                    if (
+                      ["ArrowLeft", "ArrowRight"].includes(event.key) &&
+                      onSendSticker
+                    ) {
                       event.preventDefault();
                       setExpressionTab("stickers");
                       document.getElementById("composer-sticker-tab")?.focus();
@@ -745,7 +799,7 @@ export function Composer({
                     aria-controls="composer-sticker-panel"
                     onClick={() => setExpressionTab("stickers")}
                     onKeyDown={(event) => {
-                      if (event.key === "ArrowLeft") {
+                      if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
                         event.preventDefault();
                         setExpressionTab("emoji");
                         document.getElementById("composer-emoji-tab")?.focus();
@@ -848,6 +902,7 @@ export function Composer({
                           disabled={!!protection}
                           onClick={() => {
                             onSendSticker(s.id, s.emoji);
+                            ref.current?.focus();
                             setPanelPointerMotion(false);
                             setExpressionTab(null);
                           }}
@@ -955,8 +1010,12 @@ export function Composer({
 
         {/* Secondary tools open above the input when requested. */}
         <div
-          className={cn("mb-2 flex items-center gap-1", !showTools && "hidden")}
-          role="toolbar"
+          className={cn(
+            "mb-2 flex flex-wrap items-center gap-1",
+            !showTools && "hidden",
+          )}
+          role="group"
+          id="composer-tools"
           aria-label={t("composer.tools")}
         >
           {onScreenshot && (
@@ -984,6 +1043,9 @@ export function Composer({
               onClick={(event) => {
                 setPanelPointerMotion(event.detail !== 0);
                 setExpressionTab(null);
+                if (!showShot && event.detail === 0)
+                  keyboardFocusTarget.current =
+                    "#composer-screenshot-panel button";
                 setShowShot((v) => !v);
               }}
             >
@@ -1083,6 +1145,8 @@ export function Composer({
             onClick={(event) => {
               setPanelPointerMotion(event.detail !== 0);
               setShowShot(false);
+              if (!expressionTab && event.detail === 0)
+                keyboardFocusTarget.current = "#composer-emoji-tab";
               setExpressionTab((tab) => (tab ? null : "emoji"));
             }}
           >
@@ -1102,6 +1166,135 @@ export function Composer({
             >
               <Code2 className="h-4 w-4" aria-hidden="true" />
             </Button>
+          )}
+          <Popover open={protectionOpen} onOpenChange={setProtectionOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="composer-protection"
+                aria-label={t("protectedMessage.label")}
+                title={t("protectedMessage.label")}
+                disabled={queuing || admissionPending}
+                className={cn(
+                  "h-9 gap-1.5 rounded-md",
+                  protection
+                    ? "text-signal bg-signal/10"
+                    : "text-muted-foreground",
+                )}
+              >
+                <Shield className="h-4 w-4" />
+                {t("protectedMessage.label")}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              onCloseAutoFocus={(event) => {
+                if (!showTools) {
+                  event.preventDefault();
+                  ref.current?.focus();
+                }
+              }}
+              className="w-56 p-1"
+              side="top"
+              align="end"
+            >
+              <div role="group" aria-label={t("protectedMessage.label")}>
+                {(["normal", "click", "authenticate"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={(protection ?? "normal") === mode}
+                    data-testid={`composer-protection-${mode}`}
+                    disabled={queuing || admissionPending}
+                    onClick={() => {
+                      if (sendPendingRef.current || admissionPending) return;
+                      setProtection(mode === "normal" ? undefined : mode);
+                      onProtectionChange?.(
+                        mode === "normal" ? undefined : mode,
+                      );
+                      setProtectionOpen(false);
+                      setShowTools(false);
+                      ref.current?.focus();
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  >
+                    {t(
+                      mode === "normal"
+                        ? "protectedMessage.normal"
+                        : mode === "click"
+                          ? "protectedMessage.open"
+                          : "protectedMessage.modeVerify",
+                    )}
+                    {(protection ?? "normal") === mode && (
+                      <Shield
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 text-signal"
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+          {onExpiryDurationChange && (
+            <Popover open={expiryOpen} onOpenChange={setExpiryOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  data-testid="composer-expiry"
+                  disabled={queuing || admissionPending}
+                  className="h-9 gap-1.5 text-muted-foreground"
+                >
+                  <Timer className="h-4 w-4" />
+                  {t("composer.expireAfterSend")}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                side="top"
+                align="start"
+                onCloseAutoFocus={(event) => {
+                  if (!showTools) {
+                    event.preventDefault();
+                    ref.current?.focus();
+                  }
+                }}
+              >
+                <fieldset
+                  className="grid"
+                  disabled={queuing || admissionPending}
+                >
+                  <legend className="sr-only">
+                    {t("composer.expireAfterSend")}
+                  </legend>
+                  {expiryOptions.map(([duration, key]) => (
+                    <button
+                      type="button"
+                      key={key}
+                      aria-pressed={expiryDurationMs === duration}
+                      className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => {
+                        if (sendPendingRef.current || admissionPending) return;
+                        onExpiryDurationChange(duration);
+                        setExpiryOpen(false);
+                        setShowTools(false);
+                        ref.current?.focus();
+                      }}
+                    >
+                      {t(key)}
+                      {expiryDurationMs === duration && (
+                        <Check
+                          aria-hidden="true"
+                          className="h-4 w-4 text-signal"
+                        />
+                      )}
+                    </button>
+                  ))}
+                </fieldset>
+              </PopoverContent>
+            </Popover>
           )}
         </div>
 
@@ -1155,7 +1348,7 @@ export function Composer({
             <span>{t("codeBlock.hint")}</span>
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20">
+        <div className="flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20">
           <Button
             variant="ghost"
             size="icon"
@@ -1163,7 +1356,11 @@ export function Composer({
             data-testid="composer-more-tools"
             aria-label={t("redesign.addTools")}
             aria-expanded={showTools}
-            onClick={() => {
+            aria-controls="composer-tools"
+            onClick={(event) => {
+              if (!showTools && event.detail === 0)
+                keyboardFocusTarget.current =
+                  "#composer-tools button:not(:disabled)";
               if (showTools) {
                 setPanelPointerMotion(false);
                 setExpressionTab(null);
@@ -1173,7 +1370,12 @@ export function Composer({
             }}
             className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground"
           >
-            <Plus className={cn("h-4 w-4", showTools && "rotate-45")} />
+            <Plus
+              className={cn(
+                "h-4 w-4 motion-safe:transition-transform motion-safe:duration-150",
+                showTools && "rotate-45",
+              )}
+            />
           </Button>
           <textarea
             ref={ref}
@@ -1195,89 +1397,6 @@ export function Composer({
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
-          <Popover open={protectionOpen} onOpenChange={setProtectionOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                data-testid="composer-protection"
-                aria-label={t("protectedMessage.nextSend")}
-                title={t("protectedMessage.nextSend")}
-                disabled={queuing || admissionPending}
-                className={cn(
-                  "h-9 w-9 shrink-0 rounded-md",
-                  protection
-                    ? "text-signal bg-signal/10"
-                    : "text-muted-foreground",
-                )}
-              >
-                <Shield className="h-4 w-4" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-56 p-1" side="top" align="end">
-              <div
-                role="radiogroup"
-                aria-label={t("protectedMessage.nextSend")}
-              >
-                {(["normal", "click", "authenticate"] as const).map((mode) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="radio"
-                    aria-checked={(protection ?? "normal") === mode}
-                    data-testid={`composer-protection-${mode}`}
-                    disabled={queuing || admissionPending}
-                    onClick={() => {
-                      if (sendPendingRef.current || admissionPending) return;
-                      setProtection(mode === "normal" ? undefined : mode);
-                      onProtectionChange?.(
-                        mode === "normal" ? undefined : mode,
-                      );
-                      setProtectionOpen(false);
-                    }}
-                    className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                  >
-                    {t(
-                      mode === "normal"
-                        ? "protectedMessage.normal"
-                        : mode === "click"
-                          ? "protectedMessage.open"
-                          : "protectedMessage.modeVerify",
-                    )}
-                    {(protection ?? "normal") === mode && (
-                      <Shield
-                        aria-hidden="true"
-                        className="h-3.5 w-3.5 text-signal"
-                      />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-          {onExpiryDurationChange && (
-            <select
-              data-testid="composer-expiry"
-              aria-label={t("composer.expireAfterSend")}
-              title={t("composer.expireAfterSend")}
-              value={expiryDurationMs ?? "off"}
-              onChange={(event) =>
-                onExpiryDurationChange(
-                  event.target.value === "off"
-                    ? null
-                    : Number(event.target.value),
-                )
-              }
-              className="h-9 min-w-0 max-w-32 rounded-md bg-transparent px-1 text-xs text-muted-foreground"
-            >
-              <option value="off">{t("composer.keep")}</option>
-              <option value={60_000}>{t("composer.oneMinute")}</option>
-              <option value={300_000}>{t("composer.fiveMinutes")}</option>
-              <option value={3_600_000}>{t("composer.oneHour")}</option>
-              <option value={86_400_000}>{t("composer.oneDay")}</option>
-            </select>
-          )}
           <Button
             size="icon"
             data-testid="composer-send"
@@ -1315,7 +1434,7 @@ export function Composer({
             {t("composer.queuing")}
           </p>
         ) : (
-          <p className="mt-1.5 h-4 text-right text-[11px] text-muted-foreground opacity-0 transition-opacity group-focus-within:opacity-100">
+          <p className="mt-1.5 h-4 text-right text-[11px] text-muted-foreground opacity-0 motion-safe:transition-opacity group-focus-within:opacity-100">
             {t("redesign.keyboardHint")}
           </p>
         )}
