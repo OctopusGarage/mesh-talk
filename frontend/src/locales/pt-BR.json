@@ -1202,7 +1202,11 @@
     "tagline": "Mensagens criptografadas de ponto a ponto na sua rede local.",
     "version": "Versão {{version}}",
     "sourceRepo": "Repositório do código-fonte",
-    "license": "Licença (MIT)",
+    "license": "Licenças e avisos",
+    "projectLicense": "Licença do projeto (MIT)",
+    "thirdParty": "Avisos de terceiros",
+    "filter": "Filtrar componentes",
+    "noMatches": "Nenhum componente encontrado.",
     "updates": {
       "title": "Atualizações",
       "manual": "Verifique se há uma nova versão no canal selecionado. Você escolhe quando baixar e instalar.",
@@ -1880,20 +1884,32 @@
     "collapse": "Recolher código"
   },
   "totp": {
+    "retryCode": "Tente o código atual do autenticador. Se a configuração expirou, cancele e comece de novo.",
+    "addApp": "Adicionar autenticador",
+    "saveCodes": "Salvar códigos de recuperação",
+    "verify": "Verificar e ativar",
+    "scan": "No celular, abra o Ente Auth, o Google Authenticator ou outro autenticador. Escolha adicionar uma conta e ler um QR code. Aponte para o código abaixo e continue quando aparecer Mesh-Talk com seis dígitos.",
+    "download": "Baixar códigos (.txt)",
+    "saved": "Códigos salvos.",
+    "sixDigits": "Código de seis dígitos do autenticador",
+    "back": "Voltar",
+    "next": "Continuar",
     "title": "Autenticação de dois fatores da conta",
     "scope": "Desativada por padrão. Configure uma vez para a conta nos dispositivos confiáveis. Dispositivos offline recebem alterações ao reconectar. Não protege todas as ações sensíveis.",
     "on": "Ativada localmente",
     "off": "Desativada",
     "failed": "Não foi possível concluir. Se a confirmação falhou, reinicie a configuração com um novo código.",
     "pending": "Salvo localmente. Sincronização da conta pendente; tente publicar novamente.",
-    "seed": "Chave de configuração manual",
-    "recovery": "Guarde estes códigos de recuperação de uso único em segurança. São exibidos apenas na configuração.",
+    "seed": "Não consegue escanear? Use uma chave de configuração",
+    "recovery": "Se perder o acesso ao autenticador, você poderá entrar com um destes códigos. Guarde-os em um local seguro. Cada código só pode ser usado uma vez.",
     "ack": "Salvei meus códigos de recuperação.",
     "code": "Código do autenticador ou de recuperação",
     "confirm": "Confirmar configuração",
     "disable": "Desativar",
     "enable": "Configurar",
     "required": "Digite o código de seis dígitos do autenticador ou um código de recuperação.",
-    "invalid": "Código inválido ou já usado. Tente um novo."
+    "invalid": "Código inválido ou já usado. Tente um novo.",
+    "manualHelp": "No autenticador, escolha a entrada manual, dê à conta o nome Mesh-Talk e cole a chave abaixo. Se precisar escolher um tipo, selecione baseado em tempo (TOTP).",
+    "codeHelp": "Abra a conta Mesh-Talk que acabou de adicionar ao autenticador e digite os seis dígitos exibidos. Se o código mudar, use o novo."
   }
 }

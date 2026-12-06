@@ -1202,7 +1202,11 @@
     "tagline": "Encrypted, peer-to-peer messaging over your local network.",
     "version": "Version {{version}}",
     "sourceRepo": "Source repository",
-    "license": "License (MIT)",
+    "license": "Licenses and notices",
+    "projectLicense": "Project license (MIT)",
+    "thirdParty": "Third-party notices",
+    "filter": "Filter components",
+    "noMatches": "No matching components.",
     "updates": {
       "title": "Updates",
       "manual": "Check for a newer release in your selected channel. You choose when to download and install it.",
@@ -1880,20 +1884,32 @@
     "collapse": "Collapse code"
   },
   "totp": {
+    "retryCode": "Try the current code from your authenticator. If setup expired, cancel and start again.",
+    "addApp": "Add an authenticator",
+    "saveCodes": "Save recovery codes",
+    "verify": "Verify and enable",
+    "scan": "On your phone, open an authenticator app such as Ente Auth or Google Authenticator. Choose Add account, then Scan QR code. Point it at the code below. Continue when you see a Mesh-Talk entry with six digits.",
+    "download": "Download codes (.txt)",
+    "saved": "Recovery codes saved.",
+    "sixDigits": "6-digit authenticator code",
+    "back": "Back",
+    "next": "Continue",
     "title": "Account two-factor authentication",
     "scope": "Off by default. Enroll once for this account across trusted devices. Offline devices receive changes only after reconnecting; this does not protect every sensitive action.",
     "on": "Enabled locally",
     "off": "Off",
     "failed": "Unable to complete this action. If confirmation failed, restart setup with a new code.",
     "pending": "Saved locally. Account synchronization is pending; retry publication.",
-    "seed": "Manual authenticator setup key",
-    "recovery": "Save these single-use recovery codes securely. They are shown only during setup.",
+    "seed": "Can’t scan? Enter a setup key instead",
+    "recovery": "If you lose access to your authenticator, you can sign in with one of these recovery codes. Save them somewhere private. Each works once.",
     "ack": "I have saved my recovery codes.",
     "code": "Authenticator code or recovery code",
     "confirm": "Confirm enrollment",
     "disable": "Disable",
     "enable": "Set up",
     "required": "Enter your six-digit authenticator code or a recovery code.",
-    "invalid": "Invalid or already used code. Try a fresh code."
+    "invalid": "Invalid or already used code. Try a fresh code.",
+    "manualHelp": "In your authenticator, choose manual entry, name the account Mesh-Talk and paste the key below. If asked for a type, choose time-based (TOTP).",
+    "codeHelp": "Open the Mesh-Talk entry you just added to your authenticator. Enter the six digits it shows now. If the code changes, use the new one."
   }
 }

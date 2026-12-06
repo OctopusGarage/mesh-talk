@@ -5,16 +5,18 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
 const m = vi.hoisted(() => ({
   status: vi.fn(),
+  saveRecovery: vi.fn(),
   begin: vi.fn(),
   confirm: vi.fn(),
   disable: vi.fn(),
   cancel: vi.fn(),
   retry: vi.fn(),
   current: true,
+  owner: "alice" as string | null,
 }));
 vi.mock("@/lib/api/accountTotp", () => ({ accountTotp: m }));
 vi.mock("@/store/ownership", () => ({
-  captureRuntimeOwner: () => ({ owner: "alice", current: () => m.current }),
+  captureRuntimeOwner: () => ({ owner: m.owner, current: () => m.current }),
 }));
 vi.mock("@/store/auth", () => ({
   useAuth: (select: (s: unknown) => unknown) =>
@@ -37,6 +39,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
   m.current = true;
+  m.owner = "alice";
   await i18n.changeLanguage("en");
   host = document.createElement("div");
   document.body.append(host);
@@ -61,20 +64,35 @@ it("shows real disabled status, local QR and recovery acknowledgement, and clear
     generation: 0,
     recovery_remaining: 0,
   });
+  const recoveryCodes = Array.from({ length: 10 }, (_, i) =>
+    i.toString(16).padStart(64, "0"),
+  );
   m.begin.mockResolvedValue({
     manual_seed: "SECRET",
     otpauth_uri: "otpauth://totp/test?secret=SECRET",
-    recovery_codes: ["RECOVERY"],
+    recovery_codes: recoveryCodes,
   });
   await mount();
   await click("Set up");
   expect(host.querySelector("svg")).not.toBeNull();
-  expect(host.textContent).toContain("RECOVERY");
+  expect(host.textContent).not.toContain(recoveryCodes[0]);
+  await click("Continue");
   expect(
-    Array.from(host.querySelectorAll("button")).find(
-      (b) => b.textContent === "Confirm enrollment",
-    )!.disabled,
-  ).toBe(true);
+    Array.from(host.querySelectorAll("ul li"), (row) => row.textContent),
+  ).toEqual(recoveryCodes);
+  await click("Back");
+  expect(host.textContent).not.toContain(recoveryCodes[0]);
+  await click("Continue");
+  m.saveRecovery.mockRejectedValueOnce(new Error("private failure"));
+  await click("Download codes (.txt)");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).not.toContain("private failure");
+  m.saveRecovery.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await click("Download codes (.txt)");
+  expect(host.textContent).not.toContain("Recovery codes saved.");
+  await click("Download codes (.txt)");
+  expect(m.saveRecovery).toHaveBeenCalledWith("alice");
+  expect(host.textContent).toContain("Recovery codes saved.");
   await click("Cancel");
   expect(host.textContent).not.toContain("SECRET");
   expect(m.cancel).toHaveBeenCalledWith("alice");
@@ -112,8 +130,9 @@ async function prepareConfirmation() {
   });
   await mount();
   await click("Set up");
+  await click("Continue");
+  await click("I have saved my recovery codes.");
   await act(async () => {
-    (host.querySelector('input[type="checkbox"]') as HTMLInputElement).click();
     const input = host.querySelector(
       'input:not([type="checkbox"])',
     ) as HTMLInputElement;
@@ -129,7 +148,7 @@ it("retains enrollment after an invalid confirmation for retry", async () => {
   await prepareConfirmation();
   await click("Confirm enrollment");
   expect(m.confirm).toHaveBeenCalledWith("alice", "123456");
-  expect(host.textContent).toContain("SECRET");
+  expect(host.textContent).not.toContain("SECRET");
   expect(host.textContent).toContain("Confirm enrollment");
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
 });
@@ -184,4 +203,25 @@ it("disables only with a supplied factor and reads the resulting policy", async 
   await click("Disable");
   expect(m.disable).toHaveBeenCalledWith("alice", "RECOVERY");
   expect(host.textContent).toContain("Set up");
+});
+
+it("does not export without a current owner or report stale picker failures", async () => {
+  await prepareConfirmation();
+  await click("Back");
+  m.owner = null;
+  await click("Download codes (.txt)");
+  expect(m.saveRecovery).not.toHaveBeenCalled();
+  m.owner = "alice";
+  let reject!: (reason: Error) => void;
+  m.saveRecovery.mockReturnValueOnce(
+    new Promise((_, fail) => {
+      reject = fail;
+    }),
+  );
+  await click("Download codes (.txt)");
+  expect(m.saveRecovery).toHaveBeenCalledOnce();
+  m.current = false;
+  await act(async () => reject(new Error("retired save")));
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).not.toContain("Recovery codes saved.");
 });

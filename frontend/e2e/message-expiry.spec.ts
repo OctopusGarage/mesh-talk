@@ -1,5 +1,10 @@
 import { test, expect } from "./tauri-mock";
-import { enterChat, openBobDm, BOB } from "./helpers/session";
+import {
+  enterChat,
+  openBobDm,
+  revealComposerTools,
+  BOB,
+} from "./helpers/session";
 
 test("send-time countdown expires both directions without reopening and rejects stale history", async ({
   page,
@@ -12,8 +17,28 @@ test("send-time countdown expires both directions without reopening and rejects 
   const frozen = await page.evaluate(() => Date.now() + 1000);
   await page.clock.pauseAt(new Date(frozen));
   const expiry = page.getByTestId("composer-expiry");
-  await expect(expiry.locator("option:checked")).toHaveText("No expiry");
-  await expiry.selectOption("60000");
+  await expect(expiry).toBeHidden();
+  await revealComposerTools(page);
+  await expiry.click();
+  await expect(page.getByRole("button", { name: "No expiry" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: "1 min", exact: true }).click();
+  const summary = page.getByRole("button", {
+    name: "Expire after send · 1 min",
+  });
+  await expect(summary).toBeVisible();
+  await summary.click();
+  await expect(
+    page.getByRole("button", { name: "1 min", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "No expiry" }).click();
+  await expect(summary).toBeHidden();
+  await expect(page.getByTestId("composer-input")).toBeFocused();
+  await revealComposerTools(page);
+  await expiry.click();
+  await page.getByRole("button", { name: "1 min", exact: true }).click();
   await page.getByTestId("composer-input").fill("temporary outgoing message");
   await page.getByTestId("composer-send").click();
   const outgoing = page
@@ -58,4 +83,26 @@ test("send-time countdown expires both directions without reopening and rejects 
   await expect(
     page.getByText("temporary incoming message", { exact: true }),
   ).toHaveCount(0);
+});
+
+test("keyboard users can enter tools, dismiss expiry and continue composing", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openBobDm(page);
+  await page.getByTestId("composer-more-tools").press("Enter");
+  await expect(
+    page.locator("#composer-tools button:enabled").first(),
+  ).toBeFocused();
+  const expiry = page.getByTestId("composer-expiry");
+  await expiry.press("Enter");
+  await expect(page.getByRole("button", { name: "No expiry" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(expiry).toBeFocused();
+  await page.getByTestId("composer-emoji").press("Enter");
+  await expect(page.getByTestId("composer-emoji-tab")).toBeFocused();
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByTestId("composer-stickers")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("composer-emoji")).toBeFocused();
 });

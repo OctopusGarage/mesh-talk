@@ -17,7 +17,13 @@ Use **More → Lock now** to hide chat content while background delivery continu
 
 ## Use an authenticator app
 
-Optional account two-factor authentication (TOTP) uses a six-digit authenticator code or a recovery code when prompted. Verify your identity to start enrollment, save the recovery codes and confirm setup. Trusted linked devices receive the account policy when they synchronize; an offline device can still have the earlier policy. See the [account authentication policy](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/decisions.md#optional-account-authentication-policy-uses-private-account-access).
+Optional account two-factor authentication (TOTP) uses a six-digit authenticator code or a recovery code when prompted. To enable it:
+
+1. Start setup and verify your identity. In Ente Auth, Google Authenticator or another authenticator, add an account and scan the QR code. For manual entry, expand the setup key.
+2. Save the single-use recovery codes somewhere private. Choose **Download codes (.txt)** to select a file, or store them in your password manager. Confirm that you have saved them.
+3. Enter the current six-digit Mesh-Talk code from your authenticator and confirm enrollment. If a code expires, enter the next one.
+
+Trusted linked devices receive the account policy when they synchronize; an offline device can still have the earlier policy. See the [account authentication policy](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/decisions.md#optional-account-authentication-policy-uses-private-account-access).
 
 ## Send a message with concealed content
 

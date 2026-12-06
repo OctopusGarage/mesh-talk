@@ -1,11 +1,16 @@
 import { test, expect } from "./tauri-mock";
-import { enterChat, revealComposerAttachments } from "./helpers/session";
+import {
+  enterChat,
+  revealComposerTools,
+  revealComposerAttachments,
+} from "./helpers/session";
 
 test("protected text stays concealed in bubbles and sidebar, reveals temporarily and hides on blur", async ({
   page,
 }) => {
   await enterChat(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await revealComposerTools(page);
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-click").click();
   await page.keyboard.press("Escape");
@@ -43,6 +48,7 @@ test("verification cancellation and failure remain concealed, every reveal expir
   );
   await enterChat(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await revealComposerTools(page);
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-authenticate").click();
   await page.getByTestId("composer-input").fill("Verified private text");
@@ -83,6 +89,7 @@ test("protected composer and concealed bubble fit a narrow conversation", async 
   await page.setViewportSize({ width: 760, height: 520 });
   await enterChat(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await revealComposerTools(page);
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-click").click();
   await revealComposerAttachments(page);
@@ -133,6 +140,7 @@ test("keeps a protected draft's mode when switching conversations and returning"
 }) => {
   await enterChat(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await revealComposerTools(page);
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-click").click();
   await page
@@ -158,6 +166,7 @@ test("clears accepted protected draft after navigation away and remount before s
 }) => {
   await enterChat(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await revealComposerTools(page);
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-click").click();
   await page.getByTestId("composer-input").fill("Deferred protected draft");
@@ -195,6 +204,7 @@ test("protected pasted image reveals through a local revocable URL and expires w
 }) => {
   await enterChat(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await revealComposerTools(page);
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-click").click();
   await page.evaluate(() => {
@@ -281,6 +291,7 @@ test("protected text and images are excluded from Favorites menus and selection 
   await enterChat(page);
   await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
   const selectProtection = async () => {
+    await revealComposerTools(page);
     await page.getByTestId("composer-protection").click();
     await page.getByTestId("composer-protection-click").click();
   };
@@ -364,6 +375,7 @@ test("protected draft reload preserves verification mode and conceals its sideba
   const bob = page.getByTestId("conversation-row-acc_bob_bbbb2222");
   const carol = page.getByTestId("conversation-row-acc_carol_cccc3333");
   await bob.click();
+  await revealComposerTools(page);
   await page.getByTestId("composer-protection").click();
   await page.getByTestId("composer-protection-authenticate").click();
   await page.getByTestId("composer-input").fill("Secret retained draft");

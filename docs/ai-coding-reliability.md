@@ -1034,6 +1034,8 @@ and advances activation before releasing it.
 
 ### Pending demand and unavailable dependencies
 
+An open settings dialog waits for the chat store’s startup outcome before its first account-scoped read. Readiness wakes the view once. Failed startup retains error recovery, and closing the dialog invalidates outstanding reads. The [settings controller tests](../frontend/src/features/chat/settings/useSettingsController.test.ts) cover opening during startup and recovery after failure.
+
 Separate remembered routes, fresh availability and synchronization demand. A
 certificate or cached endpoint permits neither an assumption of online presence
 nor endless bulk retries. Scope private authenticated availability to the exact

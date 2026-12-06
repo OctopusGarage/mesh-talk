@@ -944,7 +944,7 @@ test("linked-device channel history waits for copy confirmation before showing a
   await expect(
     bubble.getByRole("button", { name: "Last confirmed: 1 member copy" }),
   ).toBeVisible();
-  await expect(bubble.locator("[data-status-count]")).toHaveText("1");
+  await expect(bubble.locator("[data-status-count]")).toHaveCount(0);
   await expect(bubble.getByTestId("message-status")).toHaveCount(0);
   await expect(bubble.locator("[data-delivery]")).toHaveCount(0);
 });

@@ -406,6 +406,7 @@ pub fn run_tauri_configured(
                 commands::login,
                 account_security::account_totp_status,
                 account_security::account_totp_begin,
+                account_security::account_totp_save_recovery,
                 account_security::account_totp_confirm,
                 account_security::account_totp_disable,
                 account_security::account_totp_cancel,

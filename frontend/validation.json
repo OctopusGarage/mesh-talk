@@ -69,6 +69,28 @@
       ]
     },
     {
+      "id": "frontend-desktop-license-notices",
+      "paths": [
+        "frontend/src/features/chat/LegalNotices.tsx",
+        "frontend/src/features/chat/AboutDialog.tsx",
+        "frontend/src/features/chat/AboutDialog.test.ts",
+        "frontend/scripts/desktop-notices.mjs",
+        "frontend/scripts/notices/",
+        "frontend/src/assets/fonts/artwork-sources.txt"
+      ],
+      "frontend": ["src/features/chat/AboutDialog.test.ts"],
+      "capability": {
+        "summary": "Show offline licenses and artwork sources from the current desktop build on demand.",
+        "guide": "docs/module-boundaries.md#desktop-license-notices",
+        "invariants": [
+          {
+            "name": "Opening About does not read notices. The local catalog contains license text for the shipped module and target dependency graph.",
+            "reference": "docs/module-boundaries.md#desktop-license-notices"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-windows-country-flags",
       "paths": [
         "frontend/src/features/chat/AboutDialog.tsx",
@@ -76,6 +98,7 @@
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"
@@ -3106,7 +3129,7 @@
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Optional account TOTP enrollment and login with session-local secrets and explicit publication retry.",
+        "summary": "Guided account TOTP enrollment with authenticator setup, user-selected recovery-code export, confirmation, and explicit publication retry.",
         "guide": "SECURITY.md#optional-account-two-factor-authentication",
         "invariants": [
           {
@@ -3127,6 +3150,7 @@
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"

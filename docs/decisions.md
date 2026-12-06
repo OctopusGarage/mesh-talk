@@ -3,6 +3,29 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Centralize desktop license notices
+
+Keep one secondary entry in About for the project license, shipped component
+licenses and artwork sources. Bundle the notices locally for each target and
+expand individual texts on demand. The [desktop notices contract](module-boundaries.md#desktop-license-notices)
+owns generation, display and verification.
+
+## Maintain the Windows flag font with the client
+
+Keep the 261 supported flag sequences in a project-maintained color font.
+Edit the local vector master and rebuild the WOFF2 offline. Preserve Unicode
+in all chat surfaces and continue using native fonts on other platforms.
+The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
+owns selection, provenance and acceptance.
+
+## Keep ordinary chat composition compact
+
+Use the composer’s existing tools control for protected messages and expiry.
+Show active choices beside the draft so they can be reviewed before sending.
+Expose confirmed member copy counts in the group message’s status details.
+The [channel guide](help/topics/channels.md#understand-message-copy-status)
+describes member and post-office custody.
+
 ## Reuse desktop Chromium evidence after verified squash merges
 
 Keep a main push acceptance gate. A recent, successful full PR UI run may supply

@@ -10,7 +10,7 @@ abd = "abd"
 # "seeked" is the HTMLMediaElement DOM event name (video poster capture in mediaFile.tsx);
 # typos wants "sought", but it's a Web API identifier, not prose.
 seeked = "seeked"
-# The city-photo credit names the photographer's site, foto-tw.de.
+# Localized desktop notification labels use "Foto" in Spanish and Portuguese.
 foto = "foto"
 # Spanish client-relative presence wording is asserted outside the locale catalogs.
 cliente = "cliente"
@@ -24,6 +24,14 @@ paeth = "paeth"
 [type.swift.extend-identifiers]
 # CoreBluetooth's CBAttributePermissions.writeable is the SDK's API spelling.
 writeable = "writeable"
+
+[type.flag-inventory]
+extend-glob = ["flags.svg", "country-flags.spec.ts"]
+
+[type.flag-inventory.extend-identifiers]
+# ISO 3166-1 codes for Bosnia and Herzegovina and the Faroe Islands.
+BA = "BA"
+FO = "FO"
 
 [type.changelog]
 extend-glob = ["CHANGELOG.md"]
