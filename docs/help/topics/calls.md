@@ -49,7 +49,7 @@ that site. **Share my connection** allows this device to carry other members'
 tracks for this meeting. A device can send its own voice directly without this
 permission. New listeners must be accepted group members. Leaving, disabling
 calls, or locking the session releases its audio resources. See
-[site configuration](../../post-office-federation.md#distribute-conference-audio-at-a-site).
+[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/7320bfd01e55d8faddd62fa1929ea7094fc441a2/docs/post-office-federation.md#distribute-conference-audio-at-a-site).
 
 In a compatible meeting, up to four devices use WebRTC. Each device
 establishes a separate audio connection to each other participant and plays their
