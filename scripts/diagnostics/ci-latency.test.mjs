@@ -108,7 +108,7 @@ test("docs eligibility is recomputed locally and never fabricates provider or te
   assert.match(action, /scripts\/ci\/docs-scope\.mjs --expected-full "\$EXPECTED_FULL" --upstream-result "\$UPSTREAM_RESULT"/u);
   assert.match(action, /working-directory: \$\{\{ github.workspace \}\}/u);
   assert.doesNotMatch(action, /continue-on-error|checks: write|statuses: write|npm ci|rust-cache/u);
-  const empty = step(read("ci.yml"), "Report documentation-only coverage through Codecov");
+  const empty = step(read("ci.yml"), "Report scoped non-product changes through Codecov");
   assert.match(empty, /steps\.scope\.outputs\.full == 'false'/u);
   assert.match(empty, /run_command: empty-upload/u);
   assert.match(empty, /version: v11\.3\.2/u);

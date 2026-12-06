@@ -3,6 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Scope scanner configuration acceptance on pull requests
+
+Use the exact PR merge delta to select scanner acceptance for an isolated
+configuration edit. Main keeps its full-history scan and release evidence.
+The [CI maintenance guide](ci-maintenance.md) owns eligibility and fallback.
+
 ## Centralize desktop license notices
 
 Keep one secondary entry in About for the project license, shipped component

@@ -524,7 +524,7 @@ omitting those OSes.
 
 ## Documentation-only PR scope
 
-The [scope owner](../scripts/ci/docs-scope.mjs) permits a fast path only for
+The [scope owner](../scripts/ci/docs-scope.mjs) permits a documentation fast path for
 same-repository PRs targeting `main` whose exact tested merge changes ordinary
 README or documentation prose. It reads the NUL-delimited Git delta, including
 file modes, and reuses the validation contracts to exclude owned inputs and
@@ -558,6 +558,13 @@ source or failed output publication cannot authorize skipped work. The real Git
 fixtures retain positive depth-two and negative missing-history, mode, authority,
 fork and mixed-change controls. Run these and the workflow policy locally before
 publication, then qualify actual required names and skipped work in a real docs PR.
+
+A same-repository main-target PR that only modifies the existing regular
+`.gitleaks.toml` selects scanner acceptance. The pinned full-history scanner
+must still detect a generated credential in the historical STUN fixture path.
+The scoped candidate retains source ownership, hygiene, CodeQL and real scan
+checks. Product coverage uses the provider's empty-upload path. A mixed delta,
+fork, deletion, addition or mode change selects full verification.
 
 Every main push, merge group, schedule and manual run retains full verification.
 Release acceptance binds checks to the latest successful trusted main-push run

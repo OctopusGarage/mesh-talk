@@ -8,7 +8,7 @@
 
 ## Desktop Chromium reuse
 
-A same-repository PR can supply its 16 macOS and four Windows Chromium shards after a single squash merge. The verifier checks the PR number, latest successful UI workflow, full-candidate checkout, ordered base and head parents, identical Git tree, and retained Chromium report. Evidence expires after 24 hours. Missing, ambiguous or unavailable evidence selects fresh tests. PRs, merge groups, scheduled runs and manual runs continue through normal scope selection.
+A same-repository PR can supply its 16 macOS and four Windows Chromium shards after a single squash merge. The verifier checks the PR number, latest successful UI workflow, full-candidate checkout, ordered base and head parents, identical Git tree, and retained Chromium report. If the latest PR workflow is still finishing, the verifier checks the same run and attempt up to three more times at 15-second intervals. A replacement or unsuccessful run selects fresh desktop tests. Evidence expires after 24 hours. Missing, ambiguous or unavailable evidence selects fresh tests. PRs, merge groups, scheduled runs and manual runs continue through normal scope selection.
 
 The repository Actions variable `DESKTOP_UI_REUSE` controls rollout. Its default records eligibility while running both sets. Compare the linked PR report with the fresh main results before setting it to `enabled`. Set it to `off` to force fresh execution without a lookup. Investigate any divergent result before enabling or expanding reuse. A manual UI dispatch runs fresh tests for diagnosis. Release eligibility remains tied to the main push workflow.
 

@@ -26,8 +26,8 @@ function fixture() {
     [`git/commits/${candidate}`, commit],
     ["actions/runs/42/artifacts?name=chromium-portable-validated-1", { total_count: 1, artifacts: [artifact] }],
   ]);
-  return { pr, run, receipt, jobs, commit, artifact, resolve: () => findEvidence({ repo, before, after, now,
-    read: path => { assert.ok(api.has(path), path); return api.get(path); } }) };
+  return { pr, run, receipt, jobs, commit, artifact, resolve: (sleep) => findEvidence({ sleep, repo, before, after, now: () => now,
+    read: path => { assert.ok(api.has(path), path); return structuredClone(api.get(path)); } }) };
 }
 test("same-tree squash retains the PR run and the actual collector attempt", async () => {
   assert.equal(await fixture().resolve(), `https://github.com/${repo}/actions/runs/42/attempts/2`);
@@ -54,3 +54,30 @@ for (const [reason, invalidate] of Object.entries({
     await assert.rejects(f.resolve());
   });
 }
+
+test("allows a finishing PR workflow to settle before validating its evidence", async () => {
+  const f = fixture();
+  f.run.status = "in_progress";
+  const waits = [];
+  await f.resolve(async ms => {
+    waits.push(ms);
+    f.run.status = "completed";
+  });
+  assert.deepEqual(waits, [15000]);
+});
+test("an unfinished workflow exhausts its bounded wait and selects fresh tests", async () => {
+  const f = fixture();
+  f.run.status = "in_progress";
+  const waits = [];
+  await assert.rejects(f.resolve(async ms => { waits.push(ms); }), /not successful/);
+  assert.deepEqual(waits, [15000, 15000, 15000]);
+});
+
+test("a different workflow attempt cannot complete the original wait", async () => {
+  const f = fixture();
+  f.run.status = "in_progress";
+  await assert.rejects(f.resolve(async () => {
+    f.run.run_attempt++;
+    f.run.status = "completed";
+  }), /replaced/);
+});
