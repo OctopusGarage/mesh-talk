@@ -88,6 +88,29 @@ async fn udp_one_upload_serves_two_sites_and_revokes_one_listener() {
 }
 
 #[tokio::test]
+async fn site_selects_a_separate_udp_endpoint_for_its_upstream() {
+    let source = relay().await;
+    let site = relay().await;
+    let key = source.subscribe().unwrap();
+    site.attach_upstream(source.local_addr(), key.clone())
+        .await
+        .unwrap();
+    let observed = || {
+        source.track.lock().unwrap().subscribers[&key.selector()]
+            .endpoint
+            .unwrap()
+    };
+    let upstream_endpoint = observed();
+    assert_ne!(upstream_endpoint, site.local_addr());
+    site.attach_upstream(source.local_addr(), key.clone())
+        .await
+        .unwrap();
+    assert_eq!(observed(), upstream_endpoint);
+    site.shutdown().await;
+    assert!(UdpSocket::bind(upstream_endpoint).await.is_ok());
+}
+
+#[tokio::test]
 async fn unauthorized_sender_and_replayed_binding_cannot_redirect_audio() {
     let relay = relay().await;
     let key = relay.subscribe().unwrap();

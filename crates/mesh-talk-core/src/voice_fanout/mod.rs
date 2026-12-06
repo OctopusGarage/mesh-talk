@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{
     net::UdpSocket,
-    sync::{Semaphore, watch},
+    sync::{Semaphore, oneshot, watch},
     task::JoinHandle,
     time::Instant,
 };
@@ -34,6 +34,7 @@ struct Subscriber {
     challenge: Option<(SocketAddr, [u8; 16], Instant)>,
 }
 struct Upstream {
+    socket: Arc<UdpSocket>,
     addr: SocketAddr,
     key: Capability,
     ready: watch::Sender<bool>,
@@ -43,6 +44,7 @@ struct Track {
     publisher: Capability,
     publisher_enabled: bool,
     upstream: Option<Upstream>,
+    install_uplink: Option<oneshot::Sender<Arc<UdpSocket>>>,
     subscribers: HashMap<[u8; 16], Subscriber>,
     sequences: SequenceWindow,
     window: Instant,
@@ -76,11 +78,13 @@ impl FanoutRelay {
         let address = socket.local_addr()?;
         let weak = Arc::downgrade(&socket);
         let deadline = Instant::now() + lease;
+        let (install_uplink, mut uplink_rx) = oneshot::channel::<Arc<UdpSocket>>();
         let track = Arc::new(Mutex::new(Track {
             closed: false,
             publisher: Capability::random(),
             publisher_enabled: true,
             upstream: None,
+            install_uplink: Some(install_uplink),
             subscribers: HashMap::new(),
             sequences: SequenceWindow::default(),
             window: Instant::now(),
@@ -92,13 +96,26 @@ impl FanoutRelay {
         let worker = tokio::spawn(async move {
             let _permit = permit;
             let mut packet = [0; wire::MAX_PACKET + 1];
+            let mut upstream_packet = [0; wire::MAX_PACKET + 1];
+            let mut uplink: Option<Arc<UdpSocket>> = None;
+            let expiry = tokio::time::sleep_until(deadline);
+            tokio::pin!(expiry);
             loop {
-                let result = tokio::time::timeout_at(deadline, socket.recv_from(&mut packet)).await;
+                let (result, from_upstream) = tokio::select! {
+                    _ = &mut expiry => break,
+                    installed = &mut uplink_rx, if uplink.is_none() => {
+                        let Ok(socket) = installed else { break };
+                        uplink = Some(socket);
+                        continue;
+                    }
+                    r = socket.recv_from(&mut packet) => (r, false),
+                    r = async { uplink.as_ref().expect("installed uplink").recv_from(&mut upstream_packet).await }, if uplink.is_some() => (r, true),
+                };
                 let (n, source) = match result {
-                    Ok(Ok(received)) => received,
+                    Ok(received) => received,
                     // A peer's ICMP response or oversized datagram on Windows
                     // affects that single datagram, not the track's socket.
-                    Ok(Err(error))
+                    Err(error)
                         if matches!(
                             error.kind(),
                             io::ErrorKind::ConnectionRefused
@@ -116,10 +133,16 @@ impl FanoutRelay {
                 if Instant::now() >= deadline {
                     break;
                 }
-                active
-                    .lock()
-                    .expect("track lock")
-                    .handle(&socket, source, &packet[..n]);
+                active.lock().expect("track lock").handle(
+                    &socket,
+                    source,
+                    if from_upstream {
+                        &upstream_packet[..n]
+                    } else {
+                        &packet[..n]
+                    },
+                    from_upstream,
+                );
             }
             // Expired owners may still be referenced by the control plane.
             // Release downstream grants and wake pending attaches immediately.
@@ -179,12 +202,25 @@ impl FanoutRelay {
         addr: SocketAddr,
         subscriber: Capability,
     ) -> io::Result<()> {
-        let mut ready = {
+        // The downstream listener may be bound to a LAN interface while the
+        // upstream is reachable only through a VPN or another interface.
+        let any = if addr.is_ipv4() {
+            "0.0.0.0:0"
+        } else {
+            "[::]:0"
+        };
+        let candidate = Arc::new(UdpSocket::bind(any).await?);
+        candidate.connect(addr).await?;
+        let (socket, mut ready) = {
             let mut track = self.track.lock().expect("track lock");
             if track.closed || addr == self.address || Instant::now() >= self.deadline {
                 return Err(unavailable());
             }
+            if let Some(sender) = track.install_uplink.take() {
+                sender.send(candidate.clone()).map_err(|_| unavailable())?;
+            }
             let upstream = track.upstream.get_or_insert_with(|| Upstream {
+                socket: candidate,
                 addr,
                 key: subscriber.clone(),
                 ready: watch::channel(false).0,
@@ -192,16 +228,14 @@ impl FanoutRelay {
             if upstream.addr != addr || upstream.key != subscriber {
                 return Err(unavailable());
             }
-            upstream.ready.subscribe()
+            (upstream.socket.clone(), upstream.ready.subscribe())
         };
         let deadline = self.deadline.min(Instant::now() + Duration::from_secs(3));
         let request = bind_request(&subscriber);
         while !*ready.borrow_and_update() {
-            let socket = self.socket.upgrade().ok_or_else(unavailable)?;
-            tokio::time::timeout_at(deadline, socket.send_to(&request, addr))
+            tokio::time::timeout_at(deadline, socket.send(&request))
                 .await
                 .map_err(|_| unavailable())??;
-            drop(socket);
             let retry = deadline.min(Instant::now() + Duration::from_millis(250));
             if let Ok(changed) = tokio::time::timeout_at(retry, ready.changed()).await {
                 changed.map_err(|_| unavailable())?;
@@ -230,7 +264,13 @@ impl Drop for FanoutRelay {
 }
 
 impl Track {
-    fn handle(&mut self, socket: &UdpSocket, source: SocketAddr, packet: &[u8]) {
+    fn handle(
+        &mut self,
+        socket: &UdpSocket,
+        source: SocketAddr,
+        packet: &[u8],
+        from_upstream: bool,
+    ) {
         if self.closed {
             return;
         }
@@ -243,7 +283,7 @@ impl Track {
             self.media_count = 0;
             self.binding_count = 0;
         }
-        if kind == wire::PROBE {
+        if !from_upstream && kind == wire::PROBE {
             if self.binding_count >= 256 {
                 return;
             }
@@ -264,7 +304,7 @@ impl Track {
             }
             return;
         }
-        if matches!(kind, wire::BIND | wire::RESPONSE) {
+        if !from_upstream && matches!(kind, wire::BIND | wire::RESPONSE) {
             if self.binding_count >= 256 {
                 return;
             }
@@ -276,13 +316,13 @@ impl Track {
             return;
         }
         let data = if let Some(up) = &self.upstream {
-            if source != up.addr {
+            if !from_upstream || source != up.addr {
                 return;
             }
             match kind {
                 wire::CHALLENGE => {
                     if let Some(response) = bind_response(&up.key, packet) {
-                        let _ = socket.try_send_to(&response, source);
+                        let _ = up.socket.try_send(&response);
                     }
                     return;
                 }

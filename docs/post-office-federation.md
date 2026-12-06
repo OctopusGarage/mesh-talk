@@ -525,6 +525,10 @@ UDP address and the enrolled client's Noise device ID.
 ```
 
 The UDP bind address must be reachable by the receiving site or clients.
+A cascading track uses one additional connected UDP socket for its upstream.
+The operating system selects its outbound interface independently of the downstream
+bind address. The same track worker serves both sockets and releases them when
+its lease ends.
 For 1:1 NAT, set the optional `advertise_ip` to the public address and preserve the allocated port. Permit the allocated UDP ports between the relevant peers. The upstream IP
 list authorizes site-to-site subscriptions. Enrollment authorizes allocation
 through the office's Noise control session. The office never receives the
