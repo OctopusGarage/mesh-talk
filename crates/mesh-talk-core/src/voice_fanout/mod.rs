@@ -211,6 +211,7 @@ impl FanoutRelay {
         };
         let candidate = Arc::new(UdpSocket::bind(any).await?);
         candidate.connect(addr).await?;
+        verify_endpoint(&candidate, &subscriber).await?;
         let (socket, mut ready) = {
             let mut track = self.track.lock().expect("track lock");
             if track.closed || addr == self.address || Instant::now() >= self.deadline {

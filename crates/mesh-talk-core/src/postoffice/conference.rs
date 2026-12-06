@@ -40,9 +40,6 @@ pub(crate) async fn allocate(
     let relay = FanoutRelay::bind(SocketAddr::new(bind, 0), LEASE).await?;
     if let Some((addr, key)) = request.upstream {
         let key = Capability(key);
-        let probe = tokio::net::UdpSocket::bind(SocketAddr::new(bind, 0)).await?;
-        probe.connect(addr).await?;
-        crate::voice_fanout::verify_endpoint(&probe, &key).await?;
         relay.attach_upstream(addr, key).await?;
     }
     let allocation = Allocation {
@@ -155,5 +152,35 @@ impl Service {
         let _ = tokio::time::timeout(LEASE, channel.recv()).await;
         relay.shutdown().await;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn conference_allocation_verifies_an_ipv6_upstream_from_an_ipv4_site() {
+        let (source, root) = allocate(
+            std::net::Ipv6Addr::LOCALHOST.into(),
+            Request {
+                listeners: 1,
+                upstream: None,
+            },
+        )
+        .await
+        .unwrap();
+        let (site, downstream) = allocate(
+            std::net::Ipv4Addr::LOCALHOST.into(),
+            Request {
+                listeners: 1,
+                upstream: Some((root.addr, root.listeners[0])),
+            },
+        )
+        .await
+        .unwrap();
+        assert!(downstream.addr.is_ipv4());
+        site.shutdown().await;
+        source.shutdown().await;
     }
 }
