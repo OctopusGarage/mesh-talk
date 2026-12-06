@@ -228,7 +228,6 @@ jobs:
     name: Observe recent main ASan comparisons
     if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -243,4 +242,4 @@ jobs:
       - name: Compare retained PR evidence with independent main executions
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/asan-reuse-audit.mjs >> "$GITHUB_STEP_SUMMARY"
+        run: timeout 5m node scripts/ci/asan-reuse-audit.mjs >> "$GITHUB_STEP_SUMMARY"
