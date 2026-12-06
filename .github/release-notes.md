@@ -20,6 +20,17 @@ On Mac, choose Apple Silicon for M-series chips or Intel for older Intel-based M
 
 Each platform has one desktop package. The app starts without optional avatar, theme, or sticker packs and retains light, dark, and OLED themes. Install packs from the marketplace or a local ZIP. Upgrading preserves packs already installed on the device.
 
+### Install or update with AI
+
+Copy this prompt into an AI assistant that can run commands on your computer.
+
+```text
+Install Mesh Talk __TAG__ on this computer, or update my existing installation to that version. Use the official release page:
+https://github.com/__REPOSITORY__/releases/tag/__TAG__
+
+Detect my OS, CPU architecture, and installed version. If this version is already installed, confirm it and stop. Ask before downgrading. Use the matching desktop package and follow the page’s verification and installation steps. Preserve my account and data, and confirm the installed version when finished.
+```
+
 __RELEASE_HIGHLIGHTS__
 
 ### Installation

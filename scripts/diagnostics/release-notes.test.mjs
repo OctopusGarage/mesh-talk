@@ -40,6 +40,12 @@ for (const nightly of [false, true]) {
       nightly,
       changelog,
     });
+    const prompt = notes.match(
+      /^### Install or update with AI\n\n[^\n]+\n\n```text\n([\s\S]*?)\n```$/m,
+    )?.[1];
+    assert.ok(prompt, "include a copyable installation prompt");
+    assert.ok(prompt.includes(`Install Mesh Talk ${tag} on this computer`));
+    assert.ok(prompt.split("\n").includes(`https://github.com/${source.repository}/releases/tag/${tag}`));
     const firstRun = notes.split("### First run (unsigned app)\n")[1]?.split("### Using it")[0];
     assert.ok(firstRun, "include first-run guidance in the rendered release");
     assert.match(firstRun, /Verifying your download[\s\S]*Open Anyway/);
