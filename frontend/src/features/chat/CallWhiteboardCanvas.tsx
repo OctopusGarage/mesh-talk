@@ -26,6 +26,45 @@ const viewBox = `0 0 ${WHITEBOARD_WIDTH} ${WHITEBOARD_HEIGHT}`;
 const tools = { pen: Pen, arrow: ArrowUpRight, text: Type } as const;
 type Tool = keyof typeof tools;
 
+// Keep the same geometry in the live picture and its exported SVG clone.
+function fitLabel(label: SVGTextElement, anchor: WhiteboardPoint) {
+  label.setAttribute("x", String(anchor.x));
+  label.setAttribute("y", String(anchor.y));
+  label.removeAttribute("textLength");
+  let bounds = label.getBBox();
+  // A collapsed board can receive marks before its SVG has a layout box.
+  if (!bounds.width) {
+    const context = label.ownerDocument
+      .createElement("canvas")
+      .getContext("2d");
+    if (!context) return;
+    context.font = "32px sans-serif";
+    bounds = new DOMRect(
+      anchor.x,
+      anchor.y,
+      context.measureText(label.textContent ?? "").width,
+      40,
+    );
+  }
+  const inset = 8;
+  const available = WHITEBOARD_WIDTH - 2 * inset;
+  if (bounds.width > available) {
+    label.setAttribute("textLength", String(available));
+    label.setAttribute("lengthAdjust", "spacingAndGlyphs");
+  }
+  const width = Math.min(bounds.width, available);
+  const x = Math.max(
+    inset,
+    Math.min(bounds.x, WHITEBOARD_WIDTH - inset - width),
+  );
+  const y = Math.max(
+    inset,
+    Math.min(bounds.y, WHITEBOARD_HEIGHT - inset - bounds.height),
+  );
+  label.setAttribute("x", String(anchor.x + x - bounds.x));
+  label.setAttribute("y", String(anchor.y + y - bounds.y));
+}
+
 const Mark = memo(function Mark({ drawing }: { drawing: WhiteboardDrawing }) {
   const { points, color, width, kind } = drawing;
   const [a, b] = points;
@@ -33,6 +72,9 @@ const Mark = memo(function Mark({ drawing }: { drawing: WhiteboardDrawing }) {
   if (kind === "text")
     return (
       <text
+        ref={(label) => {
+          if (label?.getBBox) fitLabel(label, a);
+        }}
         x={a.x}
         y={a.y}
         dominantBaseline="hanging"

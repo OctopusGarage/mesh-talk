@@ -52,5 +52,5 @@ const total = [...coverable].reduce(
   0,
 );
 console.log(
-  `Browser coverage: ${reports} cases, ${covered}/${total} coverable lines`,
+  `Browser coverage: ${reports} page reports, ${covered}/${total} coverable lines`,
 );

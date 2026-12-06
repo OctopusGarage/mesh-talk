@@ -252,14 +252,15 @@ export const useAuth = create<AuthState>((set, get) => ({
     // The unread badge belongs to the signed-in session. ChatApp unmounts at this
     // point, so its unread-count effect cannot clear the OS badge on its own.
     if (owner) void chat.setBadge(0, owner).catch(() => {});
+    let logoutError: string | null = null;
     try {
       await auth.logout();
-    } catch {
-      // ignore — we clear the local session regardless
+    } catch (e) {
+      logoutError = errMsg(e);
     }
     // Native logout already serializes exact-original-owner remembered-secret cleanup.
     // No ownerless post-retirement cleanup or state mutation may target a newer login.
     if (get().generation === generation && get().operation === operation)
-      set({ loggingOut: false });
+      set({ loggingOut: false, error: logoutError });
   },
 }));

@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 
+import { collectPageCoverage } from "./helpers/browser-coverage";
 import { prepareCallMedia } from "./helpers/call-media-harness";
 
 // Production call engine and real Chromium capture/ICE/DTLS-SRTP. The backend
@@ -98,6 +99,7 @@ for (const scenario of [
     });
     const a = await contextA.newPage();
     const b = await contextB.newPage();
+    const coverage = await Promise.all([a, b].map(collectPageCoverage));
     let releaseAnswer = () => {};
     let answerDelay: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -418,7 +420,8 @@ for (const scenario of [
           .getByRole("textbox", { name: "Text to place on the board" })
           .fill("Keyboard label");
         await b.keyboard.press("Enter");
-        await b.keyboard.press("ArrowDown");
+        for (let i = 0; i < 13; i++) await b.keyboard.press("Shift+ArrowRight");
+        for (let i = 0; i < 8; i++) await b.keyboard.press("Shift+ArrowDown");
         await b.keyboard.press("Enter");
         await expect(a.getByTestId("whiteboard-object")).toHaveCount(2);
         await a.getByText("Marks by author", { exact: false }).click();
@@ -436,6 +439,10 @@ for (const scenario of [
               )!
               .getBBox();
             return (
+              text.x + text.width <=
+                (svg as unknown as SVGSVGElement).viewBox.baseVal.width &&
+              text.y + text.height <=
+                (svg as unknown as SVGSVGElement).viewBox.baseVal.height &&
               outline.x < text.x &&
               outline.y < text.y &&
               outline.x + outline.width > text.x + text.width &&
@@ -609,7 +616,11 @@ for (const scenario of [
       releaseAnswer();
       if ("deferredIce" in scenario)
         await b.evaluate(() => window.__callIceGate?.release()).catch(() => {});
-      await Promise.all([contextA.close(), contextB.close()]);
+      try {
+        await Promise.all(coverage.map((finish) => finish()));
+      } finally {
+        await Promise.all([contextA.close(), contextB.close()]);
+      }
     }
   });
 }
@@ -623,10 +634,12 @@ test("two group members join from the controls, play audio both ways and end the
   const contexts = await Promise.all(
     ids.map(() => browser.newContext({ permissions: ["microphone"] })),
   );
+  const coverage: Array<() => Promise<void>> = [];
   try {
     const pages = await Promise.all(
       contexts.map((context) => context.newPage()),
     );
+    coverage.push(...(await Promise.all(pages.map(collectPageCoverage))));
     for (const [index, page] of pages.entries()) {
       const peer = 1 - index;
       await page.exposeFunction(
@@ -708,7 +721,11 @@ test("two group members join from the controls, play audio both ways and end the
       await expect(page.locator("audio")).toHaveCount(0);
     }
   } finally {
-    await Promise.all(contexts.map((context) => context.close()));
+    try {
+      await Promise.all(coverage.map((finish) => finish()));
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
+    }
   }
 });
 

@@ -1209,7 +1209,10 @@
     },
     {
       "id": "frontend-browser-fixture",
-      "paths": ["frontend/e2e/tauri-mock.ts"],
+      "paths": [
+        "frontend/e2e/tauri-mock.ts",
+        "frontend/e2e/helpers/browser-coverage.ts"
+      ],
       "frontend": ["src/lib/events.test.ts", "src/store/chat.test.ts"],
       "escalation": [
         "Shared mocked IPC changes require affected browser scenarios; mocks do not prove native transport or persistent cleanup."

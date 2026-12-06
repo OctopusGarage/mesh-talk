@@ -39,14 +39,19 @@ when a password is present. Use **Show password** to check your entry. Password
 requirements remain visible below the creation field.
 
 **Stay signed in** is available when creating an account and when signing in.
-It saves the login credential in the operating system credential store (macOS
-Keychain on a Mac). It does not create a passkey or promise iCloud/Passwords app
-sync. Closing and reopening the app can resume a saved login; explicit sign-out
-removes it. Locking the running app is separate: on macOS, use Touch ID or the
+On macOS, Mesh-Talk saves the login in Keychain when startup verification is on.
+With startup verification off,
+Mesh-Talk keeps the saved login in private files under your macOS user account.
+That login cannot be viewed in Keychain Access. Windows and Linux use the
+operating system credential store. It does not create a passkey or promise iCloud/Passwords app
+sync. Closing and reopening the app can resume a saved login. Signing out
+removes it. If Mesh-Talk cannot confirm removal, the sign-in screen tells you
+to sign in and retry signing out before leaving the device. To unlock the running
+app on macOS, use Touch ID or the
 Mac login password to unlock it.
 
 After creating an account, the account-protection notice reports whether login
-credentials were saved. Saving must succeed in both the credential store and
+credentials were saved. Saving must succeed in both the selected credential provider and
 local resume metadata before the app reports success. A save failure does not
 block entry: keep your account password safe and choose **Retry saving login**
 once the node is ready. Retry uses the existing unlocked native session and

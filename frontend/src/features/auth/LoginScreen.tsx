@@ -395,13 +395,15 @@ export function LoginScreen() {
                     role="alert"
                     className="text-sm font-medium text-destructive"
                   >
-                    {error === "Invalid username or password"
-                      ? t("login.invalidCredentials")
-                      : error.includes("TOTP_REQUIRED")
-                        ? t("totp.required")
-                        : error.includes("TOTP_INVALID")
-                          ? t("totp.invalid")
-                          : error}
+                    {error === "SAVED_LOGIN_CLEANUP_FAILED"
+                      ? t("login.cleanupFailed")
+                      : error === "Invalid username or password"
+                        ? t("login.invalidCredentials")
+                        : error.includes("TOTP_REQUIRED")
+                          ? t("totp.required")
+                          : error.includes("TOTP_INVALID")
+                            ? t("totp.invalid")
+                            : error}
                   </p>
                 )}
                 {notice && (

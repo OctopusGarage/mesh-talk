@@ -706,11 +706,10 @@ fn forget_logged_out<R: tauri::Runtime>(
     handle: &tauri::AppHandle<R>,
     settings: &crate::settings::SettingsState,
     username: &str,
-) {
-    if settings.get().last_user.as_deref() == Some(username) {
-        crate::settings::record_last_user(handle, settings, None);
-    }
-    crate::session_store::clear(username);
+) -> bool {
+    let metadata_cleared = settings.get().last_user.as_deref() != Some(username)
+        || crate::settings::record_last_user(handle, settings, None);
+    crate::session_store::clear(username) && metadata_cleared
 }
 
 #[cfg(test)]
@@ -841,11 +840,12 @@ pub async fn logout<R: tauri::Runtime>(
         let captured = app_state.owner_command_captured.clone();
         let cleanup = tokio::task::spawn_blocking(move || {
             let _auth = auth;
-            forget_logged_out(&handle, &settings, &username);
+            let cleared = forget_logged_out(&handle, &settings, &username);
             #[cfg(test)]
             if let Some(entered) = captured.lock().unwrap().as_ref() {
                 let _ = entered.send("logout-published");
             }
+            cleared
         });
         (result, ticket, cleanup)
     };
@@ -870,9 +870,12 @@ pub async fn logout<R: tauri::Runtime>(
     retirement
         .await
         .map_err(|_| CommandError::Service("Runtime retirement failed".into()))?;
-    credential_cleanup
+    let cleared = credential_cleanup
         .await
         .map_err(|_| CommandError::Service("Saved-login cleanup worker stopped".into()))?;
+    if !cleared {
+        return Err(CommandError::Io("SAVED_LOGIN_CLEANUP_FAILED".into()));
+    }
     Ok(result)
 }
 
@@ -1642,6 +1645,17 @@ mod tests {
         );
         assert!(crate::session_store::load(&fixture.alice).is_none());
         assert!(fixture.settings.get().last_user.is_none());
+    }
+
+    #[test]
+    fn logout_reports_removal_failure_after_retiring_the_original_session() {
+        let fixture = AuthFixture::new("logout-remove-failed");
+        crate::session_store::save(&fixture.alice, "saved");
+        crate::session_store::fail_local_clear_after_removal(&fixture.alice);
+        let error = invoke_auth(&fixture.webview, "logout", serde_json::json!({})).unwrap_err();
+        assert_eq!(error["message"], "SAVED_LOGIN_CLEANUP_FAILED");
+        assert!(fixture.app_state.session().get().is_none());
+        assert!(crate::session_store::load(&fixture.alice).is_none());
     }
 
     #[test]
