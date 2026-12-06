@@ -2539,7 +2539,10 @@ same control. The viewport unit regressions cover delayed geometry, disclosure
 reveal and insertion/resize pinning under reader intent; real browser delivery
 and media scenarios qualify the virtualizer interaction. For cold variable-height
 rows, track a shared visible message across consecutive frames in the direction
-of the wheel gesture. A constant image height alone misses reversals caused by
+of the wheel gesture. Before replacing a reading anchor on a wheel scroll,
+check that the retained row moved in the requested direction. Exercise both
+continuous input and resumption after the gesture deadline in the media-scroll
+browser suite. A constant image height alone misses reversals caused by
 the list correcting its estimate for a newly mounted offscreen row. Image layout
 acceptance must also compare the visible image bounds with its frame. Preserving
 a guessed placeholder height after dimensions arrive can hide a padding defect
