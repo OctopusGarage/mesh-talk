@@ -140,7 +140,7 @@ test("created accounts retry entry without registering or typing their password 
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
   await expect(page.getByTestId("account-protection")).toContainText(
-    "saved securely",
+    "Your login is saved on this device.",
   );
   expect(
     await page.evaluate(
