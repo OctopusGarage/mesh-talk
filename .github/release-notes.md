@@ -113,6 +113,21 @@ On macOS and Windows, the installer can trigger a publisher warning. Follow
 fails, discard the download and obtain a fresh copy from this release. For
 platform-specific launch issues, see the [troubleshooting guide](https://github.com/__REPOSITORY__/blob/__TAG__/specifications/troubleshooting_guide.md#platform-specific-issues).
 
+- **macOS:** After verifying the download, move `mesh-talk.app` to Applications
+  and try opening it. For an unidentified-developer warning, use **System
+  Settings → Privacy & Security → Open Anyway** if offered. If macOS reports
+  the verified app as “damaged”, quit the app and run this in Terminal, then
+  reopen it. The full path selects Apple's tool even if Homebrew or Conda
+  supplies another version.
+
+  ```sh
+  /usr/bin/xattr -dr com.apple.quarantine /Applications/mesh-talk.app
+  ```
+
+- **Windows:** If SmartScreen warns that the verified installer has an
+  unrecognized publisher, choose **More info → Run anyway** if your device
+  policy allows it.
+
 ### Using it
 
 Launch the app and register a username + password — your keys are generated and stored

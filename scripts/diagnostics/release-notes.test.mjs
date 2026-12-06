@@ -40,6 +40,12 @@ for (const nightly of [false, true]) {
       nightly,
       changelog,
     });
+    const firstRun = notes.split("### First run (unsigned app)\n")[1]?.split("### Using it")[0];
+    assert.ok(firstRun, "include first-run guidance in the rendered release");
+    assert.match(firstRun, /Verifying your download[\s\S]*Open Anyway/);
+    assert.ok(firstRun.includes("/usr/bin/xattr -dr com.apple.quarantine /Applications/mesh-talk.app\n"));
+    assert.match(firstRun, /SmartScreen[\s\S]*More info[\s\S]*Run anyway/);
+    assert.ok(notes.includes("chmod +x *.AppImage"));
     assert.match(notes, /mesh-talk_v0\.1\.6/);
     const downloads = notes.split("### Downloads\n")[1].split("### Installation")[0];
     const base = `https://github.com/${source.repository}/releases/download/${tag}`;

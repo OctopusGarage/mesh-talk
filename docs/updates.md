@@ -301,6 +301,12 @@ from the download table rather than finding installers among automatic-update an
 The template owner is `.github/release-notes.md`; `scripts/release/render-notes.mjs` applies
 the existing source identity and Stable/Nightly rules to every link and verification command.
 
+When correcting an installation instruction on a published release, update this
+template and the Stable/Nightly rendering tests in
+`scripts/diagnostics/release-notes.test.mjs` as part of the correction.
+GitHub release-body edits apply only to that release. Keep actionable first-run
+steps alongside the download verification instructions for both channels.
+
 The project site requests GitHub's latest Stable release metadata and presents
 its desktop ZIP packages directly. It accepts only published full releases,
 exact unsuffixed desktop archive names and matching GitHub asset URLs. Relays,
