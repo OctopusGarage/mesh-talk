@@ -28,6 +28,7 @@ import {
   verifyLayout,
   archiveProfile,
   macDebugSymbolPaths,
+  macSymbolPairs,
   validateMacEnvironment,
   collectMacRemaining,
 } from "../ci/windows-coverage.mjs";
@@ -833,4 +834,28 @@ test("partial macOS reruns select only each shard's latest successful execution"
   }
   assert.throws(() => macShardAttempts([{ jobs: [job(1, 1), job(2, 3)] }], env));
   assert.throws(() => macShardAttempts([{ jobs: [job(1, 3)] }], env));
+});
+
+test("macOS symbol generation bounds concurrency and preserves manifest order", async () => {
+  let active = 0, peak = 0;
+  const names = ["a", "b", "c", "d", "e"];
+  const result = await macSymbolPairs(names, async name => {
+    peak = Math.max(peak, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return name;
+  });
+  assert.equal(peak, 2);
+  assert.equal(active, 0);
+  assert.deepEqual(result, names);
+});
+test("a failed symbol job drains its sibling and stops admitting binaries", async () => {
+  const events = [];
+  await assert.rejects(macSymbolPairs(["fail", "sibling", "later"], async name => {
+    events.push(name);
+    if (name === "fail") throw new Error("symbol failure");
+    await new Promise(resolve => setImmediate(resolve));
+    events.push("drained");
+  }), /symbol failure/);
+  assert.deepEqual(events, ["fail", "sibling", "drained"]);
 });

@@ -111,6 +111,13 @@ python3 scripts/build-retention.py run -- bash -c \
 On Windows, place both commands in the same managed PowerShell runner, retaining
 the interactive desktop session and the configured D-drive state directory.
 
+The direct-call window sharing browser scenario uses a canvas as the selected
+window, real WebRTC media, and decoded receiver pixels. It checks fit, 1:1
+scrolling, camera restoration and capture cleanup. Native acceptance separately
+requires selecting and cancelling a real application window in each supported
+desktop picker, checking permission denial, and observing the remote content
+and capture release on two devices. Browser results leave these checks open.
+
 Native attachment evidence requires incoming manifest persistence, exact received
 bytes and a rendered ready file card without a pending progress indicator. The
 runner creates an isolated download directory and configures it through the

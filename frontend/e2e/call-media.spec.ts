@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 
+import { collectPageCoverage } from "./helpers/browser-coverage";
 import { prepareCallMedia } from "./helpers/call-media-harness";
 
 // Production call engine and real Chromium capture/ICE/DTLS-SRTP. The backend
@@ -9,6 +10,9 @@ test.use({
     args: [
       "--use-fake-device-for-media-stream",
       "--use-fake-ui-for-media-stream",
+      // Decode audio in both headless clients without competing for the host speaker.
+      "--disable-audio-output",
+      "--autoplay-policy=no-user-gesture-required",
     ],
   },
 });
@@ -50,6 +54,13 @@ for (const scenario of [
     terminalBeforeConnected: true,
   },
   { name: "voice", video: false, cameras: [true, true], remoteVideo: [0, 0] },
+  ...(["caller", "callee"] as const).map((inBandPeer) => ({
+    name: `voice with an in-band-only whiteboard ${inBandPeer}`,
+    video: false,
+    cameras: [true, true],
+    remoteVideo: [0, 0],
+    inBandPeer,
+  })),
   {
     name: "voice with a peer without whiteboard support",
     video: false,
@@ -88,10 +99,25 @@ for (const scenario of [
     });
     const a = await contextA.newPage();
     const b = await contextB.newPage();
+    const coverage = await Promise.all([a, b].map(collectPageCoverage));
     let releaseAnswer = () => {};
     let answerDelay: ReturnType<typeof setTimeout> | undefined;
     try {
       const answers: Signal[] = [];
+      if ("inBandPeer" in scenario) {
+        const peer = scenario.inBandPeer === "caller" ? a : b;
+        await peer.addInitScript(() => {
+          const create = RTCPeerConnection.prototype.createDataChannel;
+          RTCPeerConnection.prototype.createDataChannel = function (
+            label,
+            options,
+          ) {
+            if (options?.negotiated)
+              throw new DOMException("Unavailable", "NotSupportedError");
+            return create.call(this, label, options);
+          };
+        });
+      }
       if ("legacyCaller" in scenario) {
         // Old callers create a media-only SDP offer. Exercise the actual
         // Chromium negotiation and playback with that optional API absent.
@@ -317,7 +343,7 @@ for (const scenario of [
           await expect(page.getByTestId("whiteboard-invite")).toHaveCount(0);
         }
       }
-      if (scenario.name === "voice") {
+      if (scenario.name === "voice" || "inBandPeer" in scenario) {
         await a.getByTestId("whiteboard-invite").click();
         await b.getByTestId("whiteboard-accept").click();
         await Promise.all(
@@ -337,7 +363,7 @@ for (const scenario of [
         for (const page of [a, b]) {
           await expect(page.getByTestId("whiteboard-object")).toHaveCount(2);
         }
-        await a.getByRole("button", { name: "Preview PNG" }).click();
+        await a.getByRole("button", { name: "Preview & export PNG" }).click();
         const preview = a.getByRole("img", { name: "Preview PNG" });
         await expect(preview).toBeVisible();
         // Decode the exported PNG, including actual ink on both halves.
@@ -378,13 +404,60 @@ for (const scenario of [
               .playing,
           ).toBe(true);
         }
+        await a.getByRole("button", { name: "Arrow", exact: true }).click();
+        const surface = a.getByTestId("whiteboard-canvas").locator("..");
+        await surface.focus();
+        await a.keyboard.press("Enter");
+        await a.keyboard.press("Shift+ArrowRight");
+        await a.keyboard.press("Escape");
+        await expect(retainedObject).toHaveCount(0);
+        await a.keyboard.press("Enter");
+        await a.keyboard.press("Shift+ArrowRight");
+        await a.keyboard.press("Enter");
+        await expect(retainedObject).toHaveAttribute("data-kind", "arrow");
+        await b.getByRole("button", { name: "Text", exact: true }).click();
+        await b
+          .getByRole("textbox", { name: "Text to place on the board" })
+          .fill("Keyboard label");
+        await b.keyboard.press("Enter");
+        for (let i = 0; i < 13; i++) await b.keyboard.press("Shift+ArrowRight");
+        for (let i = 0; i < 8; i++) await b.keyboard.press("Shift+ArrowDown");
+        await b.keyboard.press("Enter");
+        await expect(a.getByTestId("whiteboard-object")).toHaveCount(2);
+        await a.getByText("Marks by author", { exact: false }).click();
+        await a.getByRole("button", { name: /Keyboard label/ }).click();
+        await expect(
+          a.getByRole("button", { name: /Keyboard label/ }),
+        ).toHaveAttribute("aria-pressed", "true");
+        const surroundsText = await a
+          .getByTestId("whiteboard-canvas")
+          .evaluate((svg) => {
+            const text = svg.querySelector("text")!.getBBox();
+            const outline = svg
+              .parentElement!.querySelector<SVGRectElement>(
+                "svg[aria-hidden] rect",
+              )!
+              .getBBox();
+            return (
+              text.x + text.width <=
+                (svg as unknown as SVGSVGElement).viewBox.baseVal.width &&
+              text.y + text.height <=
+                (svg as unknown as SVGSVGElement).viewBox.baseVal.height &&
+              outline.x < text.x &&
+              outline.y < text.y &&
+              outline.x + outline.width > text.x + text.width &&
+              outline.y + outline.height > text.y + text.height &&
+              !svg.querySelector("[stroke-dasharray]")
+            );
+          });
+        expect(surroundsText).toBe(true);
       }
       if (scenario.name === "video") {
         await a.evaluate(() => {
           navigator.mediaDevices.getDisplayMedia = async () => {
             const canvas = document.createElement("canvas");
-            canvas.width = 640;
-            canvas.height = 480;
+            canvas.width = 1920;
+            canvas.height = 1080;
             const context = canvas.getContext("2d")!;
             const stream = canvas.captureStream(10);
             const track =
@@ -398,6 +471,9 @@ for (const scenario of [
               context.fillStyle = alternate ? "#eb00eb" : "#ff00ff";
               alternate = !alternate;
               context.fillRect(0, 0, canvas.width, canvas.height);
+              context.fillStyle = "black";
+              context.font = "16px sans-serif";
+              context.fillText("Quarterly report", 64, 64);
               track.requestFrame();
               window.setTimeout(draw, 100);
             };
@@ -423,6 +499,55 @@ for (const scenario of [
               return red > 200 && green < 60 && blue > 200;
             });
         await expect.poll(receivesWindow).toBe(true);
+        const player = b.locator("video").first();
+        const remoteElement = await player.elementHandle();
+        const compact = await player.boundingBox();
+        const expand = b.getByRole("button", { name: "Expand video" });
+        await expand.click();
+        await expect
+          .poll(async () => (await player.boundingBox())?.width ?? 0)
+          .toBeGreaterThan(compact!.width);
+        await expect(
+          b.getByRole("button", { name: "Show my preview" }),
+        ).toBeVisible();
+        await expect.poll(receivesWindow).toBe(true);
+        await b.getByRole("button", { name: "Show my preview" }).click();
+        await expect(b.locator("video")).toHaveCount(2);
+        await b.getByRole("button", { name: "Hide my preview" }).click();
+        await expect(b.locator("video")).toHaveCount(1);
+        expect(
+          await player.evaluate(
+            (current, original) => current === original,
+            remoteElement,
+          ),
+        ).toBe(true);
+        const viewport = b.viewportSize()!;
+        await b.setViewportSize({ width: 390, height: 720 });
+        await b
+          .getByRole("button", { name: "Actual size (1:1)", exact: true })
+          .click();
+        const readingPane = b.getByRole("region", {
+          name: "Actual size (1:1)",
+        });
+        await expect
+          .poll(() =>
+            readingPane.evaluate((el) => el.scrollWidth > el.clientWidth),
+          )
+          .toBe(true);
+        await readingPane.focus();
+        await b.keyboard.press("ArrowRight");
+        await expect
+          .poll(() => readingPane.evaluate((el) => el.scrollLeft))
+          .toBeGreaterThan(0);
+        await expect(b.getByTestId("call-hangup")).toBeInViewport();
+        await b.getByRole("button", { name: "Fit to view" }).click();
+        await expect(readingPane).toHaveCount(0);
+        await b.setViewportSize(viewport);
+        await b.keyboard.press("Escape");
+        await expect(expand).toBeFocused();
+        await expect
+          .poll(async () => (await player.boundingBox())?.width)
+          .toBe(compact!.width);
         await share.click();
         await expect(a.getByText("Sharing a window")).toHaveCount(0);
         await expect
@@ -448,12 +573,54 @@ for (const scenario of [
           .poll(() => page.evaluate(() => window.__callMediaHarness.cleaned()))
           .toBe(true);
       }
+      if (scenario.name === "voice") {
+        await b.evaluate(() =>
+          window.__callMediaHarness.start("device-a", false),
+        );
+        await expect(
+          a.getByRole("button", { name: "Save previous sketch" }),
+        ).toBeVisible();
+        await a.evaluate(() => {
+          const api = (
+            window as unknown as {
+              __TAURI_INTERNALS__: {
+                invoke: (
+                  cmd: string,
+                  args: { bytes: number[] },
+                ) => Promise<unknown>;
+              };
+            }
+          ).__TAURI_INTERNALS__;
+          const original = api.invoke;
+          api.invoke = async (cmd, args) => {
+            if (cmd !== "save_whiteboard_snapshot") return original(cmd, args);
+            const image = await createImageBitmap(
+              new Blob([new Uint8Array(args.bytes)], { type: "image/png" }),
+            );
+            if (image.width !== 1600 || image.height !== 900)
+              throw Error("Unexpected saved dimensions");
+            image.close();
+            return "/Downloads/previous-sketch.png";
+          };
+        });
+        await a.getByRole("button", { name: "Save previous sketch" }).click();
+        await expect(a.getByText(/previous-sketch\.png/)).toBeVisible();
+        await a.getByTestId("call-accept").click();
+        await expect
+          .poll(() => a.evaluate(() => window.__callMediaHarness.phase()))
+          .toBe("connected");
+        await a.getByTestId("call-hangup").click();
+      }
     } finally {
       clearTimeout(answerDelay);
       releaseAnswer();
       if ("deferredIce" in scenario)
         await b.evaluate(() => window.__callIceGate?.release()).catch(() => {});
-      await Promise.all([contextA.close(), contextB.close()]);
+      try {
+        await Promise.all(coverage.map((finish) => finish()));
+      } finally {
+        await Promise.all([contextA.close(), contextB.close()]);
+      }
     }
   });
 }
@@ -467,10 +634,12 @@ test("two group members join from the controls, play audio both ways and end the
   const contexts = await Promise.all(
     ids.map(() => browser.newContext({ permissions: ["microphone"] })),
   );
+  const coverage: Array<() => Promise<void>> = [];
   try {
     const pages = await Promise.all(
       contexts.map((context) => context.newPage()),
     );
+    coverage.push(...(await Promise.all(pages.map(collectPageCoverage))));
     for (const [index, page] of pages.entries()) {
       const peer = 1 - index;
       await page.exposeFunction(
@@ -552,7 +721,11 @@ test("two group members join from the controls, play audio both ways and end the
       await expect(page.locator("audio")).toHaveCount(0);
     }
   } finally {
-    await Promise.all(contexts.map((context) => context.close()));
+    try {
+      await Promise.all(coverage.map((finish) => finish()));
+    } finally {
+      await Promise.all(contexts.map((context) => context.close()));
+    }
   }
 });
 

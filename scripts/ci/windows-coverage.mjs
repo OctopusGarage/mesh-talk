@@ -694,6 +694,19 @@ export function macDebugSymbolPaths(binaries, root) {
   }
   return [...new Set(selected)].sort();
 }
+// Each tool owns one bundle. Drain the admitted pair before returning an error
+// so a sibling cannot keep writing after the producer reports failure.
+export async function macSymbolPairs(binaries, generate) {
+  const records = [];
+  for (let index = 0; index < binaries.length; index += 2) {
+    const pair = await Promise.allSettled(binaries.slice(index, index + 2).map(generate));
+    for (const result of pair) {
+      if (result.status === "rejected") throw result.reason;
+      records.push(result.value);
+    }
+  }
+  return records;
+}
 function verifyObjectMetadata(target, paths) {
   for (const relative of paths) {
     const directory = path.join(target, relative);
@@ -770,26 +783,15 @@ export async function produce(
   }
   if (!profile.instrumented) {
     const symbolsStarted = performance.now();
-    debugSymbols = [];
-    for (const binary of macDebugSymbolPaths(selectedBinaries, process.cwd())) {
+    debugSymbols = await macSymbolPairs(macDebugSymbolPaths(selectedBinaries, process.cwd()), async binary => {
       const bundle = `${binary}.dSYM`;
       await command([binary, "-o", bundle], { binary: "dsymutil" });
-      debugSymbols.push({
+      return {
         binary: path.relative(path.resolve("target"), binary),
-        dwarfSha256: await fileHash(
-          path.join(
-            bundle,
-            "Contents",
-            "Resources",
-            "DWARF",
-            path.basename(binary),
-          ),
-        ),
-        plistSha256: await fileHash(
-          path.join(bundle, "Contents", "Info.plist"),
-        ),
-      });
-    }
+        dwarfSha256: await fileHash(path.join(bundle, "Contents", "Resources", "DWARF", path.basename(binary))),
+        plistSha256: await fileHash(path.join(bundle, "Contents", "Info.plist")),
+      };
+    });
     console.log(`Generated and hashed ${debugSymbols.length} dSYMs in ${Math.round(performance.now() - symbolsStarted)} ms.`);
     extras.push(...debugSymbols.map((row) => `${row.binary}.dSYM`));
   }

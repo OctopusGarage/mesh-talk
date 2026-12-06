@@ -890,7 +890,7 @@ after producer outputs are removed; retain v1 compatibility and rejection of
 other profiles and separate build directories.
 Darwin unpacked line tables depend on compiler objects that official archives do
 not retain. The macOS profile generates only metadata-selected executable dSYM
-bundles with Apple `dsymutil` and includes them through official Nextest archive
+bundles in pairs with Apple `dsymutil`. Each pair finishes generation and hashing before the producer admits more binaries. Manifest rows retain the sorted executable order. The producer includes them through official Nextest archive
 extras, keeping the line-table profile unchanged. Require the producer extraction
 probe and every consumer to verify the actual expected symbol inventory and
 bytes, since repository configuration can override lower-priority tool extras.

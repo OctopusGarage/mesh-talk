@@ -9,6 +9,7 @@ import { useChat } from "@/store/chat";
 import { usePresence } from "@/store/presence";
 import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
+import * as snapshot from "./attachments/whiteboardSnapshot";
 import type { PeerInfo } from "@/lib/types";
 
 vi.mock("react-i18next", async (importOriginal) => ({
@@ -18,8 +19,14 @@ vi.mock("react-i18next", async (importOriginal) => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 function remoteStream(video: boolean) {
-  const audioTrack = { kind: "audio" } as MediaStreamTrack;
-  const videoTrack = { kind: "video" } as MediaStreamTrack;
+  const audioTrack = {
+    kind: "audio",
+    stop: vi.fn(),
+  } as unknown as MediaStreamTrack;
+  const videoTrack = {
+    kind: "video",
+    stop: vi.fn(),
+  } as unknown as MediaStreamTrack;
   return {
     getTracks: () => (video ? [audioTrack, videoTrack] : [audioTrack]),
     getVideoTracks: () => (video ? [videoTrack] : []),
@@ -310,7 +317,9 @@ it("preserves the unmuted remote player while opening, collapsing and ending a w
   }
 });
 
-it("temporarily hides an ended board for an incoming call and restores it on decline", async () => {
+it("saves the previous sketch from an incoming call, allows retry, and restores it on decline", async () => {
+  const ready = useChat.getState().ready;
+  useChat.setState({ ready: true });
   useCalls.setState({ phase: "idle" });
   useCallWhiteboard.setState({
     phase: "ended",
@@ -343,6 +352,39 @@ it("temporarily hides an ended board for an incoming call and restores it on dec
       }),
     );
     expect(board.hidden).toBe(true);
+    const savePrevious = () =>
+      Array.from(host.querySelectorAll("button")).find(
+        (b) => b.textContent === "whiteboard.savePrevious",
+      )!;
+    const incomingAccept = host.querySelector<HTMLButtonElement>(
+      '[data-testid="call-accept"]',
+    )!;
+    const png = new Blob(["sketch"], { type: "image/png" });
+    vi.spyOn(snapshot, "renderWhiteboardSnapshot").mockResolvedValue(png);
+    const save = vi
+      .spyOn(snapshot, "saveWhiteboardSnapshot")
+      .mockRejectedValueOnce(new Error("disk full"));
+    await act(async () => savePrevious().click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "whiteboard.saveError",
+    );
+    let finish!: (path: string) => void;
+    save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await act(async () => savePrevious().click());
+    expect(incomingAccept.disabled).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="call-decline"]')!
+        .disabled,
+    ).toBe(false);
+    await act(async () => finish("/Downloads/sketch.png"));
+    expect(savePrevious()).toBeUndefined();
+    expect(incomingAccept.disabled).toBe(false);
+    expect(save).toHaveBeenCalledWith(png, expect.any(Function));
     const caller = Array.from(host.querySelectorAll("p")).find(
       (p) => p.textContent === "New caller",
     );
@@ -359,6 +401,7 @@ it("temporarily hides an ended board for an incoming call and restores it on dec
     expect(board.textContent).toContain("Original sketch");
     expect(useCallWhiteboard.getState().peerAccountId).toBe("previous-peer");
   } finally {
+    useChat.setState({ ready });
     await act(async () =>
       useCallWhiteboard.setState(useCallWhiteboard.getInitialState(), true),
     );
@@ -370,6 +413,95 @@ async function pressControl(id: string) {
   expect(button).toBeTruthy();
   await act(async () => button!.click());
 }
+
+it("expands the existing remote player, controls its preview, and restores the previous layout", async () => {
+  useCalls.setState({
+    video: true,
+    hasVideo: true,
+    camOn: true,
+    localStream: remoteStream(true),
+    remoteStream: remoteStream(true),
+  });
+  await act(async () => root.render(createElement(CallDialog)));
+  const remote = host.querySelector("video");
+  const preview = () =>
+    host.querySelector("video[muted]") ||
+    Array.from(host.querySelectorAll("video")).find((v) => v.muted);
+  expect(preview()).toBeTruthy();
+  await pressControl("call-expand");
+  expect(preview()).toBeFalsy();
+  const fitToggle = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "call.actualSize",
+  )!;
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
+  });
+  expect(
+    host
+      .querySelector('[data-testid="call-expand"]')
+      ?.getAttribute("aria-pressed"),
+  ).toBe("true");
+  await act(async () => fitToggle.click());
+  expect(host.querySelector('[role="region"]')?.getAttribute("tabindex")).toBe(
+    "0",
+  );
+  await act(async () => fitToggle.click());
+  expect(host.querySelector('[role="region"]')).toBeNull();
+  const toggle = host.querySelector<HTMLButtonElement>(
+    '[aria-label="call.showPreview"]',
+  )!;
+  await act(async () => toggle.click());
+  expect(preview()).toBeTruthy();
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(
+    host
+      .querySelector('[data-testid="call-expand"]')
+      ?.getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(host.querySelector("video")).toBe(remote);
+  const hide = host.querySelector<HTMLButtonElement>(
+    '[aria-label="call.hidePreview"]',
+  )!;
+  await act(async () => hide.click());
+  expect(preview()).toBeFalsy();
+  await pressControl("call-expand");
+  await pressControl("call-expand");
+  expect(preview()).toBeFalsy();
+  await pressControl("call-expand");
+  await act(async () => useCalls.setState({ callId: "another-call" }));
+  expect(
+    host
+      .querySelector('[data-testid="call-expand"]')
+      ?.getAttribute("aria-pressed"),
+  ).toBe("false");
+  expect(preview()).toBeTruthy();
+});
+
+it("explains the video call requirement in a voice call and keeps picker dismissal neutral", async () => {
+  useCalls.setState({ video: false, windowShareError: null });
+  await act(async () => root.render(createElement(CallDialog)));
+  expect(host.textContent).toContain("call.shareVideoHint");
+  await act(async () =>
+    useCalls.setState({ video: true, windowShareError: "shareNotStarted" }),
+  );
+  expect(host.textContent).not.toContain("call.shareVideoHint");
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    "call.shareNotStarted",
+  );
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("explains Mac capture permissions when the system picker does not open", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  useCalls.setState({ video: true, windowShareError: "shareNotStarted" });
+  await act(async () => root.render(createElement(CallDialog)));
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(
+    "call.shareNotStartedMac",
+  );
+});
 
 it("keeps microphone, camera, and window sharing controls usable on an open board", async () => {
   const startWindowShare = vi.fn();
@@ -461,4 +593,13 @@ it("can accept an incoming call while the previous board is finalizing", async (
       useCallWhiteboard.setState(useCallWhiteboard.getInitialState(), true);
     });
   }
+});
+
+it("unmounts call controls as soon as a call ends in a hidden webview", async () => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(async () => root.render(createElement(CallDialog)));
+  const hangup = '[data-testid="call-hangup"]';
+  expect(host.querySelector(hangup)).not.toBeNull();
+  await act(async () => useCalls.getState().teardown());
+  expect(host.querySelector(hangup)).toBeNull();
 });
