@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -11,7 +11,7 @@ import {
 import { presetToAvatarDataUrl } from "@/lib/avatarImage";
 import { usePacks } from "@/store/packs";
 import { PackManager } from "@/components/PackManager";
-import { usePackRequest } from "@/lib/usePack";
+import { useAvatarCover, usePackRequest } from "@/lib/usePack";
 
 export type AvatarGalleryCategory = "personal" | "group";
 
@@ -28,6 +28,45 @@ const bundledLabels: Record<string, { name: string; key: string }> = {
   clubs: { name: "Football clubs", key: "avatar.tabFootballClubs" },
   "nba-teams": { name: "NBA teams", key: "avatar.tabNbaTeams" },
 };
+
+function PackCover({
+  id,
+  selected,
+  url,
+}: {
+  id: string;
+  selected: boolean;
+  url?: string;
+}) {
+  const target = useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const element = target.current;
+    if (!element || selected) return;
+    const observer = new IntersectionObserver(([entry]) =>
+      setVisible(entry.isIntersecting),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [selected]);
+  const preview = useAvatarCover(id, visible && !selected);
+  const src = selected ? url : preview;
+  return (
+    <span
+      ref={target}
+      className="block size-12 shrink-0 overflow-hidden rounded-lg bg-muted"
+    >
+      {src && (
+        <img
+          src={src}
+          alt=""
+          decoding="async"
+          className="size-full object-cover"
+        />
+      )}
+    </span>
+  );
+}
 
 /**
  * A grid of installed avatar libraries with tab navigation for people or channels.
@@ -47,6 +86,7 @@ export function AvatarGallery({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const [managing, setManaging] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("");
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -54,7 +94,7 @@ export function AvatarGallery({
     (pack) => pack.kind === "avatar" && pack.category === category,
   );
   const currentTab = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
-  const request = usePackRequest(currentTab?.id, open);
+  const request = usePackRequest(currentTab?.id, open && !managing);
   const hydrated = request.pack;
   const presets = hydrated?.kind === "avatar" ? hydrated.avatars : [];
 
@@ -76,109 +116,130 @@ export function AvatarGallery({
     <Dialog
       open={open}
       onOpenChange={(o) => {
-        if (!o) onClose();
+        if (!o) {
+          setManaging(false);
+          onClose();
+        }
       }}
     >
-      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-[740px]">
+      <DialogContent className="grid-rows-[auto_minmax(0,1fr)] h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden p-0 sm:max-w-[740px]">
         <DialogHeader className="border-b px-5 pb-5 pt-6 pr-14 sm:px-7 sm:pr-16">
           <DialogTitle className="text-xl leading-7">
             {t("avatar.galleryTitle")}
           </DialogTitle>
           <DialogDescription>{t("avatar.galleryHint")}</DialogDescription>
+          <button
+            type="button"
+            aria-expanded={managing}
+            onClick={() => setManaging(!managing)}
+            className="w-fit rounded-md border px-3 py-2 text-sm font-medium hover:bg-muted"
+          >
+            {t(managing ? "common.back" : "packs.libraries")}
+          </button>
         </DialogHeader>
 
-        <div className="min-h-0 sm:grid sm:grid-cols-[176px_minmax(0,1fr)]">
-          <nav
-            aria-label={t("avatar.galleryTitle")}
-            className="flex gap-1 overflow-x-auto border-b bg-muted/40 p-2.5 sm:flex-col sm:gap-1.5 sm:overflow-x-visible sm:border-b-0 sm:border-r sm:p-4"
-          >
-            {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                aria-pressed={currentTab?.id === tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`shrink-0 rounded-lg px-3 py-2.5 text-left text-sm font-medium whitespace-nowrap outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover sm:w-full ${
-                  currentTab?.id === tab.id
-                    ? "bg-popover font-semibold text-foreground shadow-sm"
-                    : "text-muted-foreground hover:bg-popover/70 hover:text-foreground"
-                }`}
-              >
-                {bundledLabels[tab.id]?.name === tab.name
-                  ? t(bundledLabels[tab.id].key)
-                  : tab.name}
-              </button>
-            ))}
-          </nav>
-
-          <div className="min-w-0">
-            <div
-              data-testid="avatar-gallery"
-              className="grid max-h-[min(54vh,480px)] grid-cols-3 content-start gap-2 overflow-y-auto p-3 sm:max-h-[min(60vh,520px)] sm:grid-cols-4 sm:gap-3 sm:p-5"
+        {managing ? (
+          <div className="min-h-0 overflow-y-auto px-5 py-4">
+            <PackManager kind="avatar" category={category} />
+          </div>
+        ) : (
+          <div className="min-h-0 overflow-y-auto sm:grid sm:grid-cols-[192px_minmax(0,1fr)] sm:overflow-hidden">
+            <nav
+              aria-label={t("avatar.galleryTitle")}
+              className="grid grid-cols-2 content-start gap-1 border-b bg-muted/40 p-2.5 sm:grid-cols-1 sm:gap-1.5 sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-4"
             >
-              {request.error && (
-                <div role="alert" className="col-span-full p-4 text-sm">
-                  {t("common.loadFailed")}{" "}
-                  <button
-                    type="button"
-                    onClick={request.retry}
-                    className="underline"
-                  >
-                    {t("common.retry")}
-                  </button>
-                </div>
-              )}
-              {presets.length === 0 && !request.error && (
-                <p className="col-span-full p-4 text-center text-sm text-muted-foreground">
-                  {currentTab && !hydrated
-                    ? t("common.loading")
-                    : t("packs.noAvatars")}
-                </p>
-              )}
-              {presets.map((p) => (
+              {tabs.map((tab) => (
                 <button
-                  key={p.url}
+                  key={tab.id}
                   type="button"
-                  aria-busy={busy === p.url}
-                  onClick={() => void choose(p.url)}
-                  disabled={busy !== null}
-                  title={p.label}
-                  className="flex min-w-0 flex-col items-center gap-2 rounded-xl border border-transparent bg-muted/45 p-2.5 text-center outline-none transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover disabled:opacity-50"
+                  aria-pressed={currentTab?.id === tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex min-w-0 items-center gap-2 rounded-lg p-2 text-left text-sm font-medium break-words outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover sm:w-full ${
+                    currentTab?.id === tab.id
+                      ? "bg-popover font-semibold text-foreground shadow-sm"
+                      : "text-muted-foreground hover:bg-popover/70 hover:text-foreground"
+                  }`}
                 >
-                  <div className="relative h-16 w-16 shrink-0 rounded-[28%] ring-1 ring-border/70 sm:h-[76px] sm:w-[76px]">
-                    <img
-                      src={p.url}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      className="h-full w-full rounded-[28%] bg-secondary object-cover"
-                      style={
-                        hydrated?.kind === "avatar" &&
-                        hydrated.fit === "contain"
-                          ? { objectFit: "contain" }
-                          : undefined
-                      }
-                    />
-                    {busy === p.url && (
-                      <span className="absolute inset-0 flex items-center justify-center rounded-[28%] bg-black/40">
-                        <Loader2 className="h-5 w-5 animate-spin text-white motion-reduce:hidden" />
-                        <span className="hidden max-w-full rounded bg-popover px-1 py-0.5 text-center text-[10px] leading-tight font-semibold text-popover-foreground motion-reduce:block">
-                          {t("common.loading")}
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                  <span className="line-clamp-2 min-h-8 w-full text-xs leading-4 text-foreground/85">
-                    {p.label}
+                  <PackCover
+                    id={tab.id}
+                    selected={currentTab?.id === tab.id}
+                    url={presets[0]?.url}
+                  />
+                  <span className="min-w-0">
+                    {bundledLabels[tab.id]?.name === tab.name
+                      ? t(bundledLabels[tab.id].key)
+                      : tab.name}
                   </span>
                 </button>
               ))}
+            </nav>
+
+            <div className="min-h-0 min-w-0">
+              <div
+                data-testid="avatar-gallery"
+                className="grid grid-cols-3 content-start gap-2 p-3 sm:h-full sm:overflow-y-auto sm:grid-cols-4 sm:gap-3 sm:p-5"
+              >
+                {request.error && (
+                  <div role="alert" className="col-span-full p-4 text-sm">
+                    {t("common.loadFailed")}{" "}
+                    <button
+                      type="button"
+                      onClick={request.retry}
+                      className="underline"
+                    >
+                      {t("common.retry")}
+                    </button>
+                  </div>
+                )}
+                {presets.length === 0 && !request.error && (
+                  <p className="col-span-full p-4 text-center text-sm text-muted-foreground">
+                    {currentTab && !hydrated
+                      ? t("common.loading")
+                      : t("packs.noAvatars")}
+                  </p>
+                )}
+                {presets.map((p) => (
+                  <button
+                    key={p.url}
+                    type="button"
+                    aria-busy={busy === p.url}
+                    onClick={() => void choose(p.url)}
+                    disabled={busy !== null}
+                    title={p.label}
+                    className="flex min-w-0 flex-col items-center gap-2 rounded-xl border border-transparent bg-muted/45 p-2.5 text-center outline-none transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover disabled:opacity-50"
+                  >
+                    <div className="relative aspect-square w-full max-w-16 rounded-[28%] ring-1 ring-border/70 sm:max-w-[76px]">
+                      <img
+                        src={p.url}
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        className="h-full w-full rounded-[28%] bg-secondary object-cover"
+                        style={
+                          hydrated?.kind === "avatar" &&
+                          hydrated.fit === "contain"
+                            ? { objectFit: "contain" }
+                            : undefined
+                        }
+                      />
+                      {busy === p.url && (
+                        <span className="absolute inset-0 flex items-center justify-center rounded-[28%] bg-black/40">
+                          <Loader2 className="h-5 w-5 animate-spin text-white motion-reduce:hidden" />
+                          <span className="hidden max-w-full rounded bg-popover px-1 py-0.5 text-center text-[10px] leading-tight font-semibold text-popover-foreground motion-reduce:block">
+                            {t("common.loading")}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    <span className="line-clamp-2 min-h-8 w-full text-xs leading-4 text-foreground/85">
+                      {p.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
-        <div className="max-h-52 overflow-y-auto border-t px-5 py-3 sm:px-7">
-          <PackManager kind="avatar" category={category} />
-        </div>
+        )}
       </DialogContent>
     </Dialog>
   );

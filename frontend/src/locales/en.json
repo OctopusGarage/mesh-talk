@@ -103,6 +103,7 @@
     "allHidden": "All contacts are hidden. Restore them in Settings."
   },
   "common": {
+    "back": "Back",
     "done": "Done",
     "cancel": "Cancel",
     "create": "Create",
@@ -1366,7 +1367,7 @@
     "reinstall": "Reinstall",
     "remove": "Remove",
     "browseMarket": "Browse marketplace",
-    "noAvatars": "No avatar libraries installed. Install one below to choose a preset.",
+    "noAvatars": "No avatar libraries installed.",
     "noThemes": "No personal themes installed. Install one below to personalize the app.",
     "marketOfficial": "Official",
     "marketSource": "Source",

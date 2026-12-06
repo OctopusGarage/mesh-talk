@@ -107,6 +107,7 @@ test("installing a group pack cannot replace a personal pack with the same ID", 
     .getByRole("button", { name: "My group photo", exact: true })
     .click();
   await page.getByText(/Choose from gallery/).click();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   const manager = page.getByTestId("pack-manager-avatar");
   await manager.locator('input[type="file"]').setInputFiles({
     name: "players.zip",
@@ -134,17 +135,19 @@ test("installs a channel avatar library from ZIP", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Clubs", exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   await page
     .getByTestId("pack-manager-avatar")
     .getByRole("button", { name: "Remove Football clubs" })
     .click();
   await expect(
-    page.getByRole("button", { name: "Clubs", exact: true }),
+    page.getByRole("button", { name: "Remove Football clubs" }),
   ).toHaveCount(0);
   await page
     .getByTestId("pack-manager-avatar")
     .locator('input[type="file"]')
     .setInputFiles(resolve("../site/market/packs/clubs.zip"));
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Clubs", exact: true }),
   ).toBeVisible();
@@ -178,6 +181,7 @@ test("installs a verified marketplace download", async ({ page }) => {
   await page.getByTestId("open-profile").click();
   await page.getByRole("button", { name: "Change your photo" }).click();
   await page.getByText(/Choose from gallery/).click();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   const manager = page.getByTestId("pack-manager-avatar");
   await expect(
     manager.getByRole("button", {
@@ -187,6 +191,7 @@ test("installs a verified marketplace download", async ({ page }) => {
   ).toBeVisible();
   await manager.getByRole("button", { name: "Remove Football stars" }).click();
   await manager.getByRole("button", { name: "Install", exact: true }).click();
+  await page.getByRole("button", { name: "Back", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Football", exact: true }),
   ).toBeVisible();
@@ -217,6 +222,7 @@ test("can retry the marketplace after a temporary catalog failure", async ({
   await page.getByTestId("open-profile").click();
   await page.getByRole("button", { name: "Change your photo" }).click();
   await page.getByText(/Choose from gallery/).click();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   const manager = page.getByTestId("pack-manager-avatar");
   const retry = manager.getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible();
@@ -253,6 +259,7 @@ test("rejects a catalog entry with an external download URL", async ({
   await page.getByTestId("open-profile").click();
   await page.getByRole("button", { name: "Change your photo" }).click();
   await page.getByText(/Choose from gallery/).click();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   const manager = page.getByTestId("pack-manager-avatar");
   await expect(manager.getByRole("button", { name: "Retry" })).toBeVisible();
   await expect(
@@ -290,6 +297,7 @@ test("rejects a marketplace ZIP whose contents differ from its listing", async (
   await page.getByTestId("open-profile").click();
   await page.getByRole("button", { name: "Change your photo" }).click();
   await page.getByText(/Choose from gallery/).click();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   const manager = page.getByTestId("pack-manager-avatar");
   await manager.getByRole("button", { name: "Remove Football stars" }).click();
   await manager.getByRole("button", { name: "Install", exact: true }).click();
@@ -324,6 +332,7 @@ test("rejects an image that has a PNG signature but cannot be decoded", async ({
   await page.getByTestId("open-profile").click();
   await page.getByRole("button", { name: "Change your photo" }).click();
   await page.getByText(/Choose from gallery/).click();
+  await page.getByRole("button", { name: "Libraries", exact: true }).click();
   const manager = page.getByTestId("pack-manager-avatar");
   await manager.locator('input[type="file"]').setInputFiles({
     name: "broken.zip",

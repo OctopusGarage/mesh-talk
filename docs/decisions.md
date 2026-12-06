@@ -512,3 +512,11 @@ in-memory projection and imports old WebView markers only when the host has no
 record. Delivery also commits its scoped ledger and cursor in the host before
 acknowledging a new prefix. See
 [Hide a message on this device](privacy-controls.md#hide-a-message-on-this-device).
+
+## Browse avatar libraries by their contents
+
+Use the first avatar in each installed library as its cover, alongside the
+localized or imported library name. The preview follows the visible card's
+lifetime and reuses the selected gallery's image. Keep the catalog metadata-only.
+On narrow screens, wrap library choices and scroll the gallery vertically.
+Library management uses the dialog body and returns to the selected library.

@@ -103,6 +103,7 @@
     "allHidden": "所有聯絡人都已隱藏，可以喺設定恢復顯示。"
   },
   "common": {
+    "back": "返回",
     "done": "完成",
     "cancel": "取消",
     "create": "建立",
@@ -1366,7 +1367,7 @@
     "reinstall": "重新安裝",
     "remove": "移除",
     "browseMarket": "瀏覽資源市集",
-    "noAvatars": "仲未安裝頭像資源庫。喺下面安裝之後就可以揀頭像。",
+    "noAvatars": "仲未安裝頭像資源庫。",
     "noThemes": "仲未安裝個人主題。喺下面安裝啦。",
     "marketOfficial": "官方",
     "marketSource": "來源",
