@@ -524,7 +524,7 @@ for (const count of [2, 3, 4])
     );
     const remoteBrowsers: Browser[] = [];
     const endpoints =
-      count === 3
+      count > 2
         ? process.env.MESH_TALK_GROUP_CDP?.split(",")
         : count === 2 && process.env.MESH_TALK_GROUP_PAIR_CDP
           ? [process.env.MESH_TALK_GROUP_PAIR_CDP]
