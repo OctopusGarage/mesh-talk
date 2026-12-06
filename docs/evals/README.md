@@ -326,3 +326,7 @@ AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --sui
 
 The [one-to-one window sharing suite](window-sharing-ai-eval-suite.json) reviews
 viewer controls, capture scope, recovery, and the limits of browser evidence.
+
+## Direct-call whiteboard
+
+Run the [whiteboard evaluation suite](whiteboard-ai-eval-suite.json) with the configured model command. For native acceptance, test both call directions on Monterey WebKit and verify that a received snapshot opens at its original size on the other device. Record the actual renderer versions, channel behavior, input methods and retained-snapshot results alongside the source review.

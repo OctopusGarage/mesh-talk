@@ -2,6 +2,8 @@ import {
   memo,
   useEffect,
   useRef,
+  useId,
+  type KeyboardEvent,
   useState,
   type PointerEvent,
   type RefObject,
@@ -14,6 +16,7 @@ import {
   WHITEBOARD_WIDTH,
   WHITEBOARD_HEIGHT,
   WHITEBOARD_MAX_POINTS,
+  WHITEBOARD_AUTHOR_LIMIT,
   WHITEBOARD_MAX_TEXT,
   type WhiteboardDrawing,
   type WhiteboardPoint,
@@ -75,11 +78,14 @@ const Mark = memo(function Mark({ drawing }: { drawing: WhiteboardDrawing }) {
 
 export const CallWhiteboardPicture = memo(function CallWhiteboardPicture({
   svgRef,
+  peerName,
 }: {
+  peerName?: string;
   svgRef?: RefObject<SVGSVGElement | null>;
 }) {
   const { t } = useTranslation();
   const objects = useCallWhiteboard((s) => s.objects);
+  const local = useCallWhiteboard((s) => s.localAuthor);
   return (
     <svg
       ref={svgRef}
@@ -103,6 +109,12 @@ export const CallWhiteboardPicture = memo(function CallWhiteboardPicture({
           data-kind={o.kind}
           data-author={o.author}
         >
+          <title>
+            {o.author === local
+              ? t("common.you")
+              : peerName || t("whiteboard.partner")}{" "}
+            · {t(`whiteboard.${o.kind}`)}
+          </title>
           <Mark drawing={o} />
         </g>
       ))}
@@ -143,7 +155,11 @@ function extend(
 
 export function CallWhiteboardCanvas({
   svgRef,
+  peerName,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
+  peerName?: string;
   svgRef: RefObject<SVGSVGElement | null>;
 }) {
   const { t } = useTranslation();
@@ -158,6 +174,18 @@ export function CallWhiteboardCanvas({
   const [draft, setDraft] = useState<WhiteboardDrawing | null>(null);
   const drag = useRef<{ id: number; drawing: WhiteboardDrawing } | null>(null);
   const frame = useRef<number | null>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const helpId = useId();
+  const [cursor, setCursor] = useState<WhiteboardPoint>({
+    x: WHITEBOARD_WIDTH / 2,
+    y: WHITEBOARD_HEIGHT / 2,
+  });
+  const [focused, setFocused] = useState(false);
+  const objects = useCallWhiteboard((s) => s.objects);
+  const local = useCallWhiteboard((s) => s.localAuthor);
+  const [showMarks, setShowMarks] = useState(false);
+  const [selectedMark, setSelectedMark] = useState<string | null>(null);
+  const selected = selectedMark && objects.find((o) => o.id === selectedMark);
   const remote = useCallWhiteboard((s) => s.remotePreview);
   const canUndo = useCallWhiteboard((s) =>
     s.objects.some((o) => o.author === s.localAuthor),
@@ -174,21 +202,26 @@ export function CallWhiteboardCanvas({
     [boardId],
   );
 
+  const placeText = (p: WhiteboardPoint) => {
+    if (!label.trim()) return;
+    const ok = useCallWhiteboard.getState().commit({
+      kind: "text",
+      color,
+      width: 5,
+      points: [p],
+      text: label.trim(),
+    });
+    setFailed(!ok);
+    if (ok) setLabel("");
+  };
+
   const start = (event: PointerEvent<HTMLDivElement>) => {
+    setFocused(false);
     if (event.button !== 0 || drag.current) return;
     const p = position(event);
     if (!p) return;
     if (tool === "text") {
-      if (!label.trim()) return;
-      const ok = useCallWhiteboard.getState().commit({
-        kind: "text",
-        color,
-        width: 5,
-        points: [p],
-        text: label.trim(),
-      });
-      setFailed(!ok);
-      if (ok) setLabel("");
+      placeText(p);
       return;
     }
     const drawing = {
@@ -229,17 +262,167 @@ export function CallWhiteboardCanvas({
     if (commit && p) setFailed(!board.commit(extend(gesture.drawing, p)));
   };
 
+  const cancelKeyboard = () => {
+    if (drag.current?.id !== -1) return;
+    drag.current = null;
+    setDraft(null);
+    useCallWhiteboard.getState().preview(null);
+  };
+  const keyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      (drag.current && drag.current.id !== -1)
+    )
+      return;
+    const delta = e.shiftKey ? 64 : 16;
+    const offsets: Record<string, [number, number]> = {
+      ArrowLeft: [-delta, 0],
+      ArrowRight: [delta, 0],
+      ArrowUp: [0, -delta],
+      ArrowDown: [0, delta],
+    };
+    const offset = offsets[e.key];
+    if (offset) {
+      e.preventDefault();
+      setFocused(true);
+      const point = {
+        x: Math.max(0, Math.min(WHITEBOARD_WIDTH, cursor.x + offset[0])),
+        y: Math.max(0, Math.min(WHITEBOARD_HEIGHT, cursor.y + offset[1])),
+      };
+      setCursor(point);
+      if (drag.current) {
+        drag.current.drawing = extend(drag.current.drawing, point);
+        setDraft(drag.current.drawing);
+        useCallWhiteboard.getState().preview(drag.current.drawing);
+      }
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      if (e.repeat) return;
+      if (tool === "text") {
+        placeText(cursor);
+        return;
+      }
+      if (drag.current) {
+        setFailed(!useCallWhiteboard.getState().commit(drag.current.drawing));
+        cancelKeyboard();
+      } else {
+        const drawing = {
+          kind: tool,
+          color,
+          width: 5,
+          points: tool === "arrow" ? [cursor, cursor] : [cursor],
+        };
+        drag.current = { id: -1, drawing };
+        setDraft(drawing);
+        useCallWhiteboard.getState().preview(drawing);
+      }
+    } else if (e.key === "Escape" && drag.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelKeyboard();
+    }
+  };
+
+  const marksList = objects.length > 0 && (
+    <div className="mx-3 mb-2 text-xs">
+      <button
+        type="button"
+        aria-expanded={showMarks}
+        className="rounded px-2 py-1 underline"
+        onClick={() => {
+          setShowMarks(!showMarks);
+          setSelectedMark(null);
+        }}
+      >
+        {t("whiteboard.marks")} ({objects.length})
+      </button>
+      {showMarks && (
+        <ol className="max-h-24 overflow-y-auto">
+          {objects.map((o, i) => (
+            <li key={o.id}>
+              <button
+                type="button"
+                aria-pressed={selectedMark === o.id}
+                onClick={() =>
+                  setSelectedMark(selectedMark === o.id ? null : o.id)
+                }
+                className="max-w-full truncate px-2 py-1 aria-pressed:underline"
+              >
+                {i + 1}.{" "}
+                {o.author === local
+                  ? t("common.you")
+                  : peerName || t("whiteboard.partner")}{" "}
+                · {t(`whiteboard.${o.kind}`)} {o.text}
+              </button>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+  const highlight = selected && (
+    <g transform={`translate(${selected.points[0].x},${selected.points[0].y})`}>
+      <circle r="17" fill="none" stroke="black" strokeWidth="4" />
+      <circle r="21" fill="none" stroke="white" strokeWidth="3" />
+    </g>
+  );
+  if (readOnly)
+    return (
+      <>
+        <div className="relative">
+          <CallWhiteboardPicture svgRef={svgRef} peerName={peerName} />
+          {highlight && (
+            <svg
+              aria-hidden="true"
+              viewBox={viewBox}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            >
+              {highlight}
+            </svg>
+          )}
+        </div>
+        {marksList}
+      </>
+    );
   return (
     <>
       <div
-        className="relative touch-none select-none cursor-crosshair"
+        ref={surface}
+        role="group"
+        aria-label={t("whiteboard.title")}
+        aria-describedby={helpId}
+        tabIndex={0}
+        onFocus={(e) => setFocused(e.currentTarget.matches(":focus-visible"))}
+        onBlur={() => {
+          setFocused(false);
+          cancelKeyboard();
+        }}
+        onKeyDown={keyDown}
+        className="relative touch-none select-none cursor-crosshair focus-visible:outline-2 focus-visible:outline-ring"
         onPointerDown={start}
         onPointerMove={move}
         onPointerUp={(e) => finish(e, true)}
         onPointerCancel={(e) => finish(e, false)}
         onLostPointerCapture={(e) => finish(e, false)}
       >
-        <CallWhiteboardPicture svgRef={svgRef} />
+        <CallWhiteboardPicture svgRef={svgRef} peerName={peerName} />
+        {(focused || selected) && (
+          <svg
+            aria-hidden="true"
+            viewBox={viewBox}
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          >
+            {highlight}
+            {focused && (
+              <g transform={`translate(${cursor.x},${cursor.y})`}>
+                <path d="M-16 0H16 M0 -16V16" stroke="white" strokeWidth="8" />
+                <path d="M-16 0H16 M0 -16V16" stroke="black" strokeWidth="3" />
+              </g>
+            )}
+          </svg>
+        )}
         {(remote || draft) && (
           <svg
             aria-hidden="true"
@@ -262,7 +445,7 @@ export function CallWhiteboardCanvas({
           return (
             <Button
               key={kind}
-              size="icon"
+              size="sm"
               variant={kind === tool ? "secondary" : "ghost"}
               aria-label={t(`whiteboard.${kind}`)}
               title={t(`whiteboard.${kind}`)}
@@ -270,6 +453,7 @@ export function CallWhiteboardCanvas({
               onClick={() => setTool(kind)}
             >
               <Icon />
+              {t(`whiteboard.${kind}`)}
             </Button>
           );
         })}
@@ -301,14 +485,34 @@ export function CallWhiteboardCanvas({
               value={label}
               maxLength={WHITEBOARD_MAX_TEXT}
               onChange={(e) => setLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  surface.current?.focus();
+                }
+              }}
             />
             {t("whiteboard.textHint")}
           </label>
         )}
       </div>
+      <p id={helpId} className="px-3 pb-2 text-xs text-muted-foreground">
+        {t("whiteboard.keys")}
+      </p>
+      {focused && (
+        <output className="sr-only" aria-live="polite">
+          X {cursor.x}, Y {cursor.y}
+        </output>
+      )}
+      {marksList}
       {failed && (
         <p role="alert" className="px-3 py-1 text-sm text-destructive">
-          {t("whiteboard.commitError")}
+          {t(
+            objects.filter((o) => o.author === local).length >=
+              WHITEBOARD_AUTHOR_LIMIT
+              ? "whiteboard.full"
+              : "whiteboard.commitError",
+          )}
         </p>
       )}
     </>

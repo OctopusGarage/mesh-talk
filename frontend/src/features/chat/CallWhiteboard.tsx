@@ -31,6 +31,7 @@ export function CallWhiteboardEntry({
 }) {
   const { t } = useTranslation();
   const phase = useCallWhiteboard((s) => s.phase);
+  const connectionLost = useCallWhiteboard((s) => s.connectionLost);
   const board = useCallWhiteboard.getState();
   if (phase === "ready")
     return (
@@ -77,7 +78,9 @@ export function CallWhiteboardEntry({
         </Button>
       </>
     );
-  return null;
+  return connectionLost && phase === "unavailable" ? (
+    <p role="status">{t("whiteboard.lost")}</p>
+  ) : null;
 }
 
 export function CallWhiteboard({
@@ -99,11 +102,12 @@ export function CallWhiteboard({
         shortId(peer, 12)),
   );
   const ended = phase === "ended";
+  const connectionLost = useCallWhiteboard((s) => s.connectionLost);
   const live = useRef(false);
   const busyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<
-    "exportError" | "saved" | "sent" | null
+    "previewError" | "saveError" | "sendError" | "saved" | "sent" | null
   >(null);
   const [preview, setPreview] = useState<{
     blob: Blob;
@@ -160,7 +164,7 @@ export function CallWhiteboard({
         }
       }
     } catch {
-      if (current()) setFeedback("exportError");
+      if (current()) setFeedback(`${action}Error`);
     } finally {
       busyRef.current = false;
       if (live.current) setBusy(false);
@@ -220,6 +224,11 @@ export function CallWhiteboard({
           </>
         )}
       </div>
+      {ended && (
+        <p className="px-3 pb-2 text-xs text-muted-foreground">
+          {t("whiteboard.retention")}
+        </p>
+      )}
       {preview ? (
         <>
           <img
@@ -260,11 +269,11 @@ export function CallWhiteboard({
         </>
       ) : (
         <>
-          {ended ? (
-            <CallWhiteboardPicture svgRef={svg} />
-          ) : (
-            <CallWhiteboardCanvas svgRef={svg} />
-          )}
+          <CallWhiteboardCanvas
+            svgRef={svg}
+            peerName={name || undefined}
+            readOnly={ended}
+          />
           <div className="flex justify-end px-3 pb-2">
             <Button
               size="sm"
@@ -273,14 +282,19 @@ export function CallWhiteboard({
               onClick={() => void run("preview")}
             >
               <ImageIcon />
-              {t("whiteboard.preview")}
+              {t("whiteboard.export")}
             </Button>
           </div>
         </>
       )}
+      {ended && connectionLost && (
+        <p role="status" className="px-3 pb-2 text-sm">
+          {t("whiteboard.lost")}
+        </p>
+      )}
       {feedback && (
         <p
-          role={feedback === "exportError" ? "alert" : "status"}
+          role={feedback.endsWith("Error") ? "alert" : "status"}
           className="break-all px-3 pb-2 text-sm"
         >
           {t(`whiteboard.${feedback}`, { path: savedPath })}

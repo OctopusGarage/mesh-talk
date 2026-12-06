@@ -1,5 +1,6 @@
 {
   "whiteboard": {
+    "lost": "A conexão com o quadro foi perdida. Inicie outra chamada para desenharem juntos novamente.",
     "title": "Quadro branco",
     "invite": "Iniciar quadro branco",
     "waiting": "Aguardando a outra pessoa entrar…",
@@ -14,7 +15,7 @@
     "arrow": "Seta",
     "text": "Texto",
     "textInput": "Texto para o quadro",
-    "textHint": "Digite o texto e clique no quadro para posicioná-lo.",
+    "textHint": "Digite o texto e clique na tela ou pressione Enter para posicioná-lo com o teclado.",
     "color": "Cor da tinta",
     "undo": "Desfazer minha última marca",
     "commitError": "Não foi possível adicionar a marca. O quadro pode estar cheio ou desconectado.",
@@ -25,10 +26,18 @@
     "send": "Enviar para {{name}}",
     "discard": "Descartar",
     "back": "Voltar",
-    "exportError": "Não foi possível exportar o quadro. Tente novamente.",
+    "previewError": "Não foi possível gerar a prévia do PNG. Abra a prévia novamente para tentar de novo.",
+    "saveError": "Não foi possível salvar o PNG. Confira o espaço e a permissão de gravação na pasta de downloads e tente salvar de novo.",
+    "sendError": "Não foi possível enviar o PNG. Tente de novo nesta prévia ou salve uma cópia local.",
     "saved": "Salvo em {{path}}",
     "sent": "PNG enviado",
-    "close": "Fechar"
+    "close": "Fechar",
+    "partner": "Outra pessoa",
+    "marks": "Marcas por autor",
+    "keys": "Use as setas para mover o cursor. Segure Shift para passos maiores. Enter inicia ou termina um traço ou insere texto. Esc cancela o traço.",
+    "retention": "Salve ou envie o desenho antes de descartá-lo, bloquear o aplicativo ou iniciar outra chamada.",
+    "full": "Cada pessoa pode adicionar 128 marcas. Desfaça uma das suas para adicionar outra.",
+    "export": "Visualizar e exportar PNG"
   },
   "contactDeletion": {
     "title": "Excluir contato?",

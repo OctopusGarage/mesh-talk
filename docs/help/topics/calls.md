@@ -95,8 +95,10 @@ invite the other person. Once they accept, both of you can draw, add arrows
 and label the diagram. Undo removes your own last object. The board works with
 the camera off and does not request screen-capture access.
 
+Use Tab to focus the canvas and the arrow keys to move. Hold Shift for larger steps. Enter or Space starts and finishes a stroke or arrow, and Escape cancels it. For text, type a label, press Enter to focus the canvas, then position and place it. Open **Marks by author** and select a mark to locate it on the canvas.
+
 Hide the board to return to the call and reopen it to continue drawing.
-Use the snapshot action to preview a PNG and send it to the original direct
+Use **Preview & export PNG** to preview a PNG and send it to the original direct
 conversation. The attachment is a static image. **Save PNG** writes the
 preview to your configured download folder, or the system Downloads folder,
 and displays its path. Ending a call keeps the local sketch available to

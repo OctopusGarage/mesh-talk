@@ -1,5 +1,6 @@
 {
   "whiteboard": {
+    "lost": "Se perdió la conexión con la pizarra. Inicia otra llamada para volver a dibujar juntos.",
     "title": "Pizarra",
     "invite": "Iniciar pizarra",
     "waiting": "Esperando a que se una la otra persona…",
@@ -14,7 +15,7 @@
     "arrow": "Flecha",
     "text": "Texto",
     "textInput": "Texto para la pizarra",
-    "textHint": "Escribe el texto y pulsa en la pizarra para colocarlo.",
+    "textHint": "Escribe una etiqueta y pulsa el lienzo, o pulsa Intro para colocarla con el teclado.",
     "color": "Color de tinta",
     "undo": "Deshacer mi último trazo",
     "commitError": "No se pudo añadir la marca. Puede que la pizarra esté llena o sin conexión.",
@@ -25,10 +26,18 @@
     "send": "Enviar a {{name}}",
     "discard": "Descartar",
     "back": "Volver",
-    "exportError": "No se pudo exportar la pizarra. Inténtalo de nuevo.",
+    "previewError": "No se pudo crear la vista previa del PNG. Vuelve a abrirla para reintentar.",
+    "saveError": "No se pudo guardar el PNG. Comprueba el espacio y los permisos de escritura en la carpeta de descargas y vuelve a guardarlo.",
+    "sendError": "No se pudo enviar el PNG. Reintenta desde esta vista previa o guarda una copia local.",
     "saved": "Guardado en {{path}}",
     "sent": "PNG enviado",
-    "close": "Cerrar"
+    "close": "Cerrar",
+    "partner": "Otra persona",
+    "marks": "Marcas por autor",
+    "keys": "Mueve el cursor con las flechas. Mantén Mayús para avanzar más. Intro inicia o termina un trazo o coloca texto. Esc cancela el trazo.",
+    "retention": "Guarda o envía el dibujo antes de descartarlo, bloquear la aplicación o iniciar otra llamada.",
+    "full": "Cada persona puede añadir 128 marcas. Deshaz una de las tuyas para añadir otra.",
+    "export": "Previsualizar y exportar PNG"
   },
   "contactDeletion": {
     "title": "¿Eliminar contacto?",

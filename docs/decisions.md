@@ -188,6 +188,13 @@ conversation. Live drawing belongs to the connected peer session. Long-lived
 editable documents and group membership changes would require separate
 ownership and recovery rules. See [call whiteboards](help/topics/calls.md#sketch-together-on-a-whiteboard).
 
+Peers that agree on stream 2 in their authenticated direct-call offer and answer
+create the ordered, fully reliable SCTP channel locally on both devices. Calls
+with an older peer retain in-band negotiation and strict reliability checks.
+Monterey WebKit reports 65535 for both unset limits on received channels, a
+representation also observed with a finite limit. Accepting those values as
+unlimited would lose the delivery guarantee for committed drawings.
+
 ## Allow a desktop-local discovery port override
 
 Keep UDP 47474 as the desktop default. Save overrides per installation and bind

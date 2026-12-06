@@ -1,5 +1,6 @@
 {
   "whiteboard": {
+    "lost": "Whiteboard connection lost. Start another call to sketch together again.",
     "title": "Whiteboard",
     "invite": "Start whiteboard",
     "waiting": "Waiting for the other person to join…",
@@ -14,7 +15,7 @@
     "arrow": "Arrow",
     "text": "Text",
     "textInput": "Text to place on the board",
-    "textHint": "Enter text, then click the board to place it.",
+    "textHint": "Type a label, then click the canvas, or press Enter to focus it for keyboard placement.",
     "color": "Ink color",
     "undo": "Undo my last mark",
     "commitError": "Could not add this mark. The board may be full or disconnected.",
@@ -25,10 +26,18 @@
     "send": "Send to {{name}}",
     "discard": "Discard",
     "back": "Back",
-    "exportError": "Could not export the whiteboard. Try again.",
+    "previewError": "Couldn’t create the PNG preview. Open the preview again to retry.",
+    "saveError": "Couldn’t save the PNG. Check that your downloads folder is writable and has space, then try Save PNG again.",
+    "sendError": "Couldn’t send the PNG. Retry from this preview or save a local copy.",
     "saved": "Saved to {{path}}",
     "sent": "PNG sent",
-    "close": "Close"
+    "close": "Close",
+    "partner": "Other participant",
+    "marks": "Marks by author",
+    "keys": "Arrow keys move the cursor. Hold Shift for larger steps. Enter starts or finishes a mark, or places text. Escape cancels a stroke.",
+    "retention": "Save or send this sketch before discarding it, locking the app, or starting another call.",
+    "full": "Each person can add 128 marks. Undo one of yours to add another.",
+    "export": "Preview & export PNG"
   },
   "contactDeletion": {
     "title": "Delete contact?",

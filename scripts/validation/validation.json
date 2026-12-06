@@ -591,7 +591,8 @@
         "docs/evals/prompts/agent-contract-evaluator.md",
         "scripts/test-ai-eval.mjs",
         "docs/evals/desktop-updates-ai-eval-suite.json",
-        "docs/evals/window-sharing-ai-eval-suite.json"
+        "docs/evals/window-sharing-ai-eval-suite.json",
+        "docs/evals/whiteboard-ai-eval-suite.json"
       ],
       "node": ["scripts/test-ai-eval.mjs"],
       "escalation": [

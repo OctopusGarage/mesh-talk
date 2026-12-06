@@ -2475,7 +2475,7 @@
             "reference": "docs/help/topics/calls.md#check-microphone-and-camera"
           },
           {
-            "name": "Direct-call whiteboards require peer consent, converge on independently drawn objects and owner-specific undo, preserve audio playback and export explicitly to the original conversation.",
+            "name": "Direct-call whiteboards require peer consent, negotiate a locally configured reliable stream or validated in-band fallback, converge on pointer and keyboard drawings and owner-specific undo, preserve audio playback and export explicitly to the original conversation.",
             "reference": "docs/help/topics/calls.md#sketch-together-on-a-whiteboard"
           },
           {

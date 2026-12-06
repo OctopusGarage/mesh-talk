@@ -1,5 +1,6 @@
 {
   "whiteboard": {
+    "lost": "白板連線已中斷。重新撥打通話即可再次協作。",
     "title": "白板",
     "invite": "發起白板協作",
     "waiting": "正在等待對方加入…",
@@ -14,7 +15,7 @@
     "arrow": "箭頭",
     "text": "文字",
     "textInput": "要放在白板上的文字",
-    "textHint": "輸入文字，再點選白板上的放置位置。",
+    "textHint": "輸入文字後點選畫布，或按 Enter 將焦點移至畫布，用鍵盤放置文字。",
     "color": "畫筆顏色",
     "undo": "復原我的上一步",
     "commitError": "無法加入此標記。白板可能已滿或連線已中斷。",
@@ -25,10 +26,18 @@
     "send": "傳送給 {{name}}",
     "discard": "捨棄",
     "back": "返回",
-    "exportError": "無法匯出白板，請再試一次。",
+    "previewError": "無法產生 PNG 預覽。請重新開啟預覽再試。",
+    "saveError": "無法儲存 PNG。請確認下載資料夾可寫入且有剩餘空間，再按「儲存 PNG」。",
+    "sendError": "無法傳送 PNG。可在此預覽中重試，或將副本儲存在本機。",
     "saved": "已儲存至 {{path}}",
     "sent": "已傳送 PNG",
-    "close": "關閉"
+    "close": "關閉",
+    "partner": "對方",
+    "marks": "依作者查看標記",
+    "keys": "方向鍵移動游標，按住 Shift 可加大步幅。按 Enter 開始或完成繪製、放置文字，按 Esc 取消筆畫。",
+    "retention": "捨棄草圖、鎖定應用程式或開始下一通通話前，請先儲存或傳送草圖。",
+    "full": "每人最多可新增 128 個標記。請先復原自己的一個標記。",
+    "export": "預覽並匯出 PNG"
   },
   "contactDeletion": {
     "title": "刪除聯絡人？",

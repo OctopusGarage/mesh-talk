@@ -1579,7 +1579,10 @@ describe("call data-channel negotiation", () => {
 
   it("opens an ordered board for the account being called", async () => {
     const board = channel();
-    const create = vi.fn(() => board);
+    const negotiated = channel();
+    const create = vi.fn((_label: string, opts: RTCDataChannelInit) =>
+      opts.negotiated ? negotiated : board,
+    );
     vi.stubGlobal(
       "RTCPeerConnection",
       class extends FakePc {
@@ -1594,7 +1597,43 @@ describe("call data-channel negotiation", () => {
     expect(board.close).not.toHaveBeenCalled();
     stopChatCalls();
     expect(board.close).toHaveBeenCalledOnce();
+    expect(negotiated.close).toHaveBeenCalledOnce();
   });
+
+  it.each([2, undefined, 3])(
+    "selects only the answered reliable stream (%s)",
+    async (whiteboardStream) => {
+      const fallback = channel(),
+        reserved = channel();
+      class Outgoing extends FakePc {
+        createDataChannel(_label: string, options: RTCDataChannelInit) {
+          if (options.negotiated) {
+            expect(options).toEqual({ negotiated: true, id: 2, ordered: true });
+            return reserved;
+          }
+          return fallback;
+        }
+      }
+      vi.stubGlobal("RTCPeerConnection", Outgoing);
+      await useCalls.getState().startCall(target, false);
+      useCalls.getState().onSignal({
+        from: "bob-device",
+        payload: JSON.stringify({
+          kind: "answer",
+          callId: useCalls.getState().callId,
+          sdp: "ANSWER",
+          whiteboardStream,
+        }),
+      });
+      const [chosen, unused] =
+        whiteboardStream === 2 ? [reserved, fallback] : [fallback, reserved];
+      expect(unused.close).toHaveBeenCalledOnce();
+      expect(chosen.close).not.toHaveBeenCalled();
+      expect(useCallWhiteboard.getState().peerAccountId).toBe("bob");
+      useCalls.getState().hangup();
+      expect(chosen.close).toHaveBeenCalledOnce();
+    },
+  );
 
   it("rejects duplicate and retired incoming channels", async () => {
     let deliver!: (event: { channel: ReturnType<typeof channel> }) => void;

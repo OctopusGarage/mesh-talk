@@ -53,6 +53,13 @@ for (const scenario of [
     terminalBeforeConnected: true,
   },
   { name: "voice", video: false, cameras: [true, true], remoteVideo: [0, 0] },
+  ...(["caller", "callee"] as const).map((inBandPeer) => ({
+    name: `voice with an in-band-only whiteboard ${inBandPeer}`,
+    video: false,
+    cameras: [true, true],
+    remoteVideo: [0, 0],
+    inBandPeer,
+  })),
   {
     name: "voice with a peer without whiteboard support",
     video: false,
@@ -95,6 +102,20 @@ for (const scenario of [
     let answerDelay: ReturnType<typeof setTimeout> | undefined;
     try {
       const answers: Signal[] = [];
+      if ("inBandPeer" in scenario) {
+        const peer = scenario.inBandPeer === "caller" ? a : b;
+        await peer.addInitScript(() => {
+          const create = RTCPeerConnection.prototype.createDataChannel;
+          RTCPeerConnection.prototype.createDataChannel = function (
+            label,
+            options,
+          ) {
+            if (options?.negotiated)
+              throw new DOMException("Unavailable", "NotSupportedError");
+            return create.call(this, label, options);
+          };
+        });
+      }
       if ("legacyCaller" in scenario) {
         // Old callers create a media-only SDP offer. Exercise the actual
         // Chromium negotiation and playback with that optional API absent.
@@ -320,7 +341,7 @@ for (const scenario of [
           await expect(page.getByTestId("whiteboard-invite")).toHaveCount(0);
         }
       }
-      if (scenario.name === "voice") {
+      if (scenario.name === "voice" || "inBandPeer" in scenario) {
         await a.getByTestId("whiteboard-invite").click();
         await b.getByTestId("whiteboard-accept").click();
         await Promise.all(
@@ -340,7 +361,7 @@ for (const scenario of [
         for (const page of [a, b]) {
           await expect(page.getByTestId("whiteboard-object")).toHaveCount(2);
         }
-        await a.getByRole("button", { name: "Preview PNG" }).click();
+        await a.getByRole("button", { name: "Preview & export PNG" }).click();
         const preview = a.getByRole("img", { name: "Preview PNG" });
         await expect(preview).toBeVisible();
         // Decode the exported PNG, including actual ink on both halves.
@@ -381,6 +402,30 @@ for (const scenario of [
               .playing,
           ).toBe(true);
         }
+        await a.getByRole("button", { name: "Arrow", exact: true }).click();
+        const surface = a.getByTestId("whiteboard-canvas").locator("..");
+        await surface.focus();
+        await a.keyboard.press("Enter");
+        await a.keyboard.press("Shift+ArrowRight");
+        await a.keyboard.press("Escape");
+        await expect(retainedObject).toHaveCount(0);
+        await a.keyboard.press("Enter");
+        await a.keyboard.press("Shift+ArrowRight");
+        await a.keyboard.press("Enter");
+        await expect(retainedObject).toHaveAttribute("data-kind", "arrow");
+        await b.getByRole("button", { name: "Text", exact: true }).click();
+        await b
+          .getByRole("textbox", { name: "Text to place on the board" })
+          .fill("Keyboard label");
+        await b.keyboard.press("Enter");
+        await b.keyboard.press("ArrowDown");
+        await b.keyboard.press("Enter");
+        await expect(a.getByTestId("whiteboard-object")).toHaveCount(2);
+        await a.getByText("Marks by author", { exact: false }).click();
+        await a.getByRole("button", { name: /Keyboard label/ }).click();
+        await expect(
+          a.getByRole("button", { name: /Keyboard label/ }),
+        ).toHaveAttribute("aria-pressed", "true");
       }
       if (scenario.name === "video") {
         await a.evaluate(() => {

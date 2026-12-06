@@ -1,5 +1,6 @@
 {
   "whiteboard": {
+    "lost": "白板连接已断开。重新发起通话即可再次协作。",
     "title": "白板",
     "invite": "发起白板协作",
     "waiting": "正在等待对方加入…",
@@ -14,7 +15,7 @@
     "arrow": "箭头",
     "text": "文字",
     "textInput": "要放在白板上的文字",
-    "textHint": "输入文字，再点击白板选择放置位置。",
+    "textHint": "输入文字后点击画布，或按 Enter 将焦点移至画布，用键盘放置文字。",
     "color": "画笔颜色",
     "undo": "撤销我的上一步",
     "commitError": "未能添加此标记。白板可能已满或连接已断开。",
@@ -25,10 +26,18 @@
     "send": "发送给 {{name}}",
     "discard": "丢弃",
     "back": "返回",
-    "exportError": "导出白板失败，请重试。",
+    "previewError": "未能生成 PNG 预览。请重新打开预览再试。",
+    "saveError": "未能保存 PNG。请确认下载文件夹可写且有剩余空间，再点击「保存 PNG」。",
+    "sendError": "未能发送 PNG。可在此预览中重试，或将副本保存到本机。",
     "saved": "已保存到 {{path}}",
     "sent": "PNG 已发送",
-    "close": "关闭"
+    "close": "关闭",
+    "partner": "对方",
+    "marks": "按作者查看标记",
+    "keys": "方向键移动光标，按住 Shift 可加大步长。按 Enter 开始或完成绘制、放置文字，按 Esc 取消当前笔画。",
+    "retention": "丢弃草图、锁定应用或开始下一次通话前，请先保存或发送草图。",
+    "full": "每人最多添加 128 个标记。请先撤销自己的一个标记。",
+    "export": "预览并导出 PNG"
   },
   "contactDeletion": {
     "title": "删除联系人？",
