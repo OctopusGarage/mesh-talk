@@ -801,6 +801,46 @@ it("does not restore a stale anchor on an insertion while a user scroll event is
   expect(scroller.scrollTop).toBe(100);
 });
 
+it("keeps the reading position when a wheel step and a row correction move in opposite directions", async () => {
+  await render("account:alice");
+  const scroller = container.firstElementChild as HTMLElement;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 2000 },
+    clientHeight: { value: 300 },
+  });
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  const row = document.createElement("div");
+  let rowDocumentTop = 500;
+  row.dataset.messageId = "reader";
+  row.getBoundingClientRect = () =>
+    ({
+      top: rowDocumentTop - scroller.scrollTop,
+      bottom: rowDocumentTop + 300 - scroller.scrollTop,
+    }) as DOMRect;
+  scroller.append(row);
+  const wheel = async (deltaY: number) =>
+    act(async () => {
+      scroller.dispatchEvent(
+        new WheelEvent("wheel", { deltaY, bubbles: true }),
+      );
+      scroller.scrollTop += deltaY;
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+
+  scroller.scrollTop = 560;
+  await wheel(-60);
+  expect(row.getBoundingClientRect().top).toBe(0);
+  rowDocumentTop -= 80;
+  await wheel(-60);
+  expect(row.getBoundingClientRect().top).toBe(0);
+  await wheel(-60);
+  expect(row.getBoundingClientRect().top).toBe(60);
+  await wheel(40);
+  expect(row.getBoundingClientRect().top).toBe(20);
+});
+
 it.each(["scroll stop", "history insertion"])(
   "retains the reader anchor through a delayed %s correction inside the gesture window",
   async (boundary) => {

@@ -1872,6 +1872,10 @@
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },
           {
+            "name": "Visible landing copy and generated discovery metadata identify decentralized, encrypted LAN messaging and say that cross-subnet communication requires reachable routes. The public overview explains offline delivery and group history recovery.",
+            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+          },
+          {
             "name": "Product previews and platform controls support keyboard selection, screenshot viewers restore focus, and motion respects reduced-motion preferences.",
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },

@@ -11,6 +11,15 @@ on:
       rust_version:
         type: string
         required: true
+      producer_attempt:
+        type: string
+        required: true
+      binaries_id:
+        type: string
+        required: true
+      metadata_id:
+        type: string
+        required: true
       tools_artifact_id:
         type: string
         required: true
@@ -35,6 +44,7 @@ on:
 permissions:
   contents: read
 env:
+  MESH_LINUX_PRODUCER_ATTEMPT: ${{ inputs.producer_attempt }}
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
@@ -86,10 +96,13 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         shell: bash
         env:
+          BINARIES_ID: ${{ inputs.binaries_id }}
+          METADATA_ID: ${{ inputs.metadata_id }}
           TOOLS_ARTIFACT_ID: ${{ inputs.tools_artifact_id }}
           TOOLS_MANIFEST_SHA: ${{ inputs.tools_manifest_sha }}
         run: |
-          if [[ ! "$TOOLS_ARTIFACT_ID" =~ ^[0-9]+$ || ! "$TOOLS_MANIFEST_SHA" =~ ^[0-9a-f]{64}$ ]]; then
+          [[ "$BINARIES_ID" =~ ^[1-9][0-9]*$ && "$METADATA_ID" =~ ^[1-9][0-9]*$ ]]
+          if [[ ! "$TOOLS_ARTIFACT_ID" =~ ^[1-9][0-9]*$ || ! "$TOOLS_MANIFEST_SHA" =~ ^[0-9a-f]{64}$ ]]; then
             echo "::error::Missing or invalid Linux validation tool artifact metadata"
             exit 1
           fi
@@ -114,6 +127,7 @@ jobs:
           test "$producer_source" = "$GITHUB_SHA"
           test "$producer_run" = "$GITHUB_RUN_ID"
           [[ "$producer_attempt" =~ ^[1-9][0-9]*$ && -z "$extra" ]] || exit 1
+          test "$producer_attempt" = "$MESH_LINUX_PRODUCER_ATTEMPT"
           test "$producer_attempt" -le "$GITHUB_RUN_ATTEMPT"
           diff -u identity <(printf '%s\n' "$GITHUB_SHA $GITHUB_RUN_ID $producer_attempt")
           # End producer attempt validation
@@ -133,12 +147,14 @@ jobs:
       - uses: actions/download-artifact@v8
         if: ${{ steps.scope.outputs.full == 'true' }}
         with:
-          name: linux-workspace-binaries-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ inputs.binaries_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/linux-workspace-archive
       - uses: actions/download-artifact@v8
         if: ${{ steps.scope.outputs.full == 'true' }}
         with:
-          name: linux-workspace-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ inputs.metadata_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/linux-workspace-archive
       - name: Execute the exact archive cohort
         if: ${{ steps.scope.outputs.full == 'true' }}

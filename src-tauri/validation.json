@@ -1801,6 +1801,8 @@
             "shared_account_login::tests::actual_totp_",
             "shared_account_login::tests::totp_retry_unknown",
             "shared_account_login::tests::totp_equal_generation",
+            "shared_account_login::tests::collision_preflight_rejects_v4",
+            "shared_account_login::tests::discovery_fixture_",
             "shared_account_login::tests::v4_pairing_adopts_login"
           ]
         }

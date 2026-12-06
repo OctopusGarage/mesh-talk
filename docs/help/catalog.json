@@ -5,7 +5,7 @@
     {
       "id": "about-mesh-talk",
       "title": "About Mesh-Talk",
-      "summary": "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. On a reachable LAN, local accounts support encrypted group chat and file sharing without internet or a central server.",
+      "summary": "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Use local accounts for end-to-end encrypted chat and file sharing without internet on a reachable LAN. Connect across subnets over existing routes.",
       "category": "getting-started",
       "keywords": [
         "overview",

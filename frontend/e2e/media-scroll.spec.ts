@@ -390,8 +390,10 @@ for (const video of [false, true]) {
   });
 }
 
-for (const withDimensions of [true, false]) {
-  test(`scrolling upward through cold mixed ${withDimensions ? "dimensioned" : "legacy"} image rows keeps visible messages moving in the gesture direction`, async ({
+for (const scenario of ["dimensioned", "legacy", "legacy with pauses"]) {
+  const withDimensions = scenario === "dimensioned";
+  const pauseForSettlement = scenario === "legacy with pauses";
+  test(`scrolling upward through cold mixed ${withDimensions ? "dimensioned" : "legacy"} image rows keeps visible messages moving in the gesture direction${pauseForSettlement ? " after pauses" : ""}`, async ({
     page,
   }) => {
     await seedImages(
@@ -435,6 +437,10 @@ for (const withDimensions of [true, false]) {
       greatestReversal = 0,
       distance = 0;
     for (let i = 0; i < 30; i++) {
+      // Replay gaps around the measured reversal in the scheduled Chromium run.
+      // Keep the pre-pause sample so settlement movement is also checked.
+      if (pauseForSettlement && (i === 25 || i === 26))
+        await page.waitForTimeout(300);
       await page.mouse.wheel(0, -60);
       if (i === 6) await releaseImages(page);
       await page.evaluate(

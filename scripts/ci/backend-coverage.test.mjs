@@ -243,7 +243,7 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   const defaultEvents = [];
   for (const shard of [1, 2]) {
     const defaultOutput = join(root, `evidence/default-${shard}`);
-    const defaultResult = phase("default", defaultOutput, JSON.stringify(trust), { ...env, MESH_DEFAULT_SHARD: String(shard) });
+    const defaultResult = phase("default", defaultOutput, JSON.stringify(trust), { ...env, MESH_DEFAULT_SHARD: String(shard), MESH_LINUX_PRODUCER_ATTEMPT: "1", GITHUB_RUN_ATTEMPT: String(shard) });
     assert.doesNotMatch(defaultResult.stderr, /^\s*(?:Compiling|Checking) /mu);
     defaultEvents.push(...readFileSync(join(defaultOutput, "execution.jsonl"), "utf8").trim().split("\n").map(JSON.parse));
     renameSync(target, join(root, `target/default-${shard}-output`));
@@ -263,7 +263,7 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   phase("loader-control", join(root, "evidence/loader-control"), JSON.stringify(trust));
   renameSync(target, join(root, "target/loader-control-output"));
   const output = join(root, "evidence/ignored-results");
-  const result = phase("consume", output, JSON.stringify(trust));
+  const result = phase("consume", output, JSON.stringify(trust), { ...env, MESH_LINUX_PRODUCER_ATTEMPT: "1", GITHUB_RUN_ATTEMPT: "2" });
   assert.doesNotMatch(result.stderr, /^\s*(?:Compiling|Checking) /mu);
   const receipt = JSON.parse(readFileSync(join(output, "receipt.json"), "utf8"));
   const backendReport = JSON.parse(readFileSync(join(output, "report.json"), "utf8"));
@@ -272,7 +272,7 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   assert.equal(receipt.kind, "linux-ignored"); assert.equal(receipt.executedTests, 12, "Bridge is derived, not a duplicated four-case constant");
   assert.equal(receipt.schema, process.platform === "linux" ? 2 : "linux-archive-fixture-v1");
 
-  const authority = { ...trust, sourceSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, fixtureRuntime: process.platform === "linux" ? undefined : { qualification: "not-native-linux" } };
+  const authority = { ...trust, sourceSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, executionAttempts: ["1", "2"], ignoredExecutionAttempt: "2", fixtureRuntime: process.platform === "linux" ? undefined : { qualification: "not-native-linux" } };
   assert.equal(verifyArchivedBackendEvidence(artifact, output, authority).executedTests, 12);
   const fullAuthority={...authority,jobResults:{producer:"success",consumers:"success",ignored:"success"}};
   const defaultOutputs=[1,2].map(shard=>join(root,`evidence/default-${shard}`));
@@ -280,6 +280,8 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   for(const field of ["producer","consumers","ignored"]) for(const status of ["failure","cancelled","skipped",""]) await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,jobResults:{...fullAuthority.jobResults,[field]:status}}));
   await assert.rejects(collectLinuxWorkspace(artifact,[defaultOutputs[0],defaultOutputs[0]],output,fullAuthority));
   await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,runAttempt:"2"}));
+  await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,executionAttempts:["2","2"]}), /Wrong shard execution attempt/u);
+  await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,ignoredExecutionAttempt:"1"}), /Wrong ignored execution attempt/u);
   const defaultCoverage=join(defaultOutputs[0],"coverage.lcov"),defaultBytes=readFileSync(defaultCoverage);
   writeFileSync(defaultCoverage,"corrupted");await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,fullAuthority));writeFileSync(defaultCoverage,defaultBytes);
   const defaultReceipt=join(defaultOutputs[0],"receipt.json"),defaultReceiptBytes=readFileSync(defaultReceipt);

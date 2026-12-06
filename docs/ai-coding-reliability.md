@@ -310,8 +310,9 @@ cannot supply the new session's peers. The [peer-query controls](../src-tauri/sr
 exercise real cache failure/recovery through the managed command and separately
 hold its observer boundary to verify slot progress and stale-result rejection.
 The [account-login fixture](../src-tauri/src/shared_account_login/tests.rs) retains
-its single signed loopback probe and original deadline, and a real cache-path
-failure must preserve the cache API's error chain rather than time out. This
+an exclusively bound loopback socket through runtime startup. Its single signed
+probe must identify the source device and account within the existing deadline.
+A real cache-path failure must preserve the cache API's error chain rather than time out. This
 control proves error visibility, not the cause of an earlier hosted timeout.
 
 An empty discovery snapshot admits no blocking cache task. A relay drain with
@@ -2538,7 +2539,10 @@ same control. The viewport unit regressions cover delayed geometry, disclosure
 reveal and insertion/resize pinning under reader intent; real browser delivery
 and media scenarios qualify the virtualizer interaction. For cold variable-height
 rows, track a shared visible message across consecutive frames in the direction
-of the wheel gesture. A constant image height alone misses reversals caused by
+of the wheel gesture. Before replacing a reading anchor on a wheel scroll,
+check that the retained row moved in the requested direction. Exercise both
+continuous input and resumption after the gesture deadline in the media-scroll
+browser suite. A constant image height alone misses reversals caused by
 the list correcting its estimate for a newly mounted offscreen row. Image layout
 acceptance must also compare the visible image bounds with its frame. Preserving
 a guessed placeholder height after dimensions arrive can hide a padding defect
