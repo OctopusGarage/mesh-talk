@@ -55,6 +55,9 @@ export class FanoutNetwork {
   memberRelayOpens = 0;
   peakGenerations = 0;
   measure = false;
+  impairedListener?: { publisher: string; receiver: string };
+  lossReports = 0;
+  uploadsAfterReport = 0;
   counts = new Map<
     string,
     { uploads: number; crossings: number; deliveries: number }
@@ -66,6 +69,12 @@ export class FanoutNetwork {
   signal(from: string, target: string, data: string) {
     const packet = JSON.parse(data);
     if (packet.control?.op) this.observed.add(packet.control.op);
+    if (
+      this.impairedListener?.receiver === from &&
+      this.impairedListener.publisher === target &&
+      packet.control?.retry
+    )
+      this.lossReports++;
     this.endpoints.get(target)!.signal(from, data);
   }
   invoke(self: string, command: string, args: Args) {
@@ -135,6 +144,8 @@ export class FanoutNetwork {
         if (!bound || bound.device !== self || bound.mode !== "publish")
           throw Error("Unknown publication");
         const root = bound.grant;
+        if (this.lossReports && this.impairedListener?.publisher === self)
+          this.uploadsAfterReport++;
         if (!this.grants.has(root)) return;
         const counts = this.counts.get(self) ?? {
           uploads: 0,
@@ -156,6 +167,12 @@ export class FanoutNetwork {
           if (
             g !== root &&
             (!g.upstream || g.upstream !== root.tickets[g.delegate])
+          )
+            continue;
+          if (
+            this.impairedListener?.publisher === self &&
+            this.impairedListener.receiver === b.device &&
+            args.sequence % 4 === 0
           )
             continue;
           this.endpoints.get(b.device)!.media({

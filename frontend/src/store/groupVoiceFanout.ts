@@ -25,6 +25,7 @@ type Publication = {
   handle?: string;
   key: Awaited<ReturnType<typeof createVoiceKey>>;
   routes: Map<string, string>;
+  grants: Map<string, Record<string, string>>;
   messages: Map<string, Extract<TrackControl, { op: "receive" }>>;
   born: number;
 };
@@ -195,7 +196,7 @@ export async function openVoiceFanout(
                 now() - (lastRepair.get(source) ?? -Infinity) > 15000
               ) {
                 lastRepair.set(source, now());
-                want(source, true);
+                want(source, true, true);
               }
               sub.frames = 0;
             }
@@ -328,7 +329,7 @@ export async function openVoiceFanout(
         }
       p = {
         stream: self + "." + crypto.randomUUID(),
-        revision: ++revision,
+        revision: 0,
         delegates: new Set(),
         key: await createVoiceKey(),
         routes: new Map(
@@ -339,6 +340,7 @@ export async function openVoiceFanout(
           ]),
         ),
         messages: new Map(),
+        grants: new Map(),
         born: now(),
       };
       if (!live(v)) return;
@@ -353,16 +355,21 @@ export async function openVoiceFanout(
       );
       if (!live(v)) return;
       const tickets = { ...root.subscribers };
+      const direct = { ...root.subscribers };
+      p.grants.set(ingress.host, direct);
       for (const b of plan.branches) {
         try {
           const leaf = await grant(
             b.delegate,
             p,
             b.host,
-            b.devices,
+            listeners.map((l) => l.device),
             root.subscribers[b.delegate],
           );
-          Object.assign(tickets, leaf.subscribers);
+          p.grants.set(b.host, leaf.subscribers);
+          // The delegate's root ticket is already bound by the branch.
+          delete direct[b.delegate];
+          for (const d of b.devices) tickets[d] = leaf.subscribers[d];
         } catch {
           for (const device of b.devices) {
             p.routes.set(device, ingress.host);
@@ -385,6 +392,7 @@ export async function openVoiceFanout(
       // Start the new generation before announcing it. On removal the old key was
       // already retired synchronously by sync(), before any further capture.
       const old = publication;
+      p.revision = ++revision;
       publication = p;
       building = undefined;
       dropRetiring();
@@ -419,28 +427,63 @@ export async function openVoiceFanout(
       rebuildQueued = false;
     }
   }
-  function want(to: string, retry = false) {
+  function want(to: string, retry = false, degraded = false) {
     lastWant.set(to, now());
     void send(to, {
       op: "want",
       hosts: offered(),
-      ...(retry ? { retry: true, generation: latest.get(to) } : {}),
+      ...(retry
+        ? {
+            retry: true,
+            generation: latest.get(to),
+            ...(degraded ? { degraded: true } : {}),
+          }
+        : {}),
     }).catch(() => {});
   }
   async function control(from: string, m: TrackControl) {
     if (closed || !roster.has(from) || from === self) return;
     if (m.op === "want") {
-      if (m.retry && publication) {
-        if (m.generation !== undefined && m.generation < publication.revision) {
-          const current = publication.messages.get(from);
-          if (current) await send(from, current);
+      const cached = publication?.messages.get(from);
+      if (m.retry && publication && cached) {
+        if (m.generation !== undefined && m.generation < cached.generation) {
+          await send(from, cached);
           return;
         }
-        const bad = publication.routes.get(from);
-        if (bad && now() - publication.born > 3000)
-          listenerFailures.set(from, { host: bad, until: now() + 12000 });
+        const currentHost = publication.routes.get(from);
+        const failure = listenerFailures.get(from);
+        const nextHost = m.hosts.find(
+          (h) =>
+            h !== currentHost &&
+            !(failure?.host === h && failure.until > now()) &&
+            publication!.grants.get(h)?.[from],
+        );
+        if (nextHost) {
+          const message = {
+            ...cached,
+            generation: ++revision,
+            ticket: publication.grants.get(nextHost)![from],
+          };
+          if (currentHost)
+            listenerFailures.set(from, {
+              host: currentHost,
+              until: now() + 15000,
+            });
+          publication.routes.set(from, nextHost);
+          publication.messages.set(from, message);
+          demand.set(from, m.hosts);
+          await send(from, message);
+          return;
+        }
+        // A still-playing receiver may report loss without having a better
+        // binding. Keep the other listeners and the current upload running.
+        if (m.degraded) return;
+        if (currentHost)
+          listenerFailures.set(from, {
+            host: currentHost,
+            until: now() + 12000,
+          });
       }
-      const cached = publication?.messages.get(from);
       if (
         !m.retry &&
         cached &&

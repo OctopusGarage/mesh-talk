@@ -536,9 +536,12 @@ speaker's media decryption key. Closing the owning connection retires its track.
 Endpoints can verify a previously undiscovered device using its signed proof in the
 current group membership. Both endpoints must be accepted members and local privacy
 policy still applies. This proof identifies the participant independently of its network address.
-A group publisher can issue dormant root subscriptions alongside site grants.
-Root egress starts only after a subscriber authenticates its UDP binding. A
-receiver can retry through its own site without marking the publisher’s ingress
-as failed for other listeners. Replaced grants are scoped to their generation.
+A group publisher reserves a separate subscription for each admitted listener at
+the root and at each allocated downstream office. Media egress starts when the
+subscriber authenticates its UDP binding. A branch delegate uses its root
+subscription for the upstream connection. A listener reporting loss can switch
+to another offered office with a reserved subscription while the publisher and
+other listeners keep their streams. Each listener's grant carries a generation
+so a delayed retry can recover its current assignment.
 Clients probe directly reachable offices for enrollment when joining a distributed
 meeting. `MESH_TALK_CALL_FANOUT_OFFICE` can prioritize a known site office.

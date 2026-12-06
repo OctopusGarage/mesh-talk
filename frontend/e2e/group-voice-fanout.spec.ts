@@ -111,6 +111,40 @@ test("eight group members hear all remote tracks through two offices and recover
     expect(c.crossings).toBe(c.uploads);
     expect(c.deliveries).toBe(7 * c.uploads);
   }
+  const publisherStream = await page.evaluate(
+    ([publisher, receiver]) => {
+      const net = window.fanoutFixture;
+      net.impairedListener = { publisher, receiver };
+      return [...net.grants].find(
+        (g) => g.publisherDevice === publisher && !g.upstream,
+      )!.stream;
+    },
+    [devices[0], devices[6]],
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.fanoutFixture.uploadsAfterReport), {
+      timeout: 15000,
+    })
+    .toBeGreaterThan(220);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        ([id, stream]) => {
+          const net = window.fanoutFixture;
+          return [...net.handles.values()].some(
+            (b) =>
+              b.device === id &&
+              b.mode === "publish" &&
+              b.grant.stream === stream,
+          );
+        },
+        [devices[0], publisherStream],
+      ),
+    )
+    .toBe(true);
+  await page.evaluate(() => {
+    window.fanoutFixture.impairedListener = undefined;
+  });
   await member(7)
     .getByRole("button", { name: /groupVoice.leave|^Leave$/i })
     .click();

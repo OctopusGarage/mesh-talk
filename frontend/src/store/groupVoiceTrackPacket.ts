@@ -1,7 +1,13 @@
 // Control only. Each packet travels through the authenticated group call signal path.
 export const DISTRIBUTED_CAPACITY = 8;
 export type TrackControl =
-  | { op: "want"; hosts: string[]; retry?: true; generation?: number }
+  | {
+      op: "want";
+      hosts: string[];
+      retry?: true;
+      degraded?: true;
+      generation?: number;
+    }
   | {
       op: "allocate";
       stream: string;
@@ -42,6 +48,9 @@ export function parseTrackControl(x: unknown): TrackControl | null {
           op: "want",
           hosts: v.hosts,
           ...(v.retry === true ? { retry: true } : {}),
+          ...(v.retry === true && v.degraded === true
+            ? { degraded: true }
+            : {}),
           ...(v.retry === true &&
           Number.isSafeInteger(v.generation) &&
           Number(v.generation) > 0
