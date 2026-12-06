@@ -1202,7 +1202,11 @@
     "tagline": "Encrypted, peer-to-peer messaging over your local network.",
     "version": "Version {{version}}",
     "sourceRepo": "Source repository",
-    "license": "License (MIT)",
+    "license": "Licenses and notices",
+    "projectLicense": "Project license (MIT)",
+    "thirdParty": "Third-party notices",
+    "filter": "Filter components",
+    "noMatches": "No matching components.",
     "updates": {
       "title": "Updates",
       "manual": "Check for a newer release in your selected channel. You choose when to download and install it.",

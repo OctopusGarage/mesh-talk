@@ -9,12 +9,8 @@ text sizes.
 
 Mesh Talk's drawings, lettering for standalone regional indicators, and font
 builder are maintained in this repository under the [project license](../../../../LICENSE).
-Flag designs and national symbols retain their respective status. The visual
-reference was the [Flagpedia collection](https://flagpedia.net/download), which
-its publisher describes as public domain. To preserve the actual inscriptions,
-the Saudi white device and Iraqi green lettering use normalized paths from
-[Saudi Arabia](https://flagcdn.com/sa.svg) and [Iraq](https://flagcdn.com/iq.svg).
-Their reference SVG SHA-256 digests are
+[Artwork sources](artwork-sources.txt) supplies the attribution shown in the desktop notices.
+The Saudi and Iraqi reference SVG SHA-256 digests are
 `7176d38f2e39fa7c96608f5ae85bb51ba964f1b9a972b33b0d04796fe4487f71` and
 `b0de86ef9c1cfb0067e0989bffa6f15579e0c78b331fc29a9e3469aea3cbec20`,
 respectively.

@@ -1202,7 +1202,11 @@
     "tagline": "在局域网内进行端到端加密的点对点通信。",
     "version": "版本 {{version}}",
     "sourceRepo": "源代码仓库",
-    "license": "许可证（MIT）",
+    "license": "许可与声明",
+    "projectLicense": "项目许可证（MIT）",
+    "thirdParty": "第三方声明",
+    "filter": "筛选组件",
+    "noMatches": "没有匹配的组件。",
     "updates": {
       "title": "更新",
       "manual": "检查所选渠道中的新版本。由你决定何时下载和安装。",

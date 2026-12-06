@@ -1,0 +1,8 @@
+Country flag glyphs are drawn for Mesh Talk. Flag designs and national symbols retain their respective status.
+
+The visual reference is the Flagpedia collection, described by its publisher as public domain:
+https://flagpedia.net/download
+
+The Saudi white device and Iraqi green lettering use normalized paths from the following flag drawings to preserve their inscriptions:
+https://flagcdn.com/sa.svg
+https://flagcdn.com/iq.svg

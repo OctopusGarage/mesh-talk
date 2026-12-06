@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Centralize desktop license notices
+
+Keep one secondary entry in About for the project license, shipped component
+licenses and artwork sources. Bundle the notices locally for each target and
+expand individual texts on demand. The [desktop notices contract](module-boundaries.md#desktop-license-notices)
+owns generation, display and verification.
+
 ## Maintain the Windows flag font with the client
 
 Keep the 261 supported flag sequences in a project-maintained color font.

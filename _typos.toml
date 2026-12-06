@@ -10,7 +10,7 @@ abd = "abd"
 # "seeked" is the HTMLMediaElement DOM event name (video poster capture in mediaFile.tsx);
 # typos wants "sought", but it's a Web API identifier, not prose.
 seeked = "seeked"
-# The city-photo credit names the photographer's site, foto-tw.de.
+# Localized desktop notification labels use "Foto" in Spanish and Portuguese.
 foto = "foto"
 # Spanish client-relative presence wording is asserted outside the locale catalogs.
 cliente = "cliente"

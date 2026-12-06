@@ -1202,7 +1202,11 @@
     "tagline": "Mensagens criptografadas de ponto a ponto na sua rede local.",
     "version": "Versão {{version}}",
     "sourceRepo": "Repositório do código-fonte",
-    "license": "Licença (MIT)",
+    "license": "Licenças e avisos",
+    "projectLicense": "Licença do projeto (MIT)",
+    "thirdParty": "Avisos de terceiros",
+    "filter": "Filtrar componentes",
+    "noMatches": "Nenhum componente encontrado.",
     "updates": {
       "title": "Atualizações",
       "manual": "Verifique se há uma nova versão no canal selecionado. Você escolhe quando baixar e instalar.",

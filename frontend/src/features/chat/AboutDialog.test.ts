@@ -12,28 +12,91 @@ vi.mock("@/lib/api", () => ({
 vi.mock("./UpdatePanel", () => ({ UpdatePanel: () => null }));
 import { AboutDialog } from "./AboutDialog";
 
-it("opens the project license on request", async () => {
+const catalog = {
+  project: "MIT License — project text",
+  packages: [
+    {
+      name: "Example",
+      version: "1.0",
+      license: "MIT",
+      source: "https://example.org",
+      texts: [0],
+    },
+  ],
+  texts: ["Upstream notice text"],
+};
+
+it("loads local notices on request, retries failures, and returns focus to About", async () => {
+  const fetchLocal = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false, status: 404 })
+    .mockResolvedValue({ ok: true, json: async () => catalog });
+  vi.stubGlobal("fetch", fetchLocal);
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
+  const dialog = () => document.querySelector('[data-testid="about-dialog"]')!;
+  const button = (label: string) => {
+    const match = [...dialog().querySelectorAll("button")].find(
+      (el) => el.textContent?.trim() === label,
+    );
+    if (!match) throw Error("Missing button: " + label);
+    return match;
+  };
+  const click = async (el: HTMLElement) => {
+    await act(async () => el.click());
+  };
   try {
-    await act(async () => {
+    await act(async () =>
       root.render(
         createElement(AboutDialog, { open: true, hideTrigger: true }),
-      );
-    });
-    const dialog = document.querySelector('[data-testid="about-dialog"]')!;
-    const license = Array.from(dialog.querySelectorAll("button")).find(
-      (button) => button.textContent?.includes("MIT"),
+      ),
     );
-    expect(license).toBeDefined();
-    expect(openUrl).not.toHaveBeenCalled();
-    await act(async () => license!.click());
+    expect(fetchLocal).not.toHaveBeenCalled();
+    await click(button("Licenses and notices"));
+    expect(dialog().querySelector('[role="alert"]')).toBeTruthy();
+    await click(button("Retry"));
+    expect(fetchLocal).toHaveBeenCalledWith("./licenses/desktop.json", {
+      signal: expect.any(AbortSignal),
+    });
+    expect(dialog().querySelector("details")?.textContent).toContain(
+      catalog.project,
+    );
+    const search = dialog().querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    )!;
+    const filter = async (value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(search, value);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await filter("no such component");
+    expect(dialog().textContent).toContain("No matching components.");
+    await filter("EXAMPLE");
+    const entry = dialog().querySelector<HTMLButtonElement>(
+      "button[aria-expanded]",
+    )!;
+    expect(entry.getAttribute("aria-expanded")).toBe("false");
+    await click(entry);
+    expect(dialog().textContent).toContain(catalog.texts[0]);
+    await click(button("https://example.org"));
+    expect(openUrl).toHaveBeenCalledWith("https://example.org");
+    await click(entry);
+    expect(dialog().textContent).not.toContain(catalog.texts[0]);
+    await click(button("About"));
+    expect(document.activeElement).toBe(button("Licenses and notices"));
+    expect(fetchLocal.mock.calls[1][1].signal.aborted).toBe(true);
+    await click(button("Source repository"));
     expect(openUrl).toHaveBeenCalledWith(
-      "https://github.com/OctopusGarage/mesh-talk/blob/main/LICENSE",
+      "https://github.com/OctopusGarage/mesh-talk",
     );
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
     host.remove();
   }
 });

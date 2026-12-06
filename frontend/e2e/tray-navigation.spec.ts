@@ -63,6 +63,24 @@ test("About remains reachable through the sidebar menu", async ({ page }) => {
   await page.getByTestId("sidebar-overflow").click();
   await page.getByTestId("sidebar-action-about").click();
   await expect(page.getByTestId("about-dialog")).toBeVisible();
+  const about = page.getByTestId("about-dialog");
+  const notices = about.getByRole("button", { name: "Licenses and notices" });
+  const response = page.waitForResponse(
+    (res) => new URL(res.url()).pathname === "/licenses/desktop.json",
+  );
+  await notices.click();
+  expect((await response).ok()).toBe(true);
+  const filter = about.getByRole("searchbox");
+  await filter.fill("nothing-matches-this-component");
+  await expect(about.getByText("No matching components.")).toBeVisible();
+  await filter.fill("lucide-react");
+  const entry = about.getByRole("button", { name: /lucide-react/ });
+  await entry.click();
+  await expect(
+    about.getByText(/The following Lucide icons are derived/),
+  ).toBeVisible();
+  await about.getByRole("button", { name: "About", exact: true }).click();
+  await expect(notices).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("about-dialog")).not.toBeVisible();
 });
