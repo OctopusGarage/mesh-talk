@@ -18,10 +18,7 @@ import type {
   PresenceInfo,
   ReceptionScope,
 } from "../src/lib/types";
-import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import v8ToIstanbul from "v8-to-istanbul";
+import { collectPageCoverage } from "./helpers/browser-coverage";
 
 /** Controls only for retained-attachment scenarios; no product test hooks. */
 export interface FavoriteAttachmentMock {
@@ -2426,7 +2423,18 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
           },
 
           // persistent login: no saved session in the mock → show the login screen
-          auto_login: () => null,
+          auto_login: (args) => {
+            if (sessionStorage.getItem("fixture-saved-login") !== "code")
+              return null;
+            if (!args.totp) throw new Error("TOTP_REQUIRED");
+            if (args.totp !== "fixture-recovery-code")
+              throw new Error("TOTP_INVALID");
+            return {
+              id: "saved-user",
+              username: "saved-user",
+              display_name: "Saved User",
+            };
+          },
           lock_app: () => {
             nativeLocked = true;
             return null;
@@ -3025,41 +3033,11 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         configurable: true,
       });
     }, mockCallsEnabled);
-    const collectCoverage = process.env.MESH_TALK_E2E_COVERAGE === "1";
-    if (collectCoverage)
-      await page.coverage.startJSCoverage({ resetOnNavigation: false });
+    const finish = await collectPageCoverage(page);
     try {
       await provide(page);
     } finally {
-      if (collectCoverage) {
-        const files: Record<string, number[]> = {};
-        for (const entry of await page.coverage.stopJSCoverage()) {
-          if (!entry.source || !/\/src\/[^?]+\.tsx?(?:\?|$)/.test(entry.url))
-            continue;
-          const converter = v8ToIstanbul(entry.url, 0, {
-            source: entry.source,
-          });
-          await converter.load();
-          converter.applyCoverage(entry.functions);
-          for (const [url, coverage] of Object.entries(
-            converter.toIstanbul(),
-          )) {
-            const lines = new Set(files[url] ?? []);
-            for (const [id, statement] of Object.entries(
-              coverage.statementMap,
-            )) {
-              if (coverage.s[id] > 0) lines.add(statement.start.line);
-            }
-            files[url] = [...lines];
-          }
-        }
-        const directory = resolve("coverage/e2e-parts");
-        await mkdir(directory, { recursive: true });
-        await writeFile(
-          resolve(directory, `${randomUUID()}.json`),
-          JSON.stringify(files),
-        );
-      }
+      await finish();
     }
   },
 });

@@ -69,11 +69,11 @@ pub fn load(username: &str) -> Option<String> {
 
 /// Clear any saved password for `username` (best-effort; a missing entry is fine).
 #[cfg(all(not(test), not(target_os = "macos")))]
-pub fn clear(username: &str) {
-    let Some(entry) = entry(username) else { return };
+fn clear_all(username: &str) -> Result<(), String> {
+    let entry = entry(username).ok_or("Credential store unavailable")?;
     match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {}
-        Err(e) => log::warn!("failed to clear stay-signed-in secret: {e}"),
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -122,11 +122,12 @@ pub fn load(username: &str) -> Option<String> {
     TEST_SECRETS.lock().unwrap().get(username).cloned()
 }
 #[cfg(test)]
-pub fn clear(username: &str) {
+fn clear_all(username: &str) -> Result<(), String> {
+    let local = clear_local(username);
     test_io(username, "clear");
     let mut secrets = TEST_SECRETS.lock().unwrap();
     secrets.remove(username);
-    secrets.remove(&format!("local:{username}"));
+    local
 }
 
 // Ownership tests use the explicit cfg(test) provider above. They prove auth and
@@ -176,7 +177,10 @@ pub(crate) fn clear_local(username: &str) -> Result<(), String> {
     }
     #[cfg(test)]
     {
-        clear(&format!("local:{username}"));
+        TEST_SECRETS
+            .lock()
+            .unwrap()
+            .remove(&format!("local:{username}"));
         if FAIL_LOCAL_CLEAR.lock().unwrap().remove(username) {
             return Err("Injected directory sync failure after local removal".into());
         }
@@ -190,12 +194,17 @@ pub(crate) fn clear_local(username: &str) -> Result<(), String> {
 }
 
 #[cfg(all(not(test), target_os = "macos"))]
-pub fn clear(username: &str) {
-    // Local recovery is withdrawn before potentially interactive native cleanup.
-    if let Err(error) = clear_local(username) {
-        log::error!("Could not clear local saved login: {error}");
+fn clear_all(username: &str) -> Result<(), String> {
+    let local = clear_local(username);
+    local.and(macos::clear(username))
+}
+
+pub fn clear(username: &str) -> bool {
+    if let Err(error) = clear_all(username) {
+        log::warn!("Could not clear saved login: {error}");
+        return false;
     }
-    macos::clear(username);
+    true
 }
 
 /// Automatic recovery cleans only the selected provider. Explicit sign-out clears all.

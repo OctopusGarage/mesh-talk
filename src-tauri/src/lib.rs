@@ -207,6 +207,18 @@ pub fn run_tauri_configured(
                 )
                 .build(),
         );
+    // WKWebView can expose getDisplayMedia on older macOS even though the
+    // system window picker (SCContentSharingPicker) is unavailable.
+    #[cfg(target_os = "macos")]
+    let builder = if objc2::available!(macos = 14.0) {
+        builder
+    } else {
+        builder.plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("system-window-picker")
+                .js_init_script("Object.defineProperty(window, '__MESH_TALK_SYSTEM_WINDOW_PICKER__', { value: false });")
+                .build(),
+        )
+    };
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(
         tauri_plugin_global_shortcut::Builder::new()

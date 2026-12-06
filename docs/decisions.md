@@ -9,6 +9,10 @@ Use the exact PR merge delta to select scanner acceptance for an isolated
 configuration edit. Main keeps its full-history scan and release evidence.
 The [CI maintenance guide](ci-maintenance.md) owns eligibility and fallback.
 
+## Use the system picker for window sharing
+
+Offer outgoing window capture on Mac when the native system window picker is available (macOS 14 or later). Older embedded WebKit versions can expose the JavaScript capture method and reject every request. Keep receiving, enlarging and scrolling remote video available independently. Preserve the [single-window capture contract](help/topics/calls.md#share-a-window).
+
 ## Centralize desktop license notices
 
 Keep one secondary entry in About for the project license, shipped component
@@ -189,6 +193,13 @@ Two people can sketch while talking and explicitly send a PNG to their direct
 conversation. Live drawing belongs to the connected peer session. Long-lived
 editable documents and group membership changes would require separate
 ownership and recovery rules. See [call whiteboards](help/topics/calls.md#sketch-together-on-a-whiteboard).
+
+Peers that agree on stream 2 in their authenticated direct-call offer and answer
+create the ordered, fully reliable SCTP channel locally on both devices. Calls
+with an older peer retain in-band negotiation and strict reliability checks.
+Monterey WebKit reports 65535 for both unset limits on received channels, a
+representation also observed with a finite limit. Accepting those values as
+unlimited would lose the delivery guarantee for committed drawings.
 
 ## Allow a desktop-local discovery port override
 

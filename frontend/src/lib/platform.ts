@@ -63,3 +63,14 @@ export function isLinuxDesktop(): boolean {
     /Linux/i.test(navigator.userAgent || "")
   );
 }
+
+/** Older Mac hosts report a capture API even when they cannot present its picker. */
+export function lacksSystemWindowPicker(): boolean {
+  return globalThis.window?.__MESH_TALK_SYSTEM_WINDOW_PICKER__ === false;
+}
+
+declare global {
+  interface Window {
+    readonly __MESH_TALK_SYSTEM_WINDOW_PICKER__?: false;
+  }
+}

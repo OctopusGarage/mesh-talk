@@ -1,3 +1,4 @@
+import { lacksSystemWindowPicker } from "@/lib/platform";
 import { callWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { useGroupVoice } from "./groupVoice";
 import { create } from "zustand";
@@ -25,9 +26,19 @@ import type { CallSignalEvent, PeerInfo } from "@/lib/types";
 
 type ByeReason = "hangup" | "decline" | "busy" | "failed";
 
+// Reserved SCTP stream for peers that explicitly agree in offer and answer.
+const BOARD_STREAM_ID = 2;
+
 type Signal =
-  | { callId: string; kind: "offer"; sdp: string; name: string; video: boolean }
-  | { callId: string; kind: "answer"; sdp: string }
+  | {
+      callId: string;
+      kind: "offer";
+      sdp: string;
+      name: string;
+      video: boolean;
+      whiteboardStream?: number;
+    }
+  | { callId: string; kind: "answer"; sdp: string; whiteboardStream?: number }
   | { callId: string; kind: "bye"; reason: ByeReason };
 
 function parseSignal(payload: string): Signal | null {
@@ -86,7 +97,12 @@ interface CallState {
   sharedWindow: MediaStream | null;
   windowShareAvailable: boolean;
   windowShareBusy: boolean;
-  windowShareError: "windowRequired" | "shareFailed" | "restoreFailed" | null;
+  windowShareError:
+    | "windowRequired"
+    | "shareNotStarted"
+    | "shareFailed"
+    | "restoreFailed"
+    | null;
   micOn: boolean;
   camOn: boolean;
   /** Whether the LOCAL capture has a video track (false = audio-only fallback). */
@@ -130,6 +146,7 @@ let pendingOffer: {
   sdp: string;
   video: boolean;
   peer: IncomingPeer;
+  negotiatedBoard: boolean;
 } | null = null;
 let connectTimer: ReturnType<typeof setTimeout> | null = null;
 /** While an OUTGOING call is ringing, the devices still being rung (we offered to all of the
@@ -266,7 +283,11 @@ export const useCalls = create<CallState>((set, get) => {
       if (s === "connected") {
         if (connectTimer) clearTimeout(connectTimer);
         connectTimer = null;
-        set({ phase: "connected", windowShareAvailable: !!windowSender(conn) });
+        set({
+          phase: "connected",
+          windowShareAvailable:
+            !lacksSystemWindowPicker() && !!windowSender(conn),
+        });
       } else if (s === "failed") {
         end("failed", "failed");
       }
@@ -275,7 +296,13 @@ export const useCalls = create<CallState>((set, get) => {
   }
 
   let stopBoardOwnerWatch: (() => void) | null = null;
+  let offeredBoard: RTCDataChannel | null = null;
+  function releaseOfferedBoard() {
+    offeredBoard?.close();
+    offeredBoard = null;
+  }
   function forgetWhiteboard() {
+    releaseOfferedBoard();
     boardPeer = null;
     stopBoardOwnerWatch?.();
     stopBoardOwnerWatch = null;
@@ -294,10 +321,27 @@ export const useCalls = create<CallState>((set, get) => {
     conn: RTCPeerConnection,
     caller: boolean,
     peer: { accountId: string | null },
+    negotiate: boolean,
   ) {
     const ownerWatch = stopBoardOwnerWatch;
-    if (!ownerWatch) return;
+    if (!ownerWatch) return false;
+    // Both endpoints create this ordered, fully reliable stream locally. Older
+    // WebKit loses the distinction between unset and 65535 on received channels.
+    let negotiated: RTCDataChannel | null = null;
+    if (negotiate) {
+      try {
+        negotiated =
+          conn.createDataChannel?.(WHITEBOARD_CHANNEL, {
+            ordered: true,
+            negotiated: true,
+            id: BOARD_STREAM_ID,
+          }) ?? null;
+      } catch {
+        // Use in-band negotiation with peers lacking externally negotiated streams.
+      }
+    }
     if (caller) {
+      offeredBoard = negotiated;
       // Optional SCTP support must not prevent a legacy webview from placing a call.
       try {
         const channel = conn.createDataChannel?.(WHITEBOARD_CHANNEL, {
@@ -308,7 +352,10 @@ export const useCalls = create<CallState>((set, get) => {
         /* Voice/video can still negotiate normally. */
       }
     } else {
-      let admitted = false;
+      let admitted =
+        !!negotiated &&
+        callWhiteboard.attach(negotiated, "callee", peer.accountId);
+      const selected = admitted;
       conn.ondatachannel = ({ channel }) => {
         if (admitted || pc !== conn || stopBoardOwnerWatch !== ownerWatch) {
           channel.close();
@@ -316,10 +363,13 @@ export const useCalls = create<CallState>((set, get) => {
         }
         admitted = callWhiteboard.attach(channel, "callee", peer.accountId);
       };
+      return selected;
     }
+    return !!offeredBoard;
   }
 
   function cleanup() {
+    releaseOfferedBoard();
     callWhiteboard.close(true);
     if (callWhiteboard.store.getState().phase !== "ended") {
       boardPeer = null;
@@ -462,7 +512,7 @@ export const useCalls = create<CallState>((set, get) => {
         preparation = signal;
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
-        prepareWhiteboard(conn, true, target);
+        const negotiatedBoard = prepareWhiteboard(conn, true, target, true);
         const offer = await conn.createOffer();
         await conn.setLocalDescription(offer);
         const sdp = await gatherComplete(conn, signal);
@@ -484,6 +534,7 @@ export const useCalls = create<CallState>((set, get) => {
           callId,
           kind: "offer",
           sdp,
+          whiteboardStream: negotiatedBoard ? BOARD_STREAM_ID : undefined,
           name: myName,
           video,
         });
@@ -544,7 +595,12 @@ export const useCalls = create<CallState>((set, get) => {
         preparation = signal;
         pc = conn;
         for (const t of stream.getTracks()) conn.addTrack(t, stream);
-        prepareWhiteboard(conn, false, offer.peer);
+        const negotiatedBoard = prepareWhiteboard(
+          conn,
+          false,
+          offer.peer,
+          offer.negotiatedBoard,
+        );
         await conn.setRemoteDescription({ type: "offer", sdp: offer.sdp });
         const answer = await conn.createAnswer();
         await conn.setLocalDescription(answer);
@@ -555,6 +611,7 @@ export const useCalls = create<CallState>((set, get) => {
           JSON.stringify({
             callId,
             kind: "answer",
+            whiteboardStream: negotiatedBoard ? BOARD_STREAM_ID : undefined,
             sdp,
           }),
         );
@@ -595,7 +652,8 @@ export const useCalls = create<CallState>((set, get) => {
         !hasVideo ||
         windowShareBusy ||
         share ||
-        !media?.getDisplayMedia
+        !media?.getDisplayMedia ||
+        lacksSystemWindowPicker()
       )
         return;
       const sender = windowSender(conn);
@@ -621,6 +679,7 @@ export const useCalls = create<CallState>((set, get) => {
           set({ windowShareError: "windowRequired" });
           return;
         }
+        if ("contentHint" in track) track.contentHint = "detail";
         share = {
           sender,
           camera,
@@ -638,10 +697,16 @@ export const useCalls = create<CallState>((set, get) => {
         }
         track.addEventListener("ended", share.ended, { once: true });
         set({ sharedWindow: stream });
-      } catch {
+      } catch (error) {
         if (!currentConnection(conn)) return;
+        const pickerDismissed =
+          !share &&
+          error instanceof DOMException &&
+          (error.name === "NotAllowedError" || error.name === "AbortError");
         releaseWindow();
-        set({ windowShareError: "shareFailed" });
+        set({
+          windowShareError: pickerDismissed ? "shareNotStarted" : "shareFailed",
+        });
       } finally {
         if (currentConnection(conn)) set({ windowShareBusy: false });
       }
@@ -702,6 +767,7 @@ export const useCalls = create<CallState>((set, get) => {
         pendingOffer = {
           sdp: msg.sdp,
           video: msg.video,
+          negotiatedBoard: msg.whiteboardStream === BOARD_STREAM_ID,
           peer: { deviceId: e.from, accountId: peerAccountId },
         };
         set({
@@ -729,6 +795,17 @@ export const useCalls = create<CallState>((set, get) => {
         // stop ringing. The SDP's DTLS fingerprint is trustworthy because `from` is the
         // backend-authenticated peer, so applying it pins the media leg to the real device.
         if (!ringingPeers.includes(e.from)) return;
+        if (offeredBoard && msg.whiteboardStream === BOARD_STREAM_ID) {
+          const channel = offeredBoard;
+          offeredBoard = null;
+          const accountId =
+            get().retryTarget?.target.accountId ??
+            callWhiteboard.store.getState().peerAccountId;
+          callWhiteboard.close(false);
+          callWhiteboard.attach(channel, "caller", accountId);
+        } else {
+          releaseOfferedBoard();
+        }
         const losers = ringingPeers.filter((d) => d !== e.from);
         ringingPeers = [];
         set({ peerId: e.from, phase: "connecting" }); // lock before asynchronous SDP work
