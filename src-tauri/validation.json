@@ -989,7 +989,7 @@
     },
     {
       "id": "desktop-app-icon",
-      "paths": ["src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json", "src-tauri/src/app_icon_defaults.rs", "src-tauri/macos/default-icons/"],
+      "paths": ["src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json", "src-tauri/src/app_icon_defaults.rs", "src-tauri/macos/default-icons/", "src-tauri/examples/native-icon-eval.rs", "src-tauri/examples/native-icon-eval.js", "scripts/ci/icon-native.py"],
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
       "escalation": ["Run the real Dock plug-in host test, then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora and Graphite with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]

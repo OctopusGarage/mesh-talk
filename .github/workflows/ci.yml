@@ -614,6 +614,7 @@ jobs:
           coverage_environment="$(cargo llvm-cov show-env --sh)"
           eval "$coverage_environment"
           node ../scripts/ci/notification-native.mjs
+          python3 ../scripts/ci/icon-native.py
           cargo llvm-cov report --lcov --output-path lcov.info
 
       - name: Upload test timing diagnostics
@@ -635,7 +636,7 @@ jobs:
         with:
           version: v11.3.2
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: src-tauri/lcov.info
+          files: src-tauri/lcov.info,src-tauri/native-icons.lcov
           name: workspace-macos-latest-${{ github.run_attempt }}
           # Branch protection requires codecov/patch; surface upload failures in CI too.
           fail_ci_if_error: true
