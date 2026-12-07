@@ -84,9 +84,6 @@ vi.mock("@/lib/motion", async (original) => ({
   ...(await original<typeof import("@/lib/motion")>()),
   useMotionOK: () => false,
 }));
-vi.mock("./useNotificationPermissionReminder", () => ({
-  useNotificationPermissionReminder: () => ({ visible: false }),
-}));
 vi.mock("./favorites/useFavoriteMembership", () => ({
   useFavoriteMembership: () => new Set(),
 }));

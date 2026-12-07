@@ -1457,7 +1457,7 @@
     "linkFailed": "The link could not be opened. Try again or open the online manual in your browser."
   },
   "notificationPermission": {
-    "macFirstRequest": "Click Allow notifications here first, then respond to the macOS permission prompt. If Mesh-Talk is missing from system notification settings, start with this permission request.",
+    "macFirstRequest": "Click Allow notifications here first, then respond to the macOS permission prompt. If Mesh-Talk is missing from system notification settings, start with this permission request. If notifications are already allowed, quit other copies and reopen Mesh-Talk from Applications, then check again. If the mismatch persists, replace the app with a fresh signed build.",
     "denied": "Notifications are blocked in system settings",
     "granted": "Allowed by your system",
     "prompt": "Allow notifications on this device",
@@ -1476,7 +1476,7 @@
     "reminder": "Notification permission",
     "dismiss": "Dismiss notification reminder",
     "instructions": {
-      "macos": "In System Settings → Notifications → Mesh-Talk, turn on Allow notifications.",
+      "macos": "In System Settings → Notifications → Mesh-Talk, turn on Allow notifications. If notifications are already allowed, quit other copies and reopen Mesh-Talk from Applications, then check again. If the mismatch persists, replace the app with a fresh signed build.",
       "windows": "In Settings → System → Notifications, enable notifications and allow Mesh-Talk.",
       "linux": "Check your desktop’s notification settings and allow Mesh-Talk.",
       "other": "Open your device’s notification settings and allow Mesh-Talk."

@@ -1457,7 +1457,7 @@
     "linkFailed": "无法打开链接。请重试，或在浏览器中打开在线手册。"
   },
   "notificationPermission": {
-    "macFirstRequest": "请先点击此处的“允许通知”，再回应 macOS 权限提示。如果系统通知设置中没有 Mesh-Talk，请先从这里申请权限。",
+    "macFirstRequest": "请先点击此处的“允许通知”，再回应 macOS 权限提示。如果系统通知设置中没有 Mesh-Talk，请先从这里申请权限。 如果已允许通知，请退出所有副本，从“应用程序”重新打开 Mesh-Talk，然后再次检查。如果仍不一致，请用签名完整的新版本替换应用。",
     "denied": "系统设置已阻止通知",
     "granted": "系统已允许通知",
     "prompt": "允许此设备上的通知",
@@ -1476,7 +1476,7 @@
     "reminder": "通知权限",
     "dismiss": "关闭通知权限提醒",
     "instructions": {
-      "macos": "前往系统设置 → 通知 → Mesh-Talk，打开“允许通知”。",
+      "macos": "前往系统设置 → 通知 → Mesh-Talk，打开“允许通知”。 如果已允许通知，请退出所有副本，从“应用程序”重新打开 Mesh-Talk，然后再次检查。如果仍不一致，请用签名完整的新版本替换应用。",
       "windows": "前往设置 → 系统 → 通知，启用通知并允许 Mesh-Talk。",
       "linux": "检查桌面环境的通知设置并允许 Mesh-Talk。",
       "other": "打开设备的通知设置并允许 Mesh-Talk。"

@@ -17,6 +17,17 @@ and workflow run. The aggregate must validate which attempt executed each requir
 shard and which archive it used. The [CI maintenance guide](ci-maintenance.md)
 owns the artifact and receipt checks.
 
+## Keep notification authorization in Settings
+
+Sending a message does not require desktop notification authorization. Keep permission
+observation and recovery in the [notification settings](settings.md#system-notification-permission).
+
+## Share the macOS bundle identity across install paths
+
+Local and distributed desktop builds sign the complete bundle using its configured identifier.
+Verify the app inside both installer and updater payloads before publication. Keep the
+existing direct-install storage location. See [macOS permissions](../specifications/platform_permissions.md#macos).
+
 ## Scope scanner configuration acceptance on pull requests
 
 Use the exact PR merge delta to select scanner acceptance for an isolated

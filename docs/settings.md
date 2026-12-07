@@ -203,21 +203,15 @@ show **Open system settings**, manual instructions and **Check again**. Opening
 settings always requires a click; failures retain the manual recovery path.
 
 Permission is observed when notifications are enabled, when opening their settings
-page, on window focus/visibility restoration, and after submitting an outgoing
-message. Concurrent observations share pending work but settled results are never
+page and on window focus/visibility restoration while that page is open. Concurrent observations share pending work but settled results are never
 used as permanent authorization. Startup and passive observations do not prompt.
 Closing the originating view or replacing its account invalidates a request that
 has not yet reached native prompting; a system dialog already started cannot be
 recalled by closing the view.
 
-After submitting text, a sticker or a file to another person or group, blocked,
-undecided or limited permission produces a dismissible notice below the
-conversation header. Message admission and delivery never await permission. A
-stalled permission check cannot hold the composer; incoming history and updates
-to an existing outgoing intent do not trigger the reminder. Dismissal lasts for
-the login generation, including conversation changes. Disabling notifications
-hides guidance without changing the saved preview preference. Messages sent to
-yourself do not trigger a reply-notification reminder.
+Sending messages never checks notification permission or shows authorization guidance.
+On macOS, undecided authorization offers both a native request and system settings.
+If permissions appear enabled for another copy, quit and reopen the installed app from Applications.
 
 macOS uses the installed application's `UNUserNotificationCenter` for permission
 observation, explicit authorization and delivery. All three operations share the
