@@ -649,10 +649,16 @@ async fn dm_flush_skips_cached_recipient_after_relay_only_discovery() {
         .enqueue_to_account(&bob.account_id(), b"relay only", None)
         .await
         .unwrap();
+    alice.roster.lock().unwrap().forget(&expected);
+    assert!(alice.pinned_return_endpoint(address, &expected));
+    let other_port = if address.port() == 1 { 2 } else { 1 };
+    assert!(!alice.pinned_return_endpoint(
+        std::net::SocketAddr::new(address.ip(), other_port),
+        &expected
+    ));
     let relay = "127.0.0.1:9".parse().unwrap();
     {
         let mut roster = alice.roster.lock().unwrap();
-        roster.forget(&expected);
         assert!(
             roster
                 .update_relayed(&proof, relay, &alice.user_id())

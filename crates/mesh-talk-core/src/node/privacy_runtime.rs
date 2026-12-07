@@ -1481,6 +1481,44 @@ impl Node {
                 })
     }
 
+    // Hidden peers deliberately have no public roster entry. Reconnect only to
+    // their saved, account-bound endpoint under the historical dial budget.
+    fn pinned_return_endpoint(
+        &self,
+        address: std::net::SocketAddr,
+        expected: &PublicIdentity,
+    ) -> bool {
+        if self
+            .roster
+            .lock()
+            .expect("roster lock not poisoned")
+            .get(&expected.user_id())
+            .is_some()
+        {
+            return false;
+        }
+        self.privacy
+            .state
+            .read()
+            .expect("privacy lock not poisoned")
+            .as_ref()
+            .is_some_and(|state| {
+                state.routes.contains(
+                    expected,
+                    crate::transport::net::canonical_peer_ip(address.ip()),
+                ) && state
+                    .proofs
+                    .by_author(&expected.ed25519_pub)
+                    .is_some_and(|proof| {
+                        proof.public() == *expected
+                            && proof.tcp_port == address.port()
+                            && proof
+                                .account_id()
+                                .is_some_and(|account| state.policy.allows(&account))
+                    })
+            })
+    }
+
     fn current_recipient_endpoint(
         &self,
         address: std::net::SocketAddr,
@@ -1661,8 +1699,10 @@ impl Node {
         );
         if recipient_delivery {
             let now = std::time::Instant::now();
-            candidates
-                .retain(|candidate| self.current_recipient_endpoint(*candidate, expected, now));
+            candidates.retain(|candidate| {
+                self.current_recipient_endpoint(*candidate, expected, now)
+                    || self.pinned_return_endpoint(*candidate, expected)
+            });
         }
         if candidates.is_empty() {
             return Err(TransportError::Noise("no peer route available".into()));
@@ -1701,10 +1741,18 @@ impl Node {
                     };
                     // Re-evaluate freshness after the per-endpoint wait. An
                     // old failure cannot suppress newly eligible discovery.
-                    if recipient_delivery && !self.current_recipient_endpoint(candidate, expected, std::time::Instant::now()) {
-                        return Err(TransportError::AdmissionDenied);
-                    }
-                    let historical = !recipient_delivery && !interactive && self.historical_route_candidate(candidate, expected, std::time::Instant::now());
+                    let now = std::time::Instant::now();
+                    let historical = if recipient_delivery {
+                        if self.current_recipient_endpoint(candidate, expected, now) {
+                            false
+                        } else if self.pinned_return_endpoint(candidate, expected) {
+                            true
+                        } else {
+                            return Err(TransportError::AdmissionDenied);
+                        }
+                    } else {
+                        !interactive && self.historical_route_candidate(candidate, expected, now)
+                    };
                     let mut historical_attempt = if historical {
                         Some(self.sessions.historical_authentication(&authentication_key,
                             *self.network_changes.borrow(), std::time::Instant::now())?)

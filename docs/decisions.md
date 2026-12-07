@@ -14,7 +14,7 @@ eligibility and fallback rules.
 
 ## Require current route evidence for direct DM delivery
 
-DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
+DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
 
 ## Keep chat reading layout local to the desktop profile
 
