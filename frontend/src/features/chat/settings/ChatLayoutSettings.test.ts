@@ -103,3 +103,36 @@ it("keeps later choices visible as queued saves across groups and reversals sett
     vi.unstubAllGlobals();
   }
 });
+
+it("moves keyboard focus to the preview and scrolls it into view", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ChatLayoutSettings, {
+          settings: {} as AppSettings,
+          update: vi.fn(),
+        }),
+      ),
+    );
+    const jump = host.querySelector<HTMLButtonElement>(
+      "button[aria-controls]",
+    )!;
+    const preview = document.getElementById(
+      jump.getAttribute("aria-controls")!,
+    )!;
+    const scroll = vi.fn();
+    preview.scrollIntoView = scroll;
+    jump.focus();
+    await act(async () => jump.click());
+    expect(document.activeElement).toBe(preview);
+    expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
