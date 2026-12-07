@@ -37,14 +37,17 @@ impl Kit {
         KIT.get_or_init(|| {
             let bundle = NSBundle::mainBundle();
             let root = PathBuf::from(bundle.bundlePath().to_string());
-            let artwork =
-                root.join("Contents/PlugIns/MeshTalkTile.docktileplugin/Contents/Resources");
-            artwork.is_dir().then_some(Self {
-                artwork,
-                identifier: bundle.bundleIdentifier()?.to_string(),
-            })
+            Self::from_bundle(&root, bundle.bundleIdentifier()?.to_string())
         })
         .as_ref()
+    }
+
+    pub(super) fn from_bundle(root: &Path, identifier: String) -> Option<Self> {
+        let artwork = root.join("Contents/PlugIns/MeshTalkTile.docktileplugin/Contents/Resources");
+        artwork.is_dir().then_some(Self {
+            artwork,
+            identifier,
+        })
     }
 
     pub(crate) fn artwork(&self, preset: Preset) -> Result<Vec<u8>, String> {

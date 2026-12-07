@@ -333,28 +333,35 @@ mod desktop {
         let value = presentation(theme, warning);
         #[cfg(target_os = "macos")]
         if crate::app_icon_defaults::Kit::current().is_some() {
-            let selected = crate::app_icon_defaults::selected(_path)?;
-            let mut value = value;
-            value.default_preset = Some(selected);
-            if !value.customized {
-                use crate::app_icon_defaults::Preset;
-                let preview: &[u8] = match selected {
-                    Preset::Classic => return Ok(value),
-                    Preset::Glacier => {
-                        include_bytes!("../../frontend/src/assets/default-icons/glacier.png")
-                    }
-                    Preset::Aurora => {
-                        include_bytes!("../../frontend/src/assets/default-icons/aurora.png")
-                    }
-                    Preset::Graphite => {
-                        include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
-                    }
-                };
-                let art = STANDARD.encode(preview);
-                value.desktop = Some(art.clone());
-                value.brand = Some(art);
-            }
-            return Ok(value);
+            return preset_presentation(value, _path);
+        }
+        Ok(value)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn preset_presentation(
+        mut value: IconPresentation,
+        path: &Path,
+    ) -> Result<IconPresentation, String> {
+        let selected = crate::app_icon_defaults::selected(path)?;
+        value.default_preset = Some(selected);
+        if !value.customized {
+            use crate::app_icon_defaults::Preset;
+            let preview: &[u8] = match selected {
+                Preset::Classic => return Ok(value),
+                Preset::Glacier => {
+                    include_bytes!("../../frontend/src/assets/default-icons/glacier.png")
+                }
+                Preset::Aurora => {
+                    include_bytes!("../../frontend/src/assets/default-icons/aurora.png")
+                }
+                Preset::Graphite => {
+                    include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
+                }
+            };
+            let art = STANDARD.encode(preview);
+            value.desktop = Some(art.clone());
+            value.brand = Some(art);
         }
         Ok(value)
     }
@@ -365,6 +372,23 @@ mod desktop {
             &path.with_file_name("default-app-icon.json"),
             &serde_json::to_vec(&preset).map_err(|e| e.to_string())?,
         )
+    }
+
+    #[cfg(target_os = "macos")]
+    fn select_preset(
+        path: &Path,
+        kit: &crate::app_icon_defaults::Kit,
+        preset: crate::app_icon_defaults::Preset,
+    ) -> Result<(IconPresentation, Option<Vec<u8>>), String> {
+        let theme = load(path)?;
+        let dock = if theme.desktop.is_none() {
+            Some(kit.artwork(preset)?)
+        } else {
+            None
+        };
+        save_default(path, preset)?;
+        kit.notify();
+        Ok((preset_presentation(presentation(theme, false), path)?, dock))
     }
 
     #[cfg(target_os = "macos")]
@@ -379,15 +403,8 @@ mod desktop {
         let (mut value, dock, _slot) = tokio::task::spawn_blocking(move || {
             let kit = crate::app_icon_defaults::Kit::current()
                 .ok_or("Offline icon kit is unavailable")?;
-            let theme = load(&path)?;
-            let dock = if theme.desktop.is_none() {
-                Some(kit.artwork(preset)?)
-            } else {
-                None
-            };
-            save_default(&path, preset)?;
-            kit.notify();
-            Ok::<_, String>((present(theme, false, &path)?, dock, slot))
+            let (value, dock) = select_preset(&path, kit, preset)?;
+            Ok::<_, String>((value, dock, slot))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -496,29 +513,40 @@ mod desktop {
         })
     }
 
+    fn restored_icons(
+        path: &Path,
+        #[cfg(target_os = "macos")] kit: Option<&crate::app_icon_defaults::Kit>,
+    ) -> Result<Option<NativeIcons>, String> {
+        let theme = load(path)?;
+        #[cfg(target_os = "macos")]
+        if let Some(kit) = kit {
+            let selected = crate::app_icon_defaults::selected(path)?;
+            if theme.desktop.is_none() {
+                let mut icons = NativeIcons::prepare(&theme)?;
+                icons.dock = Some(kit.artwork(selected)?);
+                return Ok(Some(icons));
+            }
+        }
+        let any_native = theme.desktop.is_some() || theme.tray.is_some() || theme.window.is_some();
+        let native = if any_native {
+            Some(NativeIcons::prepare(&theme)?)
+        } else {
+            None
+        };
+        Ok(native)
+    }
+
     pub(super) async fn restore(app: AppHandle) -> Result<(), String> {
         let Ok(slot) = EDIT.try_acquire() else {
             return Ok(());
         };
         let path = path(&app)?;
         let (native, _slot) = tokio::task::spawn_blocking(move || {
-            let theme = load(&path)?;
-            #[cfg(target_os = "macos")]
-            if let Some(kit) = crate::app_icon_defaults::Kit::current() {
-                let selected = crate::app_icon_defaults::selected(&path)?;
-                if theme.desktop.is_none() {
-                    let mut icons = NativeIcons::prepare(&theme)?;
-                    icons.dock = Some(kit.artwork(selected)?);
-                    return Ok::<_, String>((Some(icons), slot));
-                }
-            }
-            let any_native =
-                theme.desktop.is_some() || theme.tray.is_some() || theme.window.is_some();
-            let native = if any_native {
-                Some(NativeIcons::prepare(&theme)?)
-            } else {
-                None
-            };
+            let native = restored_icons(
+                &path,
+                #[cfg(target_os = "macos")]
+                crate::app_icon_defaults::Kit::current(),
+            )?;
             Ok::<_, String>((native, slot))
         })
         .await
@@ -574,6 +602,79 @@ mod desktop {
             assert!(restored.customized);
             assert_eq!(restored.image_wait.unwrap().duration, 1500);
             assert_eq!(restored.brand_text.as_deref(), Some("弗利萨 Talk"));
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn selects_bundled_artwork_preserves_custom_dock_and_recovers_from_missing_asset() {
+            use crate::app_icon_defaults::{Kit, Preset, selected};
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let path = root.join("custom-app-icon-theme.json");
+            let identifier = format!("com.mesh-talk.test.{}", std::process::id());
+            assert!(Kit::from_bundle(root, identifier.clone()).is_none());
+            let resources =
+                root.join("Contents/PlugIns/MeshTalkTile.docktileplugin/Contents/Resources");
+            fs::create_dir_all(&resources).unwrap();
+            let kit = Kit::from_bundle(root, identifier).unwrap();
+            for (preset, name, preview) in [
+                (Preset::Classic, "classic", None),
+                (
+                    Preset::Aurora,
+                    "aurora",
+                    Some(
+                        include_bytes!("../../frontend/src/assets/default-icons/aurora.png")
+                            .as_slice(),
+                    ),
+                ),
+                (
+                    Preset::Glacier,
+                    "glacier",
+                    Some(
+                        include_bytes!("../../frontend/src/assets/default-icons/glacier.png")
+                            .as_slice(),
+                    ),
+                ),
+                (
+                    Preset::Graphite,
+                    "graphite",
+                    Some(
+                        include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
+                            .as_slice(),
+                    ),
+                ),
+            ] {
+                let artwork = preview.unwrap_or(include_bytes!(
+                    "../../frontend/src/assets/default-icons/classic.png"
+                ));
+                fs::write(resources.join(format!("{name}.png")), artwork).unwrap();
+                let (value, dock) = select_preset(&path, &kit, preset).unwrap();
+                assert_eq!(value.default_preset, Some(preset));
+                assert_eq!(dock.as_deref(), Some(artwork));
+                assert_eq!(value.brand, preview.map(|bytes| STANDARD.encode(bytes)));
+                assert_eq!(value.desktop, value.brand);
+                assert!(!value.customized);
+            }
+            let restored = restored_icons(&path, Some(&kit)).unwrap().unwrap();
+            assert_eq!(
+                restored.dock.as_deref(),
+                Some(
+                    include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
+                        .as_slice()
+                )
+            );
+            assert!(restored_icons(&path, None).unwrap().is_none());
+            fs::remove_file(resources.join("graphite.png")).unwrap();
+            assert!(restored_icons(&path, Some(&kit)).is_err());
+            fs::remove_file(resources.join("aurora.png")).unwrap();
+            assert!(select_preset(&path, &kit, Preset::Aurora).is_err());
+            assert_eq!(selected(&path).unwrap(), Preset::Graphite);
+            fs::write(&path, br#"{"desktop":"Y3VzdG9t"}"#).unwrap();
+            let (value, dock) = select_preset(&path, &kit, Preset::Aurora).unwrap();
+            assert!(dock.is_none());
+            assert!(value.customized);
+            assert_eq!(value.desktop.as_deref(), Some("Y3VzdG9t"));
+            assert_eq!(selected(&path).unwrap(), Preset::Aurora);
         }
 
         #[test]
