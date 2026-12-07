@@ -11,6 +11,10 @@ export function eligibleMacosInputs(before, after, cwd = process.cwd()) {
     "diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "-z", before, after, "--",
   ], { cwd, encoding: "utf8", timeout: 10000, maxBuffer: 4 * 1024 * 1024,
     env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0" } });
+  return eligibleMacosDiff(raw);
+}
+
+export function eligibleMacosDiff(raw) {
   const records = parseRawDiff(raw);
   return records.length > 0 && records.every(record => isProseChange(record) || (
     record.newMode === "100644" &&

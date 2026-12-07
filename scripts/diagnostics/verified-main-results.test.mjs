@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { findMainResults } from "../ci/verified-main-results.mjs";
 
-import { eligibleMacosInputs } from "../ci/macos-reuse-inputs.mjs";
+import { eligibleMacosDiff, eligibleMacosInputs } from "../ci/macos-reuse-inputs.mjs";
 
 const repo = "example/project";
 const [before, after, head, candidate, tree] = [..."abcde"].map(char => char.repeat(40));
@@ -139,7 +139,7 @@ test("the macOS filter examines both sides of actual Git changes and admits only
     ["frontend/src/components/Panel.test.ts", true], ["frontend/src/index.css", true],
     ["frontend/vite.config.ts", false], ["frontend/src/config.json", false],
     ["crates/core/src/lib.rs", false], ["Cargo.lock", false], [".github/workflows/ci.yml", false],
-    ["frontend/src/.hidden/test.ts", false], ["frontend/src/multiline\nname.ts", false],
+    ["frontend/src/.hidden/test.ts", false],
     ["docs/help/index.md", false], ["docs/ci-maintenance.md", false],
   ]) {
     git(["read-tree", base]);
@@ -156,4 +156,12 @@ test("the macOS filter examines both sides of actual Git changes and admits only
   stage("frontend/src/components/renamed.ts", "100644", original);
   assert.equal(eligible(), false, "renaming an excluded source to an allowed destination");
   assert.equal(eligibleMacosInputs("--help", base, cwd), false);
+});
+
+test("renderer paths containing line breaks require fresh execution", () => {
+  // Git for Windows rejects these names before they reach the index.
+  const added = `:000000 100644 ${"0".repeat(40)} ${head} A\0`;
+  for (const name of ["regular.ts", "multiline\nname.ts", "multiline\rname.ts"]) {
+    assert.equal(eligibleMacosDiff(`${added}frontend/src/${name}\0`), name === "regular.ts");
+  }
 });
