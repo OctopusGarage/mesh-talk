@@ -21,7 +21,7 @@ export const accountTotp = {
   begin: (owner: string) =>
     invokeSensitive<TotpSetup>("account_totp_begin", { owner }),
   confirm: (owner: string, code: string) =>
-    invokeSensitive<TotpMutation>("account_totp_confirm", { owner, code }),
+    invoke<TotpMutation>("account_totp_confirm", { owner, code }),
   disable: (owner: string, code: string) =>
     invokeSensitive<TotpMutation>("account_totp_disable", { owner, code }),
   cancel: (owner: string) =>

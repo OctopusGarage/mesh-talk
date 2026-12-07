@@ -860,6 +860,7 @@
             "account_dm_mailbox_retry_rebuilds_pending_backs_off_and_retires",
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
+            "dm_flush_skips_cached_recipient_after_relay_only_discovery",
             "historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers",
             "node::privacy_routing::tests::",
             "node::delivery_retry::tests::",

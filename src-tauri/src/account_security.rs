@@ -110,7 +110,7 @@ pub(crate) async fn save_pending_recovery(
                         && p.expires > std::time::Instant::now()
                 })
                 .map(|p| p.expires)
-                .ok_or_else(|| CommandError::Validation("Enrollment expired".into()))
+                .ok_or_else(|| CommandError::EnrollmentExpired("Enrollment expired".into()))
         };
         let enrollment = pending_id()?;
         let Some(destination) = choose() else {
@@ -129,7 +129,7 @@ pub(crate) async fn save_pending_recovery(
             let p = slot
                 .as_ref()
                 .filter(|p| p.expires == enrollment && p.expires > std::time::Instant::now())
-                .ok_or_else(|| CommandError::Validation("Enrollment expired".into()))?;
+                .ok_or_else(|| CommandError::EnrollmentExpired("Enrollment expired".into()))?;
             Ok(p.enrollment.recovery_codes.to_vec())
         })?;
         drop(guard);
@@ -161,6 +161,30 @@ pub(crate) async fn save_pending_recovery(
     .await
     .map_err(|e| CommandError::Internal(e.to_string()))?
 }
+pub(crate) fn authenticator_uri(user: &crate::services::user::User, seed: &str) -> String {
+    let login = user
+        .login_name()
+        .as_bytes()
+        .iter()
+        .map(|b| format!("%{b:02X}"))
+        .collect::<String>();
+    format!(
+        "otpauth://totp/Mesh-Talk:{login}?secret={seed}&issuer=Mesh-Talk&algorithm=SHA1&digits=6&period=30"
+    )
+}
+
+fn enrollment_error(error: mesh_talk_core::identity::errors::IdentityError) -> CommandError {
+    use mesh_talk_core::identity::errors::IdentityError;
+    match error {
+        IdentityError::TotpAlreadyEnabled => CommandError::TotpAlreadyEnabled(error.to_string()),
+        IdentityError::EnrollmentExpired => CommandError::EnrollmentExpired(error.to_string()),
+        IdentityError::InvalidEnrollmentCode => {
+            CommandError::InvalidEnrollmentCode(error.to_string())
+        }
+        _ => CommandError::Service(error.to_string()),
+    }
+}
+
 fn base32(bytes: &[u8]) -> String {
     let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     let mut out = String::new();
@@ -192,7 +216,9 @@ pub(crate) async fn mutate(
     node: NodeState,
 ) -> Result<serde_json::Value, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
-    let admission = if action == 3 {
+    // Confirm consumes the enrollment authorized at begin. Its session and lock
+    // revision are checked again at publication. Cancel only discards it.
+    let admission = if matches!(action, 1 | 3) {
         admission
     } else {
         admission
@@ -221,9 +247,9 @@ pub(crate) async fn mutate(
                 drop(slot);
                 #[cfg(test)]
                 preparation_pause(&owner);
-                let enrollment = manager.begin_account_totp(&info.user.name, &info.password, now).map_err(|e| CommandError::Service(e.to_string()))?;
+                let enrollment = manager.begin_account_totp_if_disabled(&info.user.name, &info.password, now).map_err(enrollment_error)?;
                 let manual_seed = base32(enrollment.secret.as_ref());
-                let setup = Setup { otpauth_uri: format!("otpauth://totp/Mesh-Talk:{}?secret={manual_seed}&issuer=Mesh-Talk&algorithm=SHA1&digits=6&period=30", info.user.name.as_bytes().iter().map(|b| format!("%{b:02X}")).collect::<String>()), manual_seed, recovery_codes: enrollment.recovery_codes.to_vec() };
+                let setup = Setup { otpauth_uri: authenticator_uri(&info.user, &manual_seed), manual_seed, recovery_codes: enrollment.recovery_codes.to_vec() };
                 admission.checked_at_lock_revision(runtime, revision, || { let mut slot = app.totp_pending.lock().map_err(|_| CommandError::Internal("Enrollment state unavailable".into()))?; *slot = Some(Pending { lease: admission.lease().clone(), revision, expires: std::time::Instant::now() + std::time::Duration::from_secs(600), enrollment }); Ok(()) })?;
                 return serde_json::to_value(setup).map_err(|e| CommandError::Internal(e.to_string()));
             }
@@ -231,18 +257,27 @@ pub(crate) async fn mutate(
             if action == 3 { drop(slot); return admission.checked_at_lock_revision(runtime, revision, || { *app.totp_pending.lock().map_err(|_| CommandError::Internal("Enrollment state unavailable".into()))? = None; Ok(serde_json::Value::Null) }); }
             let proof = code.as_deref().ok_or_else(|| CommandError::Validation("Authentication code required".into()))?;
             if action == 1 {
-                let pending = slot.as_ref().ok_or_else(|| CommandError::Validation("Enrollment expired".into()))?.enrollment.clone();
+                let pending = slot.as_ref().ok_or_else(|| CommandError::EnrollmentExpired("Enrollment expired".into()))?;
+                let expires = pending.expires;
+                let enrollment = pending.enrollment.clone();
                 drop(slot);
                 #[cfg(test)]
                 preparation_pause(&owner);
-                manager.confirm_account_totp_if(&info.user.name, &info.password, pending, proof, now, authorize)
+                manager.confirm_account_totp_if(&info.user.name, &info.password, enrollment, proof, now, |commit| {
+                    authorize(&mut || {
+                        if std::time::Instant::now() >= expires {
+                            return Err(mesh_talk_core::identity::errors::IdentityError::EnrollmentExpired);
+                        }
+                        commit()
+                    })
+                })
             } else {
                 *slot = None;
                 drop(slot);
                 #[cfg(test)]
                 preparation_pause(&owner);
                 manager.replace_account_totp_if(&info.user.name, &info.password, proof, None, now, authorize)
-            }.map_err(|e| CommandError::Service(e.to_string()))?;
+            }.map_err(enrollment_error)?;
             *app.totp_pending.lock().map_err(|_| CommandError::Internal("Enrollment state unavailable".into()))? = None;
             Ok(serde_json::Value::Null)
         })()?;

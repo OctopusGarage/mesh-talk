@@ -6,6 +6,9 @@
 // legacy single-word kinds ("validation" / "authentication" / "service" / "network") are
 // kept here only so older/handwritten rejections still type-check and route sensibly.
 export type CommandErrorKind =
+  | "totp-already-enabled"
+  | "enrollment-expired"
+  | "invalid-enrollment-code"
   | "authentication-required"
   | "authentication-canceled"
   | "link-no-direct-route"

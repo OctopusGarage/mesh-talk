@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 import i18n from "@/lib/i18n";
 const m = vi.hoisted(() => ({
   status: vi.fn(),
@@ -74,7 +75,7 @@ it("shows real disabled status, local QR and recovery acknowledgement, and clear
   });
   await mount();
   await click("Set up");
-  expect(host.querySelector("svg")).not.toBeNull();
+  expect(host.querySelector('svg[width="160"]')).not.toBeNull();
   expect(host.textContent).not.toContain(recoveryCodes[0]);
   await click("Continue");
   expect(
@@ -132,25 +133,32 @@ async function prepareConfirmation() {
   await click("Set up");
   await click("Continue");
   await click("I have saved my recovery codes.");
+  await enterCode("123456");
+}
+
+async function enterCode(code: string) {
   await act(async () => {
-    const input = host.querySelector(
-      'input:not([type="checkbox"])',
-    ) as HTMLInputElement;
+    const input = host.querySelector("input")!;
     Object.getOwnPropertyDescriptor(
       HTMLInputElement.prototype,
       "value",
-    )!.set!.call(input, "123456");
+    )!.set!.call(input, code);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 it("retains enrollment after an invalid confirmation for retry", async () => {
-  m.confirm.mockRejectedValue(new Error("Invalid code"));
+  m.confirm.mockRejectedValue({
+    kind: "invalid-enrollment-code",
+    message: "Invalid code",
+  });
   await prepareConfirmation();
   await click("Confirm enrollment");
   expect(m.confirm).toHaveBeenCalledWith("alice", "123456");
   expect(host.textContent).not.toContain("SECRET");
   expect(host.textContent).toContain("Confirm enrollment");
-  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  expect(host.textContent).toContain("Incorrect verification code");
+  await enterCode("654321");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 it("reports local enable separately from pending sync and explicitly retries publication", async () => {
   m.confirm.mockImplementation(async () => {
@@ -187,19 +195,14 @@ it("disables only with a supplied factor and reads the resulting policy", async 
     return { sync_pending: false };
   });
   await mount();
+  expect(host.querySelector("input")).toBeNull();
+  await click("Disable");
   expect(
     Array.from(host.querySelectorAll("button")).find(
       (b) => b.textContent === "Disable",
     )!.disabled,
   ).toBe(true);
-  await act(async () => {
-    const input = host.querySelector("input")!;
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!.call(input, "RECOVERY");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
+  await enterCode("RECOVERY");
   await click("Disable");
   expect(m.disable).toHaveBeenCalledWith("alice", "RECOVERY");
   expect(host.textContent).toContain("Set up");
@@ -224,4 +227,180 @@ it("does not export without a current owner or report stale picker failures", as
   await act(async () => reject(new Error("retired save")));
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(host.textContent).not.toContain("Recovery codes saved.");
+});
+
+it("retries password verification and enters setup after a rejected password", async () => {
+  m.status.mockResolvedValue({ enabled: false });
+  m.begin
+    .mockRejectedValueOnce({ kind: "auth", message: "Invalid password" })
+    .mockResolvedValueOnce({
+      manual_seed: "TEST",
+      otpauth_uri: "otpauth://totp/test?secret=TEST",
+      recovery_codes: [],
+    });
+  await mount();
+  await click("Set up");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "password",
+  );
+  await click("Re-enter password");
+  expect(m.begin).toHaveBeenCalledTimes(2);
+  expect(m.status).toHaveBeenCalledTimes(1);
+  expect(host.querySelector('svg[width="160"]')).not.toBeNull();
+});
+
+it("restarts an expired setup with a new enrollment", async () => {
+  m.confirm.mockRejectedValueOnce({
+    kind: "enrollment-expired",
+    message: "Enrollment expired",
+  });
+  await prepareConfirmation();
+  await click("Confirm enrollment");
+  expect(host.textContent).toContain("Setup expired");
+  expect(host.textContent).not.toContain("Confirm enrollment");
+  await click("Set up");
+  expect(host.querySelector('svg[width="160"]')).not.toBeNull();
+});
+
+it("closes pending setup when a linked device enables the account policy", async () => {
+  await prepareConfirmation();
+  m.status.mockResolvedValue({
+    enabled: true,
+    generation: 1,
+    recovery_remaining: 10,
+  });
+  await act(async () =>
+    notifySyncInvalidation({ kind: "account_profile", owner: "alice" }),
+  );
+  expect(host.textContent).toContain("Use the same authenticator");
+  expect(host.querySelector("input")).toBeNull();
+  expect(host.textContent).not.toContain("Set up");
+});
+
+it("refreshes a stale disabled view when native setup finds an existing enrollment", async () => {
+  m.status
+    .mockResolvedValueOnce({ enabled: false, generation: 0 })
+    .mockResolvedValueOnce({ enabled: true, generation: 1 });
+  m.begin.mockRejectedValueOnce({
+    kind: "totp-already-enabled",
+    message: "Account two-factor authentication already enabled",
+  });
+  await mount();
+  await click("Set up");
+  expect(host.textContent).toContain("Use the same authenticator");
+  expect(host.querySelector("details")).toBeNull();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("shows the observed disabled policy after an unsuccessful disable response", async () => {
+  m.status
+    .mockResolvedValueOnce({ enabled: true })
+    .mockResolvedValueOnce({ enabled: false });
+  m.disable.mockRejectedValueOnce({
+    kind: "auth",
+    message: "Invalid password",
+  });
+  await mount();
+  await click("Disable");
+  await enterCode("RECOVERY");
+  await click("Disable");
+  expect(host.textContent).toContain("Not enabled");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector("input")).toBeNull();
+});
+
+it.each([
+  ["authorization", "Your session changed"],
+  ["service", "Could not start authenticator setup"],
+  ["authentication-canceled", null],
+])("explains setup rejection %s", async (kind, message) => {
+  m.status.mockResolvedValue({ enabled: false });
+  m.begin.mockRejectedValueOnce({ kind, message: "native error" });
+  await mount();
+  await click("Set up");
+  const alert = host.querySelector('[role="alert"]');
+  if (message) expect(alert?.textContent).toContain(message);
+  else expect(alert).toBeNull();
+  expect(host.querySelector("details")).toBeNull();
+});
+
+it("recovers the disable form when the operation and status read both fail", async () => {
+  m.status
+    .mockResolvedValue({ enabled: true })
+    .mockResolvedValueOnce({ enabled: true })
+    .mockRejectedValueOnce(new Error("unavailable"));
+  m.disable.mockRejectedValueOnce(new Error("request failed"));
+  await mount();
+  await click("Disable");
+  await enterCode("PROOF");
+  await click("Disable");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Could not read",
+  );
+  expect(host.querySelector("input")).toBeNull();
+  await click("Retry");
+  await click("Disable");
+  expect(host.querySelector("input")?.value).toBe("");
+});
+
+it("allows cancellation after a failed disable with the account still enabled", async () => {
+  m.status.mockResolvedValue({ enabled: true });
+  m.disable.mockRejectedValueOnce(new Error("failed"));
+  await mount();
+  await click("Disable");
+  await enterCode("INVALID");
+  await click("Disable");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Unable to complete",
+  );
+  await click("Cancel");
+  expect(host.querySelector("input")).toBeNull();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain("Enabled locally");
+});
+
+it("clears expired enrollment when saving recovery codes", async () => {
+  await prepareConfirmation();
+  await click("Back");
+  m.saveRecovery.mockRejectedValueOnce({
+    kind: "enrollment-expired",
+    message: "expired",
+  });
+  await click("Download codes (.txt)");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Setup expired",
+  );
+  expect(host.textContent).not.toContain("RECOVERY");
+  await click("Set up");
+  expect(host.querySelector("details")).not.toBeNull();
+});
+
+it.each([true, false])(
+  "discards a retired disable status read (success=%s)",
+  async (success) => {
+    m.status
+      .mockResolvedValueOnce({ enabled: true })
+      .mockImplementationOnce(async () => {
+        m.current = false;
+        if (!success) throw new Error("retired read");
+        return { enabled: false };
+      });
+    m.disable.mockRejectedValueOnce(new Error("ambiguous result"));
+    await mount();
+    await click("Disable");
+    await enterCode("RECOVERY");
+    await click("Disable");
+    expect(host.textContent).toContain("Enabled locally");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  },
+);
+
+it("ignores account profile notifications after the runtime owner is retired", async () => {
+  m.status.mockResolvedValue({ enabled: false });
+  await mount();
+  m.current = false;
+  await act(async () =>
+    notifySyncInvalidation({ kind: "account_profile", owner: "alice" }),
+  );
+  expect(m.status).toHaveBeenCalledTimes(1);
 });

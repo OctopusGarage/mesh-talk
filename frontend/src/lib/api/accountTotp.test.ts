@@ -4,7 +4,7 @@ vi.mock("./sensitiveInvoke", () => ({ invokeSensitive: vi.fn() }));
 import { invoke } from "@tauri-apps/api/core";
 import { invokeSensitive } from "./sensitiveInvoke";
 import { accountTotp } from "./accountTotp";
-it("reads status without secrets and routes mutations through native reauthentication", async () => {
+it("authenticates at setup and submits the code without another password prompt", async () => {
   await accountTotp.status("owner");
   expect(invoke).toHaveBeenCalledWith("account_totp_status", {
     owner: "owner",
@@ -13,8 +13,12 @@ it("reads status without secrets and routes mutations through native reauthentic
   expect(invoke).toHaveBeenLastCalledWith("account_totp_save_recovery", {
     owner: "owner",
   });
+  await accountTotp.begin("owner");
+  expect(invokeSensitive).toHaveBeenCalledWith("account_totp_begin", {
+    owner: "owner",
+  });
   await accountTotp.confirm("owner", "123456");
-  expect(invokeSensitive).toHaveBeenCalledWith("account_totp_confirm", {
+  expect(invoke).toHaveBeenLastCalledWith("account_totp_confirm", {
     owner: "owner",
     code: "123456",
   });

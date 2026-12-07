@@ -385,7 +385,9 @@ export type PresenceMap = Record<string, PresenceInfo>;
 
 // --- Background-presence settings (src-tauri/src/settings.rs) ---
 
-export interface AppSettings {
+import type { ChatLayout } from "./chatLayout";
+
+export interface AppSettings extends Partial<ChatLayout> {
   /** Account-owned device preferences; never synchronized to linked devices. */
   screenshot_shortcuts?: import("./screenshotShortcuts").ScreenshotShortcuts;
   /** Closing the window hides it to the tray instead of quitting. */

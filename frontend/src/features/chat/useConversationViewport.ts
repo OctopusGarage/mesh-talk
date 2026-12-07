@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ChatLayout } from "@/lib/chatLayout";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { ChatMessage, SearchTarget } from "@/store/chat";
 import { jumpToLatest } from "./jumpToLatest";
@@ -17,6 +18,8 @@ import { withinInlineCap } from "./mediaFile";
 export function estimateMessageRowHeights(
   messages: readonly ChatMessage[],
   isConcealed: (message: ChatMessage) => boolean,
+  spacing: ChatLayout["chat_message_spacing"] = "comfortable",
+  textSize: ChatLayout["chat_text_size"] = "standard",
 ) {
   if (!messages.some((message) => message.file?.media)) return undefined;
   return messages.map((message, index) => {
@@ -28,10 +31,13 @@ export function estimateMessageRowHeights(
       !message.recalled &&
       !previous.recalled &&
       Math.abs(message.wallClock - previous.wallClock) < 300_000;
-    const insets = grouped ? 36 : 44;
+    const rowPadding =
+      spacing === "compact" ? (grouped ? 0 : 6) : grouped ? 4 : 12;
+    const insets = 32 + rowPadding;
     // Virtuoso records rounded border-box heights. The incoming single-line
     // bubble measures 43.69 CSS pixels before row insets at the default size.
-    const singleLine = insets + (message.fromMe ? 41 : 44);
+    const extraLineHeight = { standard: 0, large: 3, larger: 6 }[textSize];
+    const singleLine = insets + (message.fromMe ? 41 : 44) + extraLineHeight;
     const file = message.file;
     if (
       !(file?.media || message.sticker) ||
@@ -69,6 +75,7 @@ export function useConversationViewport(
   historyError: boolean,
   searchTarget: Target,
   onViewed?: (key: string, ids: string[]) => void,
+  layout?: ChatLayout,
 ) {
   const [showJump, setShowJump] = useState(false);
   const [isScrolling, setIsScrolling] = useState(false);
@@ -264,6 +271,7 @@ export function useConversationViewport(
     loading,
     historyError,
     searchTarget,
+    layout,
     restoreVisibleAnchor,
   ]);
 

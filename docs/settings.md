@@ -18,7 +18,7 @@ an accessible horizontal navigation strip.
 | Group                   | Category              | Controls                                                                                                      |
 | ----------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Experience              | App behavior          | Launch at OS login and close-to-tray behavior.                                                                |
-| Experience              | Appearance & language | Display language, themes, theme wallpapers and wallpaper visibility.                                          |
+| Experience              | Appearance & language | Display language, themes, wallpapers, desktop icon and chat layout.                                          |
 | Experience              | Notifications & calls | Notifications, message previews, experimental calling, ringtone and microphone/camera checks.                 |
 | Experience              | Shortcuts             | Screenshot bindings, opt-in global registration, registration status and reset.                               |
 | Privacy & data          | Privacy & security    | Privacy preset, lock/sign-in, clipboard protection, hidden contacts and related permission summaries.         |
@@ -51,7 +51,8 @@ account scope; they do not change a contact's public signed nickname.
 
 Local history retention, download destinations, autostart, close-to-tray,
 stay-signed-in, update channel, OS authorization, local-agent grants, screenshot
-shortcuts and device sync selection remain local.
+shortcuts and device sync selection remain local. [Chat layout](help/topics/appearance.md#adjust-chat-layout)
+uses the native profile on this device for message side, spacing and text size.
 
 Imported linked-device preferences may strengthen local privacy protections,
 but do not silently weaken them. Weaker imported preview, lock, clipboard

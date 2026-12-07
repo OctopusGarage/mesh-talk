@@ -9279,6 +9279,9 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
         .await
         .unwrap()
         .unwrap();
+    // A restarted private node has no authenticated return route in memory.
+    // Drive the production reconnection probe in this fixture without background workers.
+    b.probe_private_routes().await;
     b.flush_delivery_receipts(8).await;
     wait_for_durable_delivery(&a, second).await;
     case.phase("receipt-case-after-account-adoption");
@@ -9363,6 +9366,7 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
         .await
         .unwrap()
         .unwrap();
+    b.probe_private_routes().await;
     b.flush_delivery_receipts(8).await;
     wait_for_durable_delivery(&a, third).await;
     assert_eq!(a.delivery_status(third), Some(DeliveryStatus::Delivered));

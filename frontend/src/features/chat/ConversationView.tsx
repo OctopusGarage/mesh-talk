@@ -1,3 +1,4 @@
+import { useSettings } from "@/store/settings";
 import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 import {
   concealmentKey,
@@ -368,12 +369,24 @@ export function ConversationView() {
   const bootFailed = useChat((s) => s.bootFailed);
   const myName = useAuth((s) => s.user?.display_name || s.user?.username || "");
 
+  const layout = useSettings((s) => s.chatLayout);
   const heightEstimates = useMemo(
     () =>
-      estimateMessageRowHeights(messages, (message) =>
-        isConcealed(concealmentKey(owner ?? undefined, key, message.id)),
+      estimateMessageRowHeights(
+        messages,
+        (message) =>
+          isConcealed(concealmentKey(owner ?? undefined, key, message.id)),
+        layout.chat_message_spacing,
+        layout.chat_text_size,
       ),
-    [messages, isConcealed, owner, key],
+    [
+      messages,
+      isConcealed,
+      owner,
+      key,
+      layout.chat_message_spacing,
+      layout.chat_text_size,
+    ],
   );
   const viewport = useConversationViewport(
     key,
@@ -382,6 +395,7 @@ export function ConversationView() {
     historyError,
     searchTarget,
     exactContext ? undefined : markMessagesViewed,
+    layout,
   );
 
   const {
@@ -898,6 +912,7 @@ export function ConversationView() {
                       </label>
                     )}
                     <ArrivalBubble
+                      layout={layout}
                       onForward={
                         canForward(m)
                           ? (message) =>

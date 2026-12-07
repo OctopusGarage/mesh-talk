@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   autostartEnabled: vi.fn(),
   setAutostart: vi.fn(),
+  setChatLayout: vi.fn(),
   setPrivacy: vi.fn(),
   setCallsEnabled: vi.fn(),
   setNotificationsEnabled: vi.fn(),
@@ -372,4 +373,18 @@ it("exposes a startup failure and recovers automatically on readiness", async ()
   mocks.runtime = { ready: true, bootFailed: false };
   await render();
   expect(controller.settings?.privacy_level).toBe("balanced");
+});
+
+it("publishes the saved layout even if its canonical readback fails", async () => {
+  await render();
+  mocks.get.mockRejectedValueOnce(new Error("readback unavailable"));
+  await act(async () => {
+    await controller.update({ chat_message_side: "left" }, "appearance");
+  });
+  expect(mocks.setChatLayout).toHaveBeenLastCalledWith({
+    chat_message_side: "left",
+    chat_message_spacing: "comfortable",
+    chat_text_size: "standard",
+  });
+  expect(controller.loadError?.kind).toBe("refresh");
 });

@@ -129,6 +129,8 @@ impl AuthenticationWaiter {
 pub(in crate::node) enum AuthenticationAdmission {
     Backpressure,
     RouteProgress,
+    /// Direct DM and receipt delivery only uses endpoints with current evidence.
+    RecipientDelivery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,7 +482,7 @@ impl SessionPool {
     ) -> Result<AuthenticationLease, TransportError> {
         let admission_wait = match admission {
             AuthenticationAdmission::Backpressure => CAPACITY_WAIT,
-            AuthenticationAdmission::RouteProgress => {
+            AuthenticationAdmission::RouteProgress | AuthenticationAdmission::RecipientDelivery => {
                 CAPACITY_WAIT + self.authentication_timeout(&key.identity, key.address)
             }
         };
