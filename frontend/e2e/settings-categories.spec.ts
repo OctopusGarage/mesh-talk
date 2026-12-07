@@ -537,3 +537,81 @@ test("recovery codes fit their rows at supported settings widths", async ({
     panel.getByRole("textbox", { name: zhHans.totp.sixDigits }),
   ).toHaveAccessibleDescription(zhHans.totp.codeHelp);
 });
+
+test("authenticator setup retries the Windows password prompt before displaying a QR code", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const ipc = Reflect.get(window, "__TAURI_INTERNALS__");
+    const original = ipc.invoke.bind(ipc);
+    let enabled = false;
+    ipc.invoke = async (
+      command: string,
+      args: { password?: string; code?: string },
+    ) => {
+      if (command === "account_totp_status")
+        return { enabled, generation: Number(enabled), recovery_remaining: 0 };
+      if (command === "account_totp_confirm") {
+        if (args.code !== "123456")
+          throw { kind: "invalid-enrollment-code", message: "Invalid code" };
+        enabled = true;
+        return { sync_pending: false };
+      }
+      if (command !== "account_totp_begin") return original(command, args);
+      if (!args.password)
+        throw { kind: "authentication-required", message: "Verify identity" };
+      if (args.password !== "correct")
+        throw { kind: "auth", message: "Invalid password" };
+      return {
+        otpauth_uri: "otpauth://totp/test?secret=TEST",
+        manual_seed: "TEST",
+        recovery_codes: [],
+      };
+    };
+  });
+  await openSidebarMenuAction(page, "sidebar-nav-settings");
+  await selectSettingsCategory(page, "privacy");
+  const panel = page.getByTestId("settings-page-privacy");
+  await panel.getByRole("button", { name: "Set up", exact: true }).click();
+  const prompt = page.getByTestId("sensitive-verification-dialog");
+  await prompt.locator("input").fill("incorrect");
+  await prompt.getByRole("button", { name: "Continue" }).click();
+  await expect(panel.getByRole("alert")).toContainText(
+    "Incorrect account password",
+  );
+  await panel
+    .getByRole("button", { name: "Re-enter password", exact: true })
+    .click();
+  await prompt.locator("input").fill("correct");
+  await prompt.getByRole("button", { name: "Continue" }).click();
+  await expect(panel.getByText("1 / 3")).toBeVisible();
+  await panel.getByRole("button", { name: "Continue", exact: true }).click();
+  await panel
+    .getByRole("button", { name: "I have saved my recovery codes." })
+    .click();
+  const code = panel.locator("#account-totp-confirm");
+  await code.fill("000000");
+  await panel.getByRole("button", { name: "Confirm enrollment" }).click();
+  await expect(panel.getByRole("alert")).toContainText(
+    "Incorrect verification code",
+  );
+  await expect(prompt).toBeHidden();
+  await expect(code).toBeFocused();
+  await expect(code).toHaveAttribute("aria-invalid", "true");
+  await expect(code).toHaveAccessibleDescription(/Incorrect verification code/);
+  await code.fill("123456");
+  await expect(panel.getByRole("alert")).toBeHidden();
+  await panel.getByRole("button", { name: "Confirm enrollment" }).click();
+  await expect(
+    panel.getByText("Enabled locally", { exact: true }),
+  ).toBeVisible();
+  await expect(prompt).toBeHidden();
+  await expect(panel.getByRole("textbox")).toHaveCount(0);
+  await panel.getByRole("button", { name: "Disable", exact: true }).click();
+  const recoveryInput = panel.getByRole("textbox");
+  await expect(recoveryInput).toBeFocused();
+  expect((await recoveryInput.boundingBox())!.width).toBeLessThanOrEqual(288);
+  await panel.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(panel.getByRole("textbox")).toHaveCount(0);
+});

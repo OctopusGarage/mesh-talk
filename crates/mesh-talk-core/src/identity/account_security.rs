@@ -189,6 +189,15 @@ fn otp(secret: &[u8], step: u64, digits: u32) -> String {
         width = digits as usize
     )
 }
+fn matching_step(secret: &[u8], proof: &str, now: u64, last: Option<u64>) -> Option<u64> {
+    let step = now / 30;
+    [step.saturating_sub(1), step, step.saturating_add(1)]
+        .into_iter()
+        .find(|s| {
+            last.is_none_or(|last| *s > last)
+                && equal(proof.as_bytes(), otp(secret, *s, 6).as_bytes())
+        })
+}
 fn equal(a: &[u8], b: &[u8]) -> bool {
     // HMAC verification supplies the maintained constant-time comparison primitive.
     let key = hmac::Key::new(hmac::HMAC_SHA256, b"mesh-talk policy comparison");
@@ -276,8 +285,30 @@ impl IdentityManager {
         password: &str,
         now: u64,
     ) -> Result<PendingEnrollment, IdentityError> {
+        self.prepare_account_totp(user, password, now, false)
+    }
+
+    pub fn begin_account_totp_if_disabled(
+        &self,
+        user: &str,
+        password: &str,
+        now: u64,
+    ) -> Result<PendingEnrollment, IdentityError> {
+        self.prepare_account_totp(user, password, now, true)
+    }
+
+    fn prepare_account_totp(
+        &self,
+        user: &str,
+        password: &str,
+        now: u64,
+        require_disabled: bool,
+    ) -> Result<PendingEnrollment, IdentityError> {
         let _lock = self.account_login_namespace_lock()?;
         let state = self.security_read(user, password)?;
+        if require_disabled && state.totp.is_some() {
+            return Err(IdentityError::TotpAlreadyEnabled);
+        }
         let mut secret = zeroize::Zeroizing::new([0; 20]);
         SystemRandom::new()
             .fill(secret.as_mut())
@@ -321,19 +352,15 @@ impl IdentityManager {
     ) -> Result<(), IdentityError> {
         let _lock = self.account_login_namespace_lock()?;
         let mut state = self.security_read(user, password)?;
-        if pending.owner != user
-            || pending.generation != state.generation
-            || now >= pending.expires
-            || !equal(
-                code.as_bytes(),
-                otp(pending.secret.as_ref(), now / 30, 6).as_bytes(),
-            )
-        {
-            return Err(error("Invalid enrollment proof"));
-        }
         if state.totp.is_some() {
-            return Err(error("Use rotate_account_totp with current proof"));
+            return Err(IdentityError::TotpAlreadyEnabled);
         }
+        if pending.owner != user || pending.generation != state.generation || now >= pending.expires
+        {
+            return Err(IdentityError::EnrollmentExpired);
+        }
+        let matched = matching_step(pending.secret.as_ref(), code, now, None)
+            .ok_or(IdentityError::InvalidEnrollmentCode)?;
         state.generation = state
             .generation
             .checked_add(1)
@@ -352,7 +379,7 @@ impl IdentityManager {
                 .collect(),
         });
         state.consumed_recovery.clear();
-        state.last_step = Some(now / 30);
+        state.last_step = Some(matched);
         self.security_write_if(user, password, &state, authorize)
     }
     /// Atomic persisted verification. Success consumes this step or recovery code.
@@ -705,9 +732,23 @@ mod persisted_tests {
             .unwrap();
         let code = otp(pending.secret.as_ref(), 100, 6);
         let recovery = pending.recovery_codes[0].clone();
+        let stale = pending.clone();
+        assert!(matches!(
+            manager.confirm_account_totp("alice", "password", stale.clone(), &code, stale.expires),
+            Err(IdentityError::EnrollmentExpired)
+        ));
         manager
-            .confirm_account_totp("alice", "password", pending, &code, 3000)
+            .confirm_account_totp("alice", "password", pending, &code, 3033)
             .unwrap();
+        assert!(matches!(
+            manager.confirm_account_totp("alice", "password", stale, &code, 3033),
+            Err(IdentityError::TotpAlreadyEnabled)
+        ));
+        assert!(
+            manager
+                .verify_account_totp("alice", "password", &code, 3033)
+                .is_err()
+        );
         let code = otp(
             &manager
                 .export_account_security("alice", "password")
@@ -762,13 +803,7 @@ fn consume_proof(
     if now < state.blocked_until {
         return Err(error("Verification throttled"));
     }
-    let step = now / 30;
-    let matched = [step.saturating_sub(1), step, step.saturating_add(1)]
-        .into_iter()
-        .find(|s| {
-            state.last_step.is_none_or(|last| *s > last)
-                && equal(proof.as_bytes(), otp(&enrollment.secret, *s, 6).as_bytes())
-        });
+    let matched = matching_step(&enrollment.secret, proof, now, state.last_step);
     let hash = digest::digest(&digest::SHA256, proof.as_bytes());
     let recovery = enrollment
         .recovery_hashes

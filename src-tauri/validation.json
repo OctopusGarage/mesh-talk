@@ -1795,7 +1795,7 @@
         "src-tauri/src/shared_account_login/tests.rs"
       ],
       "capability": {
-        "summary": "Reject stale native TOTP preparation and install account policy through loopback device pairing.",
+        "summary": "Require the current Windows account password at enrollment start, confirm with TOTP alone, reject stale preparation and install policy through loopback device pairing.",
         "guide": "docs/ai-coding-reliability.md",
         "invariants": [
           {

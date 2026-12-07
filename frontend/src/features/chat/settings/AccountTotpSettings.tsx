@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { CircleAlert, Shield, ShieldCheck } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { QRCodeSVG } from "qrcode.react";
 import { useTranslation } from "react-i18next";
 import {
@@ -6,6 +8,8 @@ import {
   type TotpSetup,
   type TotpStatus,
 } from "@/lib/api/accountTotp";
+import { subscribeSyncInvalidation } from "@/lib/syncInvalidation";
+import { errorKind } from "@/lib/error";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
@@ -29,9 +33,15 @@ function AccountTotpSession() {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryBegin, setRetryBegin] = useState(false);
   const [pending, setPending] = useState(false);
+  const [disabling, setDisabling] = useState(false);
+  const [refresh, setRefresh] = useState(0);
+  const readRefresh = useRef(-1);
   const alive = useRef(true);
+  const codeInput = useRef<HTMLInputElement>(null);
+  const invalidCode = error === "totp.retryCode";
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -45,7 +55,9 @@ function AccountTotpSession() {
     if (!lease.owner || busy) return;
     const current = () => alive.current && lease.current();
     setBusy(true);
-    setError(false);
+    setError(null);
+    setRetryBegin(false);
+    let readingStatus = action === "status";
     try {
       if (action === "begin") {
         const value = await accountTotp.begin(lease.owner);
@@ -75,59 +87,150 @@ function AccountTotpSession() {
             setSaved(false);
           }
         }
+        readingStatus = true;
         const value = await accountTotp.status(lease.owner);
-        if (current()) setStatus(value);
-      }
-    } catch {
-      if (current()) {
-        setError(true);
-        if (action === "confirm") {
-          setCode("");
+        if (current()) {
+          setStatus(value);
+          if (value.enabled && setup) {
+            setSetup(null);
+            setCode("");
+            setSaved(false);
+          }
+          if (!value.enabled) setDisabling(false);
         }
+      }
+    } catch (cause) {
+      if (current()) {
+        const kind = errorKind(cause);
+        if (kind === "authentication-canceled") return;
+        if (kind === "totp-already-enabled") {
+          setSetup(null);
+          setCode("");
+          setStatus(null);
+          setRefresh((value) => value + 1);
+          return;
+        }
+        if (action === "disable" && !readingStatus) {
+          // The account policy may already have changed here or on a linked device.
+          try {
+            const observed = await accountTotp.status(lease.owner);
+            if (!current()) return;
+            setStatus(observed);
+            if (!observed.enabled) {
+              setCode("");
+              setDisabling(false);
+              setError(null);
+              return;
+            }
+          } catch {
+            if (current()) {
+              setStatus(null);
+              setCode("");
+              setDisabling(false);
+              setError("totp.statusFailed");
+            }
+            return;
+          }
+        }
+        if (readingStatus) setStatus(null);
+        const expired = kind === "enrollment-expired";
+        if (expired) setSetup(null);
+        if (action === "confirm" && kind !== "auth") setCode("");
+        setRetryBegin(!readingStatus && (action === "begin" || expired));
+        if (readingStatus) setError("totp.statusFailed");
+        else if (kind === "auth") setError("totp.passwordFailed");
+        else if (expired) setError("totp.expired");
+        else if (kind === "invalid-enrollment-code") {
+          setError("totp.retryCode");
+          codeInput.current?.focus();
+        } else if (kind === "authorization" || kind === "not-started")
+          setError("totp.sessionChanged");
+        else if (action === "begin") setError("totp.beginFailed");
+        else setError("totp.failed");
       }
     } finally {
       if (current()) setBusy(false);
     }
   };
   useEffect(() => {
-    void run("status"); /* One read per mounted session; no polling. */
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const lease = captureRuntimeOwner();
+    return subscribeSyncInvalidation((change) => {
+      if (
+        change.kind === "account_profile" &&
+        change.owner === lease.owner &&
+        lease.current()
+      )
+        setRefresh((value) => value + 1);
+    });
   }, []);
+  useEffect(() => {
+    if (busy || readRefresh.current === refresh) return;
+    readRefresh.current = refresh;
+    void run("status");
+    // Coalesce account-profile changes while a native operation is in flight.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, refresh]);
   const download = async () => {
     const lease = captureRuntimeOwner();
     if (!lease.owner || busy) return;
     setBusy(true);
-    setError(false);
+    setError(null);
     try {
       const written = await accountTotp.saveRecovery(lease.owner);
       if (alive.current && lease.current() && written) setSaved(true);
-    } catch {
-      if (alive.current && lease.current()) setError(true);
+    } catch (cause) {
+      if (alive.current && lease.current()) {
+        if (errorKind(cause) === "enrollment-expired") {
+          setSetup(null);
+          setRetryBegin(true);
+          setError("totp.expired");
+        } else setError("totp.failed");
+      }
     } finally {
       if (alive.current && lease.current()) setBusy(false);
     }
   };
   return (
     <section className="space-y-3 border-t py-4">
-      <h3>{t("totp.title")}</h3>
-      <p className="text-xs text-muted-foreground">{t("totp.scope")}</p>
-      <p role="status">
-        {status
-          ? t(status.enabled ? "totp.on" : "totp.off")
-          : t("common.loading")}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h3 className="text-sm font-semibold">{t("totp.title")}</h3>
+        <span role="status" className="inline-flex">
+          <Badge
+            className={
+              setup || status?.enabled
+                ? "gap-1.5 bg-primary/10 text-primary"
+                : "gap-1.5 bg-muted text-muted-foreground"
+            }
+          >
+            {status?.enabled ? (
+              <ShieldCheck aria-hidden="true" className="size-3.5" />
+            ) : (
+              <Shield aria-hidden="true" className="size-3.5" />
+            )}
+            {setup
+              ? `${step} / 3`
+              : status
+                ? t(status.enabled ? "totp.on" : "totp.off")
+                : t("common.loading")}
+          </Badge>
+        </span>
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        {t(status?.enabled ? "totp.shared" : "totp.scope")}
       </p>
-      {error && (
-        <p role="alert">
-          {t(setup && step === 3 ? "totp.retryCode" : "totp.failed")}
+      {error && !invalidCode && (
+        <p
+          role="alert"
+          className="flex items-start gap-2 text-sm font-medium text-destructive"
+        >
+          <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          {t(error)}
         </p>
       )}
       {pending && <p role="status">{t("totp.pending")}</p>}
       {setup && (
         <div className="space-y-3 rounded-lg border p-4">
           <h4 aria-live="polite" className="font-medium">
-            <span className="mr-2 text-xs text-muted-foreground">
-              {step} / 3
-            </span>
             {t(
               step === 1
                 ? "totp.addApp"
@@ -184,14 +287,41 @@ function AccountTotpSession() {
               <p id="account-totp-help">{t("totp.codeHelp")}</p>
               <Input
                 id="account-totp-confirm"
-                aria-describedby="account-totp-help"
+                ref={codeInput}
+                aria-invalid={invalidCode || undefined}
+                aria-describedby={
+                  invalidCode
+                    ? "account-totp-error account-totp-help"
+                    : "account-totp-help"
+                }
+                className={
+                  invalidCode
+                    ? "max-w-40 font-mono tracking-[0.22em] border-destructive hover:border-destructive focus-visible:border-destructive focus-visible:ring-destructive/30"
+                    : "max-w-40 font-mono tracking-[0.22em]"
+                }
                 autoFocus
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 maxLength={6}
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  if (invalidCode) setError(null);
+                }}
               />
+              {invalidCode && (
+                <p
+                  id="account-totp-error"
+                  role="alert"
+                  className="flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
+                >
+                  <CircleAlert
+                    aria-hidden="true"
+                    className="mt-0.5 size-4 shrink-0"
+                  />
+                  {t("totp.retryCode")}
+                </p>
+              )}
             </div>
           )}
           <div className="flex flex-wrap gap-2">
@@ -202,7 +332,7 @@ function AccountTotpSession() {
                 onClick={() => {
                   setStep(step === 3 ? 2 : 1);
                   setCode("");
-                  setError(false);
+                  setError(null);
                 }}
               >
                 {t("totp.back")}
@@ -213,7 +343,7 @@ function AccountTotpSession() {
                 disabled={busy}
                 onClick={() => {
                   setStep(step === 1 ? 2 : 3);
-                  setError(false);
+                  setError(null);
                 }}
               >
                 {t(step === 1 ? "totp.next" : "totp.ack")}
@@ -236,32 +366,61 @@ function AccountTotpSession() {
           </div>
         </div>
       )}
-      {status?.enabled && !setup && (
+      {status?.enabled && disabling && !setup && (
         <label className="block space-y-2 text-sm">
           <span>{t("totp.required")}</span>
           <Input
+            autoFocus
+            className="max-w-72 font-mono"
             autoComplete="one-time-code"
             value={code}
             onChange={(e) => setCode(e.target.value)}
           />
         </label>
       )}
-      {setup
+      {setup || retryBegin
         ? null
         : status && (
             <Button
-              disabled={busy || (status.enabled && !code.trim())}
-              onClick={() => void run(status.enabled ? "disable" : "begin")}
+              variant={status.enabled && !disabling ? "outline" : "default"}
+              size="sm"
+              disabled={busy || (status.enabled && disabling && !code.trim())}
+              onClick={() => {
+                if (status.enabled && !disabling) setDisabling(true);
+                else void run(status.enabled ? "disable" : "begin");
+              }}
             >
               {t(status.enabled ? "totp.disable" : "totp.enable")}
             </Button>
           )}
-      {(pending || (error && !setup)) && (
+      {disabling && status?.enabled && (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={() => {
+            setDisabling(false);
+            setCode("");
+            setError(null);
+          }}
+        >
+          {t("common.cancel")}
+        </Button>
+      )}
+      {(pending || (error && !setup && !disabling)) && (
         <Button
           disabled={busy}
-          onClick={() => void run(pending ? "retry" : "status")}
+          onClick={() =>
+            void run(retryBegin ? "begin" : pending ? "retry" : "status")
+          }
         >
-          {t("contactVisibility.retry")}
+          {t(
+            retryBegin
+              ? error === "totp.passwordFailed"
+                ? "totp.reenterPassword"
+                : "totp.enable"
+              : "contactVisibility.retry",
+          )}
         </Button>
       )}
     </section>

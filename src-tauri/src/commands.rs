@@ -51,6 +51,12 @@ pub enum CommandError {
     Crypto(String),
     #[serde(rename = "auth")]
     Auth(String),
+    #[serde(rename = "totp-already-enabled")]
+    TotpAlreadyEnabled(String),
+    #[serde(rename = "enrollment-expired")]
+    EnrollmentExpired(String),
+    #[serde(rename = "invalid-enrollment-code")]
+    InvalidEnrollmentCode(String),
     #[serde(rename = "authentication-required")]
     AuthenticationRequired(String),
     #[serde(rename = "authorization")]
@@ -103,6 +109,9 @@ impl std::fmt::Display for CommandError {
             | CommandError::LinkProtocol(msg)
             | CommandError::RelayUnreachable(msg)
             | CommandError::Crypto(msg)
+            | CommandError::TotpAlreadyEnabled(msg)
+            | CommandError::EnrollmentExpired(msg)
+            | CommandError::InvalidEnrollmentCode(msg)
             | CommandError::Auth(msg)
             | CommandError::AuthenticationRequired(msg)
             | CommandError::Authorization(msg)

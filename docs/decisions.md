@@ -405,7 +405,7 @@ Authenticated installation uses generation CAS and rejects equal-generation
 policy conflicts. Legacy records without security policy remain compatible;
 explicit unknown formats fail closed. Setup requires fresh native identity
 verification, one session/lock-bound pending enrollment, and confirmation before
-durable activation. Native mutation results expose pending publication separately
+durable activation. Initial confirmation accepts the same adjacent 30-second steps as sign-in and consumes the actual matched step. The password or native identity prompt authorizes the pending enrollment at setup. Confirmation consumes that authorization with the authenticator code, within the original session, lock revision and expiry. An expired setup requires a new enrollment, and retrying a failed start requires fresh identity verification. Linked devices reuse the account enrollment. An open settings panel refreshes on the existing scoped account-profile notification, and the initial setup command rejects an already enabled policy before generating a QR code. Authenticator labels use the shared login name. Native mutation results expose pending publication separately
 from local acceptance. This does not provide independent protection against
 password-plus-file compromise or distributed replay/rollback protection.
 
