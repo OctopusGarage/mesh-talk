@@ -587,6 +587,9 @@ publication to repair a follow-up dispatch.
 For a missing next-target PR after publication, run maintenance with the exact published
 `stable_tag`. Inspect Actions logs, release/tag source SHA and the resulting PR; retry the
 owning workflow rather than bypassing version or source checks.
+Preparation reads the draft by its GitHub release ID after creation or recovery.
+A missing draft read retries four times over 15 seconds; identity, source and
+permission failures stop the build dispatch.
 An incomplete or failed draft stays unpublished. Hosted automation acceptance must establish
 manual intent/exact-source checks, draft-only behavior, explicit build dispatch and next-target
 PR creation; local mocked tests do not prove GitHub settings or real signing/publication.

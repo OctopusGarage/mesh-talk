@@ -124,6 +124,33 @@ export function assertDraftBuild(tag, sha, release, tagSha) {
   assert.equal(tagSha, sha, "release tag source changed");
 }
 
+// A draft may take a few seconds to become readable after creation. Only a
+// missing release is retryable; authentication and validation failures propagate.
+export function readDraftById(repo, id, {
+  read = (endpoint) => {
+    const result = spawnSync("gh", ["api", "-H", "Cache-Control: no-cache", endpoint], {
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    if (result.error) throw result.error;
+    if (result.status === 0) return JSON.parse(result.stdout);
+    if (result.status === 1 && /\(HTTP 404\)/.test(result.stderr)) return null;
+    throw Error(result.stderr || "Could not read release draft");
+  },
+  wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+} = {}) {
+  assert.ok(Number.isSafeInteger(id) && id > 0, "invalid release ID");
+  for (const delay of [0, 1000, 2000, 4000, 8000]) {
+    if (delay) wait(delay);
+    const release = read(`repos/${repo}/releases/${id}`);
+    if (release !== null) {
+      assert.equal(release.id, id, "draft release ID changed");
+      return release;
+    }
+  }
+  throw Error(`Draft release ${id} was still unavailable after five reads`);
+}
+
 function command(binary, args, cwd) {
   return execFileSync(binary, args, {
     cwd,
@@ -185,12 +212,12 @@ export function prepareStableDraft(input, effects) {
   });
   effects.checkSource();
   if (tagSha === null) effects.createTag();
-  if (release === null) effects.createDraft(notes);
-  else {
-    effects.assertDraft();
-    effects.writeNotes(notes);
+  const releaseId = release === null ? effects.createDraft(notes) : release.id;
+  if (release !== null) {
+    effects.assertDraft(releaseId);
+    effects.writeNotes(notes, releaseId);
   }
-  effects.assertDraft();
+  effects.assertDraft(releaseId);
   effects.dispatchBuild();
 }
 
@@ -269,39 +296,21 @@ function prepareDraft(repo, tag) {
             "-f",
             `sha=${sha}`,
           ]),
-        createDraft: (notes) =>
+        createDraft: (notes) => {
+          assert.equal(existingTagSource(tag), sha, "release tag source changed");
+          return Number(gh([
+            "api", "--method", "POST", `repos/${repo}/releases`,
+            "-f", `tag_name=${tag}`, "-f", `target_commitish=${sha}`,
+            "-f", `name=${tag}`, "-F", `body=@${notesFile(notes)}`,
+            "-F", "draft=true", "-f", "make_latest=false", "--jq", ".id",
+          ]));
+        },
+        assertDraft: (id) =>
+          assertDraftBuild(tag, sha, readDraftById(repo, id), existingTagSource(tag)),
+        writeNotes: (notes, id) =>
           gh([
-            "release",
-            "create",
-            tag,
-            "--repo",
-            repo,
-            "--verify-tag",
-            "--draft",
-            "--latest=false",
-            "--target",
-            sha,
-            "--title",
-            tag,
-            "--notes-file",
-            notesFile(notes),
-          ]),
-        assertDraft: () =>
-          assertDraftBuild(
-            tag,
-            sha,
-            getReleaseByTag(repo, tag),
-            existingTagSource(tag),
-          ),
-        writeNotes: (notes) =>
-          gh([
-            "release",
-            "edit",
-            tag,
-            "--repo",
-            repo,
-            "--notes-file",
-            notesFile(notes),
+            "api", "--method", "PATCH", `repos/${repo}/releases/${id}`,
+            "-F", `body=@${notesFile(notes)}`, "--silent",
           ]),
         // Token-created tags do not trigger push workflows; dispatch the exact tag
         // explicitly, retaining the separate verified Stable publication action.
