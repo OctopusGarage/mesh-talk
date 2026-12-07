@@ -210,6 +210,9 @@ regression `scheduling_input_waits_for_history_without_blocking_its_reactor`
 holds real history while probing the observer's own reactor, then releases and
 joins both owners before checking the unchanged digest. A separate full-host
 SessionReady test retains the real network boundary and its original deadline.
+Metadata installation must release the channel book before waiting for a busy
+history log, then reacquire both in commit order and read the current snapshot.
+Otherwise control replay can block a transport worker on the channel book.
 Top-level channel plaintext, join-history and metadata discovery share the
 serial repair owner. A notification received during remote work retains one
 local turn and one dirty follow-up; the remote future remains polled while the

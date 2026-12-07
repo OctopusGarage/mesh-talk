@@ -2087,12 +2087,20 @@ impl Node {
     /// Install one already-published snapshot, using the same source fence and
     /// lock order for runtime turns and local admission.
     fn install_current_channel_metadata(&self, conv: ConversationId) -> Result<bool, LogError> {
-        let mut book = self.channels.lock().expect("channel book lock");
+        // Keep the book -> log commit order, but leave the book available to
+        // transport while an unrelated history writer owns the log.
+        let (mut book, log) = loop {
+            let book = self.channels.lock().expect("channel book lock");
+            match self.log.try_lock() {
+                Ok(log) => break (book, log),
+                Err(std::sync::TryLockError::Poisoned(_)) => panic!("log lock poisoned"),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    drop(book);
+                    drop(self.log.lock().expect("log lock"));
+                }
+            }
+        };
         let before = book.info_projection(conv);
-        // Recheck while holding the book guard, following outgoing's
-        // book -> log order; a concurrently appended control cannot install
-        // an old display as fresh membership for subsequent authoring.
-        let log = self.log.lock().expect("log lock");
         self.channel_checkpoints.queue_metadata_runtime(conv)?;
         let state = self.channel_checkpoints.current_state(conv)?;
         let Some(state) = state else {
