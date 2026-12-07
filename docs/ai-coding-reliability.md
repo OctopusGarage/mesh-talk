@@ -2907,6 +2907,13 @@ freshness before using that same selection. A valid retained lease does not prov
 that its answer includes a newly accepted record. Cover both boundaries together:
 the original continuation stays valid, while a fresh custody query sees the append.
 
+When a test asserts that deletion cancels a pending retry, keep the original
+write failure active until deletion commits. Inject the fault at the operation
+being retried so the deletion can still write. Then restore writes and exercise
+recovery. The channel history regression
+`channel_messages_are_forward_secret_and_history_comes_from_stores` covers
+both conversation clearing and retention pruning.
+
 Keep fixture validation at the narrow boundary it owns. A full-host scenario
 whose only assertion concerns another test helper adds unrelated synchronization
 and scheduling prerequisites without a product oracle. Reuse the real protocol
