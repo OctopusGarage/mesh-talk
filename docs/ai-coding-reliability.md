@@ -885,6 +885,12 @@ after cache eviction by counting actual relay requests. See the
 
 ### Unfinished pages and fairness across turns
 
+When inventory order differs from dependency order, admit dependencies already
+present in the bounded response before their dependants. Exercise a reversed
+parent/child pair through the admission gate, including inverted signed clocks.
+The [bounded synchronization guide](bounded-sync.md#stored-ranges-and-repair)
+owns the range-page contract and external-parent recovery.
+
 A deferred cursor with no remote continuation still owns local work. Retain it
 in the scheduler queue beneath its exact retry deadline; retaining a timestamp
 in an unreachable checkpoint loses recovery. The account document contention

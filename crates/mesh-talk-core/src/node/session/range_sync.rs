@@ -744,18 +744,22 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
         if !reply.starts_with(b"MRS1") || reply.len() > MAX_PLAINTEXT {
             return Err(SessionError::UnexpectedMessage);
         }
-        let response: Records = bincode::DefaultOptions::new()
+        let mut response: Records = bincode::DefaultOptions::new()
             .with_fixint_encoding()
             .with_limit((1024 * 1024 + 16 * 1024) as u64)
             .reject_trailing_bytes()
             .deserialize(&reply[4..])
             .map_err(|e| SessionError::Serialization(e.to_string()))?;
-        let mut deferred = validate_records(&response, conversation, token, &missing)?;
-        let mut budget = SyncTurnBudget {
-            records: record_limit,
-            body_bytes: byte_limit,
-        };
-        budget.charge_events(&response.events)?;
+        let mut deferred = prepare_requested_records(
+            &mut response,
+            conversation,
+            token,
+            &missing,
+            SyncTurnBudget {
+                records: record_limit,
+                body_bytes: byte_limit,
+            },
+        )?;
         let mut missing_parents = Vec::new();
         {
             let mut source = store.lock().expect("store lock");
@@ -827,6 +831,30 @@ fn applied_view_invalidated<S: NetworkSyncStore>(
     }
 }
 
+fn prepare_requested_records(
+    response: &mut Records,
+    conversation: ConversationId,
+    token: [u8; 32],
+    requested: &[[u8; 32]],
+    mut budget: SyncTurnBudget,
+) -> Result<Vec<[u8; 32]>, SessionError> {
+    let deferred = validate_records(response, conversation, token, requested)?;
+    budget.charge_events(&response.events)?;
+    // Range leaves name content hashes. A single bounded reply can contain a
+    // child before its parent, including the controls that authorize its scope.
+    // Order only included dependencies. The ingest gate still verifies every
+    // signed event and reports absent external parents to ordered repair.
+    if response.events.len() > 1 {
+        let count = response.events.len();
+        response.events =
+            crate::eventlog::sync::causal_events(std::mem::take(&mut response.events));
+        if response.events.len() != count {
+            return Err(SessionError::UnexpectedMessage);
+        }
+    }
+    Ok(deferred)
+}
+
 fn validate_records(
     response: &Records,
     conversation: ConversationId,
@@ -884,6 +912,60 @@ mod tests {
             vec![1; 32],
         )
     }
+    #[test]
+    fn requested_range_page_installs_parent_before_child_with_inverted_clocks() {
+        let identity = crate::identity::device::DeviceIdentity::generate();
+        let scope = ConversationId::new([8; 32]);
+        let parent = crate::eventlog::Event::new(
+            &identity,
+            scope,
+            1,
+            vec![],
+            9,
+            0,
+            EventKind::MembershipChange,
+            vec![],
+        );
+        let child = crate::eventlog::Event::new(
+            &identity,
+            scope,
+            2,
+            vec![parent.id],
+            1,
+            0,
+            EventKind::MembershipChange,
+            vec![],
+        );
+        let requested = [*child.id.as_bytes(), *parent.id.as_bytes()];
+        let mut page = Records {
+            scope,
+            token: [1; 32],
+            status: 3,
+            events: vec![child, parent],
+            unavailable: vec![],
+            consumed: 2,
+        };
+        prepare_requested_records(
+            &mut page,
+            scope,
+            [1; 32],
+            &requested,
+            SyncTurnBudget::default(),
+        )
+        .unwrap();
+        let mut log = crate::eventlog::store::EventLog::default();
+        let admitted =
+            crate::eventlog::sync::network::apply_received_events(&page.events, |event| {
+                log.append(event)
+            })
+            .unwrap();
+        assert_eq!(
+            admitted.applied, 2,
+            "both bodies must commit in one page: {admitted:?}"
+        );
+        assert!(admitted.rejected.is_empty());
+    }
+
     #[test]
     fn duplicate_records_cannot_acknowledge_missing_target() {
         let a = event(1);
