@@ -491,7 +491,7 @@ async fn failed_private_probe_is_paced_but_replaced_route_is_immediately_eligibl
 }
 
 #[tokio::test]
-async fn historical_probes_leave_capacity_and_recipient_delivery_requires_current_routes() {
+async fn historical_route_probes_leave_capacity_for_healthy_foreground_sync() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("alice");
     let (alice, _) = node(&path);
@@ -571,27 +571,6 @@ async fn historical_probes_leave_capacity_and_recipient_delivery_requires_curren
         state.routes.record(&expected, address.ip()).unwrap();
     }
     assert!(alice.historical_route_candidate(address, &expected, std::time::Instant::now()));
-    let recipient = super::session_pool::AuthenticationAdmission::RecipientDelivery;
-    alice.roster.lock().unwrap().update_relayed(
-        &proof,
-        "127.0.0.1:9".parse().unwrap(),
-        &alice.user_id(),
-    );
-    assert!(
-        tokio::time::timeout(
-            Duration::from_secs(1),
-            alice.privacy_dial_with_admission(address, &expected, recipient)
-        )
-        .await
-        .unwrap()
-        .is_err()
-    );
-    assert!(
-        tokio::time::timeout(Duration::from_millis(20), listener.accept())
-            .await
-            .is_err(),
-        "relay presence must not trigger a cached recipient TCP dial"
-    );
     alice
         .roster
         .lock()
@@ -604,8 +583,8 @@ async fn historical_probes_leave_capacity_and_recipient_delivery_requires_curren
         healthy.serve_connection(channel).await;
     });
     let round = tokio::time::timeout(Duration::from_secs(1), async {
-        let (mut channel, _) = alice
-            .privacy_sync_dial_with_admission(address, &expected, recipient)
+        let mut channel = alice
+            .privacy_sync_dial(address, &expected)
             .await
             .map_err(|error| error.to_string())?;
         let store = alice.sync_store(&expected);
@@ -632,6 +611,90 @@ async fn historical_probes_leave_capacity_and_recipient_delivery_requires_curren
         round.is_ok_and(|result| result.is_ok()),
         "healthy foreground Noise+sync missed its one-second deadline while historical probes held {stalled_sockets} real stalled TCP sockets"
     );
+}
+
+#[tokio::test]
+async fn dm_flush_skips_cached_recipient_after_relay_only_discovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alice");
+    let (alice, _) = node(&path);
+    let (bob, _) = node(&dir.path().join("bob"));
+    let old = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = old.local_addr().unwrap();
+    let proof = bob.signed_announce("Bob", address.port());
+    let expected = proof.public();
+    alice
+        .configure_privacy(
+            &path,
+            "pw",
+            &alice.signed_announce("Alice", 1),
+            Arc::new(DiscoveryVisibility::new(true)),
+        )
+        .unwrap();
+    alice
+        .roster
+        .lock()
+        .unwrap()
+        .update(&proof, address.ip(), &alice.user_id());
+    alice
+        .initiate_contact_locally(&bob.account_id())
+        .await
+        .unwrap();
+    {
+        let mut state = alice.privacy.state.write().unwrap();
+        let state = state.as_mut().unwrap();
+        state.routes.record(&expected, address.ip()).unwrap();
+    }
+    let id = alice
+        .enqueue_to_account(&bob.account_id(), b"relay only", None)
+        .await
+        .unwrap();
+    let relay = "127.0.0.1:9".parse().unwrap();
+    {
+        let mut roster = alice.roster.lock().unwrap();
+        roster.forget(&expected);
+        assert!(
+            roster
+                .update_relayed(&proof, relay, &alice.user_id())
+                .accepted()
+        );
+    }
+    // The former listener remains open. A regression at the DM call site
+    // therefore produces an observable TCP connection even if Noise fails.
+    tokio::select! {
+        biased;
+        _ = old.accept() => panic!("DM flush dialed the historical recipient endpoint"),
+        _ = alice.flush_delivery(id) => {}
+    }
+    let old = old.into_std().unwrap();
+    assert_eq!(
+        old.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    assert_eq!(
+        alice.delivery_status(id),
+        Some(crate::node::DeliveryStatus::Awaiting)
+    );
+
+    let replacement = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let fresh = bob.signed_announce("Bob", replacement.port());
+    alice
+        .roster
+        .lock()
+        .unwrap()
+        .update(&fresh, replacement.ip(), &alice.user_id());
+    let now = std::time::Instant::now();
+    assert!(alice.current_recipient_endpoint(replacement, &expected, now));
+    assert!(!alice.current_recipient_endpoint(address, &expected, now));
+    assert!(!alice.current_recipient_endpoint(
+        replacement,
+        &expected,
+        now + crate::discovery::roster::PUBLIC_PRESENCE_TTL
+    ));
 }
 
 #[tokio::test]
