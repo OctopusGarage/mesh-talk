@@ -2,6 +2,23 @@
 # Own manual installer collection, checksum roles and signed application ZIPs.
 set -euo pipefail
 
+verify_macos_app() {
+  local app="${1:?missing macOS application}" config identifier
+  config="$(dirname "${BASH_SOURCE[0]}")/../../src-tauri/tauri.conf.json"
+  identifier=$(node -p 'require(require("node:path").resolve(process.argv[1])).identifier' "$config")
+  [[ "$identifier" =~ ^[A-Za-z0-9.-]+$ ]] || return 1
+  /usr/bin/codesign --verify --strict --all-architectures \
+    -R "=identifier \"$identifier\" and info[CFBundleIdentifier] = \"$identifier\"" "$app"
+}
+
+verify_macos_updater() (
+  local staging
+  staging=$(mktemp -d)
+  trap 'rm -rf -- "$staging"' EXIT
+  /usr/bin/tar -xzf "${1:?missing updater payload}" -C "$staging"
+  verify_macos_app "$staging/mesh-talk.app"
+)
+
 collect_dmg() (
   local source="$1" output="$2" format="$3" staging original_size compressed_size
   staging=$(mktemp -d release/.dmg.XXXXXX)
@@ -10,6 +27,14 @@ collect_dmg() (
   hdiutil verify "$staging/installer.dmg"
   original_size=$(wc -c < "$source")
   compressed_size=$(wc -c < "$staging/installer.dmg")
+  local selected="$source"
+  if (( compressed_size < original_size )); then selected="$staging/installer.dmg"; fi
+  mkdir "$staging/mount"
+  hdiutil attach "$selected" -readonly -nobrowse -mountpoint "$staging/mount"
+  trap 'hdiutil detach "$staging/mount" && rm -rf -- "$staging"' EXIT
+  verify_macos_app "$staging/mount/mesh-talk.app"
+  hdiutil detach "$staging/mount"
+  trap 'rm -rf -- "$staging"' EXIT
   if (( compressed_size < original_size )); then
     mv "$staging/installer.dmg" "$output"
     echo "$format DMG compressed from $original_size to $compressed_size bytes."
@@ -204,6 +229,8 @@ report_sizes() {
 }
 
 case "${1:-}" in
+  verify-macos-app) verify_macos_app "${2:-}" ;;
+  verify-macos-updater) verify_macos_updater "${2:-}" ;;
   collect|checksums|package|report_sizes) "$1" ;;
   *) echo "Usage: package-app.sh collect|checksums|package|report_sizes" >&2; exit 1 ;;
 esac

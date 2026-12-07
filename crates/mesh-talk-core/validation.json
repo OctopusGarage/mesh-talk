@@ -1610,6 +1610,7 @@
     {
       "id": "core-channel-control-recovery",
       "paths": [
+        "crates/mesh-talk-core/src/node/session/range_sync.rs",
         "crates/mesh-talk-core/src/node/channel.rs",
         "crates/mesh-talk-core/src/node/channels.rs",
         "crates/mesh-talk-core/src/node/serving.rs"
@@ -1618,6 +1619,9 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "node::session::range_sync::tests::",
+            "range_production_group_turns_converge_both_directions_and_refresh_pooled_view",
+            "adding_a_channel_member_lets_them_receive_new_messages",
             "node::channels::fanout_tests::accept_owner_",
             "node::channels::fanout_tests::roster_churn_retains_one_wake_during_unfinished_control_repair",
             "node::channels::fanout_tests::two_full_accept_owners_settle_signed_controls_without_replay_feedback",
@@ -1636,6 +1640,10 @@
         "summary": "Replay durable signed group controls through the existing recovery owner with finite fair cuts, semantic wakes and sparse settled repair.",
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
+          {
+            "name": "An exact range body page admits included parents before children regardless of hash ordering or signed clocks. Missing external parents retain the existing ordered repair path and record budget.",
+            "reference": "docs/bounded-sync.md#stored-ranges-and-repair"
+          },
           {
             "name": "The production accept host has one control-recovery producer; unchanged source and identical presence do not rescan below five-minute repair, while semantic route or control changes retain recovery and explicit public retries remain immediate.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"

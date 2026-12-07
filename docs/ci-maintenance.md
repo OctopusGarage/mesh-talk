@@ -48,6 +48,22 @@ a draft. Retained evidence from a failed run is diagnostic; the verified-build o
 still requires successful exact-source jobs/run before authorizing reuse. The existing
 release-gates and release-reuse regressions own these producer/consumer boundaries.
 
+### Respond to a main push failure
+
+Open the **Main first failure** workflow for the affected main SHA. Its summary
+links the original completed workflow and failed jobs and steps. For supported
+Rust steps it extracts failing Nextest case names from a bounded log scan. Test assertions
+need investigation on their original attempt. The response may request a single
+targeted retry only for a supported, isolated hosted-runner allocation failure
+confirmed by GitHub before any step executed. For Linux and macOS workspace
+consumers, the corresponding collector may also have failed solely at its
+upstream-result guard when all other prerequisite lanes passed. UI evidence
+failures and ASan collector failures require operator review. Concurrent reruns, ambiguous
+metadata and mixed failures leave the original run for operator review. The
+response runs after the source workflow completes. Use the
+[main push timing report](testing-feedback-loop.md) to measure first-pass and
+eventual success separately.
+
 For candidate checks, post-merge desktop Chromium evidence and the operator rollout switch, see the [PR merge flow](pr-merge-flow.md).
 
 ## Make the cost of a change explicit

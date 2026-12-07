@@ -1172,20 +1172,19 @@ export function Composer({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
+                size="icon"
                 data-testid="composer-protection"
                 aria-label={t("protectedMessage.label")}
                 title={t("protectedMessage.label")}
                 disabled={queuing || admissionPending}
                 className={cn(
-                  "h-9 gap-1.5 rounded-md",
+                  "h-9 w-9 shrink-0 rounded-md",
                   protection
                     ? "text-signal bg-signal/10"
                     : "text-muted-foreground",
                 )}
               >
-                <Shield className="h-4 w-4" />
-                {t("protectedMessage.label")}
+                <Shield className="h-4 w-4" aria-hidden="true" />
               </Button>
             </PopoverTrigger>
             <PopoverContent
@@ -1243,13 +1242,14 @@ export function Composer({
                 <Button
                   type="button"
                   variant="ghost"
-                  size="sm"
+                  size="icon"
                   data-testid="composer-expiry"
+                  aria-label={t("composer.expireAfterSend")}
+                  title={t("composer.expireAfterSend")}
                   disabled={queuing || admissionPending}
-                  className="h-9 gap-1.5 text-muted-foreground"
+                  className="h-9 w-9 shrink-0 text-muted-foreground"
                 >
-                  <Timer className="h-4 w-4" />
-                  {t("composer.expireAfterSend")}
+                  <Timer className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </PopoverTrigger>
               <PopoverContent

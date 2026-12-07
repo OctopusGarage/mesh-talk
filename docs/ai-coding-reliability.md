@@ -210,6 +210,9 @@ regression `scheduling_input_waits_for_history_without_blocking_its_reactor`
 holds real history while probing the observer's own reactor, then releases and
 joins both owners before checking the unchanged digest. A separate full-host
 SessionReady test retains the real network boundary and its original deadline.
+Metadata installation must release the channel book before waiting for a busy
+history log, then reacquire both in commit order and read the current snapshot.
+Otherwise control replay can block a transport worker on the channel book.
 Top-level channel plaintext, join-history and metadata discovery share the
 serial repair owner. A notification received during remote work retains one
 local turn and one dirty follow-up; the remote future remains polled while the
@@ -884,6 +887,12 @@ after cache eviction by counting actual relay requests. See the
 [mailbox regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_tests.rs).
 
 ### Unfinished pages and fairness across turns
+
+When inventory order differs from dependency order, admit dependencies already
+present in the bounded response before their dependants. Exercise a reversed
+parent/child pair through the admission gate, including inverted signed clocks.
+The [bounded synchronization guide](bounded-sync.md#stored-ranges-and-repair)
+owns the range-page contract and external-parent recovery.
 
 A deferred cursor with no remote continuation still owns local work. Retain it
 in the scheduler queue beneath its exact retry deadline; retaining a timestamp
@@ -2906,6 +2915,13 @@ An independent custody or legacy Have request must separately qualify source
 freshness before using that same selection. A valid retained lease does not prove
 that its answer includes a newly accepted record. Cover both boundaries together:
 the original continuation stays valid, while a fresh custody query sees the append.
+
+When a test asserts that deletion cancels a pending retry, keep the original
+write failure active until deletion commits. Inject the fault at the operation
+being retried so the deletion can still write. Then restore writes and exercise
+recovery. The channel history regression
+`channel_messages_are_forward_secret_and_history_comes_from_stores` covers
+both conversation clearing and retention pruning.
 
 Keep fixture validation at the narrow boundary it owns. A full-host scenario
 whose only assertion concerns another test helper adds unrelated synchronization

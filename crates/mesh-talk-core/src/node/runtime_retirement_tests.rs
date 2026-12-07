@@ -308,6 +308,7 @@ async fn profile_rewrite_retirement_case(starve_workers: bool) {
             executor.block_on(async move {
                 let mut tasks = Vec::new();
                 for (node, permit) in blockers {
+                    let (entered, entry) = tokio::sync::oneshot::channel();
                     let blocked = blocked.clone();
                     tasks.push(tokio::spawn(permit.track(async move {
                         assert!(matches!(
@@ -315,8 +316,12 @@ async fn profile_rewrite_retirement_case(starve_workers: bool) {
                             Err(std::sync::TryLockError::WouldBlock)
                         ));
                         blocked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        entered.send(()).unwrap();
                         let _log = node.log.lock().unwrap();
                     })));
+                    // A worker may take both queued tasks in one scheduler batch
+                    // and block on the first. Submit the next only after entry.
+                    entry.await.unwrap();
                 }
                 for task in tasks {
                     task.await.unwrap();
@@ -344,10 +349,12 @@ async fn profile_rewrite_retirement_case(starve_workers: bool) {
         }
         start(&base).await
     });
+    // Report the observer's actual admission error before checking its readiness
+    // signal; an early exit also disconnects the readiness channel.
+    let observation = observer.finish().await;
     (&mut observer.retirement_started)
         .await
         .expect("actual retirement and controlled blockers must enter before observation");
-    let observation = observer.finish().await;
     blocked_executor.join();
     if starve_workers {
         assert_eq!(

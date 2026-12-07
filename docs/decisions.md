@@ -3,12 +3,30 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Track first-pass reliability separately from time to green
+
+Record main push outcomes by first-parent commit. Preserve the first failed
+workflow and its time to rerun even when the final attempt succeeds. Use the
+[timing report](testing-feedback-loop.md) to evaluate changes against actual
+time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
+
 ## Reuse Linux workspace archives on partial CI reruns
 
 A Linux test shard can rerun against the successful producer from the same source
 and workflow run. The aggregate must validate which attempt executed each required
 shard and which archive it used. The [CI maintenance guide](ci-maintenance.md)
 owns the artifact and receipt checks.
+
+## Keep notification authorization in Settings
+
+Sending a message does not require desktop notification authorization. Keep permission
+observation and recovery in the [notification settings](settings.md#system-notification-permission).
+
+## Share the macOS bundle identity across install paths
+
+Local and distributed desktop builds sign the complete bundle using its configured identifier.
+Verify the app inside both installer and updater payloads before publication. Keep the
+existing direct-install storage location. See [macOS permissions](../specifications/platform_permissions.md#macos).
 
 ## Scope scanner configuration acceptance on pull requests
 

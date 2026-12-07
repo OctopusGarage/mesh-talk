@@ -35,8 +35,6 @@ import {
   selectionSource,
 } from "./favorites/selection";
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
-import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
-import { useNotificationPermissionReminder } from "./useNotificationPermissionReminder";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
   useEffect,
@@ -173,9 +171,6 @@ export function ConversationView() {
   const active = useChat((s) => s.active);
   const owner = useAuth((s) => s.user?.id ?? null);
   const authGeneration = useAuth((s) => s.generation);
-  const notificationReminder = useNotificationPermissionReminder(
-    `${owner}:${authGeneration}`,
-  );
   const receptionScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
   const myAccountId = useChat((s) => s.myAccountId);
   const isPersonal = active?.kind === "account" && active.id === myAccountId;
@@ -632,11 +627,6 @@ export function ConversationView() {
         <ChannelAnnouncementStrip
           key={`${owner}:${authGeneration}:${receptionScope}:${active.id}`}
           channelId={active.id}
-        />
-      )}
-      {notificationReminder.visible && (
-        <NotificationPermissionNotice
-          onDismiss={notificationReminder.dismiss}
         />
       )}
       {collection.error && (

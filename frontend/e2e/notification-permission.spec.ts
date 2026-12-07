@@ -12,6 +12,7 @@ async function permission(page: Page, status: Status, failOpen = false) {
       const win = window as unknown as {
         __permission: {
           status: string;
+          checks: number;
           requests: number;
           opens: number;
           failOpen: boolean;
@@ -28,6 +29,7 @@ async function permission(page: Page, status: Status, failOpen = false) {
       win.__permission = {
         status,
         failOpen,
+        checks: 0,
         requests: 0,
         opens: 0,
         hold: false,
@@ -39,6 +41,7 @@ async function permission(page: Page, status: Status, failOpen = false) {
           cmd === "notification_permission" ||
           cmd === "request_notification_permission"
         ) {
+          state.checks++;
           if (cmd === "request_notification_permission") {
             state.requests++;
             state.status = "denied";
@@ -175,49 +178,24 @@ test("failed system-settings navigation preserves manual instructions and retry"
   await expect(help).toContainText("Allowed by your system");
 });
 
-test("blocked notifications never delay sends and a dismissed reminder stays dismissed", async ({
+test("sending messages never queries notification permission or displays a reminder", async ({
   page,
 }) => {
   await enterChat(page);
-  await permission(page, "denied");
+  await permission(page, "prompt");
   await openBobDm(page);
-  await send(page, "Sent with notifications blocked");
-  const notice = page.getByTestId("notification-permission-notice");
-  await expect(notice).toContainText("Messages still send");
-  await notice
-    .getByRole("button", { name: "Dismiss notification reminder" })
-    .click();
-  await send(page, "Another message without another reminder");
-  await expect(notice).toHaveCount(0);
-  await status(page, "denied");
-  await expect(notice).toHaveCount(0);
-});
-
-test("a pending permission check does not hold the composer or outgoing message", async ({
-  page,
-}) => {
-  await enterChat(page);
-  await permission(page, "denied");
-  await openBobDm(page);
-  await page.evaluate(() => {
-    (
-      window as unknown as { __permission: { hold: boolean } }
-    ).__permission.hold = true;
-  });
-  await send(page, "Permission query is still pending");
-  await expect(page.getByTestId("composer-input")).toBeEnabled();
-  await page.evaluate(() => {
-    const state = (
-      window as unknown as {
-        __permission: { hold: boolean; release?: () => void };
-      }
-    ).__permission;
-    state.hold = false;
-    state.release?.();
-  });
-  await expect(
-    page.getByTestId("notification-permission-notice"),
-  ).toBeVisible();
+  await send(page, "First message");
+  await send(page, "Second message");
+  expect(
+    await page.evaluate(
+      () =>
+        (window as unknown as { __permission: { checks: number } }).__permission
+          .checks,
+    ),
+  ).toBe(0);
+  await expect(page.getByTestId("notification-permission-notice")).toHaveCount(
+    0,
+  );
 });
 
 test("disabled notifications do not show messaging guidance", async ({

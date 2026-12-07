@@ -7171,8 +7171,7 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(true)
-        .unwrap();
+        .fail_plaintext_install_for_test = true;
     let erase_source = start_outgoing_wire_fixture(alice_node.clone()).await;
     alice_node
         .send_channel_message(channel, b"erase before retry")
@@ -7195,13 +7194,13 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
     .await
     .expect("the exact erase target must hit the real failed receiver write");
     erase_source.pause().await;
+    // Keep the receiver write fault active until deletion cancels the pending retry.
+    bob_node.clear_conversation(channel).unwrap();
     bob_node
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(false)
-        .unwrap();
-    bob_node.clear_conversation(channel).unwrap();
+        .fail_plaintext_install_for_test = false;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     bob_node.retry_channel_plaintext();
     assert!(
@@ -7221,8 +7220,7 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(true)
-        .unwrap();
+        .fail_plaintext_install_for_test = true;
     let prune_source = start_outgoing_wire_fixture(alice_node.clone()).await;
     alice_node
         .send_channel_message(channel, b"prune before retry")
@@ -7245,13 +7243,12 @@ async fn channel_messages_are_forward_secret_and_history_comes_from_stores() {
     .await
     .expect("the exact prune target must hit the real failed receiver write");
     prune_source.pause().await;
+    bob_node.prune_older_than(u64::MAX).unwrap();
     bob_node
         .received
         .lock()
         .unwrap()
-        .fail_appends_for_test(false)
-        .unwrap();
-    bob_node.prune_older_than(u64::MAX).unwrap();
+        .fail_plaintext_install_for_test = false;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     bob_node.retry_channel_plaintext();
     assert!(bob_node.channel_history(channel, 10).unwrap().is_empty());

@@ -53,7 +53,7 @@
       "frameworks": [],
       "minimumSystemVersion": "10.13",
       "exceptionDomain": "",
-      "signingIdentity": null,
+      "signingIdentity": "-",
       "providerShortName": "YOUR_PROVIDER_SHORT_NAME",
       "entitlements": "entitlements.plist"
     },

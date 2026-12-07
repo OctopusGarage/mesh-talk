@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.7
+
+- During history sync, a channel invitation can now be accepted when its prerequisite
+  arrives later in the same response.
+- Sending messages no longer shows a notification permission banner. Notification
+  settings now offer a direct route to system settings when permission is undecided.
+- Protected messages and send-time expiry use icon buttons in the composer.
+  Chat also keeps your reading position when you reverse the scroll direction as
+  messages change size.
+- On supported Macs, choose which window to share during a call with the system
+  window picker. The desktop avatar gallery also supports browsing avatar packs.
+- macOS installers and automatic updates now carry a signed application bundle
+  with the same desktop identifier. If notifications were enabled for an older
+  copy but replies are silent after updating, open notification settings in the
+  app and check the system permission for the installed copy.
+
 ## 0.4.6
 
 ### Messaging and calls
