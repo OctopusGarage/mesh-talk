@@ -1008,6 +1008,16 @@
           "filters": ["settings::", "config_store::", "history_storage::"]
         }
       ],
+      "capability": {
+        "summary": "Persist account settings on this device and expose them through the active session.",
+        "guide": "docs/settings.md",
+        "invariants": [
+          {
+            "name": "Chat reading preferences retain legacy defaults and survive restart for their local account without publishing linked-device preferences or restarting runtime policies.",
+            "reference": "docs/settings.md"
+          }
+        ]
+      },
       "consumers": ["desktop-chat"],
       "escalation": [
         "Absent settings use defaults, unreadable or corrupt settings preserve the original file and stop activation, and installation update channels survive profile changes and stale legacy imports. Persisted settings and live policy application require frontend settings and native session/revision evidence. Same-profile restart consumes the retired storage close before reopen and at final cleanup, preserving retained-handle rejection, portable preferences, device-local paths and old applied-token invalidation without a release-delay sleep."

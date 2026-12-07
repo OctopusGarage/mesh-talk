@@ -3,6 +3,10 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep chat reading layout local to the desktop profile
+
+Message placement, spacing and reading size share one profile setting per preference across direct chats and channels. The native account settings file restores these choices independently on each device, including when linked appearance sync is enabled. Presentation preserves author identity, chronological order and the active reading position. See [chat layout](help/topics/appearance.md#adjust-chat-layout).
+
 ## Track first-pass reliability separately from time to green
 
 Record main push outcomes by first-parent commit. Preserve the first failed

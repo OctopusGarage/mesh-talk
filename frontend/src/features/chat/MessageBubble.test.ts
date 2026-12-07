@@ -2,6 +2,7 @@ import "@/lib/i18n";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import type { ChatLayout } from "@/lib/chatLayout";
 import type { ChatMessage } from "@/store/chat";
 import type { ReactionInfo } from "@/lib/types";
 import { MessageBubble } from "./MessageBubble";
@@ -24,6 +25,7 @@ function renderReactions(
   onMoreReactions?: () => void,
   text = "Message",
   content: Partial<ChatMessage> = {},
+  layout?: ChatLayout,
 ) {
   return renderToStaticMarkup(
     createElement(MessageBubble, {
@@ -36,6 +38,7 @@ function renderReactions(
         replyTo: null,
         ...content,
       },
+      layout,
       parent: null,
       showAuthor: false,
       isChannel: true,
@@ -229,5 +232,29 @@ it.each<[string, string, boolean]>([
     } finally {
       concealment.hidden = false;
     }
+  },
+);
+
+it.each([true, false])(
+  "places each sender on the selected side without changing authorship (%s)",
+  (fromMe) => {
+    const html = renderReactions(
+      [],
+      false,
+      undefined,
+      "Example",
+      { fromMe },
+      {
+        chat_message_side: "left",
+        chat_message_spacing: "compact",
+        chat_text_size: "larger",
+      },
+    );
+    const article =
+      html.match(/<div[^>]*data-testid="message-bubble"[^>]*>/)?.[0] ?? "";
+    expect(article.includes("flex-row-reverse")).toBe(!fromMe);
+    expect(html.includes("bg-bubble-own")).toBe(fromMe);
+    expect(html).toContain("text-[1.125rem]");
+    expect(html).toContain(fromMe ? "rounded-bl-sm" : "rounded-br-sm");
   },
 );

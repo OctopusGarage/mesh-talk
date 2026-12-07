@@ -18,6 +18,7 @@ import { createSettingsDialogSession } from "../settingsDialogSession";
 import type { SettingsCategory } from "./model";
 import { DEFAULT_SCREENSHOT_SHORTCUTS } from "@/lib/screenshotShortcuts";
 import { captureOwner } from "@/store/ownership";
+import { readChatLayout } from "@/lib/chatLayout";
 import { readWithDeadline } from "@/lib/readDeadline";
 
 interface SettingError {
@@ -72,6 +73,7 @@ export function useSettingsController(open: boolean) {
     };
     setValues(next);
     const store = useSettings.getState();
+    store.setChatLayout(readChatLayout(next));
     store.setScreenshotShortcuts(
       next.screenshot_shortcuts ?? { ...DEFAULT_SCREENSHOT_SHORTCUTS },
     );
@@ -193,6 +195,17 @@ export function useSettingsController(open: boolean) {
         ) {
           store.setScreenshotShortcuts(patch.screenshot_shortcuts);
           void store.syncScreenshotShortcuts();
+        }
+        if (
+          (patch.chat_message_side ||
+            patch.chat_message_spacing ||
+            patch.chat_text_size) &&
+          lease.current() &&
+          store.owner === lease.owner
+        ) {
+          store.setChatLayout(
+            readChatLayout({ ...store.chatLayout, ...patch }),
+          );
         }
         // Presets are normalized by the backend; never duplicate that policy in each page.
         try {

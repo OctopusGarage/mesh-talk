@@ -442,6 +442,11 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         ],
       };
 
+      if (dataMode === "chat-layout")
+        msgs[`ch:${CHANNEL.channel_id}`].push(
+          msg({ who: CAROL.device_id, text: "Ready to join" }),
+        );
+
       if (dataMode === "site") {
         msgs[`ch:${CHANNEL.channel_id}`] = [
           msg({
@@ -720,6 +725,14 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
         confirm_sensitive_copy: false,
         clipboard_clear_seconds: 0,
       };
+      // This scenario simulates a desktop preferences file across WebView reloads.
+      if (dataMode === "chat-layout")
+        Object.assign(
+          appSettings,
+          JSON.parse(
+            sessionStorage.getItem("mock-native-chat-settings") ?? "{}",
+          ),
+        );
       let screenshotRegistrationId = 0;
       const localAgentAccess = {
         enabled: false,
@@ -2762,6 +2775,11 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
                 clipboard_clear_seconds: 30,
               });
             }
+            if (dataMode === "chat-layout")
+              sessionStorage.setItem(
+                "mock-native-chat-settings",
+                JSON.stringify(appSettings),
+              );
             return null;
           },
 

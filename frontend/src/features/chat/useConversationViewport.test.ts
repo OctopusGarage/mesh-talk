@@ -55,6 +55,14 @@ it("reserves only visible media geometry in a mixed conversation", () => {
   expect(estimateMessageRowHeights(messages, hidden)).toBeUndefined();
   expect(
     estimateMessageRowHeights(
+      [image, messages[1]],
+      hidden,
+      "compact",
+      "larger",
+    ),
+  ).toEqual([38 + 40, 32 + 44 + 6]);
+  expect(
+    estimateMessageRowHeights(
       [
         image,
         { ...image, id: "hidden" },
