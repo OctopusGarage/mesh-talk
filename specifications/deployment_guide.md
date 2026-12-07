@@ -288,20 +288,10 @@ machine. Keep the previous application recoverable until that launch succeeds.
 
 #### Local macOS source package
 
-After `make dev`, run this from the repository root when installing locally
-without Developer ID credentials:
-
-```bash
-python3 scripts/build-retention.py run -- node frontend/node_modules/@tauri-apps/cli/tauri.js build \
-  --config '{"bundle":{"macOS":{"signingIdentity":"-","entitlements":null,"hardenedRuntime":false}}}'
-```
-
-This explicitly selects an ad-hoc development package without restricted
-entitlements or the hardened runtime. The override applies to this command;
-`make tauri-build` retains the distribution configuration. The resulting app and
-DMG are under `target/release/bundle/`. Install and verify them using the steps
-above. This local package is not Developer ID signed or notarized; use the
-verified release workflow for distribution.
+Run `make tauri-build` from the repository root after `make dev`. Local and release
+builds sign the complete app using the same configuration. The default ad-hoc
+signature binds the configured bundle identifier and resources. Release archive
+authentication and notarization have separate requirements.
 
 #### Code Signing (for distribution)
 

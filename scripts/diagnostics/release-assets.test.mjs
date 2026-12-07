@@ -87,7 +87,18 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
   const run = (mode, target = env.TARGET) => execFileSync("bash", [helper, mode], { cwd: root, env: { ...env, TARGET: target }, stdio: "pipe" });
   try {
     mkdirSync(dir, { recursive: true });
-    mkdirSync(join(root, "payload"));
+    const app = join(root, "payload/mesh-talk.app");
+    mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
+    copyFileSync("/usr/bin/true", join(app, "Contents/MacOS/mesh-talk"));
+    writeFileSync(join(app, "Contents/Info.plist"), '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.mesh-talk.desktop</string><key>CFBundleExecutable</key><string>mesh-talk</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>');
+    const updater = join(root, "updater.tar.gz");
+    const archiveApp = () => execFileSync("tar", ["-czf", updater, "-C", join(root, "payload"), "mesh-talk.app"]);
+    execFileSync("codesign", ["--force", "--sign", "-", "--identifier", "wrong.identity", app]);
+    archiveApp();
+    assert.throws(() => execFileSync("bash", [helper, "verify-macos-updater", updater], { stdio: "pipe" }));
+    execFileSync("codesign", ["--force", "--sign", "-", app]);
+    archiveApp();
+    execFileSync("bash", [helper, "verify-macos-updater", updater]);
     writeFileSync(join(root, "payload", "fixture.txt"), "fixture data\n".repeat(2048));
     execFileSync("hdiutil", ["create", "-format", "UDRO", "-fs", "HFS+", "-srcfolder", join(root, "payload"), source], { stdio: "pipe" });
     run("collect");

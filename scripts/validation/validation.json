@@ -86,6 +86,7 @@
         "src-tauri/tauri.conf.json",
         ".github/release-notes.md",
         "docs/post-office-release.md",
+        "src-tauri/entitlements.plist",
         "scripts/release/",
         "scripts/diagnostics/release-assets.test.mjs",
         "scripts/diagnostics/release-api.test.mjs",
@@ -144,7 +145,7 @@
             "reference": "docs/updates.md#manual-release-preparation"
           },
           {
-            "name": "macOS desktop and headless release producers discard local symbols during linking before native signing, bundling and updater/delta generation; both architectures retain runnable, verifiably signed executables.",
+            "name": "macOS desktop and headless release producers discard local symbols during linking before native signing, bundling and updater/delta generation; both architectures retain runnable, verifiably signed executables. Desktop DMG and full updater payloads must pass strict bundle verification against the configured identifier before publication.",
             "reference": "docs/updates.md#release-binary-size"
           },
           {

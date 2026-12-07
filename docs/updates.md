@@ -77,6 +77,8 @@ native resources stay live until Windows accepts the installer launch. Prepared 
 installation requires downloading again. Restart requests use Tauri's lifecycle handling and macOS
 LaunchServices rather than launching a child that inherits the login agent's process group.
 
+macOS builds sign the complete application with its configured bundle identifier. Before release, the macOS collector verifies the signed app inside the selected DMG and the updater packaging step verifies the extracted app before signing its archive. Both use the same identity check as local packaging.
+
 No paid Apple Developer ID or Windows publisher certificate is required for updater signatures.
 These signatures authenticate update bytes; they do not grant administrator rights or remove
 Gatekeeper/SmartScreen warnings for unsigned distribution. The system may request a password or

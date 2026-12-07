@@ -1457,7 +1457,7 @@
     "linkFailed": "Não foi possível abrir o link. Tente novamente ou abra o manual online no navegador."
   },
   "notificationPermission": {
-    "macFirstRequest": "Clique em Permitir notificações aqui e responda à solicitação do macOS. Se Mesh-Talk não aparecer nos ajustes do sistema, comece com esta solicitação de permissão.",
+    "macFirstRequest": "Clique em Permitir notificações aqui e responda à solicitação do macOS. Se Mesh-Talk não aparecer nos ajustes do sistema, comece com esta solicitação de permissão. Se já estiverem permitidas, feche todas as cópias, reabra o app pela pasta Aplicativos e verifique novamente. Se o problema persistir, substitua o app por uma versão assinada.",
     "denied": "As notificações estão bloqueadas nas configurações do sistema",
     "granted": "Permitidas pelo sistema",
     "prompt": "Permitir notificações neste dispositivo",
@@ -1476,7 +1476,7 @@
     "reminder": "Permissão de notificações",
     "dismiss": "Dispensar lembrete de notificações",
     "instructions": {
-      "macos": "Em Ajustes do Sistema → Notificações → Mesh-Talk, ative Permitir Notificações.",
+      "macos": "Em Ajustes do Sistema → Notificações → Mesh-Talk, ative Permitir Notificações. Se já estiverem permitidas, feche todas as cópias, reabra o app pela pasta Aplicativos e verifique novamente. Se o problema persistir, substitua o app por uma versão assinada.",
       "windows": "Em Configurações → Sistema → Notificações, ative as notificações e permita o Mesh-Talk.",
       "linux": "Verifique as configurações de notificações do seu ambiente de trabalho e permita o Mesh-Talk.",
       "other": "Abra as configurações de notificações do dispositivo e permita o Mesh-Talk."

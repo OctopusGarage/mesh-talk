@@ -1542,25 +1542,21 @@
         "frontend/src/lib/api/notifications.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.test.ts",
-        "frontend/src/features/chat/NotificationPermissionNotice.tsx",
-        "frontend/src/features/chat/useNotificationPermissionReminder.ts",
         "frontend/e2e/notification-permission.spec.ts",
-        "frontend/src/features/chat/settings/NotificationSettings.test.ts",
-        "frontend/src/features/chat/useNotificationPermissionReminder.test.ts"
+        "frontend/src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "frontend": [
         "src/lib/notify.test.ts",
         "src/features/chat/NotificationPermissionHelp.test.ts",
         "src/store/settings.test.ts",
-        "src/features/chat/settings/NotificationSettings.test.ts",
-        "src/features/chat/useNotificationPermissionReminder.test.ts"
+        "src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "capability": {
-        "summary": "Explain OS notification authorization separately from saved preferences and offer nonblocking, dismissible messaging guidance.",
+        "summary": "Explain OS notification authorization separately from saved preferences and offer recovery in notification settings.",
         "guide": "docs/settings.md#system-notification-permission",
         "invariants": [
           {
-            "name": "Message submission never awaits permission; dismissal survives conversation navigation for the current login generation",
+            "name": "Message submission never checks notification permission or displays authorization guidance",
             "reference": "docs/settings.md#system-notification-permission"
           },
           {
@@ -3581,8 +3577,6 @@
         "frontend/src/lib/api/notifications.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.test.ts",
-        "frontend/src/features/chat/NotificationPermissionNotice.tsx",
-        "frontend/src/features/chat/useNotificationPermissionReminder.ts",
         "frontend/e2e/notification-permission.spec.ts"
       ],
       "browser": [
