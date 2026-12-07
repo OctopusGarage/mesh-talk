@@ -2546,7 +2546,11 @@ preparation can become a swipe or canceled click, so preserve its reading intent
 until activation completes. Preserve wheel and navigation-key anchoring over the
 same control. The viewport unit regressions cover delayed geometry, disclosure
 reveal and insertion/resize pinning under reader intent; real browser delivery
-and media scenarios qualify the virtualizer interaction. For cold variable-height
+and media scenarios qualify the virtualizer interaction. In the media-scroll
+browser suite, wait for the newest row to be both visible and in the viewport
+before scrolling. The list can measure hidden rows during initial positioning.
+Capture the historical reading anchor only after the viewport leaves the live edge.
+For cold variable-height
 rows, track a shared visible message across consecutive frames in the direction
 of the wheel gesture. Before replacing a reading anchor on a wheel scroll,
 check that the retained row moved in the requested direction. Exercise both

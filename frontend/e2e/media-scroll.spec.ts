@@ -531,9 +531,11 @@ test("legacy decode preserves the first visible message while reading history", 
     true,
   );
   const log = page.getByRole("log");
-  await expect(
-    log.locator('[data-message-id="scroll-message-59"]'),
-  ).toBeInViewport();
+  // Virtuoso lays out its initial rows while hidden. Their rectangles can
+  // intersect the viewport before the list accepts a reader's first gesture.
+  const newest = log.locator('[data-message-id="scroll-message-59"]');
+  await expect(newest).toBeVisible();
+  await expect(newest).toBeInViewport();
   await expect
     .poll(() =>
       log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
@@ -550,6 +552,11 @@ test("legacy decode preserves the first visible message while reading history", 
       (row) => row.getBoundingClientRect().bottom > bounds.top,
     );
     if (!row) throw new Error("No visible reading anchor");
+    const bottomGap = el.scrollHeight - el.clientHeight - el.scrollTop;
+    if (bottomGap <= 48)
+      throw new Error(
+        `Reading anchor must be outside the live edge (gap: ${bottomGap}px)`,
+      );
     return {
       id: row.dataset.messageId!,
       offset: row.getBoundingClientRect().top - bounds.top,
