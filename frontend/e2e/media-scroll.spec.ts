@@ -159,9 +159,20 @@ test("scrolling away and returning to latest reuses media without changing row h
     invalid: false,
   });
   const row = page.locator('[data-message-id="scroll-message-59"]');
-  // Fixture preparation must reach the visible newest row before the decode
-  // assertion's budget begins; initial virtualizer layout is still pending here.
+  const log = page.getByRole("log");
+  // A mounted overscan row can still be outside the viewport. Release legacy
+  // images only after the initial scroll has placed the reader at the live edge.
   await expect(row.getByRole("status")).toBeVisible();
+  await expect
+    .poll(() =>
+      log.evaluate(
+        (el) =>
+          el.scrollTop > 0 &&
+          Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1,
+      ),
+    )
+    .toBe(true);
+  await expect(row).toBeInViewport();
   await releaseImages(page);
   // Decode and layout belong to the same mounted row. The virtualizer can
   // retire it between two successful browser observations.
@@ -172,9 +183,7 @@ test("scrolling away and returning to latest reuses media without changing row h
       imageAspectRatio: expect.closeTo(8, 1),
     });
   await expect(row).toBeVisible();
-  const log = page.getByRole("log");
-  // The newest row can render before the virtualizer finishes its initial
-  // scroll. Establish the actual live-edge position before navigating history.
+  // Verify the live edge again after the legacy images change layout.
   await expect
     .poll(() => log.evaluate((element) => element.scrollTop))
     .toBeGreaterThan(0);
