@@ -2,6 +2,8 @@
 
 ## 0.4.7
 
+- During history sync, a channel invitation can now be accepted when its prerequisite
+  arrives later in the same response.
 - Sending messages no longer shows a notification permission banner. Notification
   settings now offer a direct route to system settings when permission is undecided.
 - Protected messages and send-time expiry use icon buttons in the composer.
