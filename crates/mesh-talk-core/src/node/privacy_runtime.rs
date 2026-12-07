@@ -1466,12 +1466,32 @@ impl Node {
         expected: &PublicIdentity,
         now: std::time::Instant,
     ) -> bool {
+        !self.current_recipient_endpoint(address, expected, now)
+            && self
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock not poisoned")
+                .as_ref()
+                .is_some_and(|state| {
+                    state.routes.contains(
+                        expected,
+                        crate::transport::net::canonical_peer_ip(address.ip()),
+                    )
+                })
+    }
+
+    fn current_recipient_endpoint(
+        &self,
+        address: std::net::SocketAddr,
+        expected: &PublicIdentity,
+        now: std::time::Instant,
+    ) -> bool {
         let key = self.peer_endpoint_key(address, expected);
         if self.sessions.recently_authenticated_route(&key, now) {
-            return false;
+            return true;
         }
-        let fresh = self
-            .roster
+        self.roster
             .lock()
             .expect("roster lock not poisoned")
             .get(&expected.user_id())
@@ -1486,20 +1506,7 @@ impl Node {
                             && crate::transport::net::canonical_peer_ip(route.addr.ip())
                                 == crate::transport::net::canonical_peer_ip(address.ip())
                     })
-            });
-        !fresh
-            && self
-                .privacy
-                .state
-                .read()
-                .expect("privacy lock not poisoned")
-                .as_ref()
-                .is_some_and(|state| {
-                    state.routes.contains(
-                        expected,
-                        crate::transport::net::canonical_peer_ip(address.ip()),
-                    )
-                })
+            })
     }
 
     pub(in crate::node) async fn privacy_dial(
@@ -1647,7 +1654,19 @@ impl Node {
         }
         #[cfg(test)]
         self.trace_account_client(expected, || "dial_policy_admitted".into());
-        let candidates = self.privacy_route_candidates(addr, expected, announce.as_ref());
+        let mut candidates = self.privacy_route_candidates(addr, expected, announce.as_ref());
+        let recipient_delivery = matches!(
+            admission,
+            super::session_pool::AuthenticationAdmission::RecipientDelivery
+        );
+        if recipient_delivery {
+            let now = std::time::Instant::now();
+            candidates
+                .retain(|candidate| self.current_recipient_endpoint(*candidate, expected, now));
+        }
+        if candidates.is_empty() {
+            return Err(TransportError::Noise("no peer route available".into()));
+        }
         // A departed LAN endpoint may still accept TCP through a proxy/TUN but
         // never complete Noise. Give a second verified candidate a turn after
         // 200ms instead of serially spending a whole handshake deadline there.
@@ -1664,7 +1683,7 @@ impl Node {
                     });
                     let authentication_key = self.peer_endpoint_key(candidate, expected);
                     let _authentication = match (admission, priority) {
-                        (super::session_pool::AuthenticationAdmission::RouteProgress, _) => {
+                        (super::session_pool::AuthenticationAdmission::RouteProgress | super::session_pool::AuthenticationAdmission::RecipientDelivery, _) => {
                             self.sessions.authentication_admission_with_policy(
                                 authentication_key.clone(), priority, admission,
                             ).await?
@@ -1682,7 +1701,10 @@ impl Node {
                     };
                     // Re-evaluate freshness after the per-endpoint wait. An
                     // old failure cannot suppress newly eligible discovery.
-                    let historical = !interactive && self.historical_route_candidate(candidate, expected, std::time::Instant::now());
+                    if recipient_delivery && !self.current_recipient_endpoint(candidate, expected, std::time::Instant::now()) {
+                        return Err(TransportError::AdmissionDenied);
+                    }
+                    let historical = !recipient_delivery && !interactive && self.historical_route_candidate(candidate, expected, std::time::Instant::now());
                     let mut historical_attempt = if historical {
                         Some(self.sessions.historical_authentication(&authentication_key,
                             *self.network_changes.borrow(), std::time::Instant::now())?)

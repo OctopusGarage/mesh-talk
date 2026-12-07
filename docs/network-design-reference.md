@@ -386,6 +386,8 @@ Online at their 15-second deadline; cross-network observations at 120 seconds
 without a new valid public observation. Explicit withdrawal remains immediate. Route retention is independent: authenticated
 routes remain dial candidates for 300 seconds and routed candidates for 120 seconds.
 Transport-only authentication cannot renew the public observation deadline.
+Direct DM payload and receipt dials require current direct endpoint evidence or recent authentication for the exact device and endpoint. A directory observation refreshes the mailbox path. Historical addresses remain available to the bounded reconnection probe.
+
 Historical-route authentication probes run once per device, with its addresses
 sharing the existing bounded route race. Their five-second schedule starts at
 the beginning of each round, without overlapping rounds or appending another

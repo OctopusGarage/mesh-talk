@@ -2523,7 +2523,7 @@ impl Node {
             peer,
             destination,
             conversation,
-            super::session_pool::AuthenticationAdmission::Backpressure,
+            super::session_pool::AuthenticationAdmission::RecipientDelivery,
             false,
         )
         .await
@@ -3821,10 +3821,15 @@ impl Node {
                 completed = completed.combine(Reconciliation::Deferred);
                 continue;
             }
+            let admission = if relay {
+                super::session_pool::AuthenticationAdmission::RouteProgress
+            } else {
+                super::session_pool::AuthenticationAdmission::RecipientDelivery
+            };
             let result = self
                 .adaptive_control_timeout(&peer.public, async {
                     let Ok(mut channel) = self
-                        .privacy_delivery_sync_dial_with_reuse(peer.addr, &peer.public)
+                        .privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
                         .await
                         .map(|(channel, _)| channel)
                     else {
@@ -3972,7 +3977,7 @@ impl Node {
         let exchange = self.adaptive_control_timeout(&peer.public, async {
             for fresh in [false, true] {
                 let started = std::time::Instant::now();
-                let admission = super::session_pool::AuthenticationAdmission::RouteProgress;
+                let admission = super::session_pool::AuthenticationAdmission::RecipientDelivery;
                 let dial = if fresh {
                     self.privacy_dial_with_admission(peer.addr, &peer.public, admission)
                         .await
@@ -4124,7 +4129,7 @@ impl Node {
                                 &peer,
                                 destination,
                                 destination.event.conversation_id,
-                                super::session_pool::AuthenticationAdmission::RouteProgress,
+                                super::session_pool::AuthenticationAdmission::RecipientDelivery,
                                 distinct_control,
                             )
                             .await;
@@ -4147,7 +4152,7 @@ impl Node {
                                 &peer,
                                 destination,
                                 control,
-                                super::session_pool::AuthenticationAdmission::RouteProgress,
+                                super::session_pool::AuthenticationAdmission::RecipientDelivery,
                                 false,
                             ))
                             .await;
@@ -7606,7 +7611,7 @@ mod bounded_sync_retry_tests {
                 &record,
                 &destination,
                 destination.event.conversation_id,
-                super::super::session_pool::AuthenticationAdmission::RouteProgress,
+                super::super::session_pool::AuthenticationAdmission::RecipientDelivery,
                 true,
             )
             .await;

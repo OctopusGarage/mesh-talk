@@ -491,7 +491,7 @@ async fn failed_private_probe_is_paced_but_replaced_route_is_immediately_eligibl
 }
 
 #[tokio::test]
-async fn historical_route_probes_leave_capacity_for_healthy_foreground_sync() {
+async fn historical_probes_leave_capacity_and_recipient_delivery_requires_current_routes() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("alice");
     let (alice, _) = node(&path);
@@ -571,6 +571,27 @@ async fn historical_route_probes_leave_capacity_for_healthy_foreground_sync() {
         state.routes.record(&expected, address.ip()).unwrap();
     }
     assert!(alice.historical_route_candidate(address, &expected, std::time::Instant::now()));
+    let recipient = super::session_pool::AuthenticationAdmission::RecipientDelivery;
+    alice.roster.lock().unwrap().update_relayed(
+        &proof,
+        "127.0.0.1:9".parse().unwrap(),
+        &alice.user_id(),
+    );
+    assert!(
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            alice.privacy_dial_with_admission(address, &expected, recipient)
+        )
+        .await
+        .unwrap()
+        .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), listener.accept())
+            .await
+            .is_err(),
+        "relay presence must not trigger a cached recipient TCP dial"
+    );
     alice
         .roster
         .lock()
@@ -583,8 +604,8 @@ async fn historical_route_probes_leave_capacity_for_healthy_foreground_sync() {
         healthy.serve_connection(channel).await;
     });
     let round = tokio::time::timeout(Duration::from_secs(1), async {
-        let mut channel = alice
-            .privacy_sync_dial(address, &expected)
+        let (mut channel, _) = alice
+            .privacy_sync_dial_with_admission(address, &expected, recipient)
             .await
             .map_err(|error| error.to_string())?;
         let store = alice.sync_store(&expected);

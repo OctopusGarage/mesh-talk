@@ -3,6 +3,10 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Require current route evidence for direct DM delivery
+
+DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
+
 ## Keep chat reading layout local to the desktop profile
 
 Message placement, spacing and reading size share one profile setting per preference across direct chats and channels. The native account settings file restores these choices independently on each device, including when linked appearance sync is enabled. Presentation preserves author identity, chronological order and the active reading position. See [chat layout](help/topics/appearance.md#adjust-chat-layout).
