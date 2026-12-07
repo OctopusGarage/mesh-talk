@@ -160,18 +160,21 @@ test("scrolling away and returning to latest reuses media without changing row h
   });
   const row = page.locator('[data-message-id="scroll-message-59"]');
   const log = page.getByRole("log");
-  // A mounted overscan row can still be outside the viewport. Release legacy
-  // images only after the initial scroll has placed the reader at the live edge.
+  // Sample the live edge inside the browser. Resolving the accessible log
+  // for each sample can consume the assertion budget before reading scrollTop.
+  const waitForLiveEdge = () =>
+    page.waitForFunction(() => {
+      const scroller = document.querySelector('[role="log"]');
+      return (
+        scroller !== null &&
+        scroller.scrollTop > 0 &&
+        Math.abs(
+          scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+        ) <= 1
+      );
+    });
   await expect(row.getByRole("status")).toBeVisible();
-  await expect
-    .poll(() =>
-      log.evaluate(
-        (el) =>
-          el.scrollTop > 0 &&
-          Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1,
-      ),
-    )
-    .toBe(true);
+  await waitForLiveEdge();
   await expect(row).toBeInViewport();
   await releaseImages(page);
   // Decode and layout belong to the same mounted row. The virtualizer can
@@ -184,19 +187,7 @@ test("scrolling away and returning to latest reuses media without changing row h
     });
   await expect(row).toBeVisible();
   // Verify the live edge again after the legacy images change layout.
-  await expect
-    .poll(() => log.evaluate((element) => element.scrollTop))
-    .toBeGreaterThan(0);
-  await expect
-    .poll(() =>
-      log.evaluate((element) =>
-        Math.abs(
-          element.scrollHeight - element.clientHeight - element.scrollTop,
-        ),
-      ),
-    )
-    .toBeLessThanOrEqual(1);
-  // Initial layout can retire the row after the separate live-edge samples.
+  await waitForLiveEdge();
   // Capture a positive baseline through the same nonwaiting geometry observer.
   let initialHeight = 0;
   await expect
