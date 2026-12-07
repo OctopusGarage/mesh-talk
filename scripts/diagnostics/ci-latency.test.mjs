@@ -925,7 +925,8 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   assert.doesNotMatch(pass,/run_coverage|cargo llvm-cov/u);
   assert.match(pass,/RUST_TEST_THREADS: 4\n          NEXTEST_TEST_THREADS: 4/u);
   const upload=step(mac,"Upload coverage to Codecov");
-  assert.match(upload,/^          files: ['"]?src-tauri\/lcov\.info['"]?$/mu);
+  assert.ok(upload.split("\n").some(line => line.trim() === "files: src-tauri/lcov.info,src-tauri/native-icons.lcov"),
+    "macOS must upload both workspace and packaged icon coverage");
   assert.ok(upload.includes("name: workspace-macos-latest-"));
   assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
   assert.match(upload,/fail_ci_if_error: true/u);assert.doesNotMatch(upload,/frontend\/coverage|matrix\.os/u);
