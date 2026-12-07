@@ -2,6 +2,41 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-chat-layout",
+      "paths": [
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.test.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/DeliveryFooter.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/useConversationViewport.ts",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/e2e/chat-layout.spec.ts",
+        "docs/help/topics/appearance.md"
+      ],
+      "frontend": [
+        "src/features/chat/settings/ChatLayoutSettings.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
+        "src/features/chat/useConversationViewport.test.ts",
+        "src/store/settings.test.ts",
+        "src/features/chat/settings/useSettingsController.test.ts",
+        "src/lib/localeParity.test.ts"
+      ],
+      "capability": {
+        "summary": "Apply device-local chat reading preferences to direct and channel history.",
+        "guide": "docs/help/topics/appearance.md#adjust-chat-layout",
+        "invariants": [
+          {
+            "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
+            "reference": "docs/help/topics/appearance.md#adjust-chat-layout"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-download-projection",
       "paths": [
         "frontend/src/lib/downloadProjection.ts",
@@ -2232,6 +2267,7 @@
     {
       "id": "frontend-app-icon",
       "paths": [
+        "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
         "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
@@ -3151,6 +3187,18 @@
     }
   ],
   "prScenarios": [
+    {
+      "id": "frontend-chat-layout-acceptance",
+      "paths": [
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/useConversationViewport.ts",
+        "frontend/e2e/chat-layout.spec.ts"
+      ],
+      "browser": ["e2e/chat-layout.spec.ts"]
+    },
     {
       "id": "frontend-windows-country-flags-acceptance",
       "paths": [

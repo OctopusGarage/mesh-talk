@@ -115,7 +115,13 @@ impl AuthService {
         self.identity_manager
             .authenticate_account_login(name, password)
             .map(|identity| identity.user.user_id.clone())
-            .map_err(|_| AuthError::InvalidCredentials)
+            .map_err(|error| match error {
+                mesh_talk_core::identity::errors::IdentityError::InvalidPassword
+                | mesh_talk_core::identity::errors::IdentityError::UserNotFound(_) => {
+                    AuthError::InvalidCredentials
+                }
+                _ => AuthError::StorageError("Account credentials unavailable".into()),
+            })
     }
     /// Create a new authentication service
     pub fn new(identity_manager: Arc<IdentityManager>) -> Self {
@@ -419,10 +425,19 @@ mod tests {
                 .unwrap(),
             local.user_id
         );
-        assert!(
-            auth.verify_credentials("Messi10", "old-local-password")
-                .is_err()
-        );
+        assert!(matches!(
+            auth.verify_credentials("Messi10", "old-local-password"),
+            Err(AuthError::InvalidCredentials)
+        ));
+        std::fs::write(
+            dir.path().join("users/Messi10/meta/account_login.bin"),
+            b"damaged",
+        )
+        .unwrap();
+        assert!(matches!(
+            auth.verify_credentials("Federer", "source-account-password"),
+            Err(AuthError::StorageError(_))
+        ));
     }
 
     #[test]

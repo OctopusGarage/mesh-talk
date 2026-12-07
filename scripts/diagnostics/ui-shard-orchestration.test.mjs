@@ -11,7 +11,7 @@ const job = name => root().split(`  ${name}:\n`)[1]?.split(/^  [a-z][\w-]*:\n/m)
 function gate(name, env) {
   const block = root().split(/^      - /m).find(step => step.startsWith(`name: ${name}\n`));
   assert.ok(block, name);
-  const script = block.split("        run: |\n")[1].replace(/^          /gm, "");
+  const script = block.split("        run: |\n")[1].split(/\n(?=\S| {1,9}\S)/u)[0].replace(/^          /gm, "");
   return spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { ...process.env, ...env } }).status;
 }
 
@@ -295,4 +295,35 @@ test("verified desktop reuse still requires fresh Linux, coverage and portable c
     assert.notEqual(gate(name, { ...env, [key]: "failure" }), 0, key);
   }
   assert.notEqual(gate(name, { ...env, DESKTOP_SOURCE: "" }), 0);
+});
+
+test("core reuse requires the verified desktop candidate, skipped producers and fresh main coverage", () => {
+  for (const name of ["packs", "portable-shards"]) {
+    assert.match(job(name), /^    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''$/m);
+  }
+  const collector = job("portable");
+  for (const step of collector.split(/^      - /m).slice(3, -1)) {
+    assert.match(step, /steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''/);
+  }
+  const env = { LINUX: "success", DESKTOP_SOURCE: "pr", CORE_SOURCE: "pr", DESKTOP: "skipped",
+    WINDOWS: "skipped", COVERAGE: "success", PACKS: "skipped", CHROMIUM: "success",
+    PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
+  const name = "Require complete selected UI matrices";
+  assert.equal(gate(name, env), 0);
+  for (const invalid of [
+    { CORE_SOURCE: "" }, { DESKTOP_SOURCE: "" }, { CORE_SOURCE: "other" },
+    { EXTENDED: "true", EXTENDED_CHROMIUM: "success" }, { LINUX: "skipped" },
+    { COVERAGE: "skipped" }, { PORTABLE: "skipped" }, { CHROMIUM: "skipped" },
+    { FIREFOX: "skipped" }, { PACKS: "cancelled" },
+  ]) assert.notEqual(gate(name, { ...env, ...invalid }), 0, JSON.stringify(invalid));
+
+  const directory = mkdtempSync(path.join(tmpdir(), "mesh-webkit-reuse-"));
+  try {
+    const GITHUB_STEP_SUMMARY = path.join(directory, "summary");
+    for (const PRODUCER of ["skipped", "success", "cancelled", "failure", ""]) {
+      assert.equal(gate("Record verified PR WebKit results", { GITHUB_STEP_SUMMARY, PRODUCER, SOURCE: "pr" }) === 0,
+        PRODUCER === "skipped");
+    }
+    assert.match(readFileSync(GITHUB_STEP_SUMMARY, "utf8"), /WebKit evidence: pr/);
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

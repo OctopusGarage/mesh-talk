@@ -11,7 +11,10 @@ export interface IconTheme {
   window?: string;
 }
 
+export type DefaultPreset = "classic" | "glacier" | "aurora" | "graphite";
+
 export interface IconPresentation {
+  defaultPreset?: DefaultPreset;
   desktop: string | null;
   brand: string | null;
   brandText?: string | null;
@@ -60,4 +63,17 @@ export async function applyAppIconTheme(theme: IconTheme, shortcut: boolean) {
     text: presentation.brandText ?? null,
   });
   return presentation;
+}
+
+export async function selectDefaultAppIcon(preset: DefaultPreset) {
+  const value = await invoke<IconPresentation>("set_default_app_icon", {
+    preset,
+  });
+  revision += 1;
+  useAppBrand.setState({
+    png: value.brand,
+    text: value.brandText ?? null,
+    imageWait: value.imageWait ?? null,
+  });
+  return value;
 }

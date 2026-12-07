@@ -159,9 +159,23 @@ test("scrolling away and returning to latest reuses media without changing row h
     invalid: false,
   });
   const row = page.locator('[data-message-id="scroll-message-59"]');
-  // Fixture preparation must reach the visible newest row before the decode
-  // assertion's budget begins; initial virtualizer layout is still pending here.
+  const log = page.getByRole("log");
+  // Sample the live edge inside the browser. Resolving the accessible log
+  // for each sample can consume the assertion budget before reading scrollTop.
+  const waitForLiveEdge = () =>
+    page.waitForFunction(() => {
+      const scroller = document.querySelector('[role="log"]');
+      return (
+        scroller !== null &&
+        scroller.scrollTop > 0 &&
+        Math.abs(
+          scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+        ) <= 1
+      );
+    });
   await expect(row.getByRole("status")).toBeVisible();
+  await waitForLiveEdge();
+  await expect(row).toBeInViewport();
   await releaseImages(page);
   // Decode and layout belong to the same mounted row. The virtualizer can
   // retire it between two successful browser observations.
@@ -172,22 +186,8 @@ test("scrolling away and returning to latest reuses media without changing row h
       imageAspectRatio: expect.closeTo(8, 1),
     });
   await expect(row).toBeVisible();
-  const log = page.getByRole("log");
-  // The newest row can render before the virtualizer finishes its initial
-  // scroll. Establish the actual live-edge position before navigating history.
-  await expect
-    .poll(() => log.evaluate((element) => element.scrollTop))
-    .toBeGreaterThan(0);
-  await expect
-    .poll(() =>
-      log.evaluate((element) =>
-        Math.abs(
-          element.scrollHeight - element.clientHeight - element.scrollTop,
-        ),
-      ),
-    )
-    .toBeLessThanOrEqual(1);
-  // Initial layout can retire the row after the separate live-edge samples.
+  // Verify the live edge again after the legacy images change layout.
+  await waitForLiveEdge();
   // Capture a positive baseline through the same nonwaiting geometry observer.
   let initialHeight = 0;
   await expect
@@ -531,9 +531,11 @@ test("legacy decode preserves the first visible message while reading history", 
     true,
   );
   const log = page.getByRole("log");
-  await expect(
-    log.locator('[data-message-id="scroll-message-59"]'),
-  ).toBeInViewport();
+  // Virtuoso lays out its initial rows while hidden. Their rectangles can
+  // intersect the viewport before the list accepts a reader's first gesture.
+  const newest = log.locator('[data-message-id="scroll-message-59"]');
+  await expect(newest).toBeVisible();
+  await expect(newest).toBeInViewport();
   await expect
     .poll(() =>
       log.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop),
@@ -550,6 +552,11 @@ test("legacy decode preserves the first visible message while reading history", 
       (row) => row.getBoundingClientRect().bottom > bounds.top,
     );
     if (!row) throw new Error("No visible reading anchor");
+    const bottomGap = el.scrollHeight - el.clientHeight - el.scrollTop;
+    if (bottomGap <= 48)
+      throw new Error(
+        `Reading anchor must be outside the live edge (gap: ${bottomGap}px)`,
+      );
     return {
       id: row.dataset.messageId!,
       offset: row.getBoundingClientRect().top - bounds.top,

@@ -12,7 +12,14 @@ import {
   type Language,
 } from "@/lib/i18n";
 import { SettingsRow, SELECT_CLASS } from "./primitives";
-export function AppearanceSettings() {
+import { ChatLayoutSettings } from "./ChatLayoutSettings";
+import type { SettingsController } from "./useSettingsController";
+
+export function AppearanceSettings({
+  controller,
+}: {
+  controller: SettingsController;
+}) {
   const { t, i18n } = useTranslation();
   const wallpaper = useTheme((s) => s.wallpaperEnabled);
   const setWallpaper = useTheme((s) => s.setWallpaperEnabled);
@@ -67,6 +74,12 @@ export function AppearanceSettings() {
       <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
         {t("settings.appearanceSyncHint")}
       </p>
+      {controller.settings && (
+        <ChatLayoutSettings
+          settings={controller.settings}
+          update={controller.update}
+        />
+      )}
     </>
   );
 }

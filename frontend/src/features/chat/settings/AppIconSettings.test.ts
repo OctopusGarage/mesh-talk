@@ -281,3 +281,78 @@ it("cancels the selected icon download on Back and shows the refreshed empty cat
     await act(async () => root.unmount());
   }
 });
+
+it.each(["Glacier", "Aurora", "Graphite"])(
+  "selects %s without overwriting an active custom theme",
+  async (label) => {
+    const preset = label.toLowerCase();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    const saved = {
+      ...defaults,
+      customized: true,
+      desktop: "Y3VzdG9t",
+      brand: "Y3VzdG9t",
+      defaultPreset: "classic",
+    };
+    native.invoke
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce({ ...saved, defaultPreset: preset });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(AppIconSettings)));
+      const choice = Array.from(host.querySelectorAll("button")).find(
+        (button) => button.textContent === `settings.defaultIcon${label}`,
+      )!;
+      await act(async () => choice.click());
+      expect(native.invoke).toHaveBeenLastCalledWith("set_default_app_icon", {
+        preset,
+      });
+      expect(choice.getAttribute("aria-pressed")).toBe("true");
+      expect(host.querySelector("img")?.getAttribute("src")).toBe(
+        "data:image/png;base64,Y3VzdG9t",
+      );
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
+
+it("keeps the active preset on failure and allows retry with a partial native update", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  const saved = { ...defaults, defaultPreset: "aurora" };
+  native.invoke
+    .mockResolvedValueOnce(saved)
+    .mockRejectedValueOnce(new Error("Cannot write preset"))
+    .mockResolvedValueOnce({
+      ...saved,
+      defaultPreset: "classic",
+      warning: true,
+    });
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(AppIconSettings)));
+    const choice = (name: string) =>
+      [...host.querySelectorAll("button")].find(
+        (button) => button.textContent === "settings.defaultIcon" + name,
+      )!;
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+    await act(async () => choice("Aurora").click());
+    expect(native.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => choice("Classic").click());
+    expect(choice("Aurora").getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "settings.appIconSaveFailed",
+    );
+    await act(async () => choice("Classic").click());
+    expect(choice("Classic").getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "settings.appIconApplyPartial",
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

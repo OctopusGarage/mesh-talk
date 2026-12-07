@@ -19,6 +19,8 @@ pub mod account_profile;
 mod account_security;
 mod announcement_reminders;
 mod app_icon;
+#[cfg(target_os = "macos")]
+mod app_icon_defaults;
 pub mod app_lock;
 pub mod avatars;
 mod background_command;
@@ -225,7 +227,7 @@ pub fn run_tauri_configured(
             .with_handler(crate::screenshot_shortcuts::handle_shortcut)
             .build(),
     );
-    builder
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -378,6 +380,8 @@ pub fn run_tauri_configured(
                 marketplace::download_marketplace_resource,
                 marketplace::sources::marketplace_sources,
                 app_icon::get_app_icon_theme,
+                #[cfg(target_os = "macos")]
+                app_icon::set_default_app_icon,
                 app_icon::set_app_icon_theme,
                 app_icon::create_app_icon_shortcut,
                 crate::window_visibility::initial_presentation_ready,
@@ -654,24 +658,26 @@ pub fn run_tauri_configured(
             // A failed launch must be a non-zero exit, not a silent success.
             log::error!("Error while running tauri application: {e}");
             std::process::exit(1);
-        })
-        .run(move |app, event| {
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            if matches!(event, tauri::RunEvent::Ready) {
-                app_icon::restore_app_icon_theme(app.clone());
-            }
-            if matches!(event, tauri::RunEvent::Ready)
-                && let Some(started) = desktop_start.take()
-            {
-                crate::diagnostics::record_desktop_ready(started.elapsed());
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(event, tauri::RunEvent::Reopen { .. })
-                && let Err(error) = crate::window_visibility::restore_main(app)
-            {
-                log::warn!("Cannot restore main window on macOS reopen: {error}");
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         });
+    #[cfg(target_os = "macos")]
+    app_icon::restore_custom_dock_before_run(app.handle());
+    app.run(move |app, event| {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if matches!(event, tauri::RunEvent::Ready) {
+            app_icon::restore_app_icon_theme(app.clone());
+        }
+        if matches!(event, tauri::RunEvent::Ready)
+            && let Some(started) = desktop_start.take()
+        {
+            crate::diagnostics::record_desktop_ready(started.elapsed());
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(event, tauri::RunEvent::Reopen { .. })
+            && let Err(error) = crate::window_visibility::restore_main(app)
+        {
+            log::warn!("Cannot restore main window on macOS reopen: {error}");
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    });
 }

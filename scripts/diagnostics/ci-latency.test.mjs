@@ -804,6 +804,39 @@ test("macOS full-scope readiness rejects every unsuccessful native, producer or 
 });
 
 
+test("a verified main push reuses only the two uninstrumented macOS partitions", () => {
+  const ci = read("ci.yml");
+  const scope = workflowJob(ci, "scope");
+  assert.match(scope, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && !github\.event\.forced && !github\.event\.created && steps\.scope\.outputs\.full == 'true' && vars\.MAIN_CI_REUSE != 'off'/u);
+  assert.ok(scope.includes("steps.evidence.outcome == 'success' && steps.evidence.outputs.source || ''"));
+  assert.ok(scope.includes("run: node scripts/ci/macos-reuse-inputs.mjs"));
+  assert.ok(scope.includes("if: steps.macos_inputs.outcome == 'success' && steps.macos_inputs.outputs.eligible == 'true'"));
+  assert.ok(scope.includes("run: node scripts/ci/verified-main-results.mjs ci"));
+  assert.ok(workflowJob(ci, "macos-remaining-build").includes("needs.scope.outputs.macos_source == ''"));
+  assert.ok(workflowJob(ci, "macos-remaining-tests").includes("needs.macos-remaining-build.result == 'success'"));
+  for (const job of ["checks", "linux-default-tests", "linux-ignored-tests", "checks-linux", "macos-native", "windows"])
+    assert.doesNotMatch(workflowJob(ci, job), /macos_source/u, job);
+
+  const collector = workflowJob(ci, "checks-macos");
+  const [reuse, ...fresh] = collector.split(/^      - /mu).slice(3);
+  assert.ok(reuse.includes("needs.scope.outputs.macos_source != ''"));
+  for (const block of fresh) assert.ok(block.includes("needs.scope.outputs.macos_source == ''"));
+  const guard = "Accept verified PR partitions and require fresh native coverage";
+  const env = { NATIVE_RESULT: "success", PRODUCER_RESULT: "skipped", CONSUMERS_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
+  assert.equal(runGate("ci.yml", guard, env).status, 0);
+  for (const variable of ["NATIVE_RESULT", "PRODUCER_RESULT", "CONSUMERS_RESULT"]) {
+    for (const result of ["success", "skipped", "cancelled", "failure", ""]) {
+      if (result !== env[variable]) assert.notEqual(runGate("ci.yml", guard, { ...env, [variable]: result }).status, 0, `${variable}=${result}`);
+    }
+  }
+  const candidate = workflowJob(ci, "candidate");
+  assert.ok(candidate.includes("github.event_name == 'pull_request' && github.base_ref == 'main'"));
+  assert.ok(candidate.includes("needs.scope.outputs.full == 'true'"));
+  for (const job of ["scope", "checks-linux", "checks-macos", "windows"])
+    assert.ok(candidate.includes(`needs.${job}.result == 'success'`));
+  assert.ok(candidate.includes("Verified ci for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}"));
+});
+
 test("macOS archives bind transient binaries and shard receipts to their producing jobs", () => {
   const ci = read("ci.yml");
   const producer = workflowJob(ci, "macos-remaining-build");
@@ -892,7 +925,8 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   assert.doesNotMatch(pass,/run_coverage|cargo llvm-cov/u);
   assert.match(pass,/RUST_TEST_THREADS: 4\n          NEXTEST_TEST_THREADS: 4/u);
   const upload=step(mac,"Upload coverage to Codecov");
-  assert.match(upload,/^          files: ['"]?src-tauri\/lcov\.info['"]?$/mu);
+  assert.ok(upload.split("\n").some(line => line.trim() === "files: src-tauri/lcov.info,src-tauri/native-icons.lcov"),
+    "macOS must upload both workspace and packaged icon coverage");
   assert.ok(upload.includes("name: workspace-macos-latest-"));
   assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
   assert.match(upload,/fail_ci_if_error: true/u);assert.doesNotMatch(upload,/frontend\/coverage|matrix\.os/u);

@@ -79,7 +79,7 @@ test("only the exact draft source can start a stable build", () => {
 });
 
 const sha = "a".repeat(40);
-const draft = { tag_name: "v0.4.5", name: "v0.4.5", draft: true, prerelease: false };
+const draft = { id: 17, tag_name: "v0.4.5", name: "v0.4.5", draft: true, prerelease: false };
 const input = () => ({
   repo: "owner/repo",
   tag: "v0.4.5",
@@ -111,6 +111,7 @@ function effects(failure) {
       (...args) => {
         calls.push({ name, args });
         if (name === failure) throw Error(`failed ${name}`);
+        if (name === "createDraft") return draft.id;
       },
     ]),
   );
@@ -124,12 +125,41 @@ test("manual draft preparation validates curated notes and exact-source CI befor
     calls.map((c) => c.name),
     ["checkSource", "createTag", "createDraft", "assertDraft", "dispatchBuild"],
   );
+  assert.deepEqual(calls.find((c) => c.name === "assertDraft").args, [draft.id]);
   assert.ok(
     calls
       .find((c) => c.name === "createDraft")
       .args[0].includes("Restore unfinished drafts."),
   );
   assert.ok(calls.find((c) => c.name === "createDraft").args[0].includes(sha));
+});
+
+test("draft readback retries only missing reads of the same release", () => {
+  const waits = [];
+  const endpoints = [];
+  const found = maintenance.readDraftById("org/repo", draft.id, {
+    read(endpoint) {
+      endpoints.push(endpoint);
+      return endpoints.length === 3 ? draft : null;
+    },
+    wait: (ms) => waits.push(ms),
+  });
+  assert.equal(found, draft);
+  assert.deepEqual(waits, [1000, 2000]);
+  assert.deepEqual(endpoints, Array(3).fill("repos/org/repo/releases/17"));
+  for (const [read, expected] of [
+    [() => ({ ...draft, id: 99 }), /ID changed/],
+    [() => { throw Error("permission denied"); }, /permission denied/],
+  ]) {
+    assert.throws(() => maintenance.readDraftById("org/repo", 17, {
+      read, wait: () => assert.fail("unexpected retry"),
+    }), expected);
+  }
+  let reads = 0;
+  assert.throws(() => maintenance.readDraftById("org/repo", 17, {
+    read: () => { reads++; return null; }, wait: () => {},
+  }), /unavailable/);
+  assert.equal(reads, 5);
 });
 
 test("existing same-source unpublished drafts reuse their immutable tag and rebuild without publication", () => {

@@ -1,3 +1,8 @@
+import {
+  DEFAULT_CHAT_LAYOUT,
+  readChatLayout,
+  type ChatLayout,
+} from "@/lib/chatLayout";
 import { create } from "zustand";
 import { settings as settingsApi } from "@/lib/api";
 import {
@@ -29,6 +34,7 @@ const emptyRegistration = (): ScreenshotRegistration => ({
   error: null,
 });
 let registrationRequest = 0;
+let layoutRevision = 0;
 let muteRevision = 0;
 let muteUpdate: Promise<void> = Promise.resolve();
 
@@ -36,6 +42,8 @@ let muteUpdate: Promise<void> = Promise.resolve();
  * like the experimental calls toggle and the ringtone — drive UI affordances / playback and
  * must re-render on change). */
 interface SettingsStore {
+  chatLayout: ChatLayout;
+  setChatLayout: (layout: ChatLayout) => void;
   screenshotShortcuts: ScreenshotShortcuts;
   screenshotShortcutsLoaded: boolean;
   screenshotRegistration: ScreenshotRegistration;
@@ -67,6 +75,17 @@ interface SettingsStore {
 export { balancedPrivacy } from "@/lib/privacySettings";
 
 export const useSettings = create<SettingsStore>((set, get) => ({
+  chatLayout: DEFAULT_CHAT_LAYOUT,
+  setChatLayout: (layout) => {
+    layoutRevision++;
+    const previous = get().chatLayout;
+    if (
+      previous.chat_message_side !== layout.chat_message_side ||
+      previous.chat_message_spacing !== layout.chat_message_spacing ||
+      previous.chat_text_size !== layout.chat_text_size
+    )
+      set({ chatLayout: layout });
+  },
   mutedGroups: [],
   setGroupMuted: (id, muted) => {
     const lease = captureRuntimeOwner();
@@ -93,6 +112,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   setOwner: (owner) => {
     if (get().owner === owner) return;
     registrationRequest++;
+    layoutRevision++;
     muteRevision++;
     set({
       screenshotShortcuts: { ...DEFAULT_SCREENSHOT_SHORTCUTS },
@@ -101,6 +121,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       screenshotRegistrationPending: false,
       screenshotRecording: false,
       owner,
+      chatLayout: DEFAULT_CHAT_LAYOUT,
       callsEnabled: false,
       mutedGroups: [],
       notificationsEnabled: null,
@@ -164,9 +185,12 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     const lease = captureRuntimeOwner();
     if (!lease.owner || !lease.current() || get().owner !== lease.owner) return;
     const revision = muteRevision;
+    const layoutAtStart = layoutRevision;
     try {
       const s = await readWithDeadline(() => settingsApi.get());
       if (!lease.current() || get().owner !== lease.owner) return;
+      if (layoutAtStart === layoutRevision)
+        get().setChatLayout(readChatLayout(s));
       set({
         screenshotShortcuts: s.screenshot_shortcuts ?? {
           ...DEFAULT_SCREENSHOT_SHORTCUTS,

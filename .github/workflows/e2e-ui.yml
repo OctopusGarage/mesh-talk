@@ -36,6 +36,7 @@ jobs:
     outputs:
       full: ${{ steps.scope.outputs.full }}
       desktop_source: ${{ steps.desktop.outputs.source }}
+      core_source: ${{ steps.desktop.outputs.core_source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -51,6 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
           REUSE_MODE: ${{ vars.DESKTOP_UI_REUSE }}
+          MAIN_CI_REUSE: ${{ vars.MAIN_CI_REUSE }}
         run: node scripts/ci/verified-desktop-ui.mjs
 
   health:
@@ -262,7 +264,7 @@ jobs:
           retention-days: 7
 
   packs:
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''
     needs: [scope]
     name: Optional pack UI and asset check
     runs-on: ubuntu-24.04
@@ -286,7 +288,7 @@ jobs:
         run: npm run check:build-syntax
 
   portable-shards:
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''
     needs: [scope]
     name: WebKit portable partition (${{ matrix.shard }}/2)
     runs-on: macos-26-intel
@@ -366,30 +368,39 @@ jobs:
           full: ${{ needs.scope.outputs.full }}
           upstream_result: ${{ needs.scope.result }}
       - name: Require both WebKit partitions
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' }}
         env:
           PRODUCER: ${{ needs.portable-shards.result }}
         run: test "$PRODUCER" = success
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' }}
         with:
           node-version: "22"
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' }}
         with:
           pattern: webkit-partition-*-${{ github.run_attempt }}
           path: target/webkit-partitions
       - name: Validate complete WebKit evidence union
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' }}
         run: node scripts/evals/portable-runner.mjs collect-partitions target/webkit-partitions
       - uses: actions/upload-artifact@v7
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source == '' }}
         with:
           name: portable-ui-macos-26-intel-webkit-${{ github.run_attempt }}
           path: target/webkit-partitions/
           compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+      - name: Record verified PR WebKit results
+        if: steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source != ''
+        env:
+          SOURCE: ${{ needs.scope.outputs.core_source }}
+          PRODUCER: ${{ needs.portable-shards.result }}
+        run: |
+          test "$PRODUCER" = skipped
+          echo "WebKit evidence: $SOURCE" >> "$GITHUB_STEP_SUMMARY"
 
   chromium-extended:
     name: Extended Chromium portable (${{ matrix.os }})
@@ -514,6 +525,7 @@ jobs:
         env:
           LINUX: ${{ needs.linux.result }}
           DESKTOP_SOURCE: ${{ needs.scope.outputs.desktop_source }}
+          CORE_SOURCE: ${{ needs.scope.outputs.core_source }}
           DESKTOP: ${{ needs.desktop.result }}
           WINDOWS: ${{ needs.desktop-windows.result }}
           COVERAGE: ${{ needs.coverage.result }}
@@ -530,7 +542,13 @@ jobs:
           test "$DESKTOP" = "$expected"
           test "$WINDOWS" = "$expected"
           test "$COVERAGE" = success
-          test "$PACKS" = success
+          core_expected=success
+          if [ -n "$CORE_SOURCE" ]; then
+            test "$CORE_SOURCE" = "$DESKTOP_SOURCE"
+            test "$EXTENDED" = false
+            core_expected=skipped
+          fi
+          test "$PACKS" = "$core_expected"
           test "$CHROMIUM" = success
           test "$PORTABLE" = success
           test "$FIREFOX" = success
@@ -540,5 +558,8 @@ jobs:
             test "$EXTENDED_CHROMIUM" = skipped
           fi
       - name: Verified desktop UI for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
+        if: steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main'
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Verified core UI for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
         if: steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main'
         run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"

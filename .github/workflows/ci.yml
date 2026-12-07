@@ -32,7 +32,39 @@ env:
 
 jobs:
   scope:
-    uses: ./.github/workflows/ci-scope.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      profile: ${{ steps.scope.outputs.profile }}
+      macos_source: ${{ steps.evidence.outcome == 'success' && steps.evidence.outputs.source || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: auto
+      - id: macos_inputs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
+        continue-on-error: true
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: node scripts/ci/macos-reuse-inputs.mjs
+      - id: evidence
+        if: steps.macos_inputs.outcome == 'success' && steps.macos_inputs.outputs.eligible == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
+        run: node scripts/ci/verified-main-results.mjs ci
 
   dependencies:
     needs: [scope]
@@ -582,6 +614,7 @@ jobs:
           coverage_environment="$(cargo llvm-cov show-env --sh)"
           eval "$coverage_environment"
           node ../scripts/ci/notification-native.mjs
+          python3 ../scripts/ci/icon-native.py
           cargo llvm-cov report --lcov --output-path lcov.info
 
       - name: Upload test timing diagnostics
@@ -603,14 +636,14 @@ jobs:
         with:
           version: v11.3.2
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: src-tauri/lcov.info
+          files: src-tauri/lcov.info,src-tauri/native-icons.lcov
           name: workspace-macos-latest-${{ github.run_attempt }}
           # Branch protection requires codecov/patch; surface upload failures in CI too.
           fail_ci_if_error: true
 
   macos-remaining-build:
     name: macOS remaining archive
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' }}
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
     needs: [scope]
     runs-on: macos-latest
     timeout-minutes: 90
@@ -754,8 +787,20 @@ jobs:
         with:
           full: ${{ needs.scope.outputs.full }}
           upstream_result: ${{ needs.scope.result }}
+      - name: Accept verified PR partitions and require fresh native coverage
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source != '' }}
+        env:
+          SOURCE: ${{ needs.scope.outputs.macos_source }}
+          NATIVE_RESULT: ${{ needs.macos-native.result }}
+          PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+        run: |
+          test "$NATIVE_RESULT" = success
+          test "$PRODUCER_RESULT" = skipped
+          test "$CONSUMERS_RESULT" = skipped
+          printf 'macOS remaining workspace tests passed in %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Require every actual macOS lane before collection
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
         env:
           NATIVE_RESULT: ${{ needs.macos-native.result }}
           PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
@@ -765,32 +810,32 @@ jobs:
           test "$PRODUCER_RESULT" = success
           test "$CONSUMERS_RESULT" = success
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           node-version: 22
       - name: Resolve successful shard attempts on partial reruns
-        if: ${{ steps.scope.outputs.full == 'true' && github.run_attempt != '1' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' && github.run_attempt != '1' }}
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_PLATFORM: macos
         run: *resolve_archive_attempts
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           artifact-ids: ${{ needs.macos-remaining-build.outputs.metadataId }}
           path: ${{ runner.temp }}/macos-remaining-metadata
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           name: macos-remaining-results-1-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_1_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-1
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           name: macos-remaining-results-2-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_2_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-2
       - name: Collect exact execution union for the verified producer
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
         env:
           MESH_MACOS_NATIVE_RESULT: ${{ needs.macos-native.result }}
           MESH_MACOS_PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
@@ -808,6 +853,18 @@ jobs:
       upstream_result: ${{ needs.scope.result }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
     secrets: inherit
+
+  candidate:
+    name: Full Rust CI candidate
+    needs: [scope, checks-linux, checks-macos, windows]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      needs.scope.result == 'success' && needs.scope.outputs.full == 'true' &&
+      needs.checks-linux.result == 'success' && needs.checks-macos.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verified ci for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
+        run: echo "Full Rust CI passed on the PR merge candidate."
 
   verify:
     name: verify

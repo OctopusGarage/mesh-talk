@@ -866,6 +866,16 @@ async fn v4_pairing_adopts_login_preserving_storage_device_and_encrypted_history
         .unwrap();
     assert_eq!(received.generation, 1);
     assert_eq!(received.totp.unwrap().secret, [7; 20]);
+    assert!(matches!(
+        target
+            .app
+            .auth_service()
+            .identity_manager()
+            .begin_account_totp_if_disabled(&info.user.name, &info.password, 3000),
+        Err(mesh_talk_core::identity::errors::IdentityError::TotpAlreadyEnabled)
+    ));
+    let uri = crate::account_security::authenticator_uri(&info.user, "TEST");
+    assert!(uri.starts_with("otpauth://totp/Mesh-Talk:%46%65%64%65%72%65%72?")); // Federer
     assert!(received.consumed_recovery.is_empty());
     assert_eq!(received.last_step, None);
     assert_eq!(received.failures, 0);
@@ -1617,7 +1627,6 @@ async fn actual_totp_confirm_preparation_cannot_commit_after_logout() {
         let value = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) & 0x7fff_ffff;
         format!("{:06}", value % 1_000_000)
     };
-    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
     let (entered, started) = std::sync::mpsc::channel();
     let (release, resume) = std::sync::mpsc::channel();
     crate::account_security::PREPARATION_PAUSES
@@ -1835,4 +1844,86 @@ async fn linked_adoption_only_treats_a_missing_record_as_optional() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(matches!(read().await, Err(CommandError::Io(_))));
+}
+
+#[tokio::test]
+async fn actual_totp_identity_retry_and_confirm() {
+    use crate::account_security::mutate;
+    use crate::commands::CommandError;
+    let fixture = Fixture::new("totp-password-retry", "private-password").await;
+    let action = |password: Option<&str>, code: Option<String>, kind| {
+        mutate(
+            fixture.admission.lease().owner().to_owned(),
+            password.map(str::to_owned),
+            code,
+            kind,
+            fixture.app.clone(),
+            fixture.node.clone(),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(matches!(
+            action(None, None, 0).await,
+            Err(CommandError::AuthenticationRequired(_))
+        ));
+        assert!(matches!(
+            action(Some("wrong-password"), None, 0).await,
+            Err(CommandError::Auth(_))
+        ));
+    }
+    assert!(matches!(
+        action(None, Some("123456".into()), 1).await,
+        Err(CommandError::EnrollmentExpired(_))
+    ));
+    #[cfg(target_os = "macos")]
+    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
+    let setup = action(Some("private-password"), None, 0).await.unwrap();
+    assert!(
+        setup["otpauth_uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/")
+    );
+    let step = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 30;
+    let code = {
+        let slot = fixture.app.totp_pending.lock().unwrap();
+        let secret = slot.as_ref().unwrap().enrollment.secret.as_ref();
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret);
+        let tag = ring::hmac::sign(&key, &step.to_be_bytes());
+        let bytes = tag.as_ref();
+        let offset = (bytes[19] & 15) as usize;
+        let value = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) & 0x7fff_ffff;
+        format!("{:06}", value % 1_000_000)
+    };
+    assert!(matches!(
+        action(None, Some("invalid".into()), 1).await,
+        Err(CommandError::InvalidEnrollmentCode(_))
+    ));
+    action(None, Some(code.clone()), 1).await.unwrap();
+    assert!(matches!(
+        action(None, Some(code), 1).await,
+        Err(CommandError::EnrollmentExpired(_))
+    ));
+    assert!(
+        fixture
+            .app
+            .auth_service()
+            .identity_manager()
+            .export_account_security("totp-password-retry", "private-password")
+            .unwrap()
+            .totp
+            .is_some()
+    );
+    #[cfg(target_os = "macos")]
+    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
+    assert!(matches!(
+        action(Some("private-password"), None, 0).await,
+        Err(CommandError::TotpAlreadyEnabled(_))
+    ));
+    fixture.stop().await;
 }

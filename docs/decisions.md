@@ -3,6 +3,23 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Accept bounded PR test results on identical main trees
+
+Keep main push gates and reuse verified test results for the macOS remaining
+workspace, backend process tests and eligible portable browser checks.
+Preserve independent native, coverage, sanitizer and security execution.
+Compare first-pass outcomes and end-to-end timing separately from runner
+minutes. [PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the
+eligibility and fallback rules.
+
+## Require current route evidence for direct DM delivery
+
+DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
+
+## Keep chat reading layout local to the desktop profile
+
+Message placement, spacing and reading size share one profile setting per preference across direct chats and channels. The native account settings file restores these choices independently on each device, including when linked appearance sync is enabled. Presentation preserves author identity, chronological order and the active reading position. See [chat layout](help/topics/appearance.md#adjust-chat-layout).
+
 ## Track first-pass reliability separately from time to green
 
 Record main push outcomes by first-parent commit. Preserve the first failed
@@ -397,7 +414,7 @@ Authenticated installation uses generation CAS and rejects equal-generation
 policy conflicts. Legacy records without security policy remain compatible;
 explicit unknown formats fail closed. Setup requires fresh native identity
 verification, one session/lock-bound pending enrollment, and confirmation before
-durable activation. Native mutation results expose pending publication separately
+durable activation. Initial confirmation accepts the same adjacent 30-second steps as sign-in and consumes the actual matched step. The password or native identity prompt authorizes the pending enrollment at setup. Confirmation consumes that authorization with the authenticator code, within the original session, lock revision and expiry. An expired setup requires a new enrollment, and retrying a failed start requires fresh identity verification. Linked devices reuse the account enrollment. An open settings panel refreshes on the existing scoped account-profile notification, and the initial setup command rejects an already enabled policy before generating a QR code. Authenticator labels use the shared login name. Native mutation results expose pending publication separately
 from local acceptance. This does not provide independent protection against
 password-plus-file compromise or distributed replay/rollback protection.
 
@@ -430,6 +447,10 @@ only to the in-app sidebar heading.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
+The macOS default-icon preview keeps its preset separate from imported themes.
+The macOS plug-in owns its system-hosted tile. It reads the saved preset and
+redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
+custom theme owner. Verify host redraw and visible Launchpad pixels separately.
 See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
 
 ## Share renderer refresh scheduling within each WebView

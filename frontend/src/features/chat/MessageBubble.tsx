@@ -1,4 +1,9 @@
 import { decodeCodeBlock } from "@/lib/codeBlock";
+import {
+  DEFAULT_CHAT_LAYOUT,
+  chatTextClass,
+  type ChatLayout,
+} from "@/lib/chatLayout";
 import { CodeBlockView } from "./CodeBlockView";
 import { canForward } from "./forwarding/selection";
 import { ForwardedRecordPreview } from "./forwarding/ForwardedRecordPreview";
@@ -213,7 +218,7 @@ function FileBubble({
       <div className="flex items-center gap-2">
         {fileGlyph(file.name, file.mime)}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm">
+          <div className="truncate">
             {attachmentLabel(file.name, file.mime, file, t("message.sticker"))}
           </div>
           <div className="min-h-7">
@@ -336,6 +341,7 @@ function FileBubble({
 }
 
 export function MessageBubble({
+  layout = DEFAULT_CHAT_LAYOUT,
   m,
   parent,
   onNavigateToParent,
@@ -368,6 +374,7 @@ export function MessageBubble({
   onSelectMessages,
   collected = false,
 }: {
+  layout?: ChatLayout;
   onLanReview?: (m: ChatMessage) => void;
   onCollect?: (m: ChatMessage) => void;
   onForward?: (m: ChatMessage) => void;
@@ -461,6 +468,8 @@ export function MessageBubble({
     [displayedText],
   );
   const mine = m.fromMe;
+  const onRight = mine === (layout.chat_message_side === "right");
+  const compact = layout.chat_message_spacing === "compact";
   const localPreview = useOutgoingMediaPreview(
     mine && !masked && !readOnly && !m.protection ? m.clientId : undefined,
   );
@@ -598,8 +607,14 @@ export function MessageBubble({
       variants={fadeSlideUp}
       className={cn(
         "group flex gap-2.5 px-4",
-        grouped ? "py-0.5" : "pt-2.5 pb-0.5",
-        mine && "flex-row-reverse",
+        grouped
+          ? compact
+            ? "py-0"
+            : "py-0.5"
+          : compact
+            ? "pt-1 pb-0.5"
+            : "pt-2.5 pb-0.5",
+        onRight && "flex-row-reverse",
       )}
     >
       {/* Avatar gutter only in channels; DMs align flush with no empty gutter. */}
@@ -636,7 +651,7 @@ export function MessageBubble({
           // max-w-[72%] is respected and long/preformatted lines wrap instead of
           // forcing the bubble to full width (and overflowing off-screen).
           "flex min-w-0 max-w-[72%] flex-col",
-          mine ? "items-end" : "items-start",
+          onRight ? "items-end" : "items-start",
         )}
       >
         {showAuthor &&
@@ -670,8 +685,7 @@ export function MessageBubble({
         )}
 
         <div className="flex min-w-0 items-center gap-1">
-          {/* hover actions (left of bubble for own messages) */}
-          {mine && !masked && (
+          {onRight && !masked && (
             <Actions
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
@@ -692,15 +706,17 @@ export function MessageBubble({
                 // custom menu open here (see main.tsx).
                 data-context-menu=""
                 className={cn(
-                  "min-w-0 text-[14px] leading-[1.55]",
+                  "min-w-0 leading-[1.55]",
+                  chatTextClass[layout.chat_text_size],
                   // Stickers retain their original unframed artwork stage.
                   isSticker
                     ? ""
                     : cn(
                         "rounded-xl px-3.5 py-2.5 [&:has([data-inline-media])]:border-0 [&:has([data-inline-media])]:bg-transparent [&:has([data-inline-media])]:p-0",
+                        onRight ? "rounded-br-sm" : "rounded-bl-sm",
                         mine
-                          ? "rounded-br-sm bg-bubble-own text-[hsl(var(--bubble-own-foreground))]"
-                          : "rounded-bl-sm border border-border bg-muted text-foreground",
+                          ? "bg-bubble-own text-[hsl(var(--bubble-own-foreground))]"
+                          : "border border-border bg-muted text-foreground",
                       ),
                   mentioned && "ring-1 ring-inset ring-signal/65",
                   m.pending && !m.file && "opacity-75",
@@ -913,7 +929,7 @@ export function MessageBubble({
             </ContextMenuContent>
           </ContextMenu>
 
-          {!mine && !masked && (
+          {!onRight && !masked && (
             <Actions
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
@@ -938,7 +954,12 @@ export function MessageBubble({
             aria-busy={parentNavigationPending}
             disabled={!onNavigateToParent || parentNavigationPending}
             onClick={() => m.replyTo && onNavigateToParent?.(m.replyTo)}
-            className="mt-1 flex min-h-9 max-w-full items-center gap-2 rounded-md bg-muted px-2.5 py-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default motion-reduce:transition-none"
+            className={cn(
+              "mt-1 flex min-h-9 max-w-full items-center gap-2 rounded-md bg-muted px-2.5 py-2 text-left text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default motion-reduce:transition-none",
+              layout.chat_text_size === "standard"
+                ? "text-xs"
+                : chatTextClass[layout.chat_text_size],
+            )}
           >
             {parentNavigationPending ? (
               <span role="status">{t("common.loading")}</span>
@@ -953,7 +974,10 @@ export function MessageBubble({
         {/* reaction chips */}
         {reactions.length > 0 && (
           <div
-            className={cn("mt-1 flex flex-wrap gap-1", mine && "justify-end")}
+            className={cn(
+              "mt-1 flex flex-wrap gap-1",
+              onRight && "justify-end",
+            )}
           >
             {reactions.map((r) => {
               const me = reactionFromMe(r, selfReactionId);
@@ -987,6 +1011,7 @@ export function MessageBubble({
 
         <DeliveryFooter
           message={m}
+          onRight={onRight}
           isChannel={isChannel}
           isPersonal={isPersonal}
           showTime={showTime}
@@ -996,7 +1021,7 @@ export function MessageBubble({
           <span
             className={cn(
               "mt-1 flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 px-1 text-xs text-destructive",
-              mine && "justify-end",
+              onRight && "justify-end",
             )}
           >
             {!(m.file && m.metadataPending && !m.file.media) && (

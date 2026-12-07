@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { findMainResults } from "../ci/verified-main-results.mjs";
+
+import { eligibleMacosDiff, eligibleMacosInputs } from "../ci/macos-reuse-inputs.mjs";
+
+const repo = "example/project";
+const [before, after, head, candidate, tree] = [..."abcde"].map(char => char.repeat(40));
+const url = `https://github.com/${repo}/actions/runs/42/attempts/1`;
+const now = Date.now();
+const cli = fileURLToPath(new URL("../ci/verified-main-results.mjs", import.meta.url));
+
+function job(name, ...steps) {
+  return { name, run_attempt: 1, conclusion: "success", steps: steps.map(name => ({ name, conclusion: "success" })) };
+}
+
+function fixture(profile) {
+  const backend = profile === "backend";
+  const file = backend ? "e2e-backend.yml" : "ci.yml";
+  const gate = job(backend ? "Full backend candidate" : "Full Rust CI candidate", `Verified ${profile} for PR 19 at ${candidate}`);
+  const cases = ["Run multi-process E2E", "Run large-folder enqueue regression", "Preserve backend evaluation evidence"];
+  const lanes = backend ? [
+    job("Backend core (windows-2022)", ...cases),
+    job("Backend core (macos-26-intel)", ...cases),
+  ] : [
+    job("macOS remaining archive", "Produce sealed remaining workspace archive"),
+    job("macOS remaining tests (1/2)", "Execute validated four-worker partition"),
+    job("macOS remaining tests (2/2)", "Execute validated four-worker partition"),
+    job("checks (macos-latest)", "Collect exact execution union for the verified producer"),
+  ];
+  const artifacts = (backend ? ["backend-core-windows-2022-1", "backend-core-macos-26-intel-1"] : [
+    `macos-remaining-results-1-${candidate}-42-1`, `macos-remaining-results-2-${candidate}-42-1`,
+  ]).map(name => ({ name, expired: false }));
+  const run = {
+    id: 42, run_attempt: 1, status: "completed", conclusion: "success", event: "pull_request",
+    head_sha: head, path: `.github/workflows/${file}`, created_at: new Date(now).toISOString(),
+    repository: { full_name: repo }, head_repository: { full_name: repo },
+  };
+  const pull = { number: 19, merged_at: run.created_at, merge_commit_sha: after,
+    head: { repo: { full_name: repo }, sha: head }, base: { repo: { full_name: repo }, ref: "main" } };
+  const jobs = { jobs: [gate, ...lanes], total_count: lanes.length + 1 };
+  const merge = { sha: candidate, tree: { sha: tree }, parents: [{ sha: before }, { sha: head }] };
+  const responses = new Map([
+    [`git/commits/${after}`, { sha: after, tree: { sha: tree }, parents: [{ sha: before }] }],
+    [`commits/${after}/pulls?per_page=100`, [pull]],
+    [`actions/workflows/${file}/runs?event=pull_request&head_sha=${head}&per_page=1`, { workflow_runs: [run] }],
+    ["actions/runs/42/jobs?filter=latest&per_page=100", jobs],
+    [`git/commits/${candidate}`, merge],
+    ...artifacts.map(artifact => [`actions/runs/42/artifacts?name=${artifact.name}`, { artifacts: [artifact], total_count: 1 }]),
+  ]);
+  const read = path => {
+    assert.ok(responses.has(path), path);
+    return structuredClone(responses.get(path));
+  };
+  return { gate, lanes, artifacts, jobs, merge, run, responses,
+    resolve: () => findMainResults(profile, { repo, before, after, now: () => now, read }) };
+}
+
+for (const profile of ["ci", "backend"]) {
+  test(`${profile} requires each first-pass execution, merge candidate and retained artifact`, async () => {
+    assert.equal(await fixture(profile).resolve(), url);
+    for (const [index, lane] of fixture(profile).lanes.entries()) {
+      for (const [stepIndex, step] of lane.steps.entries()) {
+        const f = fixture(profile);
+        f.lanes[index].steps[stepIndex].conclusion = "skipped";
+        await assert.rejects(f.resolve(), /missing execution/, step.name);
+      }
+      const f = fixture(profile);
+      f.lanes[index].run_attempt = 2;
+      await assert.rejects(f.resolve(), undefined, lane.name);
+    }
+    for (const index of [0, 1]) {
+      for (const edit of [{ expired: true }, { name: "a-receipt-from-another-execution" }]) {
+        const f = fixture(profile);
+        Object.assign(f.artifacts[index], edit);
+        await assert.rejects(f.resolve(), /missing receipt/);
+      }
+    }
+    for (const mutate of [
+      f => { f.jobs.jobs.push(f.lanes[0]); f.jobs.total_count++; },
+      f => { f.gate.steps[0].conclusion = "skipped"; },
+      f => { f.gate.run_attempt = f.run.run_attempt = 2; },
+      f => { f.merge.tree.sha = head; },
+      f => { f.merge.parents[0].sha = head; },
+    ]) {
+      const f = fixture(profile);
+      mutate(f);
+      await assert.rejects(f.resolve());
+    }
+  });
+}
+
+test("CLI emits a source only in enabled mode after successful verification", t => {
+  const responses = fixture("ci").responses;
+  for (const [mode, available, expected] of [
+    ["", true, url], ["enabled", true, url], ["observe", true, ""], ["off", true, ""],
+    ["unexpected", true, ""], ["enabled", false, ""],
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), "main-results-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const output = join(dir, "output");
+    const summary = join(dir, "summary");
+    const mock = `const responses = new Map(${JSON.stringify(available ? [...responses] : [])});
+      globalThis.fetch = async url => {
+        const path = new URL(url).pathname.split("/").slice(4).join("/") + new URL(url).search;
+        return responses.has(path) ? Response.json(responses.get(path)) : new Response(null, { status: 503 });
+      };`;
+    const result = spawnSync(process.execPath, ["--import", "data:text/javascript," + encodeURIComponent(mock), cli, "ci"], {
+      encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: repo, PUSH_BEFORE: before, GITHUB_SHA: after,
+        GH_TOKEN: "fixture", REUSE_MODE: mode, GITHUB_OUTPUT: output, GITHUB_STEP_SUMMARY: summary },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(output, "utf8"), `source=${expected}\n`, mode);
+    if (mode === "observe") assert.ok(readFileSync(summary, "utf8").includes(url));
+  }
+});
+
+test("the macOS filter examines both sides of actual Git changes and admits only regular renderer or prose edits", t => {
+  const cwd = mkdtempSync(join(tmpdir(), "macos-reuse-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (args, input) => execFileSync("git", args, { cwd, input, encoding: "utf8" }).trim();
+  git(["init", "-q"]);
+  const original = git(["hash-object", "-w", "--stdin"], "initial");
+  const changed = git(["hash-object", "-w", "--stdin"], "updated");
+  const stage = (file, mode = "100644", blob = changed) =>
+    git(["update-index", "--add", "--cacheinfo", mode, blob, file]);
+  stage("frontend/src/App.tsx", "100644", original);
+  stage("crates/core/src/lib.rs", "100644", original);
+  const base = git(["write-tree"]);
+  const eligible = () => eligibleMacosInputs(base, git(["write-tree"]), cwd);
+  assert.equal(eligible(), false, "empty change");
+  for (const [file, accepted] of [
+    ["README.md", true], ["docs/ARCHITECTURE.md", true], ["frontend/src/App.tsx", true],
+    ["frontend/src/components/Panel.test.ts", true], ["frontend/src/index.css", true],
+    ["frontend/vite.config.ts", false], ["frontend/src/config.json", false],
+    ["crates/core/src/lib.rs", false], ["Cargo.lock", false], [".github/workflows/ci.yml", false],
+    ["frontend/src/.hidden/test.ts", false],
+    ["docs/help/index.md", false], ["docs/ci-maintenance.md", false],
+  ]) {
+    git(["read-tree", base]);
+    stage(file);
+    assert.equal(eligible(), accepted, file);
+  }
+  for (const mode of ["100755", "120000"]) {
+    git(["read-tree", base]);
+    stage("frontend/src/App.tsx", mode);
+    assert.equal(eligible(), false, mode);
+  }
+  git(["read-tree", base]);
+  git(["update-index", "--force-remove", "crates/core/src/lib.rs"]);
+  stage("frontend/src/components/renamed.ts", "100644", original);
+  assert.equal(eligible(), false, "renaming an excluded source to an allowed destination");
+  assert.equal(eligibleMacosInputs("--help", base, cwd), false);
+});
+
+test("renderer paths containing line breaks require fresh execution", () => {
+  // Git for Windows rejects these names before they reach the index.
+  const added = `:000000 100644 ${"0".repeat(40)} ${head} A\0`;
+  for (const name of ["regular.ts", "multiline\nname.ts", "multiline\rname.ts"]) {
+    assert.equal(eligibleMacosDiff(`${added}frontend/src/${name}\0`), name === "regular.ts");
+  }
+});

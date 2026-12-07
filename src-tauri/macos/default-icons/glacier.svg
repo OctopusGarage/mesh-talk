@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="ice" x2=".8" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#dcfbff"/><stop offset=".37" stop-color="#90d2ec"/><stop offset=".69" stop-color="#547fb3"/><stop offset="1" stop-color="#233856"/></linearGradient>
+    <linearGradient id="face" x2="0" y2="1"><stop stop-color="#f4ffff"/><stop offset=".48" stop-color="#b7f6ff"/><stop offset="1" stop-color="#67c5ed"/></linearGradient>
+    <clipPath id="tile"><rect x="8" y="8" width="496" height="496" rx="110"/></clipPath>
+    <path id="mark" d="M126 375V166l35-39 95 115 95-115 35 39v209"/>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#ice)"/>
+    <path d="M0 320 310 0H155L0 142Z" fill="#fff" opacity=".16"/>
+    <path d="m140 512 372-348v118L266 512Z" fill="#d9fcff" opacity=".14"/>
+    <path d="M0 427 512 146v5L0 434Z" fill="#e1ffff" opacity=".22"/>
+  </g>
+  <rect x="9" y="9" width="494" height="494" rx="109" fill="none" stroke="#d5f7ff" stroke-opacity=".75" stroke-width="2"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#mark" transform="translate(0 6)" stroke="#29537a" stroke-width="27"/>
+    <use href="#mark" stroke="url(#face)" stroke-width="24"/>
+  </g>
+  <g fill="#42769b" stroke="#e0fcff" stroke-width="7"><circle cx="126" cy="375" r="16"/><circle cx="386" cy="375" r="16"/><circle cx="256" cy="242" r="13"/></g>
+</svg>

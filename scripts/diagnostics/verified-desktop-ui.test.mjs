@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findEvidence } from "../ci/verified-desktop-ui.mjs";
+import { coreEvidence, findEvidence } from "../ci/verified-desktop-ui.mjs";
 
 const repo = "OctopusGarage/mesh-talk";
 const [before, after, head, candidate, tree] = "abcde".split("").map(key => key.repeat(40));
@@ -80,4 +80,50 @@ test("a different workflow attempt cannot complete the original wait", async () 
     f.run.run_attempt++;
     f.run.status = "completed";
   }), /replaced/);
+});
+
+function coreFixture() {
+  const names = [
+    ["Playwright UI E2E", `Verified core UI for PR 10 at ${candidate}`],
+    ["WebKit portable partition (1/2)", "Seal source-pinned partition evidence"],
+    ["WebKit portable partition (2/2)", "Seal source-pinned partition evidence"],
+    ["Optional pack UI and asset check", "Verify desktop build has no bundled packs", "Check JavaScript for macOS 12 WKWebView"],
+    ["Portable UI (macos-26-intel, webkit)", "Validate complete WebKit evidence union"],
+  ];
+  const jobs = names.map(([name, ...steps]) => ({ name, run_attempt: 1, conclusion: "success",
+    steps: steps.map(name => ({ name, conclusion: "success" })) }));
+  const evidence = { jobs, run: { id: 42, run_attempt: 1 }, pr: { number: 10 }, candidate,
+    url: `https://github.com/${repo}/actions/runs/42/attempts/1` };
+  const name = "portable-ui-macos-26-intel-webkit-1";
+  const page = { total_count: 1, artifacts: [{ name, expired: false }] };
+  return { evidence, page, resolve: () => coreEvidence(evidence, async path => {
+    assert.equal(path, `actions/runs/42/artifacts?name=${name}`);
+    return page;
+  }) };
+}
+
+test("full UI reuse verifies first-pass WebKit and pack execution and retained WebKit reports", async () => {
+  const f = coreFixture();
+  assert.equal(await f.resolve(), f.evidence.url);
+  for (const [index, job] of f.evidence.jobs.entries()) {
+    for (let step = 0; step < job.steps.length; step++) {
+      const invalid = coreFixture();
+      invalid.evidence.jobs[index].steps[step].conclusion = "skipped";
+      await assert.rejects(invalid.resolve(), undefined, job.steps[step].name);
+    }
+    const missing = coreFixture();
+    missing.evidence.jobs.splice(index, 1);
+    await assert.rejects(missing.resolve(), undefined, job.name);
+  }
+  for (const invalidate of [
+    f => { f.evidence.run.run_attempt = 2; },
+    f => { f.evidence.jobs[0].steps[0].name = `Verified desktop UI for PR 10 at ${candidate}`; },
+    f => { f.page.total_count = 0; f.page.artifacts = []; },
+    f => { f.page.artifacts[0].expired = true; },
+    f => { f.page.artifacts[0].name = "portable-ui-macos-26-intel-webkit-2"; },
+  ]) {
+    const invalid = coreFixture();
+    invalidate(invalid);
+    await assert.rejects(invalid.resolve());
+  }
 });
