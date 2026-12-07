@@ -64,7 +64,7 @@ response runs after the source workflow completes. Use the
 [main push timing report](testing-feedback-loop.md) to measure first-pass and
 eventual success separately.
 
-For candidate checks, the main result-reuse matrix and operator rollout switches, see the [PR merge flow](pr-merge-flow.md).
+For candidate checks, the main result-reuse matrix (including desktop Chromium) and operator rollout switches, see the [PR merge flow](pr-merge-flow.md).
 
 ## Make the cost of a change explicit
 

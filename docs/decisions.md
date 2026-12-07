@@ -439,6 +439,10 @@ only to the in-app sidebar heading.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
+The macOS default-icon preview keeps its preset separate from imported themes.
+The macOS plug-in owns its system-hosted tile. It reads the saved preset and
+redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
+custom theme owner. Verify host redraw and visible Launchpad pixels separately.
 See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
 
 ## Share renderer refresh scheduling within each WebView
