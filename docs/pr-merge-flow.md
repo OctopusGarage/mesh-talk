@@ -34,3 +34,27 @@ metric unknown. This retrospective estimate does not model changed queue
 contention. Expired or unavailable evidence yields an unverified observation.
 PR metadata and artifact names alone cannot certify identical host or compiler
 binaries across runs. Main continues to execute the full sanitizer acceptance.
+
+## macOS archive reuse audit
+
+Run the read-only comparison while both one-day binary artifacts remain available.
+It requires GitHub CLI read access and `unzip`.
+
+```sh
+node scripts/ci/asan-reuse-audit.mjs --macos MAIN_MERGE_SHA
+```
+
+The audit binds the tested PR merge parents and Git tree to the squash commit.
+On each side it selects the metadata and binary artifact from the same successful
+archive producer attempt, verifies GitHub's digest for the downloaded metadata,
+and reads the producer's OS build and runner image version from job setup.
+The output compares the manifest's compiler, architecture, build configuration,
+inventory, debug symbol and archive identities. Build seconds cover the sealed
+archive production step. They exclude queues and transfer, and do not measure
+critical-path savings. Missing or ambiguous evidence selects a fresh main build.
+
+The audit reads only metadata and logs. Its archive hashes are producer claims,
+and matching version strings cannot attest compiler executables or transitive
+native tools. Cross-run executable reuse requires a producer trusted for main.
+Keep the existing main build and its same-workflow consumers even when all
+recorded fields match.

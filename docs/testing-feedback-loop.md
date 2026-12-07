@@ -2047,6 +2047,14 @@ unchanged.
 
 ## Measure feedback before tuning capacity
 
+To compare first-pass reliability and time to green across ten main commits, run
+`node scripts/ci/timing-report.mjs OWNER/REPO MAIN_SHA --main-push-history 10`.
+Each first-parent commit uses its own main push workflows. The retry delay runs
+from the first unsuccessful workflow's completion to its second attempt's start.
+It includes any operator delay and does not measure when a person started investigating.
+Time to green spans workflow creation through the latest successful conclusion for
+all observed workflows; a missing run set or unsuccessful push has no green time.
+
 For hosted CI, run `node scripts/ci/timing-report.mjs OWNER/REPO COMMIT_SHA --history 30`, or add `--json` to preserve the raw API snapshot
 in ignored output. It reads all current-attempt jobs and current-source checks
 without triggering or changing runs. Runner minutes sum known execution, not

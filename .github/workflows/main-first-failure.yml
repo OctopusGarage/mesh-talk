@@ -1,0 +1,64 @@
+name: Main first failure
+run-name: Main first failure · ${{ github.event.workflow_run.name }} · ${{ github.event.workflow_run.head_sha }}
+
+on:
+  workflow_run:
+    workflows: [CI, Backend E2E, UI E2E, Sanitizers, CodeQL, Gitleaks, Mutation Testing, Deploy site, Scorecard]
+    branches: [main]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: main-first-failure-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.run_attempt == 1 &&
+      contains(fromJSON('["failure","cancelled","timed_out","startup_failure","action_required"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    outputs:
+      job: ${{ steps.inspect.outputs.job }}
+    steps:
+      # workflow_run's github.sha is the trusted default-branch response implementation.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - id: inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/main-first-failure.mjs
+
+  recover:
+    needs: inspect
+    if: github.run_attempt == 1 && needs.inspect.outputs.job != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Request one job and its dependents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_ID: ${{ needs.inspect.outputs.job }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          [[ "$JOB_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '[.status, .run_attempt] | @tsv')
+          if [[ "$current" != $'completed\t1' ]]; then
+            echo "Source run already advanced. No request sent." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB_ID/rerun"
+          echo "Requested job $JOB_ID and its dependents. [Original attempt]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/1)." >> "$GITHUB_STEP_SUMMARY"

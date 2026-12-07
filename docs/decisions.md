@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Track first-pass reliability separately from time to green
+
+Record main push outcomes by first-parent commit. Preserve the first failed
+workflow and its time to rerun even when the final attempt succeeds. Use the
+[timing report](testing-feedback-loop.md) to evaluate changes against actual
+time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
+
 ## Reuse Linux workspace archives on partial CI reruns
 
 A Linux test shard can rerun against the successful producer from the same source
