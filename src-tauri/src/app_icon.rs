@@ -81,6 +81,9 @@ pub struct IconPresentation {
     #[cfg(target_os = "macos")]
     #[serde(rename = "defaultPreset", skip_serializing_if = "Option::is_none")]
     default_preset: Option<crate::app_icon_defaults::Preset>,
+    #[cfg(target_os = "macos")]
+    #[serde(rename = "followCustomIcon")]
+    follow_custom_icon: bool,
     customized: bool,
     warning: bool,
 }
@@ -217,6 +220,8 @@ mod desktop {
         IconPresentation {
             #[cfg(target_os = "macos")]
             default_preset: None,
+            #[cfg(target_os = "macos")]
+            follow_custom_icon: false,
             customized: customized(&theme),
             image_wait: theme.image_wait,
             desktop: theme.desktop,
@@ -336,6 +341,10 @@ mod desktop {
             let selected = crate::app_icon_defaults::selected(_path)?;
             let mut value = value;
             value.default_preset = Some(selected);
+            value.follow_custom_icon = _path
+                .with_file_name("launchpad-use-custom")
+                .try_exists()
+                .map_err(|e| e.to_string())?;
             if !value.customized {
                 use crate::app_icon_defaults::Preset;
                 let preview: &[u8] = match selected {
@@ -371,6 +380,7 @@ mod desktop {
     pub(super) async fn set_default(
         app: AppHandle,
         preset: crate::app_icon_defaults::Preset,
+        follow_custom_icon: Option<bool>,
     ) -> Result<IconPresentation, String> {
         let slot = EDIT
             .try_acquire()
@@ -385,7 +395,18 @@ mod desktop {
             } else {
                 None
             };
-            save_default(&path, preset)?;
+            if let Some(enabled) = follow_custom_icon {
+                let marker = path.with_file_name("launchpad-use-custom");
+                if enabled {
+                    atomic_write(&marker, b"1")?;
+                } else if let Err(error) = fs::remove_file(marker)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(error.to_string());
+                }
+            } else {
+                save_default(&path, preset)?;
+            }
             kit.notify();
             Ok::<_, String>((present(theme, false, &path)?, dock, slot))
         })
@@ -462,6 +483,12 @@ mod desktop {
             }
             let stored = serde_json::to_vec(&theme).map_err(|e| e.to_string())?;
             atomic_write(&path, &stored)?;
+            #[cfg(target_os = "macos")]
+            if let Some(kit) = crate::app_icon_defaults::Kit::current()
+                && path.with_file_name("launchpad-use-custom").is_file()
+            {
+                kit.notify();
+            }
             #[cfg(target_os = "windows")]
             let shortcut_warning = if shortcut {
                 match super::windows_shortcut::refresh(&path, &theme, theme.desktop.is_some()) {
@@ -1003,8 +1030,9 @@ mod windows_shortcut {
 pub(crate) async fn set_default_app_icon(
     app: tauri::AppHandle,
     preset: crate::app_icon_defaults::Preset,
+    follow_custom_icon: Option<bool>,
 ) -> Result<IconPresentation, String> {
-    tauri::async_runtime::spawn(desktop::set_default(app, preset))
+    tauri::async_runtime::spawn(desktop::set_default(app, preset, follow_custom_icon))
         .await
         .map_err(|e| e.to_string())?
 }

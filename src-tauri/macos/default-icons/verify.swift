@@ -43,3 +43,23 @@ for preset in ["graphite", "classic", "glacier", "aurora"] {
     try waitForDraw(preset, timeout: 3)
     print("\(preset) host redraw in \(Int((ProcessInfo.processInfo.systemUptime - start) * 1000)) ms")
 }
+
+let marker = data.appendingPathComponent("launchpad-use-custom")
+let theme = data.appendingPathComponent("custom-app-icon-theme.json")
+let artwork = try Data(contentsOf: URL(fileURLWithPath: args[3]))
+try JSONEncoder().encode(["desktop": artwork.base64EncodedString()]).write(to: theme, options: .atomic)
+func verifyRefresh(_ expected: String) throws {
+    drawn = nil
+    center.postNotificationName(Notification.Name(id + ".default-icon-changed"),
+                                object: nil, userInfo: nil, deliverImmediately: true)
+    try waitForDraw(expected, timeout: 3)
+    print("host displayed " + expected)
+}
+try Data("1".utf8).write(to: marker, options: .atomic)
+try verifyRefresh("custom")
+try FileManager.default.removeItem(at: marker)
+try verifyRefresh("aurora")
+try Data("1".utf8).write(to: marker, options: .atomic)
+try verifyRefresh("custom")
+try Data("{}".utf8).write(to: theme, options: .atomic)
+try verifyRefresh("aurora")

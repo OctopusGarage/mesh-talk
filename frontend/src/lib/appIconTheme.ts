@@ -15,6 +15,7 @@ export type DefaultPreset = "classic" | "glacier" | "aurora" | "graphite";
 
 export interface IconPresentation {
   defaultPreset?: DefaultPreset;
+  followCustomIcon?: boolean;
   desktop: string | null;
   brand: string | null;
   brandText?: string | null;
@@ -65,9 +66,13 @@ export async function applyAppIconTheme(theme: IconTheme, shortcut: boolean) {
   return presentation;
 }
 
-export async function selectDefaultAppIcon(preset: DefaultPreset) {
+export async function selectDefaultAppIcon(
+  preset: DefaultPreset,
+  followCustomIcon?: boolean,
+) {
   const value = await invoke<IconPresentation>("set_default_app_icon", {
     preset,
+    followCustomIcon,
   });
   revision += 1;
   useAppBrand.setState({

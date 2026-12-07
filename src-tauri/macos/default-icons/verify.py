@@ -38,7 +38,7 @@ def main():
         app = Path(output) / "mesh-talk.app"
         build(fixture, app, test=True)
         try:
-            run(runner, app, identifier)
+            run(runner, app, identifier, here.parents[1] / "icons/32x32.png")
             run("codesign", "--verify", "--deep", "--strict", app)
         finally:
             subprocess.run([REGISTRAR, "-u", app])

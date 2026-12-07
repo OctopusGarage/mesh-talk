@@ -406,7 +406,7 @@ Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
 The desktop app atomically saves the preset in its existing
 `default-app-icon.json` and posts a distributed notification. The signed
 `NSDockTilePlugIn` reads that preference when macOS attaches a tile and on a
-change notification. It displays one of four bundled images. The running app
+change notification. By default it displays one of four bundled images. The optional “Use custom icon in Launchpad” checkbox lets it read the saved desktop artwork instead. Disabling it or clearing that artwork restores the selected preset. The running app
 restores imported Dock artwork before entering the native event loop. The
 normal theme restore at startup also reapplies it alongside the tray artwork. Tray and in-app
 artwork continue to use their existing theme owner. The plug-in performs no

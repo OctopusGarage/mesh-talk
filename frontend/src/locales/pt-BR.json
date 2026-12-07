@@ -689,6 +689,7 @@
     "scopeAccount": "Salvo para esta conta neste dispositivo.",
     "appIcon": "Ícone do aplicativo",
     "defaultAppIcon": "Ícone padrão",
+    "launchpadUseCustomIcon": "Usar o ícone personalizado no Launchpad",
     "defaultIconClassic": "Clássico",
     "defaultIconGlacier": "Geleira",
     "defaultIconAurora": "Aurora",

@@ -992,7 +992,7 @@
       "paths": ["src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json", "src-tauri/src/app_icon_defaults.rs", "src-tauri/macos/default-icons/"],
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
-      "escalation": ["Run the real Dock plug-in host test, then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora and Graphite with an imported theme active and the theme bytes stay intact. Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]
+      "escalation": ["Run the real Dock plug-in host test, then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora and Graphite with an imported theme active and the theme bytes stay intact. Toggle custom Launchpad artwork on and off and clear the custom theme while enabled; check the selected preset returns. Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]
     },
     {
       "id": "desktop-settings",

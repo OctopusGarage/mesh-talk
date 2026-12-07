@@ -689,6 +689,7 @@
     "scopeAccount": "この端末のこのアカウントに保存されます。",
     "appIcon": "アプリアイコン",
     "defaultAppIcon": "デフォルトのアプリアイコン",
+    "launchpadUseCustomIcon": "Launchpad でカスタムアイコンを使用",
     "defaultIconClassic": "クラシック",
     "defaultIconGlacier": "氷河",
     "defaultIconAurora": "オーロラ",

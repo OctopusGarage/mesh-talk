@@ -689,6 +689,7 @@
     "scopeAccount": "이 기기의 이 계정에 저장됩니다.",
     "appIcon": "앱 아이콘",
     "defaultAppIcon": "기본 앱 아이콘",
+    "launchpadUseCustomIcon": "Launchpad에서 사용자 지정 아이콘 사용",
     "defaultIconClassic": "클래식",
     "defaultIconGlacier": "빙하",
     "defaultIconAurora": "오로라",

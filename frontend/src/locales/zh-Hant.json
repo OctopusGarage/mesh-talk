@@ -692,6 +692,7 @@
     "scopeAccount": "為此裝置上的目前帳號儲存。",
     "appIcon": "應用程式圖示",
     "defaultAppIcon": "預設應用程式圖示",
+    "launchpadUseCustomIcon": "啟動台跟隨自訂圖示",
     "defaultIconClassic": "經典",
     "defaultIconGlacier": "冰川",
     "defaultIconAurora": "極光",
