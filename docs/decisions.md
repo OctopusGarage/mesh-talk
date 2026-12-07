@@ -3,6 +3,15 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Accept bounded PR test results on identical main trees
+
+Keep main push gates and reuse verified test results for the macOS remaining
+workspace, backend process tests and eligible portable browser checks.
+Preserve independent native, coverage, sanitizer and security execution.
+Compare first-pass outcomes and end-to-end timing separately from runner
+minutes. [PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the
+eligibility and fallback rules.
+
 ## Track first-pass reliability separately from time to green
 
 Record main push outcomes by first-parent commit. Preserve the first failed

@@ -3,7 +3,7 @@
 1. Branch from an up-to-date `origin/main`. Run the affected tests and open the PR with `./scripts/create-pr.sh -- <gh pr create options>`. Record what you tested and which checks still need CI.
 2. Wait for review and the protected checks on the current candidate. If the base advances, update the branch or let the configured merge queue test the new combination. A previous head's green checks do not authorize a merge.
 3. Inspect the first failing job. Fix a source or fixture defect on the PR. For a confirmed infrastructure failure, rerun the affected jobs and inspect their new results. Squash merge after the current candidate satisfies protection.
-4. Follow the push workflows for the resulting main SHA. Open the UI scope job summary to see whether desktop Chromium ran again or refers to a verified PR run. The linked run owns its validated desktop report. Linux coverage, WebKit, Firefox, Health and the main UI gate run on their normal paths.
+4. Follow the push workflows for the resulting main SHA. Open the UI scope job summary to see whether desktop Chromium ran again or refers to a verified PR run. The linked run owns its validated desktop report. Linux coverage, Health and the main UI gate stay fresh. See the per-workflow rules below.
 5. For Stable, wait for all required main evidence on the intended commit and follow the [release procedure](updates.md). The PR result alone cannot authorize publication.
 
 ## Desktop Chromium reuse
@@ -13,6 +13,45 @@ A same-repository PR can supply its 16 macOS and four Windows Chromium shards af
 The repository Actions variable `DESKTOP_UI_REUSE` controls rollout. Its default records eligibility while running both sets. Compare the linked PR report with the fresh main results before setting it to `enabled`. Set it to `off` to force fresh execution without a lookup. Investigate any divergent result before enabling or expanding reuse. A manual UI dispatch runs fresh tests for diagnosis. Release eligibility remains tied to the main push workflow.
 
 See [CI maintenance](ci-maintenance.md) for scope and runner policy and [Git standards](../specifications/git_standards.md#pull-request-merge-strategy) for merge strategy.
+
+## Post-merge test results
+
+On a single, non-forced squash push to main, CI and Backend E2E can verify a
+successful first-attempt PR workflow against the actual checkout and identical
+Git tree. The verifier checks a full-candidate receipt, executed steps and
+retained result artifacts for the selected jobs. A missing receipt, expired
+artifact, failed or retried candidate, different tree, or unavailable API
+selects the original execution path. The accepted result links to the original
+PR run. Main never downloads or runs a PR executable through this mechanism.
+
+| Main workflow | Eligible PR evidence | Fresh main work |
+| --- | --- | --- |
+| CI | macOS remaining-workspace results for eligible renderer/prose changes, accepted by the main collector | Linux and Windows workspace execution and coverage, native macOS Host coverage |
+| Backend E2E | Windows and Intel macOS backend processes and large-folder tests | Native UI on all three platforms |
+| UI E2E | Desktop Chromium under its existing switch. An additional full UI receipt plus the retained WebKit report can cover WebKit and the optional-pack check | Firefox, Linux shards and merged coverage, Health and the final main gate |
+| Sanitizers | Audit only | Build and execute the instrumented archive and all eight partitions |
+| Mutation Testing | None | The pinned runner contract. Deep mutation samples run on schedule or dispatch |
+| CodeQL, Gitleaks, Scorecard | None | Publish main security analysis, scan pushed history, or assess repository state respectively |
+
+macOS remaining-workspace reuse additionally requires the entire push diff to
+contain only eligible ordinary prose or additions/edits to regular TypeScript,
+TSX and CSS files under `frontend/src`. Rust, workflow, dependency, toolchain,
+deletion and mixed changes retain fresh macOS execution. A first-pass PR
+previously passed on the same tree as an independently failing main macOS
+shard. Exact-tree checks establish source identity; they cannot establish that
+two hosted images, runtime schedules or toolchain binaries were identical.
+Purely scoped PRs that did not execute the full suite cannot supply its receipt.
+
+Site deployment is path-triggered and publishes the main site. Dependency
+Review and AI Eval have their own PR or manual triggers; they add no ordinary
+main push repeat. The main failure responder only allocates diagnostic work
+for an unsuccessful upstream run.
+
+`MAIN_CI_REUSE` defaults to enabled for the new result paths. Set it to
+`observe` for a fresh comparison or `off` to force fresh execution.
+Additional UI reuse also requires enabled desktop reuse. Direct pushes without
+verified PR provenance and merge groups retain fresh execution. PR checks,
+release builds and tag authorization remain under their existing owners.
 
 ## ASan reuse pilot
 

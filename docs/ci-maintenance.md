@@ -64,7 +64,7 @@ response runs after the source workflow completes. Use the
 [main push timing report](testing-feedback-loop.md) to measure first-pass and
 eventual success separately.
 
-For candidate checks, post-merge desktop Chromium evidence and the operator rollout switch, see the [PR merge flow](pr-merge-flow.md).
+For candidate checks, the main result-reuse matrix and operator rollout switches, see the [PR merge flow](pr-merge-flow.md).
 
 ## Make the cost of a change explicit
 
@@ -786,7 +786,7 @@ activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
 and run attempt. Preserve the existing Windows eight serial instrumented shards.
 The producer retains Cargo’s HTML compilation timings and logs the elapsed time for dSYM generation and hashing. Read these alongside nextest archive/extraction timings and the runner start timestamp when investigating the critical path.
-Hosted CI admits the remaining-workspace producer immediately after full scope,
+When fresh tests are selected, hosted CI admits the remaining-workspace producer immediately after full scope,
 in parallel with the native Host lane. Two archive consumers depend only on scope
 and that producer; they do not wait for Host, Health or WebKit. The native lane
 retains all-target Clippy, ordinary production workspace compilation, workspace

@@ -323,3 +323,31 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   assert.equal(existsSync(join(root,"mesh-env-path-injected")),false,"temporary paths must stay literal data");
   t.diagnostic(process.platform === "linux" ? "Actual native Linux ignored archive/loader coverage qualified; full product qualification remains" : "Darwin archive/loader protocol only; Linux ABI/full product evidence remains unqualified");
 });
+
+test("backend main reuse keeps both release checks and the full native workflow", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/e2e-backend.yml", import.meta.url), "utf8");
+  const job = id => workflow.split(`\n  ${id}:\n`)[1].split(/^  [\w-]+:\n/m)[0];
+  const lookup = job("verified-backend");
+  assert.match(lookup, /if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+  assert.match(lookup, /source: .*steps.verify.outcome == 'success' && steps.verify.outputs.source \|\| ''/);
+  assert.match(lookup, /run: node scripts\/ci\/verified-main-results.mjs backend/);
+  const matrix = job("backend-platform");
+  assert.match(matrix, /name: Backend core \(\$\{\{ matrix.os \}\}\)/);
+  assert.match(matrix, /os: \[windows-2022, macos-26-intel\]/);
+  assert.match(matrix, /runs-on: .*needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.os/);
+  const steps = matrix.split(/^      - /m).slice(1);
+  const report = steps.find(value => value.startsWith("name: Record verified PR backend results"));
+  assert.match(report, /env.VERIFIED_SOURCE != ''/);
+  assert.match(report, /\$VERIFIED_SOURCE.*GITHUB_STEP_SUMMARY/);
+  for (const step of steps.slice(2).filter(value => value !== report))
+    assert.match(step, /steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == ''/);
+  assert.doesNotMatch(job("native-core"), /verified-backend|VERIFIED_SOURCE/);
+  assert.doesNotMatch(job("relay-idle-hour"), /verified-backend|VERIFIED_SOURCE/);
+  const receipt = job("verified-pr-backend");
+  assert.match(receipt, /name: Full backend candidate/);
+  assert.match(receipt, /name: Verified backend for PR \$\{\{ github.event.pull_request.number \}\} at \$\{\{ github.sha \}\}/);
+  assert.match(receipt, /!cancelled\(\) && github.event_name == 'pull_request'/);
+  assert.match(receipt, /needs.scope.outputs.full == 'true'/);
+  for (const required of ["scope", "backend-platform", "native-core"])
+    assert.ok(receipt.includes(`needs.${required}.result == 'success'`));
+});

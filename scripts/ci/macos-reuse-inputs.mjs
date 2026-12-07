@@ -1,0 +1,31 @@
+import { execFileSync } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { isProseChange, parseRawDiff } from "./docs-scope.mjs";
+
+// Keep an independent main run for changes outside the renderer and ordinary
+// prose. In particular, first-pass Rust acceptance has diverged on identical trees.
+export function eligibleMacosInputs(before, after, cwd = process.cwd()) {
+  if (![before, after].every(sha => typeof sha === "string" && /^[a-f0-9]{40}$/u.test(sha))) return false;
+  const raw = execFileSync("git", [
+    "diff", "--raw", "--no-abbrev", "--no-renames", "--no-ext-diff", "-z", before, after, "--",
+  ], { cwd, encoding: "utf8", timeout: 10000, maxBuffer: 4 * 1024 * 1024,
+    env: { ...process.env, GIT_NO_REPLACE_OBJECTS: "1", GIT_OPTIONAL_LOCKS: "0" } });
+  const records = parseRawDiff(raw);
+  return records.length > 0 && records.every(record => isProseChange(record) || (
+    record.newMode === "100644" &&
+    ((record.status === "M" && record.oldMode === "100644") || (record.status === "A" && record.oldMode === "000000")) &&
+    /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(record.path) &&
+    !/[\r\n]/u.test(record.path)
+  ));
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let eligible = false;
+  try {
+    eligible = eligibleMacosInputs(process.env.PUSH_BEFORE, process.env.GITHUB_SHA);
+  } catch {
+    console.log("Running fresh macOS tests because the changed inputs could not be verified.");
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `eligible=${eligible}\n`);
+}
