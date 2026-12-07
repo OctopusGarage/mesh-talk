@@ -2232,6 +2232,7 @@
     {
       "id": "frontend-app-icon",
       "paths": [
+        "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
         "frontend/src/features/chat/settings/AppIconMarketplace.tsx",

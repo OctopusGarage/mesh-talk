@@ -1,16 +1,38 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Grid2X2, Upload, RotateCcw } from "lucide-react";
+import {
+  Check,
+  LoaderCircle,
+  ChevronDown,
+  Grid2X2,
+  Upload,
+  RotateCcw,
+} from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 
 import {
   applyAppIconTheme,
+  selectDefaultAppIcon,
+  type DefaultPreset,
   loadAppIconTheme,
   type IconTheme,
   type IconPresentation,
 } from "@/lib/appIconTheme";
 import { AppIconMarketplace } from "./AppIconMarketplace";
+
+import classic from "@/assets/default-icons/classic.png";
+import glacier from "@/assets/default-icons/glacier.png";
+
+import aurora from "@/assets/default-icons/aurora.png";
+import graphite from "@/assets/default-icons/graphite.png";
+
+const presets = [
+  { preset: "classic", icon: classic, label: "settings.defaultIconClassic" },
+  { preset: "glacier", icon: glacier, label: "settings.defaultIconGlacier" },
+  { preset: "aurora", icon: aurora, label: "settings.defaultIconAurora" },
+  { preset: "graphite", icon: graphite, label: "settings.defaultIconGraphite" },
+] as const;
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const buttonClass =
@@ -46,6 +68,7 @@ export function AppIconSettings() {
   const [marketOpen, setMarketOpen] = useState(false);
   const [presentation, setPresentation] = useState<IconPresentation>();
   const icon = presentation?.desktop ?? presentation?.brand;
+  const [pendingPreset, setPendingPreset] = useState<DefaultPreset>();
   const [busy, setBusy] = useState(true);
   const [feedback, setFeedback] = useState<{
     message: string;
@@ -102,6 +125,23 @@ export function AppIconSettings() {
       setBusy(false);
     }
   };
+  const chooseDefault = async (preset: DefaultPreset) => {
+    if (preset === presentation?.defaultPreset) return;
+    setPendingPreset(preset);
+    setBusy(true);
+    setFeedback(undefined);
+    try {
+      const applied = await selectDefaultAppIcon(preset);
+      setPresentation(applied);
+      if (applied.warning)
+        setFeedback({ message: "settings.appIconApplyPartial", failed: true });
+    } catch {
+      setFeedback({ message: "settings.appIconSaveFailed", failed: true });
+    } finally {
+      setBusy(false);
+      setPendingPreset(undefined);
+    }
+  };
   const createShortcut = async () => {
     setBusy(true);
     setFeedback(undefined);
@@ -155,6 +195,44 @@ export function AppIconSettings() {
           </p>
         </div>
       </div>
+      {surface === "dock" && presentation?.defaultPreset && (
+        <fieldset className="mx-4 mb-4 flex flex-wrap gap-2.5" disabled={busy}>
+          <legend className="mb-2 text-xs font-medium">
+            {t("settings.defaultAppIcon")}
+          </legend>
+          {presets.map(({ preset, icon, label }) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={presentation.defaultPreset === preset}
+              aria-busy={pendingPreset === preset}
+              className="group relative flex min-w-24 flex-col items-center gap-1.5 rounded-xl border bg-muted/30 px-4 pb-2 pt-3 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-pressed:border-primary aria-pressed:bg-accent motion-reduce:transition-none"
+              onClick={() => void chooseDefault(preset)}
+            >
+              <img
+                className="drop-shadow-sm motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:-translate-y-0.5"
+                src={icon}
+                alt=""
+                width={48}
+                height={48}
+              />
+              {pendingPreset === preset && (
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="absolute right-1.5 top-1.5 size-3 text-primary motion-safe:animate-spin"
+                />
+              )}
+              {presentation.defaultPreset === preset && (
+                <Check
+                  aria-hidden="true"
+                  className="absolute right-1.5 top-1.5 size-3 text-primary"
+                />
+              )}
+              {t(label)}
+            </button>
+          ))}
+        </fieldset>
+      )}
       <div className="flex flex-wrap items-center gap-1 px-4 pb-4">
         <button
           type="button"

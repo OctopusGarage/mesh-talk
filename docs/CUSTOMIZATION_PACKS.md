@@ -399,6 +399,36 @@ choose **Apply to desktop shortcut** to create or update the Mesh Talk custom
 shortcut, including after restoring the default. Open that shortcut to launch
 Mesh Talk. Application bundles and the system tray keep their bundled icons.
 
+### Built-in defaults in the macOS preview
+
+The offline preview adds **Classic**, **Glacier**, **Aurora** and **Graphite** under **Default app icon**.
+Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
+The desktop app atomically saves the preset in its existing
+`default-app-icon.json` and posts a distributed notification. The signed
+`NSDockTilePlugIn` reads that preference when macOS attaches a tile and on a
+change notification. It displays one of four bundled images. The running app
+restores imported Dock artwork before entering the native event loop. The
+normal theme restore at startup also reapplies it alongside the tray artwork. Tray and in-app
+artwork continue to use their existing theme owner. The plug-in performs no
+work on an idle timer. Earlier preview selections use the same preference.
+
+Build a plain Tauri development app bundle with the current frontend, then run
+`python3 src-tauri/macos/default-icons/package.py PATH/TO/mesh-talk.app OUTPUT/mesh-talk.app`
+on macOS with Xcode command-line tools and `rsvg-convert`. Use a new output path.
+The packager compiles the plug-in for the host executable's architectures,
+installs the artwork, signs the nested plug-in and app, and verifies the result.
+Runtime switches leave the installed bundle read-only. The arm64 preview ZIP
+measured 24,902,620 bytes against 24,610,769 bytes for the same plain app.
+The respective installed sizes were 69,079,765 and 68,687,103 bytes. These
+measurements cover a local preview; release installer validation is separate.
+
+Run `python3 src-tauri/macos/default-icons/verify.py` on macOS 15. Its disposable
+bundle exercises preference restoration and all four redraws in Apple's Dock
+plug-in host. On macOS 15.4.1 the four host callbacks completed in 5–7 ms in
+one warm run. Visible Launchpad pixels, the active app's custom Dock image and
+notifications require separate visual acceptance. Stable and Nightly use their
+existing packaging.
+
 ## Desktop app icon libraries
 
 Open **Settings → Appearance & language → App icon → Browse icon packs**. Choose a design

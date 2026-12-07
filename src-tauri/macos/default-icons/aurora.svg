@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x2=".8" y2="1"><stop stop-color="#502884"/><stop offset=".48" stop-color="#222047"/><stop offset="1" stop-color="#06494d"/></linearGradient>
+    <linearGradient id="ribbon" x2="1" y2=".26"><stop stop-color="#a549ee"/><stop offset=".43" stop-color="#9463fc"/><stop offset=".72" stop-color="#28cfcb"/><stop offset="1" stop-color="#acecc9"/></linearGradient>
+    <linearGradient id="mark" x2="1" y2=".2"><stop stop-color="#f4ceff"/><stop offset=".5" stop-color="#effaff"/><stop offset="1" stop-color="#92fff0"/></linearGradient>
+    <clipPath id="tile"><rect x="8" y="8" width="496" height="496" rx="110"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#sky)"/>
+    <path d="M-30 253C94 272 149 73 250 125S380 260 544 5V120C399 341 330 201 237 173S84 384-30 337Z" fill="url(#ribbon)" opacity=".72"/>
+    <path d="M-10 306C106 292 146 101 251 149S390 278 533 63" fill="none" stroke="url(#ribbon)" stroke-width="9"/>
+  </g>
+  <rect x="9" y="9" width="494" height="494" rx="109" fill="none" stroke="#cecbff" stroke-opacity=".38" stroke-width="2"/>
+  <path d="M126 375V166l35-39 95 115 95-115 35 39v209" fill="none" stroke="url(#mark)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#263554" stroke="#d5fff9" stroke-width="7"><circle cx="126" cy="375" r="16"/><circle cx="386" cy="375" r="16"/><circle cx="256" cy="242" r="13"/></g>
+</svg>

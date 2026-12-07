@@ -281,3 +281,40 @@ it("cancels the selected icon download on Back and shows the refreshed empty cat
     await act(async () => root.unmount());
   }
 });
+
+it.each(["Glacier", "Aurora", "Graphite"])(
+  "selects %s without overwriting an active custom theme",
+  async (label) => {
+    const preset = label.toLowerCase();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+    const saved = {
+      ...defaults,
+      customized: true,
+      desktop: "Y3VzdG9t",
+      brand: "Y3VzdG9t",
+      defaultPreset: "classic",
+    };
+    native.invoke
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce({ ...saved, defaultPreset: preset });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(AppIconSettings)));
+      const choice = Array.from(host.querySelectorAll("button")).find(
+        (button) => button.textContent === `settings.defaultIcon${label}`,
+      )!;
+      await act(async () => choice.click());
+      expect(native.invoke).toHaveBeenLastCalledWith("set_default_app_icon", {
+        preset,
+      });
+      expect(choice.getAttribute("aria-pressed")).toBe("true");
+      expect(host.querySelector("img")?.getAttribute("src")).toBe(
+        "data:image/png;base64,Y3VzdG9t",
+      );
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);

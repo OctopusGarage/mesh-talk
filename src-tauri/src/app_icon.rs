@@ -78,6 +78,9 @@ pub struct IconPresentation {
     brand: Option<String>,
     #[serde(rename = "brandText")]
     brand_text: Option<String>,
+    #[cfg(target_os = "macos")]
+    #[serde(rename = "defaultPreset", skip_serializing_if = "Option::is_none")]
+    default_preset: Option<crate::app_icon_defaults::Preset>,
     customized: bool,
     warning: bool,
 }
@@ -135,6 +138,25 @@ mod desktop {
         })
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn saved_dock_png(path: &Path) -> Result<Option<Vec<u8>>, String> {
+        // Only deserialize the desktop image before entering the AppKit event loop.
+        #[derive(serde::Deserialize)]
+        struct DockArtwork<'a> {
+            #[serde(borrow)]
+            desktop: Option<std::borrow::Cow<'a, str>>,
+        }
+        match read(path, MAX_THEME)? {
+            Some(bytes) => serde_json::from_slice::<DockArtwork>(&bytes)
+                .map_err(|e| e.to_string())?
+                .desktop
+                .as_deref()
+                .map(decode)
+                .transpose(),
+            None => read(&path.with_file_name("custom-app-icon.png"), MAX_STORED_PNG),
+        }
+    }
+
     pub(super) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let directory = path
             .parent()
@@ -164,6 +186,15 @@ mod desktop {
         Ok(())
     }
 
+    fn customized(theme: &IconTheme) -> bool {
+        theme.desktop.is_some()
+            || theme.tray.is_some()
+            || theme.brand.is_some()
+            || theme.brand_text.is_some()
+            || theme.window.is_some()
+            || theme.image_wait.is_some()
+    }
+
     fn presentation(mut theme: IconTheme, warning: bool) -> IconPresentation {
         // Earlier packs persisted normalized brand pixels but no variant ID.
         // Recognize only exact published artwork, including on an offline launch.
@@ -184,11 +215,9 @@ mod desktop {
             }
         }
         IconPresentation {
-            customized: theme.desktop.is_some()
-                || theme.tray.is_some()
-                || theme.brand.is_some()
-                || theme.brand_text.is_some()
-                || theme.window.is_some(),
+            #[cfg(target_os = "macos")]
+            default_preset: None,
+            customized: customized(&theme),
             image_wait: theme.image_wait,
             desktop: theme.desktop,
             brand: theme.brand,
@@ -300,11 +329,81 @@ mod desktop {
         }
     }
 
+    fn present(theme: IconTheme, warning: bool, _path: &Path) -> Result<IconPresentation, String> {
+        let value = presentation(theme, warning);
+        #[cfg(target_os = "macos")]
+        if crate::app_icon_defaults::Kit::current().is_some() {
+            let selected = crate::app_icon_defaults::selected(_path)?;
+            let mut value = value;
+            value.default_preset = Some(selected);
+            if !value.customized {
+                use crate::app_icon_defaults::Preset;
+                let preview: &[u8] = match selected {
+                    Preset::Classic => return Ok(value),
+                    Preset::Glacier => {
+                        include_bytes!("../../frontend/src/assets/default-icons/glacier.png")
+                    }
+                    Preset::Aurora => {
+                        include_bytes!("../../frontend/src/assets/default-icons/aurora.png")
+                    }
+                    Preset::Graphite => {
+                        include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
+                    }
+                };
+                let art = STANDARD.encode(preview);
+                value.desktop = Some(art.clone());
+                value.brand = Some(art);
+            }
+            return Ok(value);
+        }
+        Ok(value)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn save_default(path: &Path, preset: crate::app_icon_defaults::Preset) -> Result<(), String> {
+        atomic_write(
+            &path.with_file_name("default-app-icon.json"),
+            &serde_json::to_vec(&preset).map_err(|e| e.to_string())?,
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) async fn set_default(
+        app: AppHandle,
+        preset: crate::app_icon_defaults::Preset,
+    ) -> Result<IconPresentation, String> {
+        let slot = EDIT
+            .try_acquire()
+            .map_err(|_| "An app icon change is already in progress")?;
+        let path = path(&app)?;
+        let (mut value, dock, _slot) = tokio::task::spawn_blocking(move || {
+            let kit = crate::app_icon_defaults::Kit::current()
+                .ok_or("Offline icon kit is unavailable")?;
+            let theme = load(&path)?;
+            let dock = if theme.desktop.is_none() {
+                Some(kit.artwork(preset)?)
+            } else {
+                None
+            };
+            save_default(&path, preset)?;
+            kit.notify();
+            Ok::<_, String>((present(theme, false, &path)?, dock, slot))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        if let Some(dock) = dock {
+            value.warning = super::apply_dock(&app, Some(dock)).await.is_err();
+        }
+        Ok(value)
+    }
+
     pub(super) async fn get(app: AppHandle) -> Result<IconPresentation, String> {
         let path = path(&app)?;
-        tokio::task::spawn_blocking(move || load(&path).map(|theme| presentation(theme, false)))
-            .await
-            .map_err(|e| e.to_string())?
+        tokio::task::spawn_blocking(move || {
+            load(&path).and_then(|theme| present(theme, false, &path))
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     pub(super) async fn set(
@@ -318,7 +417,7 @@ mod desktop {
         let path = path(&app)?;
         #[cfg(not(target_os = "windows"))]
         let _ = shortcut;
-        let (theme, native, shortcut_warning, _slot) = tokio::task::spawn_blocking(move || {
+        let (value, native, shortcut_warning, _slot) = tokio::task::spawn_blocking(move || {
             if let Some(art) = &theme.image_wait
                 && (!(2..=255).contains(&art.path.len())
                     || !art.path.starts_with('M')
@@ -352,7 +451,15 @@ mod desktop {
             ] {
                 normalize_field(field)?;
             }
-            let native = NativeIcons::prepare(&theme)?;
+            #[allow(unused_mut)]
+            let mut native = NativeIcons::prepare(&theme)?;
+            #[cfg(target_os = "macos")]
+            if native.dock.is_none()
+                && let Some(kit) = crate::app_icon_defaults::Kit::current()
+            {
+                let selected = crate::app_icon_defaults::selected(&path)?;
+                native.dock = Some(kit.artwork(selected)?);
+            }
             let stored = serde_json::to_vec(&theme).map_err(|e| e.to_string())?;
             atomic_write(&path, &stored)?;
             #[cfg(target_os = "windows")]
@@ -369,12 +476,20 @@ mod desktop {
             };
             #[cfg(not(target_os = "windows"))]
             let shortcut_warning = false;
-            Ok::<_, String>((theme, native, shortcut_warning, slot))
+            Ok::<_, String>((
+                present(theme, false, &path)?,
+                native,
+                shortcut_warning,
+                slot,
+            ))
         })
         .await
         .map_err(|e| e.to_string())??;
         let warning = native.apply(&app).await;
-        Ok(presentation(theme, warning || shortcut_warning))
+        Ok(IconPresentation {
+            warning: warning || shortcut_warning,
+            ..value
+        })
     }
 
     pub(super) async fn restore(app: AppHandle) -> Result<(), String> {
@@ -384,6 +499,15 @@ mod desktop {
         let path = path(&app)?;
         let (native, _slot) = tokio::task::spawn_blocking(move || {
             let theme = load(&path)?;
+            #[cfg(target_os = "macos")]
+            if let Some(kit) = crate::app_icon_defaults::Kit::current() {
+                let selected = crate::app_icon_defaults::selected(&path)?;
+                if theme.desktop.is_none() {
+                    let mut icons = NativeIcons::prepare(&theme)?;
+                    icons.dock = Some(kit.artwork(selected)?);
+                    return Ok::<_, String>((Some(icons), slot));
+                }
+            }
             let any_native =
                 theme.desktop.is_some() || theme.tray.is_some() || theme.window.is_some();
             let native = if any_native {
@@ -449,6 +573,43 @@ mod desktop {
         }
 
         #[test]
+        #[cfg(target_os = "macos")]
+        fn changing_default_preserves_the_imported_theme_and_recovers_after_read_failure() {
+            use crate::app_icon_defaults::{Preset, selected};
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("custom-app-icon-theme.json");
+            let bytes = br#"{"brandText":"My theme"}"#;
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(selected(&path).unwrap(), Preset::Classic);
+            fs::write(path.with_file_name("default-app-icon.json"), b"broken").unwrap();
+            assert!(selected(&path).is_err());
+            save_default(&path, Preset::Aurora).unwrap();
+            assert_eq!(selected(&path).unwrap(), Preset::Aurora);
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn early_dock_read_respects_saved_theme_and_legacy_precedence() {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("custom-app-icon-theme.json");
+            atomic_write(&path.with_file_name("custom-app-icon.png"), b"old").unwrap();
+            assert_eq!(
+                saved_dock_png(&path).unwrap().as_deref(),
+                Some(b"old".as_slice())
+            );
+            atomic_write(&path, br#"{"desktop":"bmV3","brand":"ignored"}"#).unwrap();
+            assert_eq!(
+                saved_dock_png(&path).unwrap().as_deref(),
+                Some(b"new".as_slice())
+            );
+            atomic_write(&path, b"{}").unwrap();
+            assert!(saved_dock_png(&path).unwrap().is_none());
+            atomic_write(&path, br#"{"desktop":"!!!"}"#).unwrap();
+            assert!(saved_dock_png(&path).is_err());
+        }
+
+        #[test]
         fn reads_legacy_icon_until_a_theme_including_explicit_defaults_is_saved() {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("custom-app-icon-theme.json");
@@ -461,27 +622,37 @@ mod desktop {
 }
 
 #[cfg(target_os = "macos")]
-async fn apply_dock(handle: &tauri::AppHandle, png: Option<Vec<u8>>) -> Result<(), String> {
+fn set_dock_on_main(png: Option<&[u8]>) -> Result<(), &'static str> {
     use objc2::{AllocAnyThread, MainThreadMarker};
     use objc2_app_kit::{NSApplication, NSImage};
     use objc2_foundation::NSData;
 
+    let main = MainThreadMarker::new().ok_or("Dock icon requires the main thread")?;
+    let image = png
+        .map(|bytes| {
+            NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(bytes))
+                .ok_or("Cannot load the Dock icon")
+        })
+        .transpose()?;
+    unsafe { NSApplication::sharedApplication(main).setApplicationIconImage(image.as_deref()) };
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn restore_custom_dock_before_run(handle: &tauri::AppHandle) {
+    if let Ok(Some(png)) = desktop::path(handle).and_then(|path| desktop::saved_dock_png(&path)) {
+        // A normal Ready-time restore remains available if the early attempt fails
+        // or a development runtime reapplies its own icon while becoming ready.
+        let _ = set_dock_on_main(Some(&png));
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn apply_dock(handle: &tauri::AppHandle, png: Option<Vec<u8>>) -> Result<(), String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     handle
         .run_on_main_thread(move || {
-            let result = (|| {
-                let main = MainThreadMarker::new().ok_or("Dock icon requires the main thread")?;
-                let app = NSApplication::sharedApplication(main);
-                let icon = png
-                    .map(|png| {
-                        NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&png))
-                            .ok_or("Cannot load the Dock icon")
-                    })
-                    .transpose()?;
-                unsafe { app.setApplicationIconImage(icon.as_deref()) };
-                Ok(())
-            })();
-            let _ = tx.send(result);
+            let _ = tx.send(set_dock_on_main(png.as_deref()));
         })
         .map_err(|e| e.to_string())?;
     rx.await.map_err(|e| e.to_string())?.map_err(str::to_owned)
@@ -825,4 +996,15 @@ mod windows_shortcut {
             assert_eq!(std::fs::read(&link).unwrap(), created_link);
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub(crate) async fn set_default_app_icon(
+    app: tauri::AppHandle,
+    preset: crate::app_icon_defaults::Preset,
+) -> Result<IconPresentation, String> {
+    tauri::async_runtime::spawn(desktop::set_default(app, preset))
+        .await
+        .map_err(|e| e.to_string())?
 }
