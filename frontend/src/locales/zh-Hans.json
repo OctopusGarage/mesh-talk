@@ -692,7 +692,6 @@
     "scopeAccount": "为此设备上的当前账户保存。",
     "appIcon": "应用图标",
     "defaultAppIcon": "默认应用图标",
-    "launchpadUseCustomIcon": "启动台跟随自定义图标",
     "defaultIconClassic": "经典",
     "defaultIconGlacier": "冰川",
     "defaultIconAurora": "极光",

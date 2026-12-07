@@ -318,36 +318,3 @@ it.each(["Glacier", "Aurora", "Graphite"])(
     }
   },
 );
-
-it("toggles Launchpad artwork while keeping the saved fallback preset", async () => {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
-  const saved = {
-    ...defaults,
-    defaultPreset: "glacier",
-    customized: true,
-    desktop: "Y3VzdG9t",
-  };
-  native.invoke
-    .mockResolvedValueOnce(saved)
-    .mockResolvedValueOnce({ ...saved, followCustomIcon: true })
-    .mockResolvedValueOnce(saved);
-  const rootElement = document.createElement("div");
-  const root = createRoot(rootElement);
-  try {
-    await act(async () => root.render(createElement(AppIconSettings)));
-    const toggle = rootElement.querySelector<HTMLInputElement>(
-      'input[type="checkbox"]',
-    )!;
-    for (const enabled of [true, false]) {
-      await act(async () => toggle.click());
-      expect(native.invoke).toHaveBeenLastCalledWith("set_default_app_icon", {
-        preset: "glacier",
-        followCustomIcon: enabled,
-      });
-      expect(toggle.checked).toBe(enabled);
-    }
-  } finally {
-    await act(async () => root.unmount());
-  }
-});

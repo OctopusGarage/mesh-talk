@@ -125,20 +125,13 @@ export function AppIconSettings() {
       setBusy(false);
     }
   };
-  const chooseDefault = async (
-    preset: DefaultPreset,
-    followCustomIcon?: boolean,
-  ) => {
-    if (
-      followCustomIcon === undefined &&
-      preset === presentation?.defaultPreset
-    )
-      return;
+  const chooseDefault = async (preset: DefaultPreset) => {
+    if (preset === presentation?.defaultPreset) return;
     setPendingPreset(preset);
     setBusy(true);
     setFeedback(undefined);
     try {
-      const applied = await selectDefaultAppIcon(preset, followCustomIcon);
+      const applied = await selectDefaultAppIcon(preset);
       setPresentation(applied);
       if (applied.warning)
         setFeedback({ message: "settings.appIconApplyPartial", failed: true });
@@ -238,19 +231,6 @@ export function AppIconSettings() {
               {t(label)}
             </button>
           ))}
-          <label className="flex w-full items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={presentation.followCustomIcon ?? false}
-              onChange={(event) =>
-                void chooseDefault(
-                  presentation.defaultPreset!,
-                  event.currentTarget.checked,
-                )
-              }
-            />
-            {t("settings.launchpadUseCustomIcon")}
-          </label>
         </fieldset>
       )}
       <div className="flex flex-wrap items-center gap-1 px-4 pb-4">

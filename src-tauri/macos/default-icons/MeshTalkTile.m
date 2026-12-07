@@ -29,8 +29,6 @@
 // The native theme writer normalizes every desktop image into a 512px PNG.
 - (NSImage *)customImage {
     NSURL *directory = self.preferenceURL.URLByDeletingLastPathComponent;
-    NSURL *marker = [directory URLByAppendingPathComponent:@"launchpad-use-custom"];
-    if (![marker checkResourceIsReachableAndReturnError:NULL]) return nil;
     NSURL *theme = [directory URLByAppendingPathComponent:@"custom-app-icon-theme.json"];
     NSNumber *size;
     NSData *png;
