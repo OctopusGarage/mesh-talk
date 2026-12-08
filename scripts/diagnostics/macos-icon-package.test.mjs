@@ -31,3 +31,12 @@ test("the shared Stable and Nightly workflow prepares the macOS image renderer",
   const workflow = readFileSync(new URL("../../.github/workflows/release.yml", import.meta.url), "utf8");
   assert.match(workflow, /brew install[^\n]*librsvg/);
 });
+
+test("macOS Health installs the icon renderer before exercising real packaging", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
+  const steps = workflow.split(/^      - /m);
+  const install = steps.findIndex(step => step.includes("brew install librsvg"));
+  const diagnostics = steps.findIndex(step => step.includes("scripts/diagnostics/*.test.mjs"));
+  assert.ok(install >= 0 && diagnostics > install);
+  assert.match(steps[install], /if: .*steps\.scope\.outputs\.full == 'true' && runner\.os == 'macOS'/);
+});

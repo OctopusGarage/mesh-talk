@@ -143,6 +143,10 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
         run: python scripts/release/test_native_nsis.py -v
 
+      - name: Install macOS icon renderer for packaging regressions
+        if: ${{ steps.scope.outputs.full == 'true' && runner.os == 'macOS' }}
+        run: brew install librsvg
+
       - name: Diagnostic and release gate regressions (all platforms)
         if: ${{ steps.scope.outputs.full == 'true' }}
         shell: bash
