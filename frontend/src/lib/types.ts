@@ -52,7 +52,15 @@ export interface HistoryFileInfo {
   media: boolean; // inline media (media button) vs attachment (attach button), by intent
 }
 
+export interface CallSummary {
+  call_id?: string;
+  outgoing: boolean;
+  video: boolean;
+  outcome: "completed" | "interrupted" | "failed";
+  seconds: number | null;
+}
 export interface HistoryItem {
+  call?: CallSummary;
   received_via?: ReceivedVia;
   file_message_aliases?: string[];
   protection?: MessageProtection | null;

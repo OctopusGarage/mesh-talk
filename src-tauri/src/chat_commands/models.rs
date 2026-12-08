@@ -47,9 +47,13 @@ pub struct HistoryFileInfo {
     pub media: bool, // inline media (media button) vs attachment (attach button), by intent
 }
 
+use mesh_talk_core::node::{CallOutcome, CallSummary};
+
 /// One merged history line (sent or received) for display.
 #[derive(Serialize)]
 pub struct HistoryItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call: Option<CallSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub received_via: Option<mesh_talk_core::node::ReceivedVia>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -68,6 +72,79 @@ pub struct HistoryItem {
     pub sticker: Option<String>,  // animated-sticker id when this message is a sticker
 }
 
+impl HistoryItem {
+    pub(crate) fn account_history(
+        node: &mesh_talk_core::node::Node,
+        account: &str,
+        limit: usize,
+        since_ms: Option<u64>,
+    ) -> Result<Vec<Self>, crate::commands::CommandError> {
+        let limit = limit.min(500);
+        let mut rows: Vec<_> = node
+            .account_history_since(account, limit, since_ms)?
+            .into_iter()
+            .map(HistoryItem::from)
+            .collect();
+        let mut calls = std::collections::BTreeMap::<String, (u8, u64, CallSummary)>::new();
+        for doc in node.recent_call_documents(account, limit, since_ms.unwrap_or(0))? {
+            let mesh_talk_core::node::AccountDocumentKey::CallHistory {
+                started_ms,
+                call_id,
+                ..
+            } = &doc.meta.key
+            else {
+                continue;
+            };
+            let Ok(mut call) = serde_json::from_slice::<CallSummary>(doc.payload()) else {
+                continue;
+            };
+            call.call_id.clone_from(call_id);
+            // A losing device can fail capture before another sibling answers.
+            // Prefer an observed connection over a setup failure for the same call.
+            let priority = match call.outcome {
+                CallOutcome::Completed => 3,
+                CallOutcome::Interrupted if call.seconds.is_some() => 2,
+                CallOutcome::Interrupted => 1,
+                CallOutcome::Failed => 0,
+            };
+            if calls
+                .get(call_id)
+                .is_none_or(|previous| priority > previous.0)
+            {
+                calls.insert(call_id.clone(), (priority, *started_ms, call));
+            }
+        }
+        for (_, started_ms, call) in calls.into_values() {
+            let index = rows
+                .iter()
+                .position(|row| row.wall_clock > started_ms)
+                .unwrap_or(rows.len());
+            rows.insert(
+                index,
+                HistoryItem {
+                    from_me: call.outgoing,
+                    call: Some(call),
+                    wall_clock: started_ms,
+                    id: None,
+                    who: account.to_owned(),
+                    text: String::new(),
+                    received_via: None,
+                    file_message_aliases: vec![],
+                    protection: None,
+                    expires_at_ms: None,
+                    reply_to: None,
+                    file: None,
+                    recalled: false,
+                    recalled_text: None,
+                    sticker: None,
+                },
+            );
+        }
+        rows.drain(..rows.len().saturating_sub(limit));
+        Ok(rows)
+    }
+}
+
 impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
     fn from(h: mesh_talk_core::node::HistoryEntry) -> Self {
         // A sent entry whose event isn't yet in the log gets the all-zero sentinel id; surface
@@ -79,6 +156,7 @@ impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
             Some(hex::encode(h.id.as_bytes()))
         };
         HistoryItem {
+            call: None,
             received_via: if h.from_me { None } else { h.received_via },
             file_message_aliases: h
                 .file_message_aliases

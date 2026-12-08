@@ -599,3 +599,7 @@ Library management uses the dialog body and returns to the selected library.
 An author can recall a validated attachment within the same two-minute window as
 a text message, including while transfer is pending. Recall identifies the
 message in its conversation. It does not erase copies already saved by recipients.
+
+## Keep direct-call summaries in each participant’s account history
+
+The device participating in a direct call checkpoints a private account document on connection and finalizes it at termination. Its monotonic clock measures elapsed time. The peer and local account scope the record, and the personal conversation deletion floor scopes its visibility after clearing history. Certified siblings exchange summaries under the History sync policy after advertising support. Signaling and media remain ephemeral. See [direct call history](help/topics/calls.md#direct-call-history).

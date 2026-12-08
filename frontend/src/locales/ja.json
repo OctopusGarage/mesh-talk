@@ -996,6 +996,9 @@
     "documentsError": "追加のアカウントデータを同期できませんでした。両方のアプリを開いたまま再試行してください。"
   },
   "call": {
+    "historyOutgoing": "発信",
+    "historyIncoming": "着信",
+    "historyInterrupted": "通話中断",
     "start": "通話を開始",
     "offlineHint": "通話できません——相手がオフラインです",
     "incoming": "着信",

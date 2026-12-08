@@ -24,6 +24,15 @@ impl Node {
                 .iter()
                 .map(|account| (account.clone(), account_conversation_id(&own, account))),
         )?;
+        {
+            let documents = self.account_documents.lock().expect("documents mutex");
+            result.extend(
+                accounts
+                    .iter()
+                    .filter(|account| documents.call_accounts.contains(*account))
+                    .cloned(),
+            );
+        }
         let pending: std::collections::HashSet<_> = accounts
             .iter()
             .filter(|account| !result.contains(*account))
@@ -55,6 +64,14 @@ impl Node {
             self.legacy_account_conversations(|account| !result.contains(account)),
         )?;
         result.extend(legacy);
+        result.extend(
+            self.account_documents
+                .lock()
+                .expect("documents mutex")
+                .call_accounts
+                .iter()
+                .cloned(),
+        );
         Ok(result)
     }
 

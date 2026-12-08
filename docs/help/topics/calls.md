@@ -9,6 +9,10 @@ Experimental calling is off by default. Enable it in settings to use direct voic
 3. Open a direct conversation and use its call control.
 4. Grant microphone or camera access when the operating system asks.
 
+## Direct call history
+
+After an answered call, open the direct conversation to see its direction, voice or video type, and duration. Timing begins when the peer connection connects. An accepted call that fails during setup shows a failure without a duration. If the application exits during a connected call, the saved entry can show an interruption with unknown duration. Each participating device records its own observation. Linked devices that support call history receive it through account history sync when enabled.
+
 ## Group voice meetings
 
 Open an existing group with reachable devices on the same LAN. Start a voice

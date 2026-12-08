@@ -211,11 +211,7 @@ pub async fn account_history<R: tauri::Runtime>(
     let limit = limit.min(500);
     let guard = state.0.read().await;
     let rt = guard.as_ref().ok_or_else(CommandError::not_started)?;
-    let history = rt
-        .account_history(&account, limit)?
-        .into_iter()
-        .map(HistoryItem::from)
-        .collect();
+    let history = HistoryItem::account_history(&rt.handle(), &account, limit, None)?;
     crate::app_lock::reject_if_locked(&app)?;
     Ok(history)
 }
