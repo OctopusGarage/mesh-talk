@@ -58,6 +58,7 @@ jobs:
           REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
         run: node scripts/ci/verified-main-results.mjs backend
 
+
   relay-idle-hour:
     name: Populated relay idle hour and recovery
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -164,11 +165,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  verified-native:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && vars.MAIN_CI_REUSE != 'off'
+    uses: ./.github/workflows/verified-platform-results.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    with:
+      profile: native
+
   native-core:
     if: ${{ !cancelled() }}
-    needs: [scope]
+    needs: [scope, verified-native]
     uses: ./.github/workflows/hidden-contacts-native.yml
     with:
+      verified_sources: ${{ needs.verified-native.outputs.sources || '{}' }}
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.scope.result }}
 

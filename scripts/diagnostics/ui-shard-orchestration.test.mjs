@@ -37,6 +37,15 @@ test("portable acceptance and final UI gate reject every unsuccessful Linux or d
   }
 });
 
+test("full desktop matrices admit successful direct prerequisites after the push-only lookup skips", () => {
+  for (const name of ["desktop", "desktop-windows"]) {
+    const condition = job(name).split("    if: >-\n")[1].split(/\n    (?! )/u)[0];
+    assert.ok(condition.includes("!cancelled() && needs.scope.result == 'success' && needs.health.result == 'success'"));
+    assert.ok(condition.includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''"));
+    assert.equal(condition.includes("needs.portable-shards.result == 'success'"), name === "desktop");
+  }
+});
+
 test("one reusable shard implementation retains platform-sized runners and all evidence identities", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
   assert.match(reusable, /operating_systems:\n        type: string\n        required: true/);
@@ -88,7 +97,6 @@ test("desktop browser burst waits for Health and WebKit with bounded admission w
   assert.match(job("desktop"), /needs: \[health, portable-shards, scope\]/);
   assert.match(job("desktop-windows"), /needs: \[health, scope\]/);
   assert.doesNotMatch(job("desktop-windows"), /portable|max_parallel:/);
-  for (const name of ["desktop", "desktop-windows"]) assert.match(job(name), /if: needs.scope.outputs.full == 'true'/);
   assert.doesNotMatch(job("desktop"), /max_parallel:/, "desktop inherits the same four-slot owner without a Mac-specific Windows restriction");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
@@ -327,4 +335,23 @@ test("core reuse requires the verified desktop candidate, skipped producers and 
     }
     assert.match(readFileSync(GITHUB_STEP_SUMMARY, "utf8"), /WebKit evidence: pr/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
+});
+
+test("Linux execution can be skipped only after first-pass coverage was staged for this push", () => {
+  assert.match(job("scope"), /linux_source: .*steps.stage.outcome == 'success' && steps.stage.outputs.artifact-id && steps.desktop.outputs.linux_source/);
+  assert.match(job("linux"), /needs.scope.outputs.linux_source == ''/);
+  assert.match(job("coverage"), /artifact-ids: \$\{\{ needs.scope.outputs.browser_artifact \}\}/);
+  assert.match(job("coverage"), /files: frontend\/coverage\/e2e.lcov/);
+  assert.match(job("reports"), /Link verified candidate reports/);
+  const source = "https://github.com/example/repo/actions/runs/42/attempts/1";
+  const env = { LINUX_SOURCE: source, DESKTOP_SOURCE: source, LINUX: "skipped", DESKTOP: "skipped", WINDOWS: "skipped",
+    COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped",
+    FIREFOX: "success", EXTENDED: "false" };
+  assert.equal(gate("Require complete selected UI matrices", env), 0);
+  for (const change of [{ LINUX_SOURCE: "" }, { DESKTOP_SOURCE: "" }, { DESKTOP_SOURCE: "other" }, { LINUX: "failure" },
+    { LINUX: "success" }, { COVERAGE: "failure" }, { EXTENDED: "true" }]) {
+    assert.notEqual(gate("Require complete selected UI matrices", { ...env, ...change }), 0);
+  }
+  assert.equal(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "success" }), 0);
+  assert.notEqual(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "failure" }), 0);
 });

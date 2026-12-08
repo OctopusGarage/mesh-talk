@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { platformSources } from "../ci/verified-platform-results.mjs";
 import { findMainResults } from "../ci/verified-main-results.mjs";
 
 import { eligibleMacosDiff, eligibleMacosInputs } from "../ci/macos-reuse-inputs.mjs";
@@ -46,6 +47,7 @@ function fixture(profile) {
   const jobs = { jobs: [gate, ...lanes], total_count: lanes.length + 1 };
   const merge = { sha: candidate, tree: { sha: tree }, parents: [{ sha: before }, { sha: head }] };
   const responses = new Map([
+    [`compare/${before}...${after}`, { files: [{ filename: "crates/core/src/lib.rs", status: "modified" }] }],
     [`git/commits/${after}`, { sha: after, tree: { sha: tree }, parents: [{ sha: before }] }],
     [`commits/${after}/pulls?per_page=100`, [pull]],
     [`actions/workflows/${file}/runs?event=pull_request&head_sha=${head}&per_page=1`, { workflow_runs: [run] }],
@@ -120,7 +122,7 @@ test("CLI emits a source only in enabled mode after successful verification", t 
   }
 });
 
-test("the macOS filter examines both sides of actual Git changes and admits only regular renderer or prose edits", t => {
+test("the macOS filter examines both sides of actual Git changes and admits only eligible regular-file edits", t => {
   const cwd = mkdtempSync(join(tmpdir(), "macos-reuse-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (args, input) => execFileSync("git", args, { cwd, input, encoding: "utf8" }).trim();
@@ -140,7 +142,12 @@ test("the macOS filter examines both sides of actual Git changes and admits only
     ...isolatedFiles.map(file => [file, true]),
     ["README.md", true], ["docs/ARCHITECTURE.md", true], ["frontend/src/App.tsx", true],
     ["frontend/src/components/Panel.test.ts", true], ["frontend/src/index.css", true],
+    ["frontend/e2e/chat.spec.ts", true], ["frontend/e2e/helpers/call-media-harness.ts", true],
+    ["frontend/src/locales/en.json", true], ["site/architecture/live-calls.html", true],
+    ["site/locales/en.json", true], ["site/landing.css", true], ["site/market/catalog.json", false],
+    ["frontend/e2e/package.json", false], ["frontend/src/locales/.private.json", false],
     ["frontend/vite.config.ts", false], ["frontend/src/config.json", false],
+    ["src-tauri/src/services/auth.rs", true], ["src-tauri/build.rs", false],
     ["crates/core/src/lib.rs", false], ["Cargo.lock", false], [".github/workflows/ci.yml", false],
     ["frontend/src/.hidden/test.ts", false],
     ["docs/help/index.md", false], ["docs/ci-maintenance.md", false],
@@ -167,4 +174,56 @@ test("renderer paths containing line breaks require fresh execution", () => {
   for (const name of ["regular.ts", "multiline\nname.ts", "multiline\rname.ts"]) {
     assert.equal(eligibleMacosDiff(`${added}frontend/src/${name}\0`), name === "regular.ts");
   }
+});
+
+test("changed verification code or an incomplete path list requires fresh work", async () => {
+  const key = `compare/${before}...${after}`;
+  const check = files => {
+    const f = fixture("backend");
+    f.responses.set(key, { files });
+    return f.resolve();
+  };
+  for (const filename of ["scripts/ci/verified-main-results.mjs", ".github/actions/ci-scope/action.yml",
+    ".github/workflows/e2e-backend.yml", ".github/workflows/hidden-contacts-native.yml"]) {
+    await assert.rejects(check([{ filename }]), /CI implementation changed/);
+    await assert.rejects(check([{ status: "renamed", filename: "README.md", previous_filename: filename }]));
+  }
+  await assert.rejects(check(Array(300).fill({ filename: "product.rs" })), /incomplete/);
+  assert.equal(await check([{ filename: ".github/workflows/pages.yml" }]), url);
+});
+
+const digest = "c".repeat(64);
+const upload = `Verified platform artifact 123 at ${digest}`;
+const platformReport = (name, expired = false) => ({ name, expired, id: 123, digest: `sha256:${digest}`,
+  workflow_run: { id: 42, head_sha: head }, size_in_bytes: 100 });
+
+test("native reuse requires the OS-specific execution and a live report for each source", async () => {
+  const linux = "ubuntu-24.04", windows = "windows-2022", mac = "macos-latest";
+  const jobs = [linux, windows, mac].map(os => job(`native-core / Real native UI (${os})`,
+    "Verify fail-closed evidence validator", "Build source-pinned frontend, production app, CLI and native driver",
+    os === linux ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
+    "Upload native evidence even on failure", upload));
+  const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
+  const read = path => {
+    const name = path.split("?name=")[1];
+    return { total_count: 1, artifacts: [platformReport(name, name.includes(mac))] };
+  };
+  jobs[1].steps[2].conclusion = "skipped";
+  const reasons = [];
+  assert.deepEqual(await platformSources("native", evidence, read, message => reasons.push(message)), { [linux]: url });
+  assert.equal(reasons.length, 2);
+  evidence.run.run_attempt = 2;
+  await assert.rejects(platformSources("native", evidence, read, () => {}), /retry/);
+});
+
+test("portable health reuse leaves Linux coverage and current supply-chain checks with main", async () => {
+  const jobs = ["windows-latest", "macos-26-intel"].map(os => job(`health / Portable checks (${os})`,
+    "Validate public help and MCP", "Diagnostic and release gate regressions (all platforms)",
+    "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)", upload));
+  const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
+  const read = path => ({ total_count: 1, artifacts: [platformReport(path.split("?name=")[1])] });
+  const resolve = () => platformSources("health", evidence, read, () => {});
+  assert.deepEqual(await resolve(), { "windows-latest": url, "macos-26-intel": url });
+  jobs[1].run_attempt = 2;
+  assert.deepEqual(await resolve(), { "windows-latest": url });
 });

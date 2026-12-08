@@ -15,13 +15,13 @@ reused PIDs and actual contenders.
 
 ## Accept bounded PR test results on identical main trees
 
-Keep main push gates and reuse verified test results for the macOS remaining
-workspace, backend process tests and eligible portable browser checks.
-Require first-pass portable producer evidence even when an unrelated job retries.
-Preserve independent native Host, coverage, sanitizer and security execution.
-Compare first-pass outcomes and end-to-end timing separately from runner
-minutes. [PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the
-eligibility and fallback rules.
+Preserve main check identities and accept recent PR results per platform when the
+tested merge candidate has the same tree and ordered parents. Publish validated
+coverage data for the main SHA. Keep current Linux resource measurements, native
+Host verification, relevant sanitizer executions and default-branch security and
+deployment work. A missing receipt or changed verification policy selects fresh
+work. Measure wall time and runner minutes independently. The
+[PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the per-lane rules.
 
 ## Require current route evidence for direct DM delivery
 

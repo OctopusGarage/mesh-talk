@@ -36,6 +36,9 @@ jobs:
     outputs:
       full: ${{ steps.scope.outputs.full }}
       desktop_source: ${{ steps.desktop.outputs.source }}
+      linux_source: ${{ steps.stage.outcome == 'success' && steps.stage.outputs.artifact-id && steps.desktop.outputs.linux_source || '' }}
+      browser_artifact: ${{ steps.stage.outputs.artifact-id }}
+      report_url: ${{ steps.desktop.outputs.report_url }}
       firefox_source: ${{ steps.desktop.outputs.firefox_source }}
       core_source: ${{ steps.desktop.outputs.core_source }}
     steps:
@@ -56,24 +59,48 @@ jobs:
           MAIN_CI_REUSE: ${{ vars.MAIN_CI_REUSE }}
         run: node scripts/ci/verified-desktop-ui.mjs
 
+      - name: Stage verified line coverage for this push
+        id: stage
+        if: steps.desktop.outputs.linux_source != ''
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-browser-lcov-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/reused-browser/e2e.lcov
+          retention-days: 7
+          if-no-files-found: error
+
+  verified-health:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && vars.MAIN_CI_REUSE != 'off'
+    uses: ./.github/workflows/verified-platform-results.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    with:
+      profile: health
+
   health:
     if: ${{ !cancelled() }}
-    needs: [scope]
+    needs: [scope, verified-health]
     uses: ./.github/workflows/check-health.yml
     with:
+      verified_sources: ${{ needs.verified-health.outputs.sources || '{}' }}
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.scope.result }}
     secrets: inherit
 
   linux:
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
     needs: [scope]
     uses: ./.github/workflows/ui-shards.yml
     with:
       operating_systems: '["ubuntu-24.04"]'
 
   desktop:
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.health.result == 'success' && needs.portable-shards.result == 'success' &&
+      needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
     # Both native WebKit partitions must finish before Chromium takes Mac slots.
     # Their Ubuntu evidence collector runs independently and still gates acceptance.
     needs: [health, portable-shards, scope]
@@ -84,7 +111,9 @@ jobs:
       shard_total: 16
 
   desktop-windows:
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.health.result == 'success' &&
+      needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
     needs: [health, scope]
     uses: ./.github/workflows/ui-shards.yml
     with:
@@ -116,13 +145,16 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: .
         env:
+          LINUX_SOURCE: ${{ needs.scope.outputs.linux_source }}
           BASELINE: ${{ needs.linux.result }}
           UNIT_COVERAGE: ${{ needs.health.result }}
         run: |
-          test "$BASELINE" = success
+          expected=success
+          if [ -n "$LINUX_SOURCE" ]; then expected=skipped; fi
+          test "$BASELINE" = "$expected"
           test "$UNIT_COVERAGE" = success
       - uses: actions/setup-node@v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         with:
           node-version: 22
           cache: npm
@@ -130,30 +162,52 @@ jobs:
       - name: Install dependencies
         timeout-minutes: 5
         run: npm ci --prefer-offline --no-audit --no-fund
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
       - name: Download every Linux coverage shard
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         uses: actions/download-artifact@v8
         with:
           pattern: ui-coverage-*
           path: target/ui-coverage
       - name: Download this run's unit coverage
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         uses: actions/download-artifact@v8
         with:
           pattern: ui-unit-coverage-${{ github.sha }}-${{ github.run_id }}-*
           path: target/ui-unit-coverage
       - name: Validate unit coverage provenance and restore line map
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         run: node ../scripts/ci/unit-coverage-artifact.mjs restore-latest ../target/ui-unit-coverage coverage/lcov.info
       - name: Validate and collect all coverage parts
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         run: node ../scripts/ci/collect-ui-coverage.mjs ../target/ui-coverage coverage/e2e-parts "$SOURCE_SHA" 4
         env:
           SOURCE_SHA: ${{ github.sha }}
       - name: Merge browser coverage
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         run: node scripts/merge-e2e-coverage.mjs
+      - name: Preserve candidate browser line coverage
+        id: browser_lines
+        if: steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' && github.run_attempt == 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-lcov-${{ github.sha }}-${{ github.run_id }}-1
+          path: frontend/coverage/e2e.lcov
+          retention-days: 7
+          if-no-files-found: error
+      - name: Candidate browser LCOV artifact ${{ steps.browser_lines.outputs.artifact-id }} at ${{ steps.browser_lines.outputs.artifact-digest }}
+        if: steps.scope.outputs.full == 'true' && steps.browser_lines.outcome == 'success'
+        run: test -n "$ARTIFACT_ID" && test -n "$ARTIFACT_DIGEST"
+        env:
+          ARTIFACT_ID: ${{ steps.browser_lines.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.browser_lines.outputs.artifact-digest }}
+      - name: Restore verified browser coverage for main publication
+        if: steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.scope.outputs.browser_artifact }}
+          path: frontend/coverage
+          merge-multiple: true
       - name: Upload browser coverage
         if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -214,12 +268,18 @@ jobs:
       - name: Record verified PR desktop results
         if: steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source != ''
         env:
+          LINUX_SOURCE: ${{ needs.scope.outputs.linux_source }}
           SOURCE: ${{ needs.scope.outputs.desktop_source }}
           LINUX: ${{ needs.linux.result }}
           DESKTOP: ${{ needs.desktop.result }}
           WINDOWS: ${{ needs.desktop-windows.result }}
         run: |
-          test "$LINUX" = success
+          expected=success
+          if [ -n "$LINUX_SOURCE" ]; then
+            test "$LINUX_SOURCE" = "$SOURCE"
+            expected=skipped
+          fi
+          test "$LINUX" = "$expected"
           test "$DESKTOP" = skipped
           test "$WINDOWS" = skipped
           echo "Desktop Chromium evidence: $SOURCE" >> "$GITHUB_STEP_SUMMARY"
@@ -236,33 +296,53 @@ jobs:
       run:
         working-directory: frontend
     steps:
+      - name: Link verified candidate reports
+        if: needs.scope.outputs.linux_source != ''
+        env:
+          REPORT_URL: ${{ needs.scope.outputs.report_url }}
+        working-directory: .
+        run: echo "[Merged Chromium reports for all three platforms]($REPORT_URL)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: needs.scope.outputs.linux_source == ''
       - uses: actions/setup-node@v7.1.0
+        if: needs.scope.outputs.linux_source == ''
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Install dependencies
+        if: needs.scope.outputs.linux_source == ''
         timeout-minutes: 5
         run: npm ci --prefer-offline --no-audit --no-fund
       - uses: actions/download-artifact@v8
+        if: needs.scope.outputs.linux_source == ''
         with:
           pattern: playwright-ui-*
           path: target/ui-reports
       - name: Render each OS report from its raw blobs
+        if: needs.scope.outputs.linux_source == ''
         env:
           LINUX_RESULT: ${{ needs.linux.result }}
           DESKTOP_RESULT: ${{ needs.desktop.result }}
           WINDOWS_RESULT: ${{ needs.desktop-windows.result }}
         run: node ../scripts/evals/chromium-evidence.mjs render-artifacts ../target/ui-reports ../target/ui-report-blobs
-      - uses: actions/upload-artifact@v7
+      - name: Preserve merged UI reports
+        id: merged_report
+        uses: actions/upload-artifact@v7
         continue-on-error: true
-        if: always() && hashFiles('frontend/playwright-report/**') != ''
+        if: always() && needs.scope.outputs.linux_source == '' && hashFiles('frontend/playwright-report/**') != ''
         with:
           name: merged-ui-${{ github.run_attempt }}
           path: frontend/playwright-report/
           if-no-files-found: error
           retention-days: 7
+
+      - name: Candidate merged UI artifact ${{ steps.merged_report.outputs.artifact-id }} at ${{ steps.merged_report.outputs.artifact-digest }}
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && steps.merged_report.outcome == 'success'
+        run: test -n "$ARTIFACT_ID" && test -n "$ARTIFACT_DIGEST"
+        env:
+          ARTIFACT_ID: ${{ steps.merged_report.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.merged_report.outputs.artifact-digest }}
 
   packs:
     if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''
@@ -527,6 +607,7 @@ jobs:
       - name: Require complete selected UI matrices
         if: ${{ steps.scope.outputs.full == 'true' }}
         env:
+          LINUX_SOURCE: ${{ needs.scope.outputs.linux_source }}
           LINUX: ${{ needs.linux.result }}
           DESKTOP_SOURCE: ${{ needs.scope.outputs.desktop_source }}
           CORE_SOURCE: ${{ needs.scope.outputs.core_source }}
@@ -541,7 +622,13 @@ jobs:
           FIREFOX: ${{ needs.firefox-extended.result }}
           EXTENDED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.extended) }}
         run: |
-          test "$LINUX" = success
+          linux_expected=success
+          if [ -n "$LINUX_SOURCE" ]; then
+            test "$LINUX_SOURCE" = "$DESKTOP_SOURCE"
+            test "$EXTENDED" = false
+            linux_expected=skipped
+          fi
+          test "$LINUX" = "$linux_expected"
           expected=success
           if [ -n "$DESKTOP_SOURCE" ]; then expected=skipped; fi
           test "$DESKTOP" = "$expected"
