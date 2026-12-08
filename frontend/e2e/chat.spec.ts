@@ -388,9 +388,9 @@ test.describe("Mesh-Talk UI flow", () => {
     await expect(page.getByTestId("screenshot-menu")).toHaveCount(0);
     await expect(page.getByTestId("screenshot-editor")).toBeVisible();
     await expect(page.getByTestId("screenshot-send")).toBeDisabled();
-    await expect(
-      page.getByRole("article", { name: /\[Photo\]/ }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("article", { name: /\[Photo\]/ })).toHaveCount(
+      0,
+    );
     await page
       .getByTestId("screenshot-canvas")
       .dragTo(page.getByTestId("screenshot-canvas"), {
@@ -648,7 +648,9 @@ test.describe("Mesh-Talk UI flow", () => {
     await composer.fill("sent from search history");
     await composer.press("Enter");
     await expect(
-      page.getByRole("log").getByText("sent from search history", { exact: true }),
+      page
+        .getByRole("log")
+        .getByText("sent from search history", { exact: true }),
     ).toBeInViewport();
   });
 
@@ -967,4 +969,63 @@ test.describe("Mesh-Talk UI flow", () => {
     await expect(page.getByTestId("login-form")).toBeVisible();
     await expect(page.getByTestId("login-submit")).toBeVisible();
   });
+});
+
+test("a direct conversation renders completed and interrupted call history", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate((account) => {
+    const ipc = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const original = ipc.invoke.bind(ipc);
+    ipc.invoke = async (cmd, args) => {
+      if (cmd !== "owner_account_history" || args.account !== account)
+        return original(cmd, args);
+      const rows = (await original(cmd, args)) as Array<
+        Record<string, unknown>
+      >;
+      const wall = Date.now();
+      return [
+        ...rows,
+        ...[
+          { outgoing: false, video: true, outcome: "completed", seconds: 222 },
+          {
+            outgoing: true,
+            video: false,
+            outcome: "interrupted",
+            seconds: null,
+          },
+        ].map((summary, index) => ({
+          id: null,
+          who: account,
+          text: "",
+          from_me: summary.outgoing,
+          wall_clock: wall + index,
+          call: { ...summary, call_id: String(index) },
+          reply_to: null,
+          recalled: false,
+          file: null,
+          sticker: null,
+        })),
+      ];
+    };
+  }, CAROL.account);
+  await page.getByTestId(`conversation-row-${CAROL.account}`).click();
+  await expect(
+    page.getByRole("log").getByText(/Incoming · Video call · 03:42/),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("log").getByText(/Outgoing · Voice call · Interrupted$/),
+  ).toBeVisible();
+  await openBobDm(page);
+  await expect(page.getByText(/Video call · 03:42/)).toHaveCount(0);
 });

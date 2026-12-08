@@ -984,6 +984,9 @@
     "documentsError": "額外帳號資料暫未同步成功。請保持兩端應用程式開啟後重試。"
   },
   "call": {
+    "historyOutgoing": "已撥",
+    "historyIncoming": "已接",
+    "historyInterrupted": "通話中斷",
     "start": "發起通話",
     "offlineHint": "無法通話——對方離線",
     "incoming": "來電",

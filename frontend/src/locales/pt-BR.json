@@ -984,6 +984,9 @@
     "documentsError": "Não foi possível sincronizar dados adicionais da conta. Mantenha os dois aplicativos abertos e tente novamente."
   },
   "call": {
+    "historyOutgoing": "Efetuada",
+    "historyIncoming": "Recebida",
+    "historyInterrupted": "Interrompida",
     "start": "Iniciar chamada",
     "offlineHint": "Não é possível ligar. O contato está offline",
     "incoming": "Chamada recebida",

@@ -619,13 +619,8 @@ pub async fn owner_account_history<R: tauri::Runtime>(
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     validate_account(&account)?;
     let history = admission
-        .with_runtime(|runtime| {
-            Ok(runtime
-                .handle()
-                .account_history_since(&account, limit.min(500), since_ms)?
-                .into_iter()
-                .map(HistoryItem::from)
-                .collect())
+        .blocking(move |runtime, _| {
+            HistoryItem::account_history(&runtime.handle(), &account, limit, since_ms)
         })
         .await?;
     crate::app_lock::reject_if_locked(&handle)?;

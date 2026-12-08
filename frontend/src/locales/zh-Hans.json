@@ -984,6 +984,9 @@
     "documentsError": "附加账号数据暂未同步成功。请保持两端应用开启后重试。"
   },
   "call": {
+    "historyOutgoing": "已拨",
+    "historyIncoming": "已接",
+    "historyInterrupted": "通话中断",
     "start": "发起通话",
     "offlineHint": "无法通话——对方离线",
     "incoming": "来电",

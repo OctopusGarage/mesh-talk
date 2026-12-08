@@ -22,6 +22,34 @@ pub(super) mod sync;
 mod tests;
 pub(super) mod wire;
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallSummary {
+    #[serde(skip_deserializing)]
+    pub call_id: String,
+    pub outgoing: bool,
+    pub video: bool,
+    pub outcome: CallOutcome,
+    pub seconds: Option<u64>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallOutcome {
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+impl CallSummary {
+    fn valid_payload(bytes: &[u8]) -> bool {
+        serde_json::from_slice::<Self>(bytes).is_ok_and(|summary| match summary.outcome {
+            CallOutcome::Completed => summary.seconds.is_some(),
+            CallOutcome::Failed => summary.seconds.is_none(),
+            CallOutcome::Interrupted => true,
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountDocumentDomain {
@@ -37,7 +65,9 @@ pub enum AccountDocumentDomain {
     GroupControl,
     PublicProfile,
     GroupActivity,
+    CallHistory,
 }
+const DOMAIN_COUNT: usize = AccountDocumentDomain::CallHistory as usize + 1;
 impl AccountDocumentDomain {
     /// Hostname and group-control domains independently shipped digest byte8.
     /// Preserve those opaque, explicitly domain-scoped hints independently of
@@ -114,6 +144,13 @@ pub enum AccountDocumentKey {
         channel: String,
         source_device: String,
     },
+    CallHistory {
+        peer_account: String,
+        #[serde(default)]
+        floor: Option<String>,
+        started_ms: u64,
+        call_id: String,
+    },
     ConversationPersonal {
         conversation: DocumentConversation,
         action_id: String,
@@ -136,6 +173,7 @@ fn hex(value: &str, len: usize) -> bool {
 impl AccountDocumentKey {
     pub fn domain(&self) -> AccountDocumentDomain {
         match self {
+            Self::CallHistory { .. } => AccountDocumentDomain::CallHistory,
             Self::ConversationPersonal { .. } => AccountDocumentDomain::GroupControl,
             Self::PublicProfile { .. } => AccountDocumentDomain::PublicProfile,
             Self::GroupActivity { .. } => AccountDocumentDomain::GroupActivity,
@@ -155,6 +193,21 @@ impl AccountDocumentKey {
     }
     fn valid(&self) -> bool {
         match self {
+            Self::CallHistory {
+                peer_account,
+                call_id,
+                started_ms,
+                floor,
+            } => {
+                hex(peer_account, 32)
+                    && floor.as_ref().is_none_or(|value| hex(value, 64))
+                    && (1..=9_007_199_254_740_991).contains(started_ms)
+                    && !call_id.is_empty()
+                    && call_id.len() <= 128
+                    && call_id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            }
             Self::ConversationPersonal {
                 conversation,
                 action_id,
@@ -232,6 +285,7 @@ impl AccountDocumentKey {
     }
     fn limit(&self) -> usize {
         match self {
+            Self::CallHistory { .. } => 512,
             Self::ConversationPersonal { .. } => 64 * 1024,
             Self::PublicProfile { .. } => 1024 * 1024,
             Self::GroupActivity { .. } => 8 * 1024,
@@ -418,6 +472,18 @@ fn invalid() -> NodeError {
     NodeError::InvalidInput("invalid account document".into())
 }
 impl Node {
+    pub fn recent_call_documents(
+        &self,
+        peer: &str,
+        limit: usize,
+        since: u64,
+    ) -> Result<Vec<AccountDocument>, NodeError> {
+        Ok(self
+            .account_documents
+            .lock()
+            .expect("documents mutex")
+            .recent_calls(peer, limit.min(500), since)?)
+    }
     pub fn account_document_meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.account_documents
             .lock()
@@ -491,6 +557,7 @@ impl Node {
             domain,
             Some(
                 AccountDocumentDomain::Draft
+                    | AccountDocumentDomain::CallHistory
                     | AccountDocumentDomain::ReadReceipt
                     | AccountDocumentDomain::CustomizationPack
                     | AccountDocumentDomain::AvatarOverride
@@ -581,6 +648,25 @@ impl Node {
                 }
             }
             let mut store = self.account_documents.lock().expect("documents mutex");
+            let mut key = key.clone();
+            if let AccountDocumentKey::CallHistory {
+                peer_account,
+                floor,
+                ..
+            } = &mut key
+            {
+                let conversation = DocumentConversation::Account(peer_account.clone());
+                let current = store
+                    .personal_floors
+                    .get(&conversation)
+                    .map(|(meta, _)| hex::encode(meta.content_hash));
+                if expected.is_some() && *floor != current {
+                    return Err(NodeError::InvalidInput(
+                        "call belongs to cleared history".into(),
+                    ));
+                }
+                *floor = current;
+            }
             result = Some(if let Some(source) = &draft_source {
                 store.put_local_group_draft(
                     &self.account,

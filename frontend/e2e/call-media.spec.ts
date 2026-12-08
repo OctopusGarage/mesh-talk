@@ -573,6 +573,18 @@ for (const scenario of [
           .poll(() => page.evaluate(() => window.__callMediaHarness.cleaned()))
           .toBe(true);
       }
+      for (const page of [a, b]) {
+        await expect
+          .poll(() => page.evaluate(() => window.__callMediaHarness.history()))
+          .toEqual([
+            {
+              outgoing: page === a,
+              video: scenario.video,
+              outcome: "completed",
+              seconds: expect.any(Number),
+            },
+          ]);
+      }
       if (scenario.name === "voice") {
         await b.evaluate(() =>
           window.__callMediaHarness.start("device-a", false),

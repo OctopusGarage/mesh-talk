@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
+import { useChat } from "./chat";
 import { observeCallPeerRoster, useCalls } from "./calls";
 import { useCallWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { applyChatCallSignal, stopChatCalls } from "./chatRuntimeEffects";
@@ -1691,4 +1692,60 @@ describe("call data-channel negotiation", () => {
       onSignal.mockRestore();
     }
   });
+});
+
+it("records a connected incoming call once and excludes ringing time", async () => {
+  const previous = useChat.getState().myAccountId;
+  useChat.setState({ myAccountId: "self-account" });
+  const pc = new FakePc();
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class {
+      constructor() {
+        return pc;
+      }
+    },
+  );
+  const now = vi.spyOn(performance, "now");
+  const meta = { revision: 12, writer_device: "alice", content_hash: [1] };
+  invoke.mockResolvedValue(meta);
+  try {
+    useCalls
+      .getState()
+      .onSignal(offer("bob-device", "history-call", false), "bob-account");
+    await useCalls.getState().accept();
+    now.mockReturnValue(10000);
+    pc.connectionState = "connected";
+    pc.onconnectionstatechange?.();
+    now.mockReturnValue(15000);
+    pc.onconnectionstatechange?.();
+    now.mockReturnValue(18500);
+    useCalls.getState().hangup();
+    useCalls.getState().teardown();
+    await flush();
+    const writes = invoke.mock.calls
+      .filter(([cmd]) => cmd === "put_account_document")
+      .map(([, args]) => args);
+    expect(writes).toHaveLength(2);
+    expect(writes[0].key).toEqual(writes[1].key);
+    expect(writes[1]).toMatchObject({
+      owner: "alice",
+      expectedAccount: "self-account",
+      expected: meta,
+      key: { peer_account: "bob-account", call_id: "history-call" },
+    });
+    expect(JSON.parse(atob(writes[0].payloadBase64))).toMatchObject({
+      seconds: null,
+      outcome: "interrupted",
+    });
+    expect(JSON.parse(atob(writes[1].payloadBase64))).toEqual({
+      seconds: 8,
+      outcome: "completed",
+      outgoing: false,
+      video: false,
+    });
+  } finally {
+    now.mockRestore();
+    useChat.setState({ myAccountId: previous });
+  }
 });

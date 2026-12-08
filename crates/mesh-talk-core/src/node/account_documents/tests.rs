@@ -72,6 +72,63 @@ fn signed_documents_survive_restart_and_enforce_cas_tombstones_and_account_scope
             .is_none()
     );
 }
+#[test]
+fn call_history_checkpoint_reopens_and_completion_replaces_one_peer_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let writer = DeviceIdentity::generate().public().user_id();
+    let open =
+        || AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub).unwrap();
+    let peer = "a".repeat(32);
+    let key = AccountDocumentKey::CallHistory {
+        floor: None,
+        peer_account: peer.clone(),
+        started_ms: 42,
+        call_id: "call-1".into(),
+    };
+    let mut store = open();
+    let provisional = br#"{"outgoing":true,"video":false,"outcome":"interrupted","seconds":null}"#;
+    let completed = br#"{"outgoing":true,"video":false,"outcome":"completed","seconds":8}"#;
+    let checkpoint = store
+        .put(
+            &account,
+            writer.clone(),
+            key.clone(),
+            provisional,
+            None,
+            false,
+        )
+        .unwrap();
+    drop(store);
+    let mut store = open();
+    assert_eq!(
+        store.recent_calls(&peer, 1, 0).unwrap()[0].payload(),
+        provisional
+    );
+    store
+        .put(
+            &account,
+            writer,
+            key,
+            completed,
+            Some(&checkpoint.version()),
+            false,
+        )
+        .unwrap();
+    drop(store);
+    let store = open();
+    let rows = store.recent_calls(&peer, 10, 0).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].payload(), completed);
+    assert!(store.recent_calls(&peer, 10, 43).unwrap().is_empty());
+    assert!(
+        store
+            .recent_calls(&"b".repeat(32), 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 pub(super) fn node(path: &std::path::Path, account: &Account) -> std::sync::Arc<Node> {
     node_with_identity(path, account, DeviceIdentity::generate())
 }
@@ -3708,6 +3765,7 @@ async fn policy_off_on_while_payload_is_inflight_denies_document_commit() {
             },
             AccountHistoryFrame::DocumentsComplete {
                 body: serde_json::to_vec(&wire::DocumentComplete {
+                    call_history: true,
                     enabled: true,
                     domain: AccountDocumentDomain::Draft,
                     next: None,
@@ -3853,6 +3911,15 @@ async fn pull_control_documents(
     to: &std::sync::Arc<Node>,
     account: &Account,
 ) {
+    pull_document_rounds(from, to, account, 8).await;
+}
+
+async fn pull_document_rounds(
+    from: &std::sync::Arc<Node>,
+    to: &std::sync::Arc<Node>,
+    account: &Account,
+    rounds: usize,
+) {
     use crate::{discovery::roster::PeerRecord, node::account_devices::AccountDevice};
     use std::{sync::Arc, time::Instant};
     use tokio::net::TcpListener;
@@ -3880,13 +3947,43 @@ async fn pull_control_documents(
         routes: Vec::new(),
     };
     let mut cursor = sync::DocumentSyncCursor::default();
-    for _ in 0..8 {
+    for _ in 0..rounds {
         to.pull_account_documents_page(&peer, &mut cursor)
             .await
             .unwrap();
     }
     task.abort();
     let _ = task.await;
+}
+
+#[tokio::test]
+async fn call_history_sync_uses_certified_sibling_history_exchange() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let sibling = node(&dir.path().join("sibling"), &account);
+    let peer = Account::generate().account_id();
+    let key = AccountDocumentKey::CallHistory {
+        floor: None,
+        peer_account: peer.clone(),
+        started_ms: 42,
+        call_id: "call-1".into(),
+    };
+    let payload = br#"{"outgoing":true,"video":true,"outcome":"completed","seconds":8}"#;
+    source
+        .put_account_document_if(key, payload.to_vec(), None, |commit| commit())
+        .unwrap();
+    pull_document_rounds(&source, &sibling, &account, 16).await;
+    assert!(
+        sibling
+            .contact_history_account_ids(&[])
+            .unwrap()
+            .contains(&peer)
+    );
+    assert_eq!(
+        sibling.recent_call_documents(&peer, 1, 0).unwrap()[0].payload(),
+        payload
+    );
 }
 
 #[tokio::test]

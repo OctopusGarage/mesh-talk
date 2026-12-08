@@ -566,3 +566,7 @@ localized or imported library name. The preview follows the visible card's
 lifetime and reuses the selected gallery's image. Keep the catalog metadata-only.
 On narrow screens, wrap library choices and scroll the gallery vertically.
 Library management uses the dialog body and returns to the selected library.
+
+## Keep direct-call summaries in each participant’s account history
+
+The device participating in a direct call checkpoints a private account document on connection and finalizes it at termination. Its monotonic clock measures elapsed time. The peer and local account scope the record, and the personal conversation deletion floor scopes its visibility after clearing history. Certified siblings exchange summaries under the History sync policy after advertising support. Signaling and media remain ephemeral. See [direct call history](help/topics/calls.md#direct-call-history).
