@@ -19,6 +19,24 @@ interface Attachment {
   size?: number;
 }
 
+/** Replace common clipboard/capture names only when suggesting an export path. */
+export function suggestedImageName(file: {
+  name: string;
+  mime?: string;
+}): string {
+  const generic =
+    /^(?:image|screenshot|photo)\.(png|jpe?g|gif|webp|avif|heic|heif|bmp|tiff?)$/i.exec(
+      file.name,
+    );
+  if (!generic || (file.mime && !file.mime.startsWith("image/")))
+    return file.name;
+  const timestamp = new Date()
+    .toISOString()
+    .replace("T", "_")
+    .replace(/[:.]/g, "-");
+  return `MeshTalk-${timestamp}-${crypto.randomUUID().slice(0, 8)}.${generic[1]}`;
+}
+
 /** Export a recognized sticker as an image with a legal, human-readable basename. */
 function exportName(file: Attachment): string {
   const sticker = decodeStickerMedia({
@@ -26,7 +44,7 @@ function exportName(file: Attachment): string {
     media: file.media ?? false,
     size: file.size ?? 0,
   });
-  if (!sticker) return file.name;
+  if (!sticker) return suggestedImageName(file);
   let label =
     (sticker.label ?? "sticker")
       .replace(/[<>:"/\\|?*]/gu, "_")
