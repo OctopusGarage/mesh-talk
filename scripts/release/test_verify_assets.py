@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import sys
 import unittest
+import struct
+import zlib
 import zipfile
 from pathlib import Path
 
@@ -197,14 +199,17 @@ class ReleaseAssetsTests(unittest.TestCase):
         from unittest.mock import patch
         self.add_updater_assets()
         def native(path, extension, version, platform):
-            return {"macho": "expected"} if extension == "dmg" else {"elf": "expected"}
+            return {"macho": "expected", "iconKit": "expected"} if extension == "dmg" else {"elf": "expected"}
         def updater(source, version, platform):
             self.assertEqual(source.read(), b"signed updater payload")
-            return {"macho": "expected"}
+            return {"macho": "expected", "iconKit": "expected"}
         with patch("verify_assets.native_metadata", side_effect=native), patch("verify_assets.verify_post_office_archive"), patch("verify_assets.mac_updater_metadata", side_effect=updater):
             self.assertEqual(len(verify_directory(self.root, "v0.1.5", "0.1.5")), 12)
         with patch("verify_assets.native_metadata", side_effect=native), patch("verify_assets.verify_post_office_archive"), patch("verify_assets.mac_updater_metadata", return_value={"macho": "different"}):
             with self.assertRaisesRegex(ValueError, "updater/versioned DMG executable mismatch"):
+                verify_directory(self.root, "v0.1.5", "0.1.5")
+        with patch("verify_assets.native_metadata", side_effect=native), patch("verify_assets.verify_post_office_archive"), patch("verify_assets.mac_updater_metadata", return_value={"macho": "expected", "iconKit": "different"}):
+            with self.assertRaisesRegex(ValueError, "icon kit"):
                 verify_directory(self.root, "v0.1.5", "0.1.5")
 
     def test_all_standalone_role_bytes_are_authenticated_by_the_signed_manifest(self):
@@ -227,13 +232,43 @@ class ReleaseAssetsTests(unittest.TestCase):
             self.verify()
 
     def test_macos_updater_checks_version_architecture_and_executable_mode(self):
-        def bundle(version="0.1.5", cpu=0x0100000C, mode=0o755):
+        plugin = "mesh-talk.app/Contents/PlugIns/MeshTalkTile.docktileplugin/Contents/"
+        identifier = "com.mesh-talk.desktop"
+        def png(side):
+            def chunk(kind, data):
+                return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+            raw = (b"\0" + b"\x11\x22\x33\xff" * side) * side
+            return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 6, 0, 0, 0))
+                    + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+        launcher = b"".join(kind + (len(image) + 8).to_bytes(4, "big") + image
+                            for kind, image in ((b"ic09", png(512)), (b"ic10", png(1024))))
+        launcher = b"icns" + (len(launcher) + 8).to_bytes(4, "big") + launcher
+        def bundle(version="0.1.5", cpu=0x0100000C, mode=0o755, missing=None, linked_parent=False):
             result = io.BytesIO()
             with tarfile.open(fileobj=result, mode="w:gz") as archive:
-                for name, data, permissions in (
-                    ("mesh-talk.app/Contents/Info.plist", plistlib.dumps({"CFBundleShortVersionString": version, "CFBundleExecutable": "mesh-talk"}), 0o644),
+                if linked_parent:
+                    parent = plugin + "Resources"
+                    if linked_parent == "dot":
+                        parent = parent.replace("/Contents/Resources", "/Contents/./Resources")
+                    elif linked_parent == "double":
+                        parent = parent.replace("/Contents/Resources", "/Contents//Resources")
+                    link = tarfile.TarInfo(parent)
+                    link.type = tarfile.SYMTYPE
+                    link.linkname = "/tmp/foreign-artwork"
+                    archive.addfile(link)
+                records = [
+                    ("mesh-talk.app/Contents/Info.plist", plistlib.dumps({"CFBundleShortVersionString": version, "CFBundleVersion": version, "CFBundleExecutable": "mesh-talk", "CFBundleIconFile": "icon.icns", "CFBundleIdentifier": identifier, "NSDockTilePlugIn": "MeshTalkTile.docktileplugin"}), 0o644),
+                    ("mesh-talk.app/Contents/Resources/icon.icns", launcher, 0o644),
                     ("mesh-talk.app/Contents/MacOS/mesh-talk", b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), mode),
-                ):
+                    (plugin + "Info.plist", plistlib.dumps({"CFBundleIdentifier": identifier + ".tile", "MeshTalkHostIdentifier": identifier, "CFBundleVersion": version, "CFBundlePackageType": "BNDL", "NSPrincipalClass": "MeshTalkTile", "CFBundleExecutable": "MeshTalkTile"}), 0o644),
+                    (plugin + "MacOS/MeshTalkTile", b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), 0o755),
+                    (plugin + "_CodeSignature/CodeResources", b"signature fixture", 0o644),
+                ]
+                for preset in ("classic", "glacier", "aurora", "graphite"):
+                    records.append((plugin + f"Resources/{preset}.png", png(512), 0o644))
+                for name, data, permissions in records:
+                    if name == missing:
+                        continue
                     member = tarfile.TarInfo(name)
                     member.size = len(data)
                     member.mode = permissions
@@ -241,6 +276,13 @@ class ReleaseAssetsTests(unittest.TestCase):
             result.seek(0)
             return result
         self.assertIn("macho", mac_updater_metadata(bundle(), "0.1.5", "macos_arm64"))
+        self.assertIn("iconKit", mac_updater_metadata(bundle(), "0.1.5", "macos_arm64"))
+        for alias in (True, "dot", "double"):
+            with self.subTest(linked_parent=alias), self.assertRaises(ValueError):
+                mac_updater_metadata(bundle(linked_parent=alias), "0.1.5", "macos_arm64")
+        for missing in (plugin + "MacOS/MeshTalkTile", plugin + "Resources/glacier.png", plugin + "_CodeSignature/CodeResources"):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                mac_updater_metadata(bundle(missing=missing), "0.1.5", "macos_arm64")
         for source in (bundle(version="0.1.4"), bundle(cpu=0x01000007), bundle(mode=0o644)):
             with self.assertRaises(ValueError):
                 mac_updater_metadata(source, "0.1.5", "macos_arm64")

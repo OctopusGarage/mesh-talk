@@ -399,9 +399,9 @@ choose **Apply to desktop shortcut** to create or update the Mesh Talk custom
 shortcut, including after restoring the default. Open that shortcut to launch
 Mesh Talk. Application bundles and the system tray keep their bundled icons.
 
-### Built-in defaults in the macOS preview
+### Built-in defaults on macOS
 
-The offline preview adds **Classic**, **Glacier**, **Aurora** and **Graphite** under **Default app icon**.
+Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacier**, **Aurora** and **Graphite** under **Default app icon**.
 Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
 The desktop app atomically saves the preset in its existing
 `default-app-icon.json` and posts a distributed notification. The signed
@@ -415,22 +415,34 @@ normal theme restore at startup also reapplies it alongside the tray artwork. Tr
 artwork continue to use their existing theme owner. The plug-in performs no
 work on an idle timer. Earlier preview selections use the same preference.
 
-Build a plain Tauri development app bundle with the current frontend, then run
-`python3 src-tauri/macos/default-icons/package.py PATH/TO/mesh-talk.app OUTPUT/mesh-talk.app`
-on macOS with Xcode command-line tools and `rsvg-convert`. Use a new output path.
-The packager compiles the plug-in for the host executable's architectures,
-installs the artwork, signs the nested plug-in and app, and verifies the result.
-Runtime switches leave the installed bundle read-only. The arm64 preview ZIP
-measured 24,902,620 bytes against 24,610,769 bytes for the same plain app.
-The respective installed sizes were 69,079,765 and 68,687,103 bytes. These
-measurements cover a local preview; release installer validation is separate.
+The standard Tauri `beforeBundleCommand` prepares the four images, launcher icon
+and architecture-matched Dock plug-in through the existing icon packager. Tauri
+copies the prepared files into `Contents` before sealing the app or creating its
+DMG and updater payload. Local source builds need Python 3.9 or newer, Xcode
+command-line tools and `rsvg-convert` (`brew install librsvg`). The shared Stable
+and Nightly workflow installs that renderer. Windows and Linux skip preparation.
+No extra packaging command or user download is required.
+
+Nested signing uses the configured Tauri identity, including the existing Apple
+certificate environment inputs; temporary signing keychains are removed without
+logging passwords. App signing, updater signing and notarization retain their existing owners. Missing resources, mismatched
+metadata/architecture or invalid nested signatures fail package verification.
+The native collector checks the app inside the DMG and updater; portable release
+acceptance additionally compares the launcher and complete signed kit byte identity
+between those roles. Runtime switches leave installed bundle resources read-only.
+
+The packager's two-path command remains available for disposable native fixtures;
+it uses the same generator and deliberately applies a development signature.
+It is not a required installation step. Package-size comparison follows the
+[manual package budget](updates.md#manual-package-size-budgets).
 
 Run `python3 src-tauri/macos/default-icons/verify.py` on macOS 15. Its disposable
 bundle exercises preference restoration and all four redraws in Apple's Dock
 plug-in host. On macOS 15.4.1 the four host callbacks completed in 5–7 ms in
 one warm run. Visible Launchpad pixels, the active app's custom Dock image and
-notifications require separate visual acceptance. Stable and Nightly use their
-existing packaging.
+notifications require separate visual acceptance. Standard packaged app, DMG and
+updater checks are also required; the host fixture does not establish actual
+installer or visible Launchpad behavior.
 
 ## Desktop app icon libraries
 

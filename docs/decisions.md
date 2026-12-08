@@ -447,11 +447,23 @@ only to the in-app sidebar heading.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
-The macOS default-icon preview keeps its preset separate from imported themes.
+The macOS default-icon selection keeps its preset separate from imported themes.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
 redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
 custom theme owner. Verify host redraw and visible Launchpad pixels separately.
 See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+
+## Include the offline icon kit in every macOS package
+
+Treat built-in icon selection as part of the default macOS app, including local
+source builds, Stable, Nightly and automatic updates. The existing icon generator
+runs through Tauri's common pre-bundle hook; nested code is signed with the effective
+identity before Tauri seals the host and creates native artifacts. Missing kits
+fail acceptance instead of producing an app that silently hides the controls.
+Native verification owns signatures, architecture and complete resources; portable
+release acceptance binds the launcher and complete kit between DMG and updater.
+Keep visual Dock/Launchpad evidence separate from package structure. See
+[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 ## Share renderer refresh scheduling within each WebView
 

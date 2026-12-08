@@ -3068,7 +3068,13 @@ real development launch and package generation remain separate acceptance eviden
 For native installation, verify the final user-facing launcher entry, bundle
 identity and icon after replacement; a directly launched binary can hide stale
 shortcuts or duplicate legacy identities. Structural signature validity also
-does not establish entitlement authorization at process launch. The
+does not establish entitlement authorization at process launch. A feature whose
+availability depends on bundled native resources must be exercised through the
+standard packaging entry point. A separately assembled fixture can pass while
+ordinary downloads omit the feature. The [macOS icon owner](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos)
+requires the common Tauri hook, complete launcher/plug-in resources and matching
+native/updater kit identity; `macos-icon-package.test.mjs` and the release asset
+fixtures reject signed hosts that omit the kit. The
 [macOS installation owner](../specifications/deployment_guide.md#installing-and-verifying-the-macos-app) requires
 recoverable replacement, actual installed launch and package comparison. Repair
 only qualified stale records while preserving unrelated launcher data and layout;

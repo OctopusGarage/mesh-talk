@@ -214,7 +214,12 @@ checksumming and signing the ZIP. It verifies the converted image and keeps
 it only when smaller. The ARM64 installer requires Apple silicon, which
 supports this disk-image format. Intel macOS uses UDBZ (bzip2) for older macOS installations, with the same
 verification and smaller-image selection. The updater payload is collected separately;
-the release verifier still checks that its executable matches the manual DMG.
+the release verifier checks that its executable, launcher artwork and complete
+signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
+includes the macOS kit before either role is created; native collection rejects
+missing images, declaration/version/architecture mismatches and invalid nested
+signatures. The kit adds no updater authority, runtime download or idle work. See
+[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
