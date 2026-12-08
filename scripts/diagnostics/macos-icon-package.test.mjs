@@ -38,5 +38,5 @@ test("macOS Health installs the icon renderer before exercising real packaging",
   const install = steps.findIndex(step => step.includes("brew install librsvg"));
   const diagnostics = steps.findIndex(step => step.includes("scripts/diagnostics/*.test.mjs"));
   assert.ok(install >= 0 && diagnostics > install);
-  assert.match(steps[install], /if: .*steps\.scope\.outputs\.full == 'true' && runner\.os == 'macOS'/);
+  assert.match(steps[install], /if: .*steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && runner\.os == 'macOS'/);
 });
