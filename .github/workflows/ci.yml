@@ -66,6 +66,59 @@ jobs:
           REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
         run: node scripts/ci/verified-main-results.mjs ci
 
+  verified-workspace:
+    needs: [scope]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && needs.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      linux_source: ${{ steps.linux_coverage.outcome == 'success' && steps.rust_evidence.outputs.linux || '' }}
+      windows_source: ${{ steps.windows_coverage.outcome == 'success' && steps.rust_evidence.outputs.windows || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: rust_evidence
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
+        run: node scripts/ci/verified-rust-coverage.mjs
+      - name: Publish verified Linux coverage on the main commit
+        id: linux_coverage
+        timeout-minutes: 3
+        if: steps.rust_evidence.outcome == 'success' && steps.rust_evidence.outputs.linux != ''
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          disable_search: true
+          files: ${{ runner.temp }}/verified-linux-coverage/linux-0.lcov,${{ runner.temp }}/verified-linux-coverage/linux-1.lcov,${{ runner.temp }}/verified-linux-coverage/linux-2.lcov
+          name: verified-linux-workspace-${{ github.run_attempt }}
+          fail_ci_if_error: true
+      - name: Publish verified Windows coverage on the main commit
+        id: windows_coverage
+        timeout-minutes: 3
+        if: steps.rust_evidence.outcome == 'success' && steps.rust_evidence.outputs.windows != ''
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          disable_search: true
+          files: ${{ runner.temp }}/verified-windows-coverage/windows-1.lcov,${{ runner.temp }}/verified-windows-coverage/windows-2.lcov,${{ runner.temp }}/verified-windows-coverage/windows-3.lcov,${{ runner.temp }}/verified-windows-coverage/windows-4.lcov,${{ runner.temp }}/verified-windows-coverage/windows-5.lcov,${{ runner.temp }}/verified-windows-coverage/windows-6.lcov,${{ runner.temp }}/verified-windows-coverage/windows-7.lcov,${{ runner.temp }}/verified-windows-coverage/windows-8.lcov
+          name: verified-windows-workspace-${{ github.run_attempt }}
+          fail_ci_if_error: true
+
+
   dependencies:
     needs: [scope]
     if: needs.scope.outputs.profile == 'help' || needs.scope.outputs.profile == 'frontend'
@@ -76,7 +129,7 @@ jobs:
   checks:
     name: Linux native archive producer
     if: ${{ !cancelled() }}
-    needs: [scope]
+    needs: [scope, verified-workspace]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -111,7 +164,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Verify Foundation registry pins and lock sources
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: python3 scripts/ci/foundation-consumer.py
 
       - name: Prepare hosted Linux build storage
@@ -176,14 +229,14 @@ jobs:
           npm ci --prefix frontend
 
       - name: Install cargo-llvm-cov and cargo-nextest
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.150
           fallback: none
 
       - name: Verify coverage accumulation with the actual tool
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         # These fixtures launch real Cargo/rustc processes and share this job's
         # package cache. Give each compiler contract exclusive execution.
         run: node --test --test-concurrency=1 scripts/ci/backend-coverage.test.mjs scripts/ci/native-host-coverage.test.mjs scripts/ci/rust-profile.test.mjs scripts/ci/linux-crash-diagnostics.test.mjs scripts/ci/linux-workspace-cli.test.mjs
@@ -204,13 +257,13 @@ jobs:
         run: npm run build
 
       - name: Check built JavaScript for macOS 12 WKWebView
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: frontend
         run: npm run check:build-syntax
 
       # Keep native lint, production builds and complete tests on every OS.
       - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: src-tauri
         run: cargo clippy --workspace --all-targets -- -D warnings
 
@@ -267,16 +320,16 @@ jobs:
           if-no-files-found: error
 
       - name: Workspace doctests (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: cargo test --workspace --doc --locked
 
       - name: Produce sealed Linux workspace archive
         id: archive
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: bash scripts/ci/linux-workspace.sh produce "$RUNNER_TEMP/linux-workspace-archive" --github-output
       - name: Stage pinned Linux validation tools
         id: stage_validation_tools
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: |
           printf 'producer_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -289,7 +342,7 @@ jobs:
           printf 'manifest_sha=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
       - name: Preserve pinned Linux validation tools
         id: validation_tools
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: linux-validation-tools-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -298,7 +351,7 @@ jobs:
           if-no-files-found: error
       - name: Preserve Linux binary archive
         id: linux_binaries
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: linux-workspace-binaries-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -308,7 +361,7 @@ jobs:
           if-no-files-found: error
       - name: Preserve Linux archive metadata
         id: linux_metadata
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: linux-workspace-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -337,8 +390,8 @@ jobs:
 
   linux-default-tests:
     name: Linux default tests (${{ matrix.shard }}/2)
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.checks.result == 'success' }}
-    needs: [scope, checks]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && needs.checks.result == 'success' }}
+    needs: [scope, verified-workspace, checks]
     strategy:
       fail-fast: false
       matrix:
@@ -361,8 +414,8 @@ jobs:
 
   linux-ignored-tests:
     name: Linux ignored acceptance
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.checks.result == 'success' }}
-    needs: [scope, checks]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && needs.checks.result == 'success' }}
+    needs: [scope, verified-workspace, checks]
     uses: ./.github/workflows/linux-workspace-consumer.yml
     with:
       kind: ignored
@@ -382,7 +435,7 @@ jobs:
   checks-linux:
     name: checks (ubuntu-latest)
     if: ${{ !cancelled() }}
-    needs: [scope, dependencies, checks, linux-default-tests, linux-ignored-tests]
+    needs: [scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests]
     permissions:
       contents: read
       actions: read
@@ -421,8 +474,20 @@ jobs:
           run_command: empty-upload
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
+      - name: Accept verified Linux execution with the current resource build
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}
+        env:
+          SOURCE: ${{ needs.verified-workspace.outputs.linux_source }}
+          PRODUCER_RESULT: ${{ needs.checks.result }}
+          DEFAULT_RESULT: ${{ needs.linux-default-tests.result }}
+          IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
+        run: |
+          test "$PRODUCER_RESULT" = success
+          test "$DEFAULT_RESULT" = skipped
+          test "$IGNORED_RESULT" = skipped
+          printf 'Accepted Linux execution and coverage from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Require every actual Linux lane before collection
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         env:
           METADATA_ID: ${{ needs.checks.outputs.metadataId }}
           PRODUCER_RESULT: ${{ needs.checks.result }}
@@ -434,11 +499,11 @@ jobs:
           test "$CONSUMERS_RESULT" = success
           test "$IGNORED_RESULT" = success
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
           node-version: 22
       - name: Resolve successful Linux execution attempts on partial reruns
-        if: ${{ steps.scope.outputs.full == 'true' && github.run_attempt != '1' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && github.run_attempt != '1' }}
         env:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_PLATFORM: linux
@@ -456,28 +521,28 @@ jobs:
           done
           exit 1
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
           artifact-ids: ${{ needs.checks.outputs.metadataId }}
           merge-multiple: true
           path: ${{ runner.temp }}/linux-workspace-metadata
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
           name: linux-default-results-1-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_LINUX_SHARD_1_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/linux-default-results-1
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
           name: linux-default-results-2-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_LINUX_SHARD_2_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/linux-default-results-2
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
           name: backend-core-ubuntu-24.04-${{ env.MESH_LINUX_IGNORED_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/backend-eval-results
       - name: Collect exact Linux default and ignored execution
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         env:
           MESH_LINUX_PRODUCER_RESULT: ${{ needs.checks.result }}
           MESH_LINUX_CONSUMERS_RESULT: ${{ needs.linux-default-tests.result }}
@@ -486,7 +551,7 @@ jobs:
           ARCHIVE_SHA: ${{ needs.checks.outputs.archiveSha256 }}
         run: node scripts/evals/backend-runner.mjs --collect-linux "$RUNNER_TEMP/linux-workspace-metadata" "$RUNNER_TEMP/linux-default-results-1" "$RUNNER_TEMP/linux-default-results-2" "$RUNNER_TEMP/backend-eval-results" "$MANIFEST_SHA" "$ARCHIVE_SHA"
       - name: Upload coverage to Codecov
-        if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
         # Dependabot PRs to dev cannot read the Actions CODECOV_TOKEN secret.
         # Their tests still run; only the unauthenticated upload is skipped.
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -846,9 +911,10 @@ jobs:
 
   windows:
     if: ${{ !cancelled() }}
-    needs: [scope]
+    needs: [scope, verified-workspace]
     uses: ./.github/workflows/windows-workspace.yml
     with:
+      verified_source: ${{ needs.verified-workspace.outputs.windows_source }}
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.scope.result }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}

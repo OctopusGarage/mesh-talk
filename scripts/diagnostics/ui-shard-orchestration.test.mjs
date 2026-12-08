@@ -328,3 +328,22 @@ test("core reuse requires the verified desktop candidate, skipped producers and 
     assert.match(readFileSync(GITHUB_STEP_SUMMARY, "utf8"), /WebKit evidence: pr/);
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test("Linux execution can be skipped only after first-pass coverage was staged for this push", () => {
+  assert.match(job("scope"), /linux_source: .*steps.stage.outcome == 'success' && steps.stage.outputs.artifact-id && steps.desktop.outputs.linux_source/);
+  assert.match(job("linux"), /needs.scope.outputs.linux_source == ''/);
+  assert.match(job("coverage"), /artifact-ids: \$\{\{ needs.scope.outputs.browser_artifact \}\}/);
+  assert.match(job("coverage"), /files: frontend\/coverage\/e2e.lcov/);
+  assert.match(job("reports"), /Link verified candidate reports/);
+  const source = "https://github.com/example/repo/actions/runs/42/attempts/1";
+  const env = { LINUX_SOURCE: source, DESKTOP_SOURCE: source, LINUX: "skipped", DESKTOP: "skipped", WINDOWS: "skipped",
+    COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped",
+    FIREFOX: "success", EXTENDED: "false" };
+  assert.equal(gate("Require complete selected UI matrices", env), 0);
+  for (const change of [{ LINUX_SOURCE: "" }, { DESKTOP_SOURCE: "" }, { DESKTOP_SOURCE: "other" }, { LINUX: "failure" },
+    { LINUX: "success" }, { COVERAGE: "failure" }, { EXTENDED: "true" }]) {
+    assert.notEqual(gate("Require complete selected UI matrices", { ...env, ...change }), 0);
+  }
+  assert.equal(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "success" }), 0);
+  assert.notEqual(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "failure" }), 0);
+});

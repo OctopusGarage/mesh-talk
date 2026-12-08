@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { eligibleAsanInputs, verifyAsanResults } from "./verified-asan-results.mjs";
 import { archivePair, compareMacArchives, finalTailMinutes, runnerImage, shardEvidence } from "./asan-reuse-audit.mjs";
 
 function fixture() {
@@ -88,4 +89,75 @@ test("matched observations cannot promote a PR executable into the main trust do
   assert.equal(row.buildIdentityMatches, false);
   assert.equal(row.sealedArchiveDigestMatches, false);
   assert.equal(row.decision, "fresh-main-build");
+});
+
+test("ASan accepts unrelated application inputs, preserving independent execution on uncertain changes", () => {
+  const files = ["site/locales/en.json", "src-tauri/src/tray.rs", "frontend/e2e/chat.spec.ts", "docs/README.md"]
+    .map(filename => ({ filename, status: "modified" }));
+  assert.ok(eligibleAsanInputs(files));
+  assert.ok(eligibleAsanInputs([".github/workflows/pages.yml", ".github/workflows/e2e-ui.yml",
+    "scripts/diagnostics/ui-shard-orchestration.test.mjs"].map(filename => ({ filename, status: "modified" }))));
+  for (const filename of ["crates/mesh-talk-protocol/src/lib.rs", "crates/mesh-talk-core/src/lib.rs",
+    ".github/workflows/sanitizers.yml", "scripts/ci/asan.mjs", ".cargo/config.toml", "Cargo.lock",
+    ".config/nextest.toml", "src-tauri/Cargo.toml", ".gitleaks.toml", "new-config", "frontend/../Cargo.toml"]) {
+    assert.equal(eligibleAsanInputs([...files, { filename, status: "modified" }]), false, filename);
+    assert.equal(eligibleAsanInputs([{ filename: files[0].filename, status: "renamed", previous_filename: filename }]), false);
+  }
+  assert.equal(eligibleAsanInputs([]), false);
+  assert.equal(eligibleAsanInputs(Array(300).fill(files[0])), false);
+});
+
+function acceptanceFixture() {
+  const f = fixture();
+  f.run.run_attempt = 1;
+  f.run.head_sha = "b".repeat(40);
+  f.files = [{ filename: "site/index.html", status: "modified" }];
+  for (const job of f.jobs) {
+    job.run_id = f.run.id;
+    job.run_attempt = 1;
+    if (!job.steps) {
+      job.steps = ["Prove actual AddressSanitizer instrumentation", "Test serial ASan partition",
+        "Preserve ASan inventory and raw execution evidence"].map(name => ({ name, conclusion: "success" }));
+    }
+  }
+  f.jobs.push({ name: "Build ASan test archive", run_id: f.run.id, run_attempt: 1, conclusion: "success",
+    steps: [{ name: "Compile and seal the ASan core archive once", conclusion: "success" }] });
+  for (const [index, report] of f.artifacts.entries()) {
+    report.name = `asan-${f.candidate}-42-1-shard-${index + 1}`;
+    report.workflow_run = { id: f.run.id, head_sha: f.run.head_sha };
+    report.digest = `sha256:${"c".repeat(64)}`;
+  }
+  f.page = { artifacts: f.artifacts, total_count: f.artifacts.length };
+  f.read = path => { assert.equal(path, "actions/runs/42/artifacts?per_page=100"); return f.page; };
+  return f;
+}
+
+test("post-merge ASan requires the full first-pass union, actual instrumentation and live source-bound reports", async () => {
+  const good = acceptanceFixture();
+  await verifyAsanResults(good, good.read);
+  for (const mutate of [
+    f => f.files.push({ filename: "Cargo.lock", status: "modified" }),
+    f => f.run.run_attempt++,
+    f => f.jobs[0].steps = [],
+    f => f.jobs.pop(),
+    f => f.jobs.splice(1, 1),
+    f => f.jobs.push(f.jobs[2]),
+    f => f.jobs[3].run_attempt++,
+    f => f.jobs[4].steps[0].conclusion = "skipped",
+    f => f.jobs[5].steps[1].conclusion = "failure",
+    f => f.jobs[6].steps[2].conclusion = "cancelled",
+    f => f.jobs[7].run_id++,
+    f => f.artifacts[0].expired = true,
+    f => f.artifacts[1].size_in_bytes = 0,
+    f => f.artifacts[2].digest = "",
+    f => f.artifacts[3].workflow_run.head_sha = f.candidate,
+    f => f.artifacts[4].workflow_run.id++,
+    f => f.artifacts[5].name += "-stale",
+    f => f.artifacts[6] = f.artifacts[7],
+    f => f.page.total_count++,
+  ]) {
+    const f = acceptanceFixture();
+    mutate(f);
+    await assert.rejects(verifyAsanResults(f, f.read));
+  }
 });

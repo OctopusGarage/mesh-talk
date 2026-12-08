@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isProseChange, parseRawDiff } from "./docs-scope.mjs";
 
-// Keep an independent main run for changes outside the renderer and ordinary
+// Keep an independent main run for changes outside the excluded desktop Host, renderer and ordinary
 // prose. In particular, first-pass Rust acceptance has diverged on identical trees.
 export function eligibleMacosInputs(before, after, cwd = process.cwd()) {
   if (![before, after].every(sha => typeof sha === "string" && /^[a-f0-9]{40}$/u.test(sha))) return false;
@@ -24,6 +24,7 @@ export function eligibleMacosDiff(raw) {
     record.newMode === "100644" &&
     ((record.status === "M" && record.oldMode === "100644") || (record.status === "A" && record.oldMode === "000000")) &&
     ((record.status === "M" && unrelatedWorkflowFiles.has(record.path)) ||
+    /^src-tauri\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.rs$/u.test(record.path) ||
     /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(record.path)) &&
     !/[\r\n]/u.test(record.path)
   ));

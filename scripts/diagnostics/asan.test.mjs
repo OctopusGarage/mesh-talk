@@ -128,7 +128,7 @@ test("ASan workflow retains required name as strict full-union check with one ar
   const diagnostics = workflow.split(/^      - /mu).find(step => step.startsWith("name: Preserve ASan build diagnostics\n"));
   assert.match(diagnostics, /uses: actions\/upload-artifact@/u);
   assert.match(diagnostics, /name: asan-build-diagnostics-/u);
-  const acceptance = [storage, diagnostics].reduce((source, step) => source.replace(step, step.replace(/^        continue-on-error: true\n/mu, "")), workflow);
+  const acceptance = [storage, diagnostics].reduce((source, step) => source.replace(step, step.replace(/^        continue-on-error: true\n/mu, "")), workflow.slice(workflow.indexOf("  cohort:\n")));
   assert.doesNotMatch(acceptance, /continue-on-error|timeout-minutes|--exclude|--skip/u);
   const config = readFileSync(new URL("../../.config/nextest-asan.toml", import.meta.url), "utf8");
   assert.equal(config.match(/^nextest-version = "([^"]+)"$/mu)?.[1], versions.nextest);
@@ -136,6 +136,24 @@ test("ASan workflow retains required name as strict full-union check with one ar
   assert.doesNotMatch(config, /terminate-after|overrides|default-filter/u);
 });
 
+
+test("only a verified main push skips ASan producers while the named main collector still executes", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
+  const selector = workflow.slice(workflow.indexOf("  scope:\n"), workflow.indexOf("  cohort:\n"));
+  for (const condition of ["github.event_name == 'push'", "github.ref == 'refs/heads/main'",
+    "!github.event.forced", "!github.event.created", "steps.scope.outputs.full == 'true'",
+    "vars.MAIN_CI_REUSE != 'off'"]) assert.ok(selector.includes(condition));
+  assert.ok(selector.includes("steps.evidence.outcome == 'success' && steps.evidence.outputs.source || ''"));
+  assert.equal(workflow.match(/if: needs.scope.outputs.full == 'true' && needs.scope.outputs.source == ''/gu)?.length, 2);
+  const gate = workflow.slice(workflow.indexOf("  asan:\n"), workflow.indexOf("  reuse-audit:\n"));
+  assert.ok(gate.includes("if: ${{ !cancelled() }}"));
+  assert.ok(gate.indexOf("asan.mjs verify") < gate.indexOf("Verified asan for PR"));
+  assert.ok(gate.includes("github.event_name == 'pull_request' && env.VERIFIED_SOURCE == ''"));
+  assert.ok(gate.includes('test "$(git rev-parse HEAD)" = "$GITHUB_SHA"'));
+  for (const variable of ["MESH_ASAN_BUILD_RESULT", "MESH_ASAN_SHARDS_RESULT"]) {
+    assert.ok(gate.includes(`test "$${variable}" = skipped`));
+  }
+});
 
 const smokeNames = ["smoke-clean.jsonl", "smoke-clean.log", "smoke-intentional_asan_error.jsonl", "smoke-intentional_asan_error.log"];
 function smokeFixture(directory) {

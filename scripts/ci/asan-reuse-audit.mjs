@@ -83,6 +83,17 @@ function observe(mainSha) {
   assert.deepEqual(candidate.parents.map(p => p.sha), [main.parents[0].sha, pr.head.sha]);
   assert.equal(candidate.tree.sha, main.tree.sha, "different tested tree");
   const first = push.run_attempt === 1 ? push : api(`actions/runs/${push.id}/attempts/1`);
+  const firstJobs = complete(api(`actions/runs/${push.id}/attempts/1/jobs?per_page=100`), "jobs");
+  const latestJobs = push.run_attempt === 1 ? firstJobs :
+    complete(api(`actions/runs/${push.id}/jobs?filter=latest&per_page=100`), "jobs");
+  for (const jobs of [firstJobs, latestJobs]) {
+    assert.ok(jobs.some(j => j.name === "Build ASan test archive" &&
+      ["success", "failure", "cancelled", "in_progress"].includes(j.conclusion ?? j.status)),
+      "no independent main ASan producer for comparison");
+    assert.ok(!jobs.some(j => j.name === "ASan + LeakSanitizer (core)" && j.steps.some(
+      step => step.name === "Accept verified PR sanitizer results" && step.conclusion === "success")),
+      "main accepted PR evidence without an independent ASan result");
+  }
   return { pr: pr.number, candidate: evidence.candidate, prAttempt: run.run_attempt,
     prFirstConclusion: run.run_attempt === 1 ? run.conclusion : api(`actions/runs/${run.id}/attempts/1`).conclusion,
     prShardRunnerMinutes: evidence.shardRunnerMinutes, mainFirstConclusion: first.conclusion,

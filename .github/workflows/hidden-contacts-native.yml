@@ -3,6 +3,9 @@ name: Native core workflow evaluation
 on:
   workflow_call:
     inputs:
+      verified_sources:
+        type: string
+        default: '{}'
       full:
         type: string
         default: 'true'
@@ -22,7 +25,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-2022, macos-latest]
-    runs-on: ${{ (inputs.full || 'true') == 'true' && matrix.os || 'ubuntu-latest' }}
+    env:
+      VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
+    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.os || 'ubuntu-latest' }}
     # Cold production/driver builds, native scenarios and evidence/cache cleanup
     # share this envelope. Keep the build and scenario watchdogs unchanged.
     timeout-minutes: 60
@@ -35,20 +40,26 @@ jobs:
         with:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
+      - name: Record verified PR native results
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE != '' }}
+        shell: bash
+        run: |
+          test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/main
+          echo "Accepted $VERIFIED_SOURCE for ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Prepare hosted Linux build storage
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         id: runner_storage
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/runner-storage.mjs --prepare | tee "$RUNNER_TEMP/runner-storage.json"
 
       - name: Preserve runner storage measurements
-        if: ${{ steps.scope.outputs.full == 'true' && (always() && steps.runner_storage.outcome == 'success') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (always() && steps.runner_storage.outcome == 'success') }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -58,42 +69,42 @@ jobs:
           retention-days: 14
 
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
       - uses: Swatinem/rust-cache@v2
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Keep compiled dependencies when a scenario fails, not its verdict.
           cache-on-failure: true
       - name: Diagnose multicast on the actual native test runner
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node scripts/diagnostics/native-multicast-probe.mjs
       - name: Route the fixture multicast group locally (macOS runner only)
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'macOS') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'macOS') }}
         run: |
           sudo route -n add -host 224.0.0.167 -interface 127.0.0.1
           node scripts/diagnostics/native-multicast-probe.mjs --require
       - name: Prepare Ubuntu archive source
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
       - name: Linux native webview dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
           sudo apt-get update --error-on=any
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev xvfb openbox dbus-x11 x11-utils xdotool fonts-noto-cjk fonts-noto-color-emoji
       - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         working-directory: frontend
         run: npm ci
       - name: Verify fail-closed evidence validator
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node --test scripts/diagnostics/hidden-contacts-report.test.mjs scripts/diagnostics/png-evidence.test.mjs scripts/diagnostics/native-core-scenarios.test.mjs
       - name: Build source-pinned frontend, production app, CLI and native driver
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node scripts/validation/native-build.mjs
       - name: Run native evaluation (Linux desktop session)
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         env:
           NATIVE_CONTACT_OUTPUT: ${{ runner.temp }}/hidden-contacts-native
           EVAL_SOURCE_SHA: ${{ github.sha }}
@@ -106,13 +117,14 @@ jobs:
             node scripts/diagnostics/hidden-contacts.mjs
           '
       - name: Run native evaluation (Windows and macOS desktop)
-        if: ${{ steps.scope.outputs.full == 'true' && (runner.os != 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os != 'Linux') }}
         env:
           NATIVE_CONTACT_OUTPUT: ${{ runner.temp }}/hidden-contacts-native
           EVAL_SOURCE_SHA: ${{ github.sha }}
         run: node scripts/diagnostics/hidden-contacts.mjs
       - name: Upload native evidence even on failure
-        if: ${{ steps.scope.outputs.full == 'true' && (always()) }}
+        id: evidence
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (always()) }}
         uses: actions/upload-artifact@v7
         with:
           name: native-core-${{ matrix.os }}-${{ github.run_attempt }}
@@ -123,3 +135,8 @@ jobs:
             ${{ runner.temp }}/hidden-contacts-native/*.log
           if-no-files-found: error
           retention-days: 14
+
+      - name: Verified platform artifact ${{ steps.evidence.outputs.artifact-id }} at ${{ steps.evidence.outputs.artifact-digest }}
+        if: steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.evidence.outcome == 'success' && steps.evidence.outputs.artifact-id != '' && steps.evidence.outputs.artifact-digest != ''
+        shell: bash
+        run: echo "PR platform evidence uploaded."

@@ -171,6 +171,7 @@ jobs:
             *) echo 'Invalid Linux cohort' >&2; exit 2 ;;
           esac
       - name: Preserve default execution evidence
+        id: default_results
         if: ${{ steps.scope.outputs.full == 'true' && always() && inputs.kind == 'default' }}
         uses: actions/upload-artifact@v7
         with:
@@ -179,6 +180,7 @@ jobs:
           retention-days: 14
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
       - name: Preserve Linux backend evaluation evidence
+        id: ignored_results
         if: ${{ steps.scope.outputs.full == 'true' && always() && inputs.kind == 'ignored' }}
         uses: actions/upload-artifact@v7
         with:
@@ -187,6 +189,11 @@ jobs:
           path: ${{ runner.temp }}/linux-workspace-results/
           retention-days: 14
           if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
+      - name: Sealed Rust coverage artifact ${{ steps.default_results.outputs.artifact-id || steps.ignored_results.outputs.artifact-id }}
+        if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        env:
+          ARTIFACT_ID: ${{ steps.default_results.outputs.artifact-id || steps.ignored_results.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - name: Collect Linux native crash evidence and retire its storage
         if: ${{ steps.scope.outputs.full == 'true' && always() }}
         run: node scripts/ci/linux-crash-diagnostics.mjs collect
