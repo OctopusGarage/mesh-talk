@@ -26,12 +26,16 @@ import glacier from "@/assets/default-icons/glacier.png";
 
 import aurora from "@/assets/default-icons/aurora.png";
 import graphite from "@/assets/default-icons/graphite.png";
+import sorbet from "@/assets/default-icons/sorbet.png";
+import pearl from "@/assets/default-icons/pearl.png";
 
 const presets = [
   { preset: "classic", icon: classic, label: "settings.defaultIconClassic" },
   { preset: "glacier", icon: glacier, label: "settings.defaultIconGlacier" },
   { preset: "aurora", icon: aurora, label: "settings.defaultIconAurora" },
   { preset: "graphite", icon: graphite, label: "settings.defaultIconGraphite" },
+  { preset: "sorbet", icon: sorbet, label: "settings.defaultIconSorbet" },
+  { preset: "pearl", icon: pearl, label: "settings.defaultIconPearl" },
 ] as const;
 
 const MAX_BYTES = 4 * 1024 * 1024;

@@ -11,7 +11,8 @@ export interface IconTheme {
   window?: string;
 }
 
-export type DefaultPreset = "classic" | "glacier" | "aurora" | "graphite";
+export type DefaultPreset =
+  "classic" | "glacier" | "aurora" | "graphite" | "sorbet" | "pearl";
 
 export interface IconPresentation {
   defaultPreset?: DefaultPreset;

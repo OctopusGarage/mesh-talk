@@ -33,16 +33,17 @@ def architectures(target):
 
 def generate(contents, work, archs, identifier, version, minimum="10.13", *, test=False):
     (contents / "Resources").mkdir(parents=True, exist_ok=True)
-    # All four visible tiles occupy 416/512 of the system icon canvas.
-    # Glacier already has an 8-unit inset on each edge of its source SVG.
     art = Path(__file__).resolve()
-    classic_png = (art.parents[2] / "icons/icon.png").read_bytes()
-    classic_svg = work / "classic.svg"
-    classic_svg.write_text(
-        '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
-        'width="1024" height="1024"><image width="1024" height="1024" '
-        'xlink:href="data:image/png;base64,' + base64.b64encode(classic_png).decode("ascii") + '"/></svg>'
-    )
+
+    def raster_source(png):
+        wrapper = work / (png.stem + ".svg")
+        wrapper.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+            'width="1024" height="1024"><image width="1024" height="1024" '
+            'xlink:href="data:image/png;base64,' + base64.b64encode(png.read_bytes()).decode("ascii") + '"/></svg>'
+        )
+        return wrapper
+
     plugin = contents / "PlugIns/MeshTalkTile.docktileplugin"
     binary = plugin / "Contents/MacOS/MeshTalkTile"
     binary.parent.mkdir(parents=True)
@@ -57,8 +58,13 @@ def generate(contents, work, archs, identifier, version, minimum="10.13", *, tes
         flags.append("-DMESH_TILE_TEST")
     run("clang", *flags, "-mmacosx-version-min=" + minimum,
         "-fobjc-arc", "-framework", "AppKit", "-bundle", art.with_name("MeshTalkTile.m"), "-o", binary)
-    for preset in ("classic", "glacier", "aurora", "graphite"):
-        artwork = classic_svg if preset == "classic" else art.with_name(f"{preset}.svg")
+    for preset in ("classic", "glacier", "aurora", "graphite", "sorbet", "pearl"):
+        if preset == "classic":
+            artwork = raster_source(art.parents[2] / "icons/icon.png")
+        elif preset in ("glacier", "aurora"):
+            artwork = art.with_name(f"{preset}.svg")
+        else:
+            artwork = raster_source(art.with_name(f"{preset}.png"))
         visible_units = 512 if preset == "classic" else 496
         def render(pixels, output):
             extent = pixels * 416 / visible_units

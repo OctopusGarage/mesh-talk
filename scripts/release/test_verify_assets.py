@@ -264,7 +264,7 @@ class ReleaseAssetsTests(unittest.TestCase):
                     (plugin + "MacOS/MeshTalkTile", b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), 0o755),
                     (plugin + "_CodeSignature/CodeResources", b"signature fixture", 0o644),
                 ]
-                for preset in ("classic", "glacier", "aurora", "graphite"):
+                for preset in ("classic", "glacier", "aurora", "graphite", "sorbet", "pearl"):
                     records.append((plugin + f"Resources/{preset}.png", png(512), 0o644))
                 for name, data, permissions in records:
                     if name == missing:

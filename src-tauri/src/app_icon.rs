@@ -355,6 +355,12 @@ mod desktop {
                 Preset::Aurora => {
                     include_bytes!("../../frontend/src/assets/default-icons/aurora.png")
                 }
+                Preset::Sorbet => {
+                    include_bytes!("../../frontend/src/assets/default-icons/sorbet.png")
+                }
+                Preset::Pearl => {
+                    include_bytes!("../../frontend/src/assets/default-icons/pearl.png")
+                }
                 Preset::Graphite => {
                     include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
                 }
@@ -633,6 +639,22 @@ mod desktop {
                     "glacier",
                     Some(
                         include_bytes!("../../frontend/src/assets/default-icons/glacier.png")
+                            .as_slice(),
+                    ),
+                ),
+                (
+                    Preset::Sorbet,
+                    "sorbet",
+                    Some(
+                        include_bytes!("../../frontend/src/assets/default-icons/sorbet.png")
+                            .as_slice(),
+                    ),
+                ),
+                (
+                    Preset::Pearl,
+                    "pearl",
+                    Some(
+                        include_bytes!("../../frontend/src/assets/default-icons/pearl.png")
                             .as_slice(),
                     ),
                 ),

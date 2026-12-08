@@ -7,7 +7,7 @@ import zlib
 
 
 PLUGIN = "MeshTalkTile.docktileplugin"
-PRESETS = ("classic", "glacier", "aurora", "graphite")
+PRESETS = ("classic", "glacier", "aurora", "graphite", "sorbet", "pearl")
 PREFIX = f"Contents/PlugIns/{PLUGIN}/Contents/"
 ICON_FILES = ("Contents/Resources/icon.icns", *(PREFIX + name for name in (
     "Info.plist", "MacOS/MeshTalkTile", "_CodeSignature/CodeResources",

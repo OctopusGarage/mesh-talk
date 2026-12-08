@@ -282,7 +282,7 @@ it("cancels the selected icon download on Back and shows the refreshed empty cat
   }
 });
 
-it.each(["Glacier", "Aurora", "Graphite"])(
+it.each(["Glacier", "Aurora", "Graphite", "Sorbet", "Pearl"])(
   "selects %s without overwriting an active custom theme",
   async (label) => {
     const preset = label.toLowerCase();

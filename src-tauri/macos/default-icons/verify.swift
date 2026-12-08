@@ -34,7 +34,7 @@ open.arguments = ["-g", bundle.path]
 try open.run()
 open.waitUntilExit()
 try waitForDraw("aurora", timeout: 25)
-for preset in ["graphite", "classic", "glacier", "aurora"] {
+for preset in ["graphite", "classic", "glacier", "aurora", "sorbet", "pearl"] {
     drawn = nil
     let start = ProcessInfo.processInfo.systemUptime
     try save(preset)

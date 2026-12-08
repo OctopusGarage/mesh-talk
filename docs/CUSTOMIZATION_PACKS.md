@@ -401,7 +401,7 @@ Mesh Talk. Application bundles and the system tray keep their bundled icons.
 
 ### Built-in defaults on macOS
 
-Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacier**, **Aurora** and **Graphite** under **Default app icon**.
+Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacier**, **Aurora**, **Obsidian**, **Sorbet** and **Pearl** under **Default app icon**.
 Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
 The desktop app atomically saves the preset in its existing
 `default-app-icon.json` and posts a distributed notification. The signed
@@ -415,7 +415,8 @@ normal theme restore at startup also reapplies it alongside the tray artwork. Tr
 artwork continue to use their existing theme owner. The plug-in performs no
 work on an idle timer. Earlier preview selections use the same preference.
 
-The standard Tauri `beforeBundleCommand` prepares the four images, launcher icon
+Obsidian retains the stored Graphite identifier so existing selections carry forward.
+The standard Tauri `beforeBundleCommand` prepares the six images, launcher icon
 and architecture-matched Dock plug-in through the existing icon packager. Tauri
 copies the prepared files into `Contents` before sealing the app or creating its
 DMG and updater payload. Local source builds need Python 3.9 or newer, Xcode
@@ -437,7 +438,7 @@ It is not a required installation step. Package-size comparison follows the
 [manual package budget](updates.md#manual-package-size-budgets).
 
 Run `python3 src-tauri/macos/default-icons/verify.py` on macOS 15. Its disposable
-bundle exercises preference restoration and all four redraws in Apple's Dock
+bundle exercises preference restoration and preset redraws in Apple's Dock
 plug-in host. On macOS 15.4.1 the four host callbacks completed in 5–7 ms in
 one warm run. Visible Launchpad pixels, the active app's custom Dock image and
 notifications require separate visual acceptance. Standard packaged app, DMG and
