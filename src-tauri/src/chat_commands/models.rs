@@ -284,6 +284,70 @@ mod tests {
     use super::*;
     use mesh_talk_core::channel::HistoryPolicy;
     #[test]
+    fn account_history_projects_call_outcomes_in_time_order_and_respects_bounds() {
+        use mesh_talk_core::{
+            identity::{account::Account, device::DeviceIdentity},
+            node::{AccountDocumentKey, Node},
+        };
+        let root = tempfile::tempdir().unwrap();
+        let node = Node::open_with_account(
+            DeviceIdentity::generate(),
+            Account::generate(),
+            Default::default(),
+            tokio::sync::mpsc::unbounded_channel().0,
+            tokio::sync::mpsc::unbounded_channel().0,
+            tokio::sync::mpsc::unbounded_channel().0,
+            &root.path().join("messages.log"),
+            &root.path().join("sent.log"),
+            "pw",
+        )
+        .unwrap();
+        let peer = "a".repeat(32);
+        for (started_ms, call_id, outcome, seconds) in [
+            (10, "z-old", "failed", None),
+            (20, "a-connected", "completed", Some(8)),
+            (21, "a-connected", "failed", None),
+            (30, "middle", "interrupted", Some(3)),
+            (40, "latest", "interrupted", None),
+        ] {
+            let payload = serde_json::json!({
+                "outgoing": true, "video": false, "outcome": outcome, "seconds": seconds
+            });
+            node.put_account_document_if(
+                AccountDocumentKey::CallHistory {
+                    floor: None,
+                    peer_account: peer.clone(),
+                    started_ms,
+                    call_id: call_id.into(),
+                },
+                serde_json::to_vec(&payload).unwrap(),
+                None,
+                |commit| commit(),
+            )
+            .unwrap();
+        }
+        let rows = HistoryItem::account_history(&node, &peer, 500, None).unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.wall_clock).collect::<Vec<_>>(),
+            [10, 20, 30, 40]
+        );
+        let row = serde_json::to_value(&rows[1]).unwrap();
+        assert_eq!(row["call"]["call_id"], "a-connected");
+        assert_eq!(row["call"]["outcome"], "completed");
+        assert_eq!(row["call"]["seconds"], 8);
+        assert_eq!(row["from_me"], true);
+        assert_eq!(row["who"], peer);
+        let latest = HistoryItem::account_history(&node, &peer, 1, Some(30)).unwrap();
+        assert_eq!(latest.len(), 1);
+        assert_eq!(latest[0].wall_clock, 40);
+        assert!(
+            HistoryItem::account_history(&node, &peer, 500, Some(41))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn membership_metadata_serializes_each_history_policy() {
         for (policy, expected) in [
             (HistoryPolicy::Off, "off"),
