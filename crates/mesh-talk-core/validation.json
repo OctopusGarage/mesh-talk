@@ -110,6 +110,7 @@
             "account_reaction_aggregates_on_the_peer_account",
             "own_account_reactions_survive_restart_and_removal",
             "rejected_reaction_append_does_not_create_durable_projection",
+            "sender_can_recall_pending_ordinary_attachment",
             "account_recall_over_the_wire_tombstones_for_the_receiver",
             "recall_account_tombstones_own_message_and_enforces_window",
             "sibling_recalls_imported_account_message_without_original_device_sentlog"
@@ -206,6 +207,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "channel_reactions_are_visible_to_members",
+            "ordinary_group_file_recall_retires_the_manifest",
             "channel_recall_by_member_is_visible_and_survives_removal",
             "rejected_channel_recall_append_does_not_create_tombstone"
           ]

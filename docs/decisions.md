@@ -592,3 +592,9 @@ localized or imported library name. The preview follows the visible card's
 lifetime and reuses the selected gallery's image. Keep the catalog metadata-only.
 On narrow screens, wrap library choices and scroll the gallery vertically.
 Library management uses the dialog body and returns to the selected library.
+
+## Recall ordinary file messages
+
+An author can recall a validated attachment within the same two-minute window as
+a text message, including while transfer is pending. Recall identifies the
+message in its conversation. It does not erase copies already saved by recipients.

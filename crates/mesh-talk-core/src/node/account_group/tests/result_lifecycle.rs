@@ -8,6 +8,7 @@ use base64::Engine;
 enum Retirement {
     Expiry,
     Recall,
+    RecallOrdinaryFile,
     Erase,
 }
 
@@ -32,9 +33,14 @@ async fn retired_file_result_is_status_only(retirement: Retirement) {
             id,
             group,
             &path,
-            FileKind::Media,
+            if matches!(retirement, Retirement::RecallOrdinaryFile) {
+                FileKind::File
+            } else {
+                FileKind::Media
+            },
             deadline,
-            Some(MessageProtection::Click),
+            (!matches!(retirement, Retirement::RecallOrdinaryFile))
+                .then_some(MessageProtection::Click),
             |_| {},
             |commit| commit(),
         )
@@ -128,7 +134,7 @@ async fn retired_file_result_is_status_only(retirement: Retirement) {
             Arc::get_mut(&mut source).unwrap().expiry_clock_start =
                 (std::time::Instant::now(), deadline.unwrap() + 1);
         }
-        Retirement::Recall => {
+        Retirement::Recall | Retirement::RecallOrdinaryFile => {
             let recall_id = source
                 .new_account_group_operation_id(&account.account_id())
                 .unwrap();
@@ -288,6 +294,10 @@ async fn expired_file_result_publishes_only_terminal_status_to_fresh_sibling() {
 #[tokio::test]
 async fn recalled_file_result_publishes_only_terminal_status_to_fresh_sibling() {
     retired_file_result_is_status_only(Retirement::Recall).await;
+}
+#[tokio::test]
+async fn ordinary_group_file_recall_retires_the_manifest() {
+    retired_file_result_is_status_only(Retirement::RecallOrdinaryFile).await;
 }
 #[tokio::test]
 async fn erased_file_result_publishes_only_terminal_status_to_fresh_sibling() {

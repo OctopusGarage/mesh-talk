@@ -1436,7 +1436,7 @@ async fn protected_images_require_exact_reveal_and_block_ordinary_bytes_and_expo
         )
         .await
         .unwrap();
-    assert!(node.recall_channel(channel, ordinary_id).await.is_err());
+    node.recall_channel(channel, ordinary_id).await.unwrap();
     let foreign_author = DeviceIdentity::generate();
     let foreign = crate::eventlog::Event::new(
         &foreign_author,
