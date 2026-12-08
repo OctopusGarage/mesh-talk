@@ -111,6 +111,7 @@
             "own_account_reactions_survive_restart_and_removal",
             "rejected_reaction_append_does_not_create_durable_projection",
             "sender_can_recall_pending_ordinary_attachment",
+            "account_sync_sibling_recalls_imported_protected_saved_card",
             "account_recall_over_the_wire_tombstones_for_the_receiver",
             "recall_account_tombstones_own_message_and_enforces_window",
             "sibling_recalls_imported_account_message_without_original_device_sentlog"
