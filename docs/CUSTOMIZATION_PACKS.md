@@ -459,9 +459,9 @@ uses the default Mesh-Talk heading.
 
 Each new theme can independently supply desktop, tray, brand and window
 artwork. A missing field restores that surface to its default. When tray
-customization is enabled, Windows scales down the window, desktop or brand
-artwork in that order, falling back to the supplied tray image. macOS and Linux
-use the tray image directly. Legacy packs
+customization is enabled, Windows and Linux scale down the window, desktop or
+brand artwork in that order, falling back to the supplied tray image. macOS
+uses the tray image directly for its template icon. Legacy packs
 continue to supply their primary image for the Dock or Windows shortcut.
 **Restore default** clears the active theme and refreshes an existing Mesh
 Talk shortcut to the default. Windows reports a partial application if it

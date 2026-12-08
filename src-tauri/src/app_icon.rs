@@ -233,9 +233,9 @@ mod desktop {
         Ok(Image::new_owned(png.into_raw(), size, size))
     }
 
-    fn tray_artwork(theme: &IconTheme, prefer_color: bool) -> Option<&str> {
+    fn tray_artwork<'a>(theme: &'a IconTheme, target_os: &str) -> Option<&'a str> {
         let tray = theme.tray.as_deref()?;
-        if prefer_color {
+        if matches!(target_os, "windows" | "linux") {
             theme
                 .window
                 .as_deref()
@@ -258,7 +258,7 @@ mod desktop {
     impl NativeIcons {
         fn prepare(theme: &IconTheme) -> Result<Self, String> {
             Ok(Self {
-                tray: tray_artwork(theme, cfg!(target_os = "windows"))
+                tray: tray_artwork(theme, std::env::consts::OS)
                     .map(|icon| raster(icon, if cfg!(target_os = "macos") { 36 } else { 32 }))
                     .transpose()?,
                 #[cfg(target_os = "macos")]
@@ -562,7 +562,7 @@ mod desktop {
         use super::*;
 
         #[test]
-        fn windows_tray_prefers_color_when_tray_is_customized() {
+        fn desktop_trays_prefer_full_color_artwork_and_macos_uses_tray_variant() {
             let mut theme = IconTheme {
                 window: Some("window".into()),
                 desktop: Some("desktop".into()),
@@ -570,18 +570,19 @@ mod desktop {
                 tray: Some("tray".into()),
                 ..IconTheme::default()
             };
-            assert_eq!(tray_artwork(&theme, false), Some("tray"));
-            assert_eq!(tray_artwork(&theme, true), Some("window"));
+            assert_eq!(tray_artwork(&theme, "macos"), Some("tray"));
+            assert_eq!(tray_artwork(&theme, "windows"), Some("window"));
+            assert_eq!(tray_artwork(&theme, "linux"), Some("window"));
             theme.window = None;
-            assert_eq!(tray_artwork(&theme, true), Some("desktop"));
+            assert_eq!(tray_artwork(&theme, "linux"), Some("desktop"));
             theme.desktop = None;
-            assert_eq!(tray_artwork(&theme, true), Some("brand"));
+            assert_eq!(tray_artwork(&theme, "linux"), Some("brand"));
             theme.brand = None;
-            assert_eq!(tray_artwork(&theme, true), Some("tray"));
+            assert_eq!(tray_artwork(&theme, "linux"), Some("tray"));
             theme.window = Some("window".into());
             theme.tray = None;
-            assert_eq!(tray_artwork(&theme, true), None);
-            assert_eq!(tray_artwork(&IconTheme::default(), true), None);
+            assert_eq!(tray_artwork(&theme, "linux"), None);
+            assert_eq!(tray_artwork(&IconTheme::default(), "linux"), None);
         }
 
         #[test]

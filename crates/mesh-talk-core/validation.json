@@ -2068,7 +2068,7 @@
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
-            "name": "The shared profile lease excludes cooperating writers before CLI keystore initialization without unlinking node.lock; retirement explicitly unlocks ownership despite inherited descriptors, and closing a retired descriptor cannot release a replacement owner. Database relocation requires checked WAL checkpoint and connection close, and busy or faulted retirement cannot authorize publication.",
+            "name": "The shared profile lease excludes cooperating writers before CLI keystore initialization without unlinking node.lock; versioned PID diagnostics defer to the OS lock after crash/PID reuse while bare legacy live PIDs and malformed records remain fail-closed. Acquisition reads at most 64 diagnostic bytes without polling. Retirement explicitly unlocks ownership despite inherited descriptors, and closing a retired descriptor cannot release a replacement owner. Database relocation requires checked WAL checkpoint and connection close, and busy or faulted retirement cannot authorize publication.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {

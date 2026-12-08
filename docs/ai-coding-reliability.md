@@ -357,6 +357,14 @@ output and panic cleanup before releasing capacity.
 Before reopening a profile, consume and await `NodeRuntime::stop`; dropping the
 runtime requests cancellation but does not join its actual storage owners. Keep
 exclusive-open failures fatal rather than retrying around a live owner. The
+profile lease's versioned diagnostic record distinguishes OS-lock writers from
+legacy bare-PID writers. A saved PID alone cannot prove ownership across process
+exit or reboot: unrelated processes can reuse it. Keep the kernel lock as the
+authority for versioned records, preserve conservative legacy compatibility and
+never unlink a lock path to recover. The
+[profile lease regressions](../crates/mesh-talk-core/src/storage/profile.rs)
+exercise reused live PIDs after simulated crash release, actual child-process
+termination, real contention and malformed records without mutation. The
 [cached-route restart fixture](../crates/mesh-talk-core/src/node/runtime_privacy_tests.rs)
 awaits both original runtimes before asserting that an offline cached route is
 not fresh presence; retirement's held-writer controls retain lease exclusion.

@@ -3,6 +3,16 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate profile lock diagnostics from live ownership
+
+New profile leases write a versioned PID record while retaining the OS lock.
+Only that lock proves a versioned writer is alive; PID reuse after a crash or
+reboot must not block recovery. Bare legacy PID records remain conservative for
+writers without OS locks, and unknown records fail closed. Keep the stable lock
+path and require clean close before downgrade. The [storage contract](ARCHITECTURE.md#storage-replay-and-query-budgets)
+owns compatibility and recovery; profile lock regressions cover crash release,
+reused PIDs and actual contenders.
+
 ## Accept bounded PR test results on identical main trees
 
 Keep main push gates and reuse verified test results for the macOS remaining
@@ -440,7 +450,9 @@ device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACK
 
 Extended designs set optional desktop, tray, window and app-logo artwork in
 a single saved selection. Missing artwork restores the corresponding default.
-Windows uses the selection’s color artwork for a customized tray when available.
+Windows and Linux use the selection’s full-color window, desktop or brand artwork
+for a customized tray when available, falling back to the tray artwork. macOS
+keeps using the tray artwork for its template icon.
 The live Windows window selection sets both small and large window icons.
 Optional sidebar brand text follows the same selection and fallback. It applies
 only to the in-app sidebar heading.
