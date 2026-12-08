@@ -8,7 +8,7 @@ Personalize the interface while keeping conversation content readable.
 2. Choose from the installed theme library and available wallpaper options.
 3. Turn wallpaper visibility off if you prefer a quieter conversation surface.
 
-Choose light, dark or OLED, or install a theme with its own colors and wallpaper gallery. The app remembers the selected wallpaper for each installed theme. To use your own artwork, include it in a theme ZIP and install the pack locally. See [Create and install customization packs](customization-packs.md).
+Choose light, dark or OLED, or install a theme with its own colors and wallpaper gallery. The app remembers the selected wallpaper for each installed theme. To use your own artwork, include it in a theme ZIP and install the pack locally through **Browse marketplace → Themes & wallpapers → Install ZIP**. Open **App icon** to change the desktop icon or to restore the displayed built-in choice. See [Create and install customization packs](customization-packs.md).
 
 ## Adjust chat layout
 

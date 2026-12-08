@@ -134,7 +134,7 @@ A sticker library:
 
 A sticker pack has 1–100 stickers. Each sticker ID is unique within its pack, uses lowercase letters, digits, underscores, or hyphens, and is at most 40 characters. `fallback` is required, at most eight Unicode code points, and appears when a recipient has not installed the same pack. New sends snapshot the selected sticker image and a short semantic label, then deliver them as encrypted media with a pack/sticker identity and fallback. Choose a concise label that describes the emotion or situation, such as `Wave` or `静下心`; it is used in conversation previews and quoted replies, not the source filename. Recipients do not need to install the pack to view the image. Older ID-only messages still depend on an installed matching pack. Google Noto is a removable 40-sticker pack available from the marketplace. Older unprefixed Noto messages retain emoji fallbacks when the pack is removed. Noto Favorites has been retired from the active catalog; existing installations and messages remain usable.
 
-Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
+Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Browse marketplace → Themes & wallpapers → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
 
 ### Build and check your ZIP
 
@@ -354,7 +354,7 @@ To share privately, send your ZIP to another Mesh-Talk user; they can install it
 
 ### Subscribe to additional marketplaces
 
-In a theme, avatar or sticker pack manager, choose **Manage marketplaces**.
+In the appearance marketplace or a contextual pack browser, choose **Manage marketplaces**.
 Paste the public HTTPS URL of a `catalog.json`, preview it, then confirm.
 The official source is built in. Up to eight additional sources are saved for
 each local app user on this device. The source filter applies to the current
@@ -447,7 +447,7 @@ installer or visible Launchpad behavior.
 
 ## Desktop app icon libraries
 
-Open **Settings → Appearance & language → App icon → Browse icon packs**. Choose a design
+Open **Settings → Appearance & language → Browse marketplace → App icon**. Choose a design
 to apply all artwork supplied by that design. macOS supports the Dock and menu
 bar status icon. Windows supports the Mesh Talk desktop shortcut, system tray,
 and live window icon, including the running taskbar button. Linux supports the

@@ -1169,6 +1169,11 @@
     {
       "id": "frontend-marketplaces",
       "paths": [
+        "frontend/src/components/MarketplaceSourceControls.tsx",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.tsx",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.test.ts",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/ThemePicker.tsx",
         "frontend/src/components/PackManager.tsx",
         "frontend/src/components/PackManager.test.ts",
         "frontend/src/components/usePackMarketplaces.ts",
@@ -1178,6 +1183,7 @@
         "frontend/src/lib/marketplaceSources.test.ts"
       ],
       "frontend": [
+        "src/features/chat/settings/AppearanceMarketplace.test.ts",
         "src/components/PackManager.test.ts",
         "src/lib/marketplaceSources.test.ts",
         "src/lib/marketplace.test.ts",
@@ -2269,6 +2275,7 @@
       "paths": [
         "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
+        "frontend/src/features/chat/settings/useAppIconSettings.ts",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
         "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
         "frontend/src/lib/appIconTheme.ts"

@@ -459,6 +459,8 @@ only to the in-app sidebar heading.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
+Appearance settings put installed choices first. Opening the marketplace loads the selected category on demand. Theme, avatar, sticker and desktop icon browsers share the local user’s source subscriptions. Contextual avatar and sticker browsers return to their picker; desktop icon designs apply directly.
+
 The macOS default-icon selection keeps its preset separate from imported themes.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
 redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its

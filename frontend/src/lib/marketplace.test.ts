@@ -1,5 +1,9 @@
 import { expect, it } from "vitest";
-import { catalogEntries, marketplaceUrl } from "./marketplace";
+import {
+  catalogEntries,
+  marketplaceEntries,
+  marketplaceUrl,
+} from "./marketplace";
 
 it("canonicalizes a source without erasing case-sensitive catalog paths", () => {
   expect(marketplaceUrl(" HTTPS://EXAMPLE.COM:443/Team/catalog.json ")).toBe(
@@ -35,6 +39,15 @@ it("keeps app icon listings separate from the legacy catalog", () => {
   expect(catalogEntries(document)).toEqual([]);
   expect(catalogEntries(document, "app-icon")).toEqual([entry]);
   expect(() => catalogEntries({ ...document, packs: [entry] })).toThrow();
+  expect(
+    marketplaceEntries(
+      { ...document, appIconPacks: null, appIconThemePacks: 42 },
+      "packs",
+    ),
+  ).toEqual([]);
+  expect(
+    marketplaceEntries({ ...document, packs: [entry] }, "app-icon"),
+  ).toEqual([entry]);
   expect(() =>
     catalogEntries(
       { ...document, appIconPacks: [{ ...entry, file: "bad" }] },
