@@ -190,7 +190,7 @@ jobs:
 
       # Tauri v2 system libraries (Linux only).
       - name: Install Tauri system dependencies (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: |
           sudo apt-get update -o Acquire::Retries=3 --error-on=any
           sudo apt-get install -y -o Acquire::Retries=3 \
@@ -206,6 +206,14 @@ jobs:
             librsvg2-dev \
             patchelf \
             gdb
+
+      - name: Install debugger for current Linux measurements
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}
+        run: |
+          if ! command -v gdb; then
+            sudo apt-get update -o Acquire::Retries=3 --error-on=any
+            sudo apt-get install -y -o Acquire::Retries=3 gdb
+          fi
 
       - name: Install Rust toolchain
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -223,7 +231,7 @@ jobs:
           cache-on-failure: true
 
       - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: |
           npm ci --prefix frontend
@@ -252,7 +260,7 @@ jobs:
 
       # Tauri reads frontendDist, so build the frontend before any Cargo step.
       - name: Build frontend
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: frontend
         run: npm run build
 
@@ -268,9 +276,14 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Build workspace
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: src-tauri
         run: cargo build --workspace --locked
+
+      - name: Build headless node for current Linux measurements
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}
+        working-directory: src-tauri
+        run: cargo build --workspace --locked --bin mesh-talk-node
 
       - name: Look up idle baseline from the comparison commit
         if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}

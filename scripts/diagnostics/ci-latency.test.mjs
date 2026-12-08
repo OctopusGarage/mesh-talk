@@ -431,7 +431,7 @@ test("CI caches the workspace output and retains native lint and build coverage"
   assert.match(ci, /workspaces: ['"]?\. -> target/);
   assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
   assert.match(step(ci, "Build workspace"), /cargo build --workspace --locked/);
-  assert.match(step(ci, "Build workspace"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
+  assert.ok(step(ci, "Build workspace").includes("needs.verified-workspace.outputs.linux_source == ''"));
 });
 
 test("health owns fast checks without repeating Rust or browser suites", () => {
@@ -1125,7 +1125,14 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
       if (values[key] !== result) assert.notEqual(runGate("ci.yml", gate, { ...values, [key]: result }).status, 0);
     }
   }
-  for (const name of ["Build workspace", "Measure Linux headless idle resources", "Preserve Linux resource benchmark", "Prepare and verify Linux native crash evidence", "Collect Linux native crash evidence and retire its storage"]) {
+  const linuxProducer = workflowJob(ci, "checks");
+  for (const name of ["Install frontend dependencies", "Build frontend", "Build workspace", "Install Tauri system dependencies (Linux)"]) {
+    assert.ok(step(linuxProducer, name).includes("needs.verified-workspace.outputs.linux_source == ''"), name);
+  }
+  const headless = step(linuxProducer, "Build headless node for current Linux measurements");
+  assert.ok(headless.includes("needs.verified-workspace.outputs.linux_source != ''"));
+  assert.match(headless, /run: cargo build --workspace --locked --bin mesh-talk-node$/mu);
+  for (const name of ["Measure Linux headless idle resources", "Preserve Linux resource benchmark", "Prepare and verify Linux native crash evidence", "Collect Linux native crash evidence and retire its storage"]) {
     assert.doesNotMatch(step(workflowJob(ci, "checks"), name), /linux_source/u);
   }
   assert.doesNotMatch(step(workflowJob(ci, "checks-linux"), "Require Linux idle measurement and evidence"), /linux_source/u);

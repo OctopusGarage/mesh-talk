@@ -26,7 +26,7 @@ PR run. Main never downloads or runs a PR executable through this mechanism.
 
 | Main workflow | Eligible PR evidence | Fresh main work |
 | --- | --- | --- |
-| CI | Linux default and ignored partitions, and Windows workspace partitions, when their complete report sets can be published for the main SHA. macOS remaining partitions use the additional input rule below. | Linux workspace build and idle measurements, instrumented macOS Host; fresh platform tests when verification or coverage import fails |
+| CI | Linux default and ignored partitions, and Windows workspace partitions, when their complete report sets can be published for the main SHA. macOS remaining partitions use the additional input rule below. | Linux headless node build and idle measurements, instrumented macOS Host; fresh platform tests when verification or coverage import fails |
 | Backend E2E | Windows and Intel macOS backend processes; each first-pass native UI platform with a retained report from its actual producer | Each platform missing its own acceptable evidence; scheduled/manual relay recovery |
 | UI E2E | Desktop Chromium, Firefox and WebKit; four Linux Chromium shards with validated LCOV and merged HTML; Windows and Intel macOS Health diagnostics with their retained reports | Linux Health and source/supply-chain checks, main coverage publication and final UI gate |
 | Sanitizers | First-pass complete ASan union and all eight instrumented shards for changes outside the instrumented inputs described below | Relevant core, protocol, Cargo or instrumentation changes, unknown paths, scheduled and manual runs |
@@ -50,7 +50,7 @@ its fresh path. Measure reuse on a subsequent eligible merge.
 Rust coverage imports use immutable artifacts from the successful PR jobs,
 check the archive and coverage digests, and read only the receipt and LCOV
 data. Each platform falls back independently if its reports cannot be validated
-and published to Codecov for the main commit. Linux browser reuse stages its
+and published to Codecov for the main commit. With verified Linux coverage, main builds only the headless node from the locked workspace for its idle measurement. Frontend installation, Tauri dependencies and the full workspace build run on the fresh path. Linux browser reuse stages its
 verified LCOV before skipping the four shards. The original PR owns the HTML
 report. Main links that report and publishes coverage for the main SHA. Security
 analysis, deployment and release authorization retain their main workflows.
