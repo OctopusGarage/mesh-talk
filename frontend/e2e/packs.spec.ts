@@ -17,7 +17,6 @@ test("installed sticker packs remain available without bundled assets", async ({
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await page.getByTestId("sticker-pack-google-noto").click();
   await expect(
     page.getByTestId("sticker-option-pack:google-noto:1f602"),
   ).toBeVisible();

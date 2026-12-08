@@ -103,6 +103,7 @@
     "allHidden": "所有联系人已隐藏，可在设置中恢复显示。"
   },
   "common": {
+    "manage": "管理",
     "back": "返回",
     "done": "完成",
     "cancel": "取消",
@@ -504,6 +505,10 @@
     "insertEmoji": "插入 {{emoji}}",
     "couldntOpenFile": "无法打开文件：{{error}}",
     "stickers": "贴纸",
+    "chooseStickerPack": "选择表情包：{{name}}",
+    "searchStickerPacks": "搜索表情包",
+    "noMatchingStickerPacks": "没有匹配的表情包。",
+    "noStickerPacks": "尚未安装表情包。",
     "stickerPacks": "贴纸包",
     "stickerPackEmoji": "表情",
     "stickerPackCats": "猫咪贴纸",

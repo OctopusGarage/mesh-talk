@@ -386,7 +386,6 @@ for (const kind of ["text", "sticker", "file card"] as const) {
       await revealComposerTools(page);
       await page.getByTestId("composer-emoji").click();
       await page.getByTestId("composer-stickers").click();
-      await page.getByTestId("sticker-pack-cats").click();
       await page.getByTestId("sticker-option-pack:cats:cat-01-01").click();
     } else {
       await revealComposerAttachments(page);

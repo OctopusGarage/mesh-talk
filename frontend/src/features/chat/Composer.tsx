@@ -4,7 +4,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { StickerThumb } from "./StickerThumb";
+import { StickerPicker } from "./StickerPicker";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerImagePreview } from "./ComposerImagePreview";
 import { AnimatePresence, motion } from "framer-motion";
@@ -30,11 +30,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
-import { usePackRequest } from "@/lib/usePack";
-import { installedStickers } from "@/lib/stickerPacks";
-import { usePacks } from "@/store/packs";
 import { ReplyPreview } from "./ReplyPreview";
-import { PackManager } from "@/components/PackManager";
 import type { ChatMessage } from "@/store/chat";
 import { clipboardFiles } from "./clipboardFiles";
 import { useSettings } from "@/store/settings";
@@ -221,10 +217,6 @@ export function Composer({
     [label, formatShortcut(binding), binding ? screenshotScope : ""]
       .filter(Boolean)
       .join(" · ");
-  const installedPacks = usePacks((s) => s.packs);
-  const stickerLibraries = installedPacks.filter(
-    (pack) => pack.kind === "sticker",
-  );
   const motionOK = useMotionOK();
   const [text, setText] = useState(initialDraft);
   const codeBlock = useMemo(() => decodeCodeBlock(text), [text]);
@@ -301,22 +293,6 @@ export function Composer({
     "emoji" | "stickers" | null
   >(null);
   const [stickerPack, setStickerPack] = useState<string | null>(null);
-  const activeStickerPack = stickerLibraries.some(
-    (pack) => pack.id === stickerPack,
-  )
-    ? stickerPack
-    : (stickerLibraries.find((pack) => pack.id === "google-noto")?.id ??
-      stickerLibraries[0]?.id ??
-      null);
-  const stickerRequest = usePackRequest(
-    activeStickerPack ?? undefined,
-    expressionTab === "stickers",
-  );
-  const hydratedStickerPack = stickerRequest.pack;
-  const stickers = useMemo(
-    () => installedStickers(hydratedStickerPack ? [hydratedStickerPack] : []),
-    [hydratedStickerPack],
-  );
   const [showTools, setShowTools] = useState(false);
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };
@@ -364,7 +340,7 @@ export function Composer({
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.isComposing) return;
       const focusedPanel = (document.activeElement as Element | null)?.closest(
         "#composer-expression-panel, #composer-screenshot-panel",
       );
@@ -755,7 +731,7 @@ export function Composer({
               className="absolute bottom-full left-0 mb-2 flex max-h-80 w-80 max-w-full flex-col overflow-hidden rounded-lg border bg-popover shadow-elevation"
             >
               <div
-                className="flex gap-1 border-b px-2 pt-2"
+                className="flex shrink-0 gap-1 border-b px-2 pt-2"
                 role="tablist"
                 aria-label={`${t("composer.emoji")} / ${t("composer.stickers")}`}
               >
@@ -841,94 +817,17 @@ export function Composer({
                   </div>
                 </div>
               ) : onSendSticker ? (
-                <div
-                  id="composer-sticker-panel"
-                  role="tabpanel"
-                  aria-labelledby="composer-sticker-tab"
-                  data-testid="sticker-panel"
-                  className="overflow-y-auto p-2"
-                >
-                  <div
-                    className="mb-2 flex gap-1 overflow-x-auto border-b pb-2"
-                    aria-label={t("composer.stickerPacks")}
-                  >
-                    {stickerLibraries.map((pack) => (
-                      <button
-                        key={pack.id}
-                        type="button"
-                        data-testid={`sticker-pack-${pack.id}`}
-                        aria-pressed={activeStickerPack === pack.id}
-                        onClick={() => setStickerPack(pack.id)}
-                        className={cn(
-                          "shrink-0 rounded-md px-2 py-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          activeStickerPack === pack.id
-                            ? "bg-accent text-foreground"
-                            : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
-                        )}
-                      >
-                        {pack.id === "cats" && pack.name === "Cat Stickers"
-                          ? t("composer.stickerPackCats")
-                          : pack.name}
-                      </button>
-                    ))}
-                  </div>
-                  {stickerRequest.error && (
-                    <p role="alert" className="p-2 text-sm">
-                      {t("common.loadFailed")}{" "}
-                      <button
-                        type="button"
-                        onClick={stickerRequest.retry}
-                        className="underline"
-                      >
-                        {t("common.retry")}
-                      </button>
-                    </p>
-                  )}
-                  {stickerRequest.loading && (
-                    <p role="status" className="p-2 text-sm">
-                      {t("common.loading")}
-                    </p>
-                  )}
-                  <div className="grid grid-cols-5 gap-1">
-                    {stickers
-                      .filter((sticker) =>
-                        sticker.id.startsWith(`pack:${activeStickerPack}:`),
-                      )
-                      .map((s) => (
-                        <button
-                          key={s.id}
-                          type="button"
-                          data-testid={`sticker-option-${s.id}`}
-                          disabled={!!protection}
-                          onClick={() => {
-                            onSendSticker(s.id, s.emoji);
-                            ref.current?.focus();
-                            setPanelPointerMotion(false);
-                            setExpressionTab(null);
-                          }}
-                          className="rounded-lg p-1 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                          title={s.label ?? s.emoji}
-                          aria-label={t("composer.sendSticker", {
-                            emoji: s.label ?? s.emoji,
-                          })}
-                        >
-                          <StickerThumb
-                            src={s.url}
-                            alt={s.label ?? s.emoji}
-                            fallback={s.emoji}
-                          />
-                        </button>
-                      ))}
-                  </div>
-                  <details className="mt-2 border-t border-border pt-2 text-xs">
-                    <summary className="cursor-pointer text-primary">
-                      {t("composer.manageStickers")}
-                    </summary>
-                    <div className="pt-3">
-                      <PackManager kind="sticker" />
-                    </div>
-                  </details>
-                </div>
+                <StickerPicker
+                  selected={stickerPack}
+                  onSelect={setStickerPack}
+                  disabled={!!protection}
+                  onSend={(id, fallback) => {
+                    onSendSticker(id, fallback);
+                    ref.current?.focus();
+                    setPanelPointerMotion(false);
+                    setExpressionTab(null);
+                  }}
+                />
               ) : null}
             </motion.div>
           )}

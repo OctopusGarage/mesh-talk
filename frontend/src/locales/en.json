@@ -103,6 +103,7 @@
     "allHidden": "All contacts are hidden. Restore them in Settings."
   },
   "common": {
+    "manage": "Manage",
     "back": "Back",
     "done": "Done",
     "cancel": "Cancel",
@@ -504,6 +505,10 @@
     "insertEmoji": "Insert {{emoji}}",
     "couldntOpenFile": "Couldn't open file: {{error}}",
     "stickers": "Stickers",
+    "chooseStickerPack": "Choose sticker pack: {{name}}",
+    "searchStickerPacks": "Search sticker packs",
+    "noMatchingStickerPacks": "No matching sticker packs.",
+    "noStickerPacks": "No sticker packs installed.",
     "stickerPacks": "Sticker packs",
     "stickerPackEmoji": "Emoji",
     "stickerPackCats": "Cat Stickers",

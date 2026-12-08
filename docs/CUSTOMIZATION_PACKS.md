@@ -134,7 +134,7 @@ A sticker library:
 
 A sticker pack has 1–100 stickers. Each sticker ID is unique within its pack, uses lowercase letters, digits, underscores, or hyphens, and is at most 40 characters. `fallback` is required, at most eight Unicode code points, and appears when a recipient has not installed the same pack. New sends snapshot the selected sticker image and a short semantic label, then deliver them as encrypted media with a pack/sticker identity and fallback. Choose a concise label that describes the emotion or situation, such as `Wave` or `静下心`; it is used in conversation previews and quoted replies, not the source filename. Recipients do not need to install the pack to view the image. Older ID-only messages still depend on an installed matching pack. Google Noto is a removable 40-sticker pack available from the marketplace. Older unprefixed Noto messages retain emoji fallbacks when the pack is removed. Noto Favorites has been retired from the active catalog; existing installations and messages remain usable.
 
-Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Browse marketplace → Themes & wallpapers → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
+Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Browse marketplace → Themes & wallpapers → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open **Manage sticker packs → Install ZIP** from the chat sticker pack chooser for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
 
 ### Build and check your ZIP
 
@@ -347,6 +347,8 @@ account synchronization do not delay a locally prepared appearance.
 [OctopusGarage/marketplace](https://github.com/OctopusGarage/marketplace) owns the shared pack specification, validator, creator Studio, source artwork, catalog, and immutable versioned ZIPs. Its GitHub Pages site hosts the public catalog at `https://octopusgarage.github.io/marketplace/catalog.json`. A listing gives the app ID, version, type, supported apps, ZIP size and SHA-256. Mesh Talk checks the catalog path, size, hash, and manifest identity before installing. The catalog currently lists 15 packs; artwork rights review status is marked `pending` for migrated packs and must be checked before reuse elsewhere.
 
 Mesh Talk keeps a snapshot of the 15 ZIPs in `site/market/packs/` for offline tests. Desktop builds include none. This snapshot is not served by Mesh Talk Pages; update it from a reviewed marketplace release when updating the test snapshot. The two repositories have separate PRs and release schedules. Publish the marketplace PR before a Mesh Talk release that relies on its catalog.
+
+The chat sticker chooser searches installed pack names from local metadata. Switching packs loads only the selected artwork; opening **Manage sticker packs** mounts the marketplace browser. Closing management retires its catalog requests.
 
 ## Share a pack
 

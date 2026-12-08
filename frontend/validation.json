@@ -1214,6 +1214,7 @@
     {
       "id": "frontend-composer-acceptance",
       "paths": [
+        "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png",
         "frontend/e2e/ui-audit-composer.spec.ts",
         "frontend/e2e/composer-layout.spec.ts"
       ],
@@ -2034,6 +2035,10 @@
     {
       "id": "frontend-sticker-media",
       "paths": [
+        "frontend/src/features/chat/StickerThumb.tsx",
+        "frontend/src/features/chat/StickerThumb.test.ts",
+        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/StickerPicker.test.ts",
         "frontend/src/lib/stickerMedia.ts",
         "frontend/src/lib/stickerMedia.test.ts",
         "frontend/src/lib/directoryAttachment.ts",
@@ -2082,6 +2087,8 @@
         "frontend/src/features/chat/MessageBubble.media.test.ts"
       ],
       "frontend": [
+        "src/features/chat/StickerThumb.test.ts",
+        "src/features/chat/StickerPicker.test.ts",
         "src/lib/stickerMedia.test.ts",
         "src/lib/directoryAttachment.test.ts",
         "src/features/chat/MediaSticker.test.ts",
@@ -3445,7 +3452,7 @@
     },
     {
       "id": "frontend-stickers-acceptance",
-      "paths": ["frontend/e2e/stickers.spec.ts"],
+      "paths": ["frontend/src/features/chat/StickerPicker.tsx", "frontend/e2e/stickers.spec.ts"],
       "browser": ["e2e/stickers.spec.ts"]
     },
     {
@@ -3481,7 +3488,8 @@
     },
     {
       "id": "frontend-composer-acceptance",
-      "paths": ["frontend/e2e/ui-audit-composer.spec.ts"],
+      "paths": [
+        "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png","frontend/e2e/ui-audit-composer.spec.ts"],
       "browser": ["e2e/ui-audit-composer.spec.ts"]
     },
     {

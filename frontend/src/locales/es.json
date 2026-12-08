@@ -103,6 +103,7 @@
     "allHidden": "Todos los contactos están ocultos. Muéstralos en Ajustes."
   },
   "common": {
+    "manage": "Gestionar",
     "back": "Volver",
     "done": "Listo",
     "cancel": "Cancelar",
@@ -504,6 +505,10 @@
     "insertEmoji": "Insertar {{emoji}}",
     "couldntOpenFile": "No se pudo abrir el archivo: {{error}}",
     "stickers": "Stickers",
+    "chooseStickerPack": "Elegir paquete de stickers: {{name}}",
+    "searchStickerPacks": "Buscar paquetes de stickers",
+    "noMatchingStickerPacks": "No hay paquetes que coincidan.",
+    "noStickerPacks": "No hay paquetes de stickers instalados.",
     "stickerPacks": "Paquetes de stickers",
     "stickerPackEmoji": "Emoji",
     "stickerPackCats": "Stickers de gatos",

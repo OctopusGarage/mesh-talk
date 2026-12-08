@@ -103,6 +103,7 @@
     "allHidden": "Todos os contatos estão ocultos. Mostre-os novamente nas Configurações."
   },
   "common": {
+    "manage": "Gerenciar",
     "back": "Voltar",
     "done": "Concluído",
     "cancel": "Cancelar",
@@ -504,6 +505,10 @@
     "insertEmoji": "Inserir {{emoji}}",
     "couldntOpenFile": "Não foi possível abrir o arquivo: {{error}}",
     "stickers": "Figurinhas",
+    "chooseStickerPack": "Escolher pacote de figurinhas: {{name}}",
+    "searchStickerPacks": "Buscar pacotes de figurinhas",
+    "noMatchingStickerPacks": "Nenhum pacote encontrado.",
+    "noStickerPacks": "Nenhum pacote de figurinhas instalado.",
     "stickerPacks": "Pacotes de figurinhas",
     "stickerPackEmoji": "Emoji",
     "stickerPackCats": "Figurinhas de gatos",

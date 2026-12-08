@@ -103,6 +103,7 @@
     "allHidden": "所有聯絡人已隱藏，可在設定中恢復顯示。"
   },
   "common": {
+    "manage": "管理",
     "back": "返回",
     "done": "完成",
     "cancel": "取消",
@@ -504,6 +505,10 @@
     "insertEmoji": "插入 {{emoji}}",
     "couldntOpenFile": "無法開啟檔案：{{error}}",
     "stickers": "貼紙",
+    "chooseStickerPack": "選擇貼圖包：{{name}}",
+    "searchStickerPacks": "搜尋貼圖包",
+    "noMatchingStickerPacks": "沒有符合的貼圖包。",
+    "noStickerPacks": "尚未安裝貼圖包。",
     "stickerPacks": "貼紙包",
     "stickerPackEmoji": "表情",
     "stickerPackCats": "貓咪貼紙",

@@ -6,7 +6,7 @@ Use the marketplace or a local ZIP to extend your personal libraries.
 
 - For themes, open **More → Settings → Appearance & language → Browse marketplace** and choose **Themes & wallpapers**. You can also browse avatars and stickers here.
 - For avatars, open your [profile](profile.md), select its avatar and open the gallery.
-- For stickers, open **Stickers → Manage sticker packs** in a conversation.
+- For stickers, open **Stickers** in a conversation. Select the current pack name to switch packs or open **Manage sticker packs**. With six or more packs, type part of the pack name to filter the list. An empty picker offers management directly.
 
 These screens offer marketplace installation and **Install ZIP** for a local pack. Read the offered version and choose the appropriate install, reinstall or replace action. Installed packs can be removed from their library.
 

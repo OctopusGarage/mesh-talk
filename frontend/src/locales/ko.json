@@ -103,6 +103,7 @@
     "allHidden": "모든 연락처가 숨겨져 있습니다. 설정에서 숨김을 해제하세요."
   },
   "common": {
+    "manage": "관리",
     "back": "뒤로",
     "done": "완료",
     "cancel": "취소",
@@ -504,6 +505,10 @@
     "insertEmoji": "{{emoji}} 삽입",
     "couldntOpenFile": "파일을 열지 못했습니다: {{error}}",
     "stickers": "스티커",
+    "chooseStickerPack": "스티커 팩 선택: {{name}}",
+    "searchStickerPacks": "스티커 팩 검색",
+    "noMatchingStickerPacks": "일치하는 스티커 팩이 없습니다.",
+    "noStickerPacks": "설치된 스티커 팩이 없습니다.",
     "stickerPacks": "스티커 팩",
     "stickerPackEmoji": "이모지",
     "stickerPackCats": "고양이 스티커",
