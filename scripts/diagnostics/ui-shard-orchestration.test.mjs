@@ -179,7 +179,7 @@ test("scheduled and manual fuzz executions remain separate without cancellation"
 test("Firefox core runs on ordinary candidates and the final gate requires its real success", () => {
   const firefox = job("firefox-extended");
   assert.match(firefox, /^    if: needs.scope.outputs.full == 'true'$/m, "core Firefox runs on every full candidate");
-  assert.match(firefox, /timeout-minutes: 20/);
+  assert.match(firefox, /timeout-minutes: 25/);
   assert.match(firefox, /EVAL_TIER:.*'extended' \|\| 'core'/);
   assert.match(firefox, /browser-report\.mjs.*'extended' \|\| 'core'/);
   const env = { LINUX: "success", DESKTOP: "success", WINDOWS: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };

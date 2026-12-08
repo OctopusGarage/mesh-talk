@@ -463,7 +463,8 @@ jobs:
     needs: [scope]
     name: Firefox portable UI
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Budget includes browser installation, the serial suite, and evidence upload.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: frontend
