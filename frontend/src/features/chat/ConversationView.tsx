@@ -97,7 +97,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { mentionsName } from "@/lib/mentions";
-import { formatDay } from "@/lib/format";
+import { useCalls } from "@/store/calls";
+import { formatDay, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { useAuth } from "@/store/auth";
@@ -323,6 +324,7 @@ export function ConversationView() {
   const deletedContextIds = useChat((s) =>
     exactContext ? (s.deleted[key] ?? NO_IDS) : NO_IDS,
   );
+  const activeCallId = useCalls((s) => s.callId);
   const publications = activeChannel?.metadata?.announcement_history;
   const messages = useMemo(
     () =>
@@ -338,9 +340,12 @@ export function ConversationView() {
               publications,
               myAccountId,
             )
-          : historyMessages,
+          : activeCallId
+            ? historyMessages.filter((m) => m.call?.call_id !== activeCallId)
+            : historyMessages,
     [
       exactContext,
+      activeCallId,
       historyMessages,
       deletedContextIds,
       expiryNow,
@@ -831,6 +836,43 @@ export function ConversationView() {
               heightEstimates={heightEstimates}
               increaseViewportBy={400}
               itemContent={(i, m) => {
+                if (m.call) {
+                  const { outgoing, video, outcome, seconds } = m.call;
+                  const duration =
+                    seconds == null
+                      ? null
+                      : [Math.floor(seconds / 60), seconds % 60]
+                          .map((n) => String(n).padStart(2, "0"))
+                          .join(":");
+                  return (
+                    <div className="py-2 text-center text-xs text-muted-foreground">
+                      {(!messages[i - 1] ||
+                        formatDay(messages[i - 1].wallClock) !==
+                          formatDay(m.wallClock)) && (
+                        <DaySeparator label={formatDay(m.wallClock)} />
+                      )}
+                      {[
+                        formatTime(m.wallClock),
+                        t(
+                          outgoing
+                            ? "call.historyOutgoing"
+                            : "call.historyIncoming",
+                        ),
+                        t(video ? "call.video" : "call.voice"),
+                        outcome === "completed"
+                          ? null
+                          : t(
+                              outcome === "failed"
+                                ? "call.failed"
+                                : "call.historyInterrupted",
+                            ),
+                        duration,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  );
+                }
                 if (m.announcement)
                   return (
                     <AnnouncementPublication
@@ -843,6 +885,7 @@ export function ConversationView() {
                 const joins = (neighbor?: ChatMessage) =>
                   !!neighbor &&
                   !neighbor.announcement &&
+                  !neighbor.call &&
                   neighbor.who === m.who &&
                   neighbor.fromMe === m.fromMe &&
                   formatDay(neighbor.wallClock) === formatDay(m.wallClock) &&

@@ -60,7 +60,9 @@ export function estimateMessageRowHeights(
 }
 
 export const messageRowKey = (message: ChatMessage, index: number) =>
-  message.clientId ?? message.id ?? `pending-${index}`;
+  message.call?.call_id
+    ? `call-${message.call.call_id}`
+    : (message.clientId ?? message.id ?? `pending-${index}`);
 
 type Target = (SearchTarget & { key: string; request: number }) | null;
 

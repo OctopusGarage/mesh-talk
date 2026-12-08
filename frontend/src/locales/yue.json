@@ -996,6 +996,9 @@
     "documentsError": "額外帳戶資料暫時未同步成功。請保持兩邊應用程式開啟後再試。"
   },
   "call": {
+    "historyOutgoing": "已撥",
+    "historyIncoming": "已接",
+    "historyInterrupted": "通話中斷",
     "start": "打電話",
     "offlineHint": "打唔到——對方離線",
     "incoming": "有電話打入",

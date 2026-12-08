@@ -4,6 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
+import { useChat } from "./chat";
+import { acceptedCallHistory } from "./directCallHistory";
 import { observeCallPeerRoster, useCalls } from "./calls";
 import { useCallWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { applyChatCallSignal, stopChatCalls } from "./chatRuntimeEffects";
@@ -1690,5 +1692,160 @@ describe("call data-channel negotiation", () => {
     } finally {
       onSignal.mockRestore();
     }
+  });
+});
+
+it("records a connected incoming call once and excludes ringing time", async () => {
+  const previous = useChat.getState().myAccountId;
+  useChat.setState({ myAccountId: "self-account" });
+  const pc = new FakePc();
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class {
+      constructor() {
+        return pc;
+      }
+    },
+  );
+  const now = vi.spyOn(performance, "now");
+  const meta = { revision: 12, writer_device: "alice", content_hash: [1] };
+  invoke.mockResolvedValue(meta);
+  try {
+    useCalls
+      .getState()
+      .onSignal(offer("bob-device", "history-call", false), "bob-account");
+    await useCalls.getState().accept();
+    now.mockReturnValue(10000);
+    pc.connectionState = "connected";
+    pc.onconnectionstatechange?.();
+    now.mockReturnValue(15000);
+    pc.onconnectionstatechange?.();
+    now.mockReturnValue(18500);
+    useCalls.getState().hangup();
+    useCalls.getState().teardown();
+    await flush();
+    const writes = invoke.mock.calls
+      .filter(([cmd]) => cmd === "put_account_document")
+      .map(([, args]) => args);
+    expect(writes).toHaveLength(2);
+    expect(writes[0].key).toEqual(writes[1].key);
+    expect(writes[1]).toMatchObject({
+      owner: "alice",
+      expectedAccount: "self-account",
+      expected: meta,
+      key: { peer_account: "bob-account", call_id: "history-call" },
+    });
+    expect(JSON.parse(atob(writes[0].payloadBase64))).toMatchObject({
+      seconds: null,
+      outcome: "interrupted",
+    });
+    expect(JSON.parse(atob(writes[1].payloadBase64))).toEqual({
+      seconds: 8,
+      outcome: "completed",
+      outgoing: false,
+      video: false,
+    });
+  } finally {
+    now.mockRestore();
+    useChat.setState({ myAccountId: previous });
+  }
+});
+
+describe("call history write boundaries", () => {
+  const peer = { accountId: "bob" };
+  let previous: ReturnType<typeof useChat.getState>;
+  beforeEach(() => {
+    previous = useChat.getState();
+    useChat.setState({
+      myAccountId: "local-account",
+      active: { kind: "account", id: "bob", name: "Bob" },
+    });
+  });
+  afterEach(() => useChat.setState(previous));
+
+  it("skips withdrawn incoming offers and reports a failed outgoing setup without duration", async () => {
+    const reload = vi.fn().mockRejectedValue(new Error("reload unavailable"));
+    const setError = vi.fn();
+    useChat.setState({ reload, setError });
+    acceptedCallHistory("incoming", peer, false, false)!.end(false, true);
+    acceptedCallHistory("unknown", { accountId: null }, false, false)!.end(
+      true,
+      false,
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      "put_account_document",
+      expect.anything(),
+    );
+    acceptedCallHistory("outgoing", peer, true, true)!.end(true, true);
+    await flush();
+    const writes = invoke.mock.calls.filter(
+      ([command]) => command === "put_account_document",
+    );
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(atob(writes[0][1].payloadBase64))).toEqual({
+      outgoing: true,
+      video: true,
+      seconds: null,
+      outcome: "failed",
+    });
+    expect(reload).toHaveBeenCalledOnce();
+    expect(setError).toHaveBeenCalledWith("reload unavailable");
+  });
+
+  it("reports a failed checkpoint and still saves an interrupted call", async () => {
+    const setError = vi.fn();
+    const reload = vi.fn().mockResolvedValue(true);
+    useChat.setState({ setError, reload });
+    invoke.mockRejectedValueOnce(new Error("storage unavailable"));
+    const history = acceptedCallHistory("interrupted", peer, true, false)!;
+    history.connected();
+    await flush();
+    expect(setError).toHaveBeenCalledWith("storage unavailable");
+    history.end(true, false);
+    await flush();
+    const writes = invoke.mock.calls.filter(
+      ([command]) => command === "put_account_document",
+    );
+    expect(writes).toHaveLength(2);
+    expect(writes[1][1].expected).toBeNull();
+    expect(JSON.parse(atob(writes[1][1].payloadBase64))).toMatchObject({
+      seconds: expect.any(Number),
+      outcome: "interrupted",
+    });
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it.each(["write", "reload"] as const)(
+    "keeps a late %s failure out of the next account",
+    async (operation) => {
+      let reject!: (error: Error) => void;
+      const held = new Promise<boolean>((_, fail) => {
+        reject = fail;
+      });
+      const reload = vi.fn(() => held);
+      const setError = vi.fn();
+      useChat.setState({ reload, setError });
+      if (operation === "write") invoke.mockReturnValueOnce(held);
+      acceptedCallHistory("retiring", peer, true, false)!.end(true, false);
+      await flush();
+      expect(invoke).toHaveBeenCalledOnce();
+      expect(reload).toHaveBeenCalledTimes(operation === "reload" ? 1 : 0);
+      useChat.setState({ myAccountId: "new-account" });
+      reject(new Error("old account failure"));
+      await flush();
+      expect(setError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("retires queued writes on account switch", async () => {
+    const history = acceptedCallHistory("retired", peer, true, false)!;
+    history.connected();
+    useChat.setState({ myAccountId: "new-account" });
+    history.end(false, false);
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "put_account_document",
+      expect.anything(),
+    );
   });
 });

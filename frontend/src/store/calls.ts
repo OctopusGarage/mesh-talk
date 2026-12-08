@@ -1,3 +1,4 @@
+import { acceptedCallHistory } from "./directCallHistory";
 import { lacksSystemWindowPicker } from "@/lib/platform";
 import { callWhiteboard, WHITEBOARD_CHANNEL } from "./callWhiteboard";
 import { useGroupVoice } from "./groupVoice";
@@ -281,6 +282,7 @@ export const useCalls = create<CallState>((set, get) => {
       if (get().callId !== callId || pc !== conn) return;
       const s = conn.connectionState;
       if (s === "connected") {
+        history?.connected();
         if (connectTimer) clearTimeout(connectTimer);
         connectTimer = null;
         set({
@@ -396,12 +398,18 @@ export const useCalls = create<CallState>((set, get) => {
   }
 
   /** Reset to idle, stopping media. `reason` is surfaced briefly to the UI. */
+  let history: ReturnType<typeof acceptedCallHistory> = null;
   function end(
     reason: string | null,
     signalReason?: ByeReason,
     failureKind: CallFailureKind = "connection",
   ) {
     const { callId, peerId, phase } = get();
+    history?.end(
+      reason === "failed" || signalReason === "failed",
+      !reason && !signalReason,
+    );
+    history = null;
     if (signalReason && callId) {
       const targets = ringingPeers.length
         ? ringingPeers
@@ -571,6 +579,7 @@ export const useCalls = create<CallState>((set, get) => {
       beginWhiteboardOwner();
       const offer = pendingOffer;
       boardPeer = offer.peer;
+      history = acceptedCallHistory(callId, offer.peer, false, offer.video);
       pendingOffer = null;
       let captured = false;
       let preparation: AbortSignal | null = null;
@@ -806,6 +815,9 @@ export const useCalls = create<CallState>((set, get) => {
         } else {
           releaseOfferedBoard();
         }
+        const target = get().retryTarget?.target;
+        if (target)
+          history = acceptedCallHistory(msg.callId, target, true, get().video);
         const losers = ringingPeers.filter((d) => d !== e.from);
         ringingPeers = [];
         set({ peerId: e.from, phase: "connecting" }); // lock before asynchronous SDP work
@@ -833,7 +845,7 @@ export const useCalls = create<CallState>((set, get) => {
         }
         // Otherwise it's the connected / locked peer (or the caller, for an incoming call)
         // hanging up — end the call.
-        if (e.from === peerId) end(note);
+        if (e.from === peerId) end(msg.reason === "failed" ? "failed" : note);
       }
     },
 

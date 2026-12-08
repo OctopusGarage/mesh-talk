@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coreEvidence, findEvidence } from "../ci/verified-desktop-ui.mjs";
+import { coreEvidence, firefoxEvidence, findEvidence } from "../ci/verified-desktop-ui.mjs";
 
 const repo = "OctopusGarage/mesh-talk";
 const [before, after, head, candidate, tree] = "abcde".split("").map(key => key.repeat(40));
@@ -61,16 +61,16 @@ test("allows a finishing PR workflow to settle before validating its evidence", 
   const waits = [];
   await f.resolve(async ms => {
     waits.push(ms);
-    f.run.status = "completed";
+    if (waits.length === 4) f.run.status = "completed";
   });
-  assert.deepEqual(waits, [15000]);
+  assert.deepEqual(waits, Array(4).fill(15000));
 });
 test("an unfinished workflow exhausts its bounded wait and selects fresh tests", async () => {
   const f = fixture();
   f.run.status = "in_progress";
   const waits = [];
   await assert.rejects(f.resolve(async ms => { waits.push(ms); }), /not successful/);
-  assert.deepEqual(waits, [15000, 15000, 15000]);
+  assert.deepEqual(waits, Array(6).fill(15000));
 });
 
 test("a different workflow attempt cannot complete the original wait", async () => {
@@ -105,6 +105,8 @@ function coreFixture() {
 test("full UI reuse verifies first-pass WebKit and pack execution and retained WebKit reports", async () => {
   const f = coreFixture();
   assert.equal(await f.resolve(), f.evidence.url);
+  f.evidence.run.run_attempt = 2;
+  assert.equal(await f.resolve(), f.evidence.url);
   for (const [index, job] of f.evidence.jobs.entries()) {
     for (let step = 0; step < job.steps.length; step++) {
       const invalid = coreFixture();
@@ -116,7 +118,8 @@ test("full UI reuse verifies first-pass WebKit and pack execution and retained W
     await assert.rejects(missing.resolve(), undefined, job.name);
   }
   for (const invalidate of [
-    f => { f.evidence.run.run_attempt = 2; },
+    f => { f.evidence.jobs[1].run_attempt = 2; },
+    f => { f.evidence.jobs[3].run_attempt = 2; },
     f => { f.evidence.jobs[0].steps[0].name = `Verified desktop UI for PR 10 at ${candidate}`; },
     f => { f.page.total_count = 0; f.page.artifacts = []; },
     f => { f.page.artifacts[0].expired = true; },
@@ -126,4 +129,24 @@ test("full UI reuse verifies first-pass WebKit and pack execution and retained W
     invalidate(invalid);
     await assert.rejects(invalid.resolve());
   }
+});
+
+test("Firefox accepts intact first-pass producers across unrelated retries", async () => {
+  const { evidence } = coreFixture();
+  evidence.run.run_attempt = 2;
+  const job = { name: "Firefox portable UI", run_attempt: 1, conclusion: "success",
+    steps: ["Run validated portable Firefox core", "Validate complete Firefox evidence", "Upload Firefox evidence"]
+      .map(name => ({ name, conclusion: "success" })) };
+  evidence.jobs.push(job);
+  const artifact = { name: "portable-ui-linux-firefox-1", expired: false };
+  const read = async () => ({ total_count: 1, artifacts: [artifact] });
+  assert.equal(await firefoxEvidence(evidence, read), evidence.url);
+  artifact.expired = true;
+  await assert.rejects(firefoxEvidence(evidence, read));
+  artifact.expired = false;
+  job.run_attempt = 2;
+  await assert.rejects(firefoxEvidence(evidence, read));
+  job.run_attempt = 1;
+  job.steps.pop();
+  await assert.rejects(firefoxEvidence(evidence, read));
 });

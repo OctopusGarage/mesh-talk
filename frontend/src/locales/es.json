@@ -996,6 +996,9 @@
     "documentsError": "No se pudieron sincronizar los datos adicionales. Mantén ambas aplicaciones abiertas e inténtalo de nuevo."
   },
   "call": {
+    "historyOutgoing": "Saliente",
+    "historyIncoming": "Entrante",
+    "historyInterrupted": "Interrumpida",
     "start": "Iniciar llamada",
     "offlineHint": "No se puede llamar: el contacto está desconectado",
     "incoming": "Llamada entrante",

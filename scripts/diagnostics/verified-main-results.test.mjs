@@ -131,10 +131,13 @@ test("the macOS filter examines both sides of actual Git changes and admits only
     git(["update-index", "--add", "--cacheinfo", mode, blob, file]);
   stage("frontend/src/App.tsx", "100644", original);
   stage("crates/core/src/lib.rs", "100644", original);
+  const isolatedFiles = [".github/workflows/pages.yml", ".github/workflows/e2e-ui.yml", "scripts/diagnostics/ui-shard-orchestration.test.mjs"];
+  for (const file of isolatedFiles) stage(file, "100644", original);
   const base = git(["write-tree"]);
   const eligible = () => eligibleMacosInputs(base, git(["write-tree"]), cwd);
   assert.equal(eligible(), false, "empty change");
   for (const [file, accepted] of [
+    ...isolatedFiles.map(file => [file, true]),
     ["README.md", true], ["docs/ARCHITECTURE.md", true], ["frontend/src/App.tsx", true],
     ["frontend/src/components/Panel.test.ts", true], ["frontend/src/index.css", true],
     ["frontend/vite.config.ts", false], ["frontend/src/config.json", false],

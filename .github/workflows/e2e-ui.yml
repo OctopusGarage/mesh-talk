@@ -36,6 +36,7 @@ jobs:
     outputs:
       full: ${{ steps.scope.outputs.full }}
       desktop_source: ${{ steps.desktop.outputs.source }}
+      firefox_source: ${{ steps.desktop.outputs.firefox_source }}
       core_source: ${{ steps.desktop.outputs.core_source }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -459,7 +460,7 @@ jobs:
           retention-days: 14
 
   firefox-extended:
-    if: needs.scope.outputs.full == 'true'
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == ''
     needs: [scope]
     name: Firefox portable UI
     runs-on: ubuntu-24.04
@@ -483,7 +484,8 @@ jobs:
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
       - run: npx playwright install --with-deps firefox
-      - run: node ../scripts/evals/portable-runner.mjs
+      - name: Run validated portable Firefox core
+        run: node ../scripts/evals/portable-runner.mjs
         env:
           EVAL_BROWSER: firefox
           EVAL_TIER: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.extended)) && 'extended' || 'core' }}
@@ -494,7 +496,8 @@ jobs:
           EVAL_BROWSER: firefox
           EVAL_TIER: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.extended)) && 'extended' || 'core' }}
           EVAL_SOURCE_SHA: ${{ github.sha }}
-      - if: always()
+      - name: Upload Firefox evidence
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: portable-ui-linux-firefox-${{ github.run_attempt }}
@@ -534,6 +537,7 @@ jobs:
           CHROMIUM: ${{ needs.portable-evidence.result }}
           PORTABLE: ${{ needs.portable.result }}
           EXTENDED_CHROMIUM: ${{ needs.chromium-extended.result }}
+          FIREFOX_SOURCE: ${{ needs.scope.outputs.firefox_source }}
           FIREFOX: ${{ needs.firefox-extended.result }}
           EXTENDED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.extended) }}
         run: |
@@ -552,7 +556,13 @@ jobs:
           test "$PACKS" = "$core_expected"
           test "$CHROMIUM" = success
           test "$PORTABLE" = success
-          test "$FIREFOX" = success
+          if [ -n "$FIREFOX_SOURCE" ]; then
+            test "$FIREFOX_SOURCE" = "$DESKTOP_SOURCE"
+            test "$EXTENDED" = false
+            test "$FIREFOX" = skipped
+          else
+            test "$FIREFOX" = success
+          fi
           if [ "$EXTENDED" = true ]; then
             test "$EXTENDED_CHROMIUM" = success
           else
