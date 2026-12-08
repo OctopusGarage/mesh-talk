@@ -98,7 +98,9 @@ jobs:
       operating_systems: '["ubuntu-24.04"]'
 
   desktop:
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.health.result == 'success' && needs.portable-shards.result == 'success' &&
+      needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
     # Both native WebKit partitions must finish before Chromium takes Mac slots.
     # Their Ubuntu evidence collector runs independently and still gates acceptance.
     needs: [health, portable-shards, scope]
@@ -109,7 +111,9 @@ jobs:
       shard_total: 16
 
   desktop-windows:
-    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.health.result == 'success' &&
+      needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
     needs: [health, scope]
     uses: ./.github/workflows/ui-shards.yml
     with:
