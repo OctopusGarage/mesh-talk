@@ -35,7 +35,7 @@ PR run. Main never downloads or runs a PR executable through this mechanism.
 
 macOS remaining-workspace reuse additionally requires the entire push diff to
 contain only eligible ordinary prose or additions/edits to regular TypeScript,
-TSX and CSS files under `frontend/src`, desktop Host Rust files under `src-tauri/src`, or regular-file edits to the Pages workflow, UI E2E workflow or its shard-orchestration test. Shared Rust, other workflow, dependency, toolchain,
+TSX and CSS files under `frontend/src`, Playwright TypeScript under `frontend/e2e`, renderer locale JSON, public site pages and their styles, scripts, diagrams and translations, desktop Host Rust files under `src-tauri/src`, or regular-file edits to the Pages workflow, UI E2E workflow or its shard-orchestration test. Shared Rust, other workflow, dependency, toolchain,
 deletion and mixed changes retain fresh macOS execution. A first-pass PR
 previously passed on the same tree as an independently failing main macOS
 shard. Exact-tree checks establish source identity; they cannot establish that

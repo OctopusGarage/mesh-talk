@@ -122,7 +122,7 @@ test("CLI emits a source only in enabled mode after successful verification", t 
   }
 });
 
-test("the macOS filter examines both sides of actual Git changes and admits only regular renderer or prose edits", t => {
+test("the macOS filter examines both sides of actual Git changes and admits only eligible regular-file edits", t => {
   const cwd = mkdtempSync(join(tmpdir(), "macos-reuse-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (args, input) => execFileSync("git", args, { cwd, input, encoding: "utf8" }).trim();
@@ -142,6 +142,10 @@ test("the macOS filter examines both sides of actual Git changes and admits only
     ...isolatedFiles.map(file => [file, true]),
     ["README.md", true], ["docs/ARCHITECTURE.md", true], ["frontend/src/App.tsx", true],
     ["frontend/src/components/Panel.test.ts", true], ["frontend/src/index.css", true],
+    ["frontend/e2e/chat.spec.ts", true], ["frontend/e2e/helpers/call-media-harness.ts", true],
+    ["frontend/src/locales/en.json", true], ["site/architecture/live-calls.html", true],
+    ["site/locales/en.json", true], ["site/landing.css", true], ["site/market/catalog.json", false],
+    ["frontend/e2e/package.json", false], ["frontend/src/locales/.private.json", false],
     ["frontend/vite.config.ts", false], ["frontend/src/config.json", false],
     ["src-tauri/src/services/auth.rs", true], ["src-tauri/build.rs", false],
     ["crates/core/src/lib.rs", false], ["Cargo.lock", false], [".github/workflows/ci.yml", false],

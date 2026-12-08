@@ -24,6 +24,9 @@ export function eligibleMacosDiff(raw) {
     record.newMode === "100644" &&
     ((record.status === "M" && record.oldMode === "100644") || (record.status === "A" && record.oldMode === "000000")) &&
     ((record.status === "M" && unrelatedWorkflowFiles.has(record.path)) ||
+    /^frontend\/e2e\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.ts$/u.test(record.path) ||
+    /^frontend\/src\/locales\/[A-Za-z0-9_-]+\.json$/u.test(record.path) ||
+    /^site\/(?:architecture\/[A-Za-z0-9_-]+\.(?:html|json|css)|locales\/[A-Za-z0-9_-]+\.json|[A-Za-z0-9_-]+\.(?:html|css|js))$/u.test(record.path) ||
     /^src-tauri\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.rs$/u.test(record.path) ||
     /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(record.path)) &&
     !/[\r\n]/u.test(record.path)
