@@ -491,3 +491,89 @@ it("filters duplicate icon listings by source and retires a pending download whe
     localStorage.clear();
   }
 });
+
+const encodedPng = btoa("PNG");
+it.each([
+  {
+    platform: "Linux",
+    theme: { brand: encodedPng, tray: encodedPng, window: encodedPng },
+  },
+  { platform: "Windows NT", theme: { desktop: encodedPng } },
+])(
+  "imports a local PNG on $platform after a failed load and rejects oversized files",
+  async ({ platform, theme }) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(platform);
+    native.invoke
+      .mockRejectedValueOnce(new Error("Load failed"))
+      .mockResolvedValueOnce({ ...defaults, warning: true });
+    const host = document.createElement("div");
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(IconSettingsHarness)));
+      const feedback = () => host.querySelector('[role="alert"]')?.textContent;
+      expect(feedback()).toBe("settings.appIconLoadFailed");
+      await expandDetails(host);
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+      const choose = (file: File) => {
+        Object.defineProperty(input, "files", {
+          configurable: true,
+          value: [file],
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      };
+      await act(async () =>
+        choose(new File([new Uint8Array(4 * 1024 * 1024 + 1)], "large.png")),
+      );
+      expect(feedback()).toBe("settings.appIconInvalid");
+      expect(native.invoke).toHaveBeenCalledTimes(1);
+      const image = new File(["PNG"], "icon.png", { type: "image/png" });
+      await act(async () => {
+        choose(image);
+        await vi.waitFor(() =>
+          expect(native.invoke).toHaveBeenCalledWith("set_app_icon_theme", {
+            theme,
+            shortcut: false,
+          }),
+        );
+      });
+      expect(feedback()).toBe("settings.appIconApplyPartial");
+      expect(input.disabled).toBe(false);
+      vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(
+        function (this: FileReader) {
+          this.dispatchEvent(new ProgressEvent("error"));
+        },
+      );
+      await act(async () => choose(image));
+      expect(feedback()).toBe("settings.appIconSaveFailed");
+      expect(native.invoke).toHaveBeenCalledTimes(2);
+      if (platform === "Windows NT") {
+        native.invoke.mockRejectedValueOnce("Shortcut creation unavailable");
+        await act(async () =>
+          [...host.querySelectorAll("button")]
+            .find(
+              (button) => button.textContent === "settings.appIconShortcut",
+            )!
+            .click(),
+        );
+        expect(feedback()).toBe("Shortcut creation unavailable");
+      }
+    } finally {
+      await act(async () => root.unmount());
+    }
+  },
+);
+
+it("skips native icon loading for an unsupported platform", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Unknown OS");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(IconSettingsHarness)));
+    expect(host.childElementCount).toBe(0);
+    expect(native.invoke).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
