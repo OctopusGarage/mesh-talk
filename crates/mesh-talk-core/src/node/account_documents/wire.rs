@@ -170,7 +170,7 @@ impl DocumentRequest {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct DocumentComplete {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "legacy_disabled")]
     pub call_history: bool,
     pub enabled: bool,
     pub domain: AccountDocumentDomain,
