@@ -158,7 +158,7 @@ jobs:
       # 3.6️⃣ Install protoc
       - name: Install protoc (macOS)
         if: runner.os == 'macOS'
-        run: brew install protobuf zstd
+        run: brew install protobuf zstd librsvg
       - name: Install protoc (Windows)
         if: runner.os == 'Windows'
         run: choco install protoc zstandard -y

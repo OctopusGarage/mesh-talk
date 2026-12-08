@@ -357,6 +357,14 @@ output and panic cleanup before releasing capacity.
 Before reopening a profile, consume and await `NodeRuntime::stop`; dropping the
 runtime requests cancellation but does not join its actual storage owners. Keep
 exclusive-open failures fatal rather than retrying around a live owner. The
+profile lease's versioned diagnostic record distinguishes OS-lock writers from
+legacy bare-PID writers. A saved PID alone cannot prove ownership across process
+exit or reboot: unrelated processes can reuse it. Keep the kernel lock as the
+authority for versioned records, preserve conservative legacy compatibility and
+never unlink a lock path to recover. The
+[profile lease regressions](../crates/mesh-talk-core/src/storage/profile.rs)
+exercise reused live PIDs after simulated crash release, actual child-process
+termination, real contention and malformed records without mutation. The
 [cached-route restart fixture](../crates/mesh-talk-core/src/node/runtime_privacy_tests.rs)
 awaits both original runtimes before asserting that an offline cached route is
 not fresh presence; retirement's held-writer controls retain lease exclusion.
@@ -3068,7 +3076,13 @@ real development launch and package generation remain separate acceptance eviden
 For native installation, verify the final user-facing launcher entry, bundle
 identity and icon after replacement; a directly launched binary can hide stale
 shortcuts or duplicate legacy identities. Structural signature validity also
-does not establish entitlement authorization at process launch. The
+does not establish entitlement authorization at process launch. A feature whose
+availability depends on bundled native resources must be exercised through the
+standard packaging entry point. A separately assembled fixture can pass while
+ordinary downloads omit the feature. The [macOS icon owner](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos)
+requires the common Tauri hook, complete launcher/plug-in resources and matching
+native/updater kit identity; `macos-icon-package.test.mjs` and the release asset
+fixtures reject signed hosts that omit the kit. The
 [macOS installation owner](../specifications/deployment_guide.md#installing-and-verifying-the-macos-app) requires
 recoverable replacement, actual installed launch and package comparison. Repair
 only qualified stale records while preserving unrelated launcher data and layout;

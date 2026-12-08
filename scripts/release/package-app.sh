@@ -7,8 +7,9 @@ verify_macos_app() {
   config="$(dirname "${BASH_SOURCE[0]}")/../../src-tauri/tauri.conf.json"
   identifier=$(node -p 'require(require("node:path").resolve(process.argv[1])).identifier' "$config")
   [[ "$identifier" =~ ^[A-Za-z0-9.-]+$ ]] || return 1
-  /usr/bin/codesign --verify --strict --all-architectures \
+  /usr/bin/codesign --verify --deep --strict --all-architectures \
     -R "=identifier \"$identifier\" and info[CFBundleIdentifier] = \"$identifier\"" "$app"
+  python3 -B "$(dirname "$config")/macos/default-icons/package.py" verify "$app" "$identifier"
 }
 
 verify_macos_updater() (

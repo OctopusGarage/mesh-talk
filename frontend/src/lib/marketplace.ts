@@ -3,7 +3,9 @@ import { MAX_PACK_ZIP_BYTES } from "@/lib/pack";
 
 export const MARKET_BASE = "https://octopusgarage.github.io/marketplace/";
 
-export interface CatalogEntry<Kind = "avatar" | "theme" | "sticker"> {
+export interface CatalogEntry<
+  Kind = "avatar" | "theme" | "sticker" | "app-icon",
+> {
   id: string;
   name: string;
   version: string;
@@ -212,21 +214,24 @@ async function resource(
   }
 }
 
-export async function fetchAppIconMarketplace(signal: AbortSignal) {
-  const bytes = await resource(officialMarketplace, undefined, signal);
-  return catalogEntries(
-    JSON.parse(new TextDecoder().decode(bytes)),
-    "app-icon",
-  );
+export type CatalogSection = "packs" | "app-icon";
+
+export function marketplaceEntries(document: unknown, section: CatalogSection) {
+  return section === "app-icon"
+    ? catalogEntries(document, "app-icon")
+    : catalogEntries(document);
 }
 
 export async function fetchMarketplace(
   source: MarketplaceSource,
   signal: AbortSignal,
+  section: CatalogSection = "packs",
 ) {
   const bytes = await resource(source, undefined, signal);
-  const entries = catalogEntries(JSON.parse(new TextDecoder().decode(bytes)));
-  return entries;
+  return marketplaceEntries(
+    JSON.parse(new TextDecoder().decode(bytes)),
+    section,
+  );
 }
 
 export function downloadMarketplacePack(

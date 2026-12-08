@@ -5,6 +5,7 @@
   "build": {
     "beforeDevCommand": "cd frontend && npm run dev",
     "beforeBuildCommand": "cd frontend && npm run build",
+    "beforeBundleCommand": "node scripts/release/macos-icon-hook.mjs",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../frontend/dist",
     "windows": {
@@ -51,6 +52,10 @@
     },
     "macOS": {
       "frameworks": [],
+      "files": {
+        "PlugIns/MeshTalkTile.docktileplugin": "../tmp/macos-default-icons/PlugIns/MeshTalkTile.docktileplugin",
+        "Resources/icon.icns": "../tmp/macos-default-icons/Resources/icon.icns"
+      },
       "minimumSystemVersion": "10.13",
       "exceptionDomain": "",
       "signingIdentity": "-",

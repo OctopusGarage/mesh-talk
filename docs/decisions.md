@@ -3,6 +3,16 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate profile lock diagnostics from live ownership
+
+New profile leases write a versioned PID record while retaining the OS lock.
+Only that lock proves a versioned writer is alive; PID reuse after a crash or
+reboot must not block recovery. Bare legacy PID records remain conservative for
+writers without OS locks, and unknown records fail closed. Keep the stable lock
+path and require clean close before downgrade. The [storage contract](ARCHITECTURE.md#storage-replay-and-query-budgets)
+owns compatibility and recovery; profile lock regressions cover crash release,
+reused PIDs and actual contenders.
+
 ## Accept bounded PR test results on identical main trees
 
 Keep main push gates and reuse verified test results for the macOS remaining
@@ -440,18 +450,34 @@ device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACK
 
 Extended designs set optional desktop, tray, window and app-logo artwork in
 a single saved selection. Missing artwork restores the corresponding default.
-Windows uses the selection’s color artwork for a customized tray when available.
+Windows and Linux use the selection’s full-color window, desktop or brand artwork
+for a customized tray when available, falling back to the tray artwork. macOS
+keeps using the tray artwork for its template icon.
 The live Windows window selection sets both small and large window icons.
 Optional sidebar brand text follows the same selection and fallback. It applies
 only to the in-app sidebar heading.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
-The macOS default-icon preview keeps its preset separate from imported themes.
+Appearance settings put installed choices first. Opening the marketplace loads the selected category on demand. Theme, avatar, sticker and desktop icon browsers share the local user’s source subscriptions. Contextual avatar and sticker browsers return to their picker; desktop icon designs apply directly.
+
+The macOS default-icon selection keeps its preset separate from imported themes.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
 redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
 custom theme owner. Verify host redraw and visible Launchpad pixels separately.
 See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+
+## Include the offline icon kit in every macOS package
+
+Treat built-in icon selection as part of the default macOS app, including local
+source builds, Stable, Nightly and automatic updates. The existing icon generator
+runs through Tauri's common pre-bundle hook; nested code is signed with the effective
+identity before Tauri seals the host and creates native artifacts. Missing kits
+fail acceptance instead of producing an app that silently hides the controls.
+Native verification owns signatures, architecture and complete resources; portable
+release acceptance binds the launcher and complete kit between DMG and updater.
+Keep visual Dock/Launchpad evidence separate from package structure. See
+[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 ## Share renderer refresh scheduling within each WebView
 
@@ -566,3 +592,9 @@ localized or imported library name. The preview follows the visible card's
 lifetime and reuses the selected gallery's image. Keep the catalog metadata-only.
 On narrow screens, wrap library choices and scroll the gallery vertically.
 Library management uses the dialog body and returns to the selected library.
+
+## Recall ordinary file messages
+
+An author can recall a validated attachment within the same two-minute window as
+a text message, including while transfer is pending. Recall identifies the
+message in its conversation. It does not erase copies already saved by recipients.

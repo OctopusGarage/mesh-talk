@@ -94,6 +94,38 @@ it("Save as prompts at the configured directory and remembers the selected path"
   expect(m.saveFile).toHaveBeenCalledWith("fc", "/chosen/report.txt");
   expect(m.remember).toHaveBeenCalledWith("fc", "/chosen/report.txt");
 });
+it("suggests distinct names for generic images saved in the same millisecond", async () => {
+  vi.useFakeTimers();
+  try {
+    vi.setSystemTime(new Date("2026-12-08T04:26:38.123Z"));
+    for (const name of [
+      "image.png",
+      "image.png",
+      "Screenshot.JPG",
+      "diagram.png",
+    ]) {
+      await saveAttachment(
+        {
+          ...file,
+          name,
+          mime: name.endsWith("JPG") ? "image/jpeg" : "image/png",
+        },
+        { current: () => true },
+        { mode: "as" },
+      );
+    }
+    const paths = m.save.mock.calls.map(([options]) => options.defaultPath);
+    expect(paths[0]).toMatch(
+      /^\/configured\/MeshTalk-2026-12-08_04-26-38-123Z-[a-f0-9]{8}\.png$/,
+    );
+    expect(paths[1]).toMatch(/^\/configured\/MeshTalk-.*\.png$/);
+    expect(paths[1]).not.toBe(paths[0]);
+    expect(paths[2]).toMatch(/^\/configured\/MeshTalk-.*\.JPG$/);
+    expect(paths[3]).toBe("/configured/diagram.png");
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("suggests a safe readable sticker export name instead of its transport marker", async () => {
   const name = encodeStickerMediaName("calm", "🙂", "png", "静下心");
   await saveAttachment(

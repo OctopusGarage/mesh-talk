@@ -1,10 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 test("release asset verifier accepts valid fixtures and rejects incomplete or corrupt releases", () => {
   execFileSync(process.platform === "win32" ? "python" : "python3", ["-B", "scripts/release/test_verify_assets.py"], {
@@ -24,7 +25,7 @@ test("post-office packaging replaces obsolete contents and returns only the arch
     mkdirSync(join(directory, "release_zips"));
     writeFileSync(join(directory, "obsolete.txt"), "from an earlier run");
     execFileSync("zip", ["-q", archive, "obsolete.txt"], { cwd: directory });
-    const output = execFileSync("bash", [new URL("../release/package-post-office.sh", import.meta.url).pathname, "x86_64-unknown-linux-gnu", "v0.4.0"], { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const output = execFileSync("bash", [fileURLToPath(new URL("../release/package-post-office.sh", import.meta.url)), "x86_64-unknown-linux-gnu", "v0.4.0"], { cwd: directory, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     assert.equal(output, `${archive}\n`);
     assert.ok(existsSync(output.trim()), "the captured signing input must name an existing archive");
     execFileSync("unzip", ["-t", archive], { stdio: "pipe" });
@@ -36,7 +37,7 @@ test("post-office packaging replaces obsolete contents and returns only the arch
 });
 
 test("application artifact helper collects exact names and rejects invalid packaging before signing", { skip: process.platform === "win32" }, () => {
-  const helper = new URL("../release/package-app.sh", import.meta.url).pathname;
+  const helper = fileURLToPath(new URL("../release/package-app.sh", import.meta.url));
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-app-artifacts-")));
   const env = { ...process.env, ARTIFACT_TAG: "v0.4.4-nightly.123.1", TARGET: "x86_64-pc-windows-msvc" };
   const run = (mode, overrides = {}) => execFileSync("bash", [helper, mode], { cwd: root, env: { ...env, ...overrides }, stdio: "pipe" });
@@ -78,7 +79,7 @@ test("application artifact helper collects exact names and rejects invalid packa
 });
 
 test("the macOS collector compresses and verifies real DMGs before checksumming", { skip: process.platform !== "darwin" }, () => {
-  const helper = new URL("../release/package-app.sh", import.meta.url).pathname;
+  const helper = fileURLToPath(new URL("../release/package-app.sh", import.meta.url));
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-arm64-dmg-")));
   const env = { ...process.env, ARTIFACT_TAG: "v0.4.6", TARGET: "aarch64-apple-darwin" };
   const dir = join(root, "target", env.TARGET, "release/bundle/dmg");
@@ -90,13 +91,20 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     const app = join(root, "payload/mesh-talk.app");
     mkdirSync(join(app, "Contents/MacOS"), { recursive: true });
     copyFileSync("/usr/bin/true", join(app, "Contents/MacOS/mesh-talk"));
-    writeFileSync(join(app, "Contents/Info.plist"), '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.mesh-talk.desktop</string><key>CFBundleExecutable</key><string>mesh-talk</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>');
+    writeFileSync(join(app, "Contents/Info.plist"), '<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.mesh-talk.desktop</string><key>CFBundleExecutable</key><string>mesh-talk</string><key>CFBundleVersion</key><string>0.4.6</string><key>CFBundleIconFile</key><string>icon.icns</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>');
     const updater = join(root, "updater.tar.gz");
     const archiveApp = () => execFileSync("tar", ["-czf", updater, "-C", join(root, "payload"), "mesh-talk.app"]);
     execFileSync("codesign", ["--force", "--sign", "-", "--identifier", "wrong.identity", app]);
     archiveApp();
     assert.throws(() => execFileSync("bash", [helper, "verify-macos-updater", updater], { stdio: "pipe" }));
     execFileSync("codesign", ["--force", "--sign", "-", app]);
+    archiveApp();
+    assert.throws(() => execFileSync("bash", [helper, "verify-macos-updater", updater], { stdio: "pipe" }),
+      "a correctly signed app without the offline kit must be rejected");
+    const complete = join(root, "complete.app");
+    execFileSync("python3", ["-B", fileURLToPath(new URL("../../src-tauri/macos/default-icons/package.py", import.meta.url)), app, complete], { stdio: "pipe" });
+    rmSync(app, { recursive: true });
+    renameSync(complete, app);
     archiveApp();
     execFileSync("bash", [helper, "verify-macos-updater", updater]);
     writeFileSync(join(root, "payload", "fixture.txt"), "fixture data\n".repeat(2048));
@@ -127,7 +135,7 @@ test("DEB recompression preserves package control and filesystem bytes", {
   skip: process.platform === "win32" || spawnSync("dpkg-deb", ["--version"]).status !== 0,
 }, () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-deb-compression-")));
-  const release = new URL("../release/", import.meta.url).pathname;
+  const release = fileURLToPath(new URL("../release/", import.meta.url));
   try {
     mkdirSync(join(root, "input/DEBIAN"), { recursive: true });
     writeFileSync(join(root, "input/DEBIAN/control"), "Package: mesh-talk-fixture\nVersion: 1\nArchitecture: all\nMaintainer: Fixture <fixture@example.com>\nDescription: Compression fixture\n");

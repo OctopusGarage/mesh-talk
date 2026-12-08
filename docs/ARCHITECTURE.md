@@ -1818,6 +1818,13 @@ caller-owned identities. Handed ownership moves into the context once and lasts
 through all retained stores, admitted work and retirement. Acquisition rejects
 unsafe aliases, unrecognized nonempty lock data and live legacy PID holders
 before mutation. Empty and stale numeric diagnostics retain compatibility.
+New owners write `mesh-talk-profile-lock-v1:<pid>` under the held OS lock.
+For this versioned record only the OS lock grants ownership: a diagnostic PID
+reused after process exit or a machine/WSL restart must not prevent recovery.
+Bare numeric records retain the conservative live-PID check for old writers
+that did not take an OS lock. Older readers reject a nonempty versioned record;
+close the new owner cleanly before downgrading. Acquisition reads at most 64
+diagnostic bytes once, with no active-business or idle polling or extra task.
 Release clears the PID while holding the lock, explicitly unlocks the retired
 owner and never unlinks its path. A descriptor inherited during a concurrent
 process spawn cannot prolong that retired ownership; closing an old descriptor

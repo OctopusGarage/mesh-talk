@@ -37,14 +37,6 @@ pub const RECALL_WINDOW_MS: u64 = 2 * 60 * 1000;
 
 const RECALL_LOG_MAGIC: &[u8; 6] = b"MTRECL";
 
-/// Sticker artwork preserves message recall while ordinary attachments keep
-/// their existing contract. Validation prevents a filename alone granting it.
-fn recallable_manifest(bytes: &[u8]) -> bool {
-    super::files::validated_manifest(bytes).is_some_and(|manifest| {
-        manifest.protection().is_some() || crate::file::sticker::is_sticker_name(manifest.name())
-    })
-}
-
 /// The plaintext payload of a channel/DM `Delete` event: the message being recalled.
 /// Sealed like a reaction before it ships.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +262,10 @@ impl Node {
                 .lock()
                 .expect("files mutex")
                 .entry_in(&acct_conv, target)?
-                .filter(|row| row.from == self.user_id() && recallable_manifest(&row.plaintext))
+                .filter(|row| {
+                    row.from == self.user_id()
+                        && super::files::validated_manifest(&row.plaintext).is_some()
+                })
                 .map(|row| row.wall_clock),
         };
         let Some(wall) = wall else {
@@ -295,6 +290,20 @@ impl Node {
             *target.as_bytes(),
         ));
         self.publish_account_control(control, authorize, || {
+            {
+                let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
+                if let Some(file) = delivery.file_card(target) {
+                    let active: Vec<_> = file
+                        .destinations
+                        .iter()
+                        .filter(|destination| destination.active)
+                        .map(|destination| destination.binding.event_id)
+                        .collect();
+                    for original in active {
+                        delivery.retire_file_destination(target, original)?;
+                    }
+                }
+            }
             self.record_my_recall(acct_conv, target, wall)?;
             self.publish_own_account_recall(target_account_id, target, wall)
         })
@@ -331,7 +340,7 @@ impl Node {
             .lock()
             .expect("received files lock")
             .entry_in(&channel, target)?
-            .is_some_and(|row| recallable_manifest(&row.plaintext));
+            .is_some_and(|row| super::files::validated_manifest(&row.plaintext).is_some());
         let wall = {
             let log = self.log.lock().expect("log mutex not poisoned");
             let event = log

@@ -5503,23 +5503,19 @@ async fn sibling_recalls_saved_item(protected_file: bool) {
             chunk_count: 1,
         }
         .encode();
-        for (index, author, payload) in [
-            (41, "ff".repeat(16), protected.plaintext),
-            (42, sibling.user_id(), ordinary),
-            (43, sibling.user_id(), b"malformed manifest".to_vec()),
+        let now = super::super::node::now_millis();
+        let expired = now - super::super::recall::RECALL_WINDOW_MS - 1;
+        for (index, author, payload, wall_clock) in [
+            (41, "ff".repeat(16), protected.plaintext, now),
+            (42, sibling.user_id(), ordinary, expired),
+            (43, sibling.user_id(), b"malformed manifest".to_vec(), now),
         ] {
             let invalid = EventId::new([index; 32]);
             sibling
                 .received_files
                 .lock()
                 .unwrap()
-                .record(
-                    conversation,
-                    author,
-                    super::super::node::now_millis(),
-                    &payload,
-                    invalid,
-                )
+                .record(conversation, author, wall_clock, &payload, invalid)
                 .unwrap();
             assert!(sibling.recall_account(&account, invalid).await.is_err());
             assert!(

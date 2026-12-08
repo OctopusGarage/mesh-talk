@@ -26,7 +26,7 @@ def assemble_bundle(work, host, executable):
     images.mkdir(parents=True)
     (tile / "Info.plist").write_bytes(plistlib.dumps(dict(
         CFBundleIdentifier=identifier + ".tile", CFBundleVersion="1", CFBundlePackageType="BNDL")))
-    for preset in ("classic", "aurora", "glacier", "graphite"):
+    for preset in ("classic", "aurora", "glacier", "graphite", "sorbet", "pearl"):
         shutil.copyfile(host.parent / f"frontend/src/assets/default-icons/{preset}.png", images / f"{preset}.png")
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)

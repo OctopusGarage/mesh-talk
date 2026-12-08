@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { Composer } from "./Composer";
+import { packMetadata, usePacks } from "@/store/packs";
+import type { StickerPack } from "@/lib/pack";
 vi.mock("@/lib/motion", async (original) => ({
   ...(await original<typeof import("@/lib/motion")>()),
   useMotionOK: () => false,
@@ -646,4 +648,61 @@ it("can revert protection to normal from the picker", async () => {
       .click(),
   );
   expect(changed).toHaveBeenCalledExactlyOnceWith(undefined);
+});
+
+it("keeps stickers open during IME Escape and refocuses the draft after sending", async () => {
+  const previous = usePacks.getState();
+  const cats: StickerPack = {
+    format: 1,
+    id: "cats",
+    name: "Cats",
+    kind: "sticker",
+    version: "1.0.0",
+    stickers: [{ id: "wave", label: "Wave", fallback: "👋", url: "" }],
+  };
+  const onSendSticker = vi.fn();
+  usePacks.setState({
+    packs: [packMetadata(cats)],
+    readPack: async () => cats,
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          onSend: send,
+          onSendSticker,
+          initialDraft: "Keep writing",
+          mentionNames: [],
+          placeholder: "Message",
+        }),
+      ),
+    );
+    const button = (id: string) =>
+      host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
+    await act(async () => button("composer-emoji").click());
+    await act(async () => button("composer-stickers").click());
+    const option = button("sticker-option-pack:cats:wave");
+    option.focus();
+    await act(async () =>
+      option.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          isComposing: true,
+        }),
+      ),
+    );
+    expect(document.activeElement).toBe(option);
+    await act(async () => option.click());
+    expect(onSendSticker).toHaveBeenCalledExactlyOnceWith(
+      "pack:cats:wave",
+      "👋",
+    );
+    expect(host.querySelector('[data-testid="sticker-panel"]')).toBeNull();
+    const input = host.querySelector("textarea")!;
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("Keep writing");
+  } finally {
+    await act(async () => usePacks.setState(previous, true));
+  }
 });

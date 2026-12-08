@@ -17,7 +17,6 @@ test("installed sticker packs remain available without bundled assets", async ({
   await revealComposerTools(page);
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await page.getByTestId("sticker-pack-google-noto").click();
   await expect(
     page.getByTestId("sticker-option-pack:google-noto:1f602"),
   ).toBeVisible();
@@ -31,6 +30,7 @@ test("installed themes persist without restoring a removed theme after restart",
   await waitForPackBootstrap(page);
   await openSidebarMenuAction(page, "sidebar-nav-settings");
   await selectSettingsCategory(page, "appearance");
+  await page.getByTestId("appearance-marketplace-toggle").click();
   await page
     .getByTestId("pack-manager-theme")
     .getByRole("button", { name: "Remove Barcelona" })
@@ -69,6 +69,7 @@ test("an installed theme keeps its selection and removal after restart", async (
     "aria-pressed",
     "true",
   );
+  await page.getByTestId("appearance-marketplace-toggle").click();
   await manager.getByRole("button", { name: "Remove Barcelona" }).click();
   await expect(page.locator("html")).not.toHaveAttribute(
     "data-palette",
@@ -385,6 +386,7 @@ test("downloads from the official and two subscribed markets with explicit same-
   const openAppearance = async () => {
     await openSidebarMenuAction(page, "sidebar-nav-settings");
     await selectSettingsCategory(page, "appearance");
+    await page.getByTestId("appearance-marketplace-toggle").click();
   };
   await enterChat(page);
   await waitForPackBootstrap(page);

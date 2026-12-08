@@ -87,8 +87,11 @@
         ".github/release-notes.md",
         "docs/post-office-release.md",
         "src-tauri/entitlements.plist",
+        "src-tauri/Info.plist",
+        "src-tauri/macos/default-icons/",
         "scripts/release/",
         "scripts/diagnostics/release-assets.test.mjs",
+        "scripts/diagnostics/macos-icon-package.test.mjs",
         "scripts/diagnostics/release-api.test.mjs",
         "scripts/diagnostics/release-gates.test.mjs",
         "scripts/diagnostics/release-preflight.test.mjs",
@@ -114,6 +117,7 @@
       ],
       "node": [
         "scripts/diagnostics/release-assets.test.mjs",
+        "scripts/diagnostics/macos-icon-package.test.mjs",
         "scripts/diagnostics/release-api.test.mjs",
         "scripts/diagnostics/release-gates.test.mjs",
         "scripts/diagnostics/release-preflight.test.mjs",
@@ -140,6 +144,10 @@
         "summary": "Maintain one Cargo product target, curated version notes and reviewed version/next-target PRs, publishing complete exact-source verified Stable releases and immutable automatic main-branch Nightlies.",
         "guide": "docs/updates.md",
         "invariants": [
+          {
+            "name": "Every standard macOS bundle includes the signed architecture-matched offline icon kit before DMG/updater creation; native and portable acceptance reject incomplete kits and bind launcher and nested kit identity between both installation roles.",
+            "reference": "docs/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos"
+          },
           {
             "name": "Stable release display titles equal their canonical version tags at draft preparation, artifact verification and final publication.",
             "reference": "docs/updates.md#manual-release-preparation"
