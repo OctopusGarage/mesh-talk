@@ -16,10 +16,15 @@ export function eligibleMacosInputs(before, after, cwd = process.cwd()) {
 
 export function eligibleMacosDiff(raw) {
   const records = parseRawDiff(raw);
+  const unrelatedWorkflowFiles = new Set([
+    ".github/workflows/pages.yml", ".github/workflows/e2e-ui.yml",
+    "scripts/diagnostics/ui-shard-orchestration.test.mjs",
+  ]);
   return records.length > 0 && records.every(record => isProseChange(record) || (
     record.newMode === "100644" &&
     ((record.status === "M" && record.oldMode === "100644") || (record.status === "A" && record.oldMode === "000000")) &&
-    /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(record.path) &&
+    ((record.status === "M" && unrelatedWorkflowFiles.has(record.path)) ||
+    /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(record.path)) &&
     !/[\r\n]/u.test(record.path)
   ));
 }

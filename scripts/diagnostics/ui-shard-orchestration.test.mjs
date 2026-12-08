@@ -178,12 +178,13 @@ test("scheduled and manual fuzz executions remain separate without cancellation"
 
 test("Firefox core runs on ordinary candidates and the final gate requires its real success", () => {
   const firefox = job("firefox-extended");
-  assert.match(firefox, /^    if: needs.scope.outputs.full == 'true'$/m, "core Firefox runs on every full candidate");
+  assert.match(firefox, /^    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == ''$/m, "core Firefox runs without verified evidence");
   assert.match(firefox, /timeout-minutes: 25/);
   assert.match(firefox, /EVAL_TIER:.*'extended' \|\| 'core'/);
   assert.match(firefox, /browser-report\.mjs.*'extended' \|\| 'core'/);
   const env = { LINUX: "success", DESKTOP: "success", WINDOWS: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
   assert.equal(gate("Require complete selected UI matrices", env), 0);
+  assert.equal(gate("Require complete selected UI matrices", { ...env, DESKTOP_SOURCE: "pr", DESKTOP: "skipped", WINDOWS: "skipped", FIREFOX_SOURCE: "pr", FIREFOX: "skipped" }), 0);
   for (const EXTENDED of ["false", "true"]) for (const FIREFOX of ["failure", "cancelled", "skipped", ""]) {
     assert.notEqual(gate("Require complete selected UI matrices", { ...env, EXTENDED, FIREFOX, EXTENDED_CHROMIUM: EXTENDED === "true" ? "success" : "skipped" }), 0);
   }

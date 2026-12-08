@@ -17,7 +17,8 @@ reused PIDs and actual contenders.
 
 Keep main push gates and reuse verified test results for the macOS remaining
 workspace, backend process tests and eligible portable browser checks.
-Preserve independent native, coverage, sanitizer and security execution.
+Require first-pass portable producer evidence even when an unrelated job retries.
+Preserve independent native Host, coverage, sanitizer and security execution.
 Compare first-pass outcomes and end-to-end timing separately from runner
 minutes. [PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the
 eligibility and fallback rules.

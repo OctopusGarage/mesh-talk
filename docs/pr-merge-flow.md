@@ -8,7 +8,7 @@
 
 ## Desktop Chromium reuse
 
-A same-repository PR can supply its 16 macOS and four Windows Chromium shards after a single squash merge. The verifier checks the PR number, latest successful UI workflow, full-candidate checkout, ordered base and head parents, identical Git tree, and retained Chromium report. If the latest PR workflow is still finishing, the verifier checks the same run and attempt up to three more times at 15-second intervals. A replacement or unsuccessful run selects fresh desktop tests. Evidence expires after 24 hours. Missing, ambiguous or unavailable evidence selects fresh tests. PRs, merge groups, scheduled runs and manual runs continue through normal scope selection.
+A same-repository PR can supply its 16 macOS and four Windows Chromium shards after a single squash merge. The verifier checks the PR number, latest successful UI workflow, full-candidate checkout, ordered base and head parents, identical Git tree, and retained Chromium report. If the latest PR workflow is still finishing, the verifier checks the same run and attempt up to six more times at 15-second intervals. A replacement or unsuccessful run selects fresh desktop tests. Evidence expires after 24 hours. Missing, ambiguous or unavailable evidence selects fresh tests. PRs, merge groups, scheduled runs and manual runs continue through normal scope selection.
 
 The repository Actions variable `DESKTOP_UI_REUSE` controls rollout. Its default records eligibility while running both sets. Compare the linked PR report with the fresh main results before setting it to `enabled`. Set it to `off` to force fresh execution without a lookup. Investigate any divergent result before enabling or expanding reuse. A manual UI dispatch runs fresh tests for diagnosis. Release eligibility remains tied to the main push workflow.
 
@@ -26,21 +26,23 @@ PR run. Main never downloads or runs a PR executable through this mechanism.
 
 | Main workflow | Eligible PR evidence | Fresh main work |
 | --- | --- | --- |
-| CI | macOS remaining-workspace results for eligible renderer/prose changes, accepted by the main collector | Linux and Windows workspace execution and coverage, native macOS Host coverage |
+| CI | macOS remaining-workspace results for eligible renderer, prose or isolated CI changes, accepted by the main collector | Linux and Windows workspace execution and coverage, native macOS Host coverage |
 | Backend E2E | Windows and Intel macOS backend processes and large-folder tests | Native UI on all three platforms |
-| UI E2E | Desktop Chromium under its existing switch. An additional full UI receipt plus the retained WebKit report can cover WebKit and the optional-pack check | Firefox, Linux shards and merged coverage, Health and the final main gate |
+| UI E2E | Desktop Chromium under its existing switch. A full UI receipt and first-pass lane evidence can cover Firefox or the WebKit and optional-pack group independently | Linux shards and merged coverage, Health and the final main gate |
 | Sanitizers | Audit only | Build and execute the instrumented archive and all eight partitions |
 | Mutation Testing | None | The pinned runner contract. Deep mutation samples run on schedule or dispatch |
 | CodeQL, Gitleaks, Scorecard | None | Publish main security analysis, scan pushed history, or assess repository state respectively |
 
 macOS remaining-workspace reuse additionally requires the entire push diff to
 contain only eligible ordinary prose or additions/edits to regular TypeScript,
-TSX and CSS files under `frontend/src`. Rust, workflow, dependency, toolchain,
+TSX and CSS files under `frontend/src`, or regular-file edits to the Pages workflow, UI E2E workflow or its shard-orchestration test. Rust, other workflow, dependency, toolchain,
 deletion and mixed changes retain fresh macOS execution. A first-pass PR
 previously passed on the same tree as an independently failing main macOS
 shard. Exact-tree checks establish source identity; they cannot establish that
 two hosted images, runtime schedules or toolchain binaries were identical.
 Purely scoped PRs that did not execute the full suite cannot supply its receipt.
+
+A retry elsewhere in the PR UI workflow is acceptable only if the final gate verifies the candidate and each reused portable producer and its required collector succeeded on attempt one. Firefox additionally requires its executed suite, report validation, upload and a live report artifact. Missing evidence runs the corresponding lane on main.
 
 Site deployment is path-triggered and publishes the main site. Dependency
 Review and AI Eval have their own PR or manual triggers; they add no ordinary
