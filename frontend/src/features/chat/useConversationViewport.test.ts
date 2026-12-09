@@ -889,6 +889,47 @@ it("does not reverse the latest wheel movement when scrolling stops after row co
   expect(row.getBoundingClientRect().top).toBe(20);
 });
 
+it("restores the reading anchor when older rows shift its virtual index", async () => {
+  await render("account:alice");
+  const scroller = container.firstElementChild as HTMLElement;
+  Object.defineProperties(scroller, {
+    scrollHeight: { value: 2000 },
+    clientHeight: { value: 300 },
+  });
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+  const item = document.createElement("div");
+  item.dataset.index = "1";
+  const row = document.createElement("div");
+  let rowDocumentTop = 500;
+  row.dataset.messageId = "reader";
+  row.getBoundingClientRect = () =>
+    ({
+      top: rowDocumentTop - scroller.scrollTop,
+      bottom: rowDocumentTop + 300 - scroller.scrollTop,
+    }) as DOMRect;
+  item.append(row);
+  scroller.append(item);
+  scroller.scrollTop = 560;
+
+  await act(async () => {
+    scroller.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: -60, bubbles: true }),
+    );
+    scroller.scrollTop -= 60;
+    viewport.onScroll({
+      currentTarget: scroller,
+    } as React.UIEvent<HTMLElement>);
+  });
+  expect(row.getBoundingClientRect().top).toBe(0);
+
+  rowDocumentTop += 79;
+  item.dataset.index = "2";
+  await act(async () => viewport.onScrollingChange(false));
+
+  expect(scroller.scrollTop).toBe(579);
+  expect(row.getBoundingClientRect().top).toBe(0);
+});
+
 it.each(["scroll stop", "history insertion"])(
   "retains the reader anchor through a delayed %s correction inside the gesture window",
   async (boundary) => {

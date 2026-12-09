@@ -2539,8 +2539,13 @@ reader input even when the application owner rejects it. A delayed scrolling-sto
 callback must preserve the last reader-owned anchor instead of sampling shifted
 geometry. Layout restoration must retire the preceding gesture window, so its
 own delayed scroll events cannot become fresh reader intent. Pending new input
-still takes priority. The viewport regressions exercise stop and insertion
-corrections inside the old gesture window. A virtualized predecessor can mount
+still takes priority. At scroll stop, use the wheel-direction guard only while
+the anchor retains the same virtual item index; when older history changes that
+index, restore the exact reader offset despite the last wheel direction. This
+distinguishes a geometry correction from new rows inserted ahead of the reader.
+The viewport regressions exercise both stop directions and shifted virtual
+indices, alongside insertion corrections inside the old gesture window. A
+virtualized predecessor can mount
 after scrolling stops; image load capture must restore the existing position and
 select the current first visible row before decode, even after an earlier stop
 capture. The late-predecessor regression rejects anchoring a later row while the
