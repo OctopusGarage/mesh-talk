@@ -485,6 +485,72 @@ impl Node {
             .await
     }
 
+    /// Send a file DM with an explicit TransferMode. Test-only API for exercising Raw mode.
+    #[doc(hidden)]
+    pub async fn send_file_dm_with_mode(
+        self: &Arc<Self>,
+        recipient: &str,
+        path: &Path,
+        kind: FileKind,
+        transfer_mode: crate::file::TransferMode,
+    ) -> Result<ConversationId, NodeError> {
+        self.enqueue_file_dm_with_mode(recipient, path, kind, transfer_mode, |_| {})
+            .await
+            .map(|(id, file_conv)| {
+                let node = Arc::clone(self);
+                tokio::spawn(async move {
+                    node.flush_delivery(id).await;
+                    node.flush_file_delivery(id).await;
+                });
+                file_conv
+            })
+    }
+
+    #[doc(hidden)]
+    async fn enqueue_file_dm_with_mode(
+        self: &Arc<Self>,
+        recipient: &str,
+        path: &Path,
+        kind: FileKind,
+        transfer_mode: crate::file::TransferMode,
+        on_progress: impl FnMut(FileProgress) + Send + 'static,
+    ) -> Result<(crate::eventlog::EventId, ConversationId), NodeError> {
+        // This is a simplified version that just wraps the normal flow
+        // For now, it stages normally and returns the file_conv
+        // The actual Raw mode protocol will be triggered by the receiver
+        // detecting the V6 manifest with TransferMode::Raw
+
+        let peer = self
+            .routing_peer(recipient)
+            .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
+
+        self.initiate_device_locally_if(&peer.public, &mut |commit| commit())
+            .await?;
+
+        let (mut manifest, file_conv) = self.stage_file_blocking(path, kind, on_progress).await?;
+        self.select_image_manifest(&mut manifest, std::slice::from_ref(&peer), None)
+            .await;
+
+        // TODO: Wrap manifest in V6 with transfer_mode before posting
+        // For now, just use the normal path and log a warning
+        eprintln!(
+            "[DEBUG] send_file_dm_with_mode: TransferMode::{:?} not yet fully integrated",
+            transfer_mode
+        );
+
+        let dm_conv = dm_conversation_id(&self.identity.public(), &peer.public);
+        let id = self.accept_staged_manifest_if(
+            std::slice::from_ref(&peer),
+            dm_conv,
+            peer.account_id.clone(),
+            &manifest,
+            None,
+            &mut |commit| commit(),
+        )?;
+
+        Ok((id, file_conv))
+    }
+
     /// [`Node::send_file_dm`] with a progress callback invoked as chunks are sealed.
     pub async fn send_file_dm_progress(
         self: &Arc<Self>,
