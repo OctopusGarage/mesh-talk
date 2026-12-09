@@ -39,4 +39,9 @@ test("macOS Health installs the icon renderer before exercising real packaging",
   const diagnostics = steps.findIndex(step => step.includes("scripts/diagnostics/*.test.mjs"));
   assert.ok(install >= 0 && diagnostics > install);
   assert.match(steps[install], /if: .*steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && runner\.os == 'macOS'/);
+  assert.match(workflow, /name: Portable checks \(\$\{\{ matrix\.os \}\}\)/);
+  assert.match(workflow, /runs-on: \$\{\{ .*matrix\.runner \|\| matrix\.os.*\}\}/);
+  assert.match(workflow, /VERIFIED_SOURCE: .*\[matrix\.os\]/);
+  assert.match(workflow, /name: health-diagnostics-\$\{\{ matrix\.os \}\}-\$\{\{ github\.run_attempt \}\}/);
+  assert.match(workflow, /- os: macos-26-intel\n\s+runner: macos-26/);
 });
