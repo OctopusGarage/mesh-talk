@@ -50,6 +50,11 @@ pub(in crate::node) fn file_transfer_fingerprint(
         AnyManifest::V2(manifest) => (2, v2(manifest.clone())),
         AnyManifest::V3(manifest) => (3, v2(manifest.v2.clone())),
         AnyManifest::V4(manifest) => (4, v2(manifest.v3.v2.clone())),
+        AnyManifest::V6 { inner, .. } => match inner.as_ref() {
+            AnyManifest::V3(manifest) => (3, v2(manifest.v2.clone())),
+            AnyManifest::V4(manifest) => (4, v2(manifest.v3.v2.clone())),
+            _ => return None,
+        },
         AnyManifest::Protected { .. } => return None,
     };
     let protection = match manifest.protection() {

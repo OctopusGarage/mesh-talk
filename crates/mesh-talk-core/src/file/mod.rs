@@ -17,5 +17,5 @@ pub use crypto::{
 };
 pub use manifest::{
     AnyManifest, FileKind, FileManifest, FileManifestV2, FileManifestV3, FileManifestV4,
-    decode_manifest, open_chunk_for, reassemble_and_verify,
+    FileManifestV6, TransferMode, decode_manifest, open_chunk_for, reassemble_and_verify,
 };
