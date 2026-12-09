@@ -515,11 +515,6 @@ impl Node {
         transfer_mode: crate::file::TransferMode,
         on_progress: impl FnMut(FileProgress) + Send + 'static,
     ) -> Result<(crate::eventlog::EventId, ConversationId), NodeError> {
-        // This is a simplified version that just wraps the normal flow
-        // For now, it stages normally and returns the file_conv
-        // The actual Raw mode protocol will be triggered by the receiver
-        // detecting the V6 manifest with TransferMode::Raw
-
         let peer = self
             .routing_peer(recipient)
             .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
@@ -531,24 +526,118 @@ impl Node {
         self.select_image_manifest(&mut manifest, std::slice::from_ref(&peer), None)
             .await;
 
-        // TODO: Wrap manifest in V6 with transfer_mode before posting
-        // For now, just use the normal path and log a warning
-        eprintln!(
-            "[DEBUG] send_file_dm_with_mode: TransferMode::{:?} not yet fully integrated",
-            transfer_mode
-        );
-
         let dm_conv = dm_conversation_id(&self.identity.public(), &peer.public);
-        let id = self.accept_staged_manifest_if(
+
+        // Wrap the manifest in V6 with the requested TransferMode
+        let v6_manifest_bytes = {
+            use crate::file::FileManifestV6;
+            let inner_bytes = outgoing_manifest_bytes(&manifest);
+            let v6 = FileManifestV6 {
+                inner: inner_bytes,
+                mode: transfer_mode,
+            };
+            v6.encode()
+        };
+
+        // Post the V6 manifest using adapted infrastructure
+        let id = self.accept_staged_v6_manifest(
             std::slice::from_ref(&peer),
             dm_conv,
             peer.account_id.clone(),
+            &v6_manifest_bytes,
             &manifest,
-            None,
             &mut |commit| commit(),
         )?;
 
         Ok((id, file_conv))
+    }
+
+    /// Accept and post a V6-wrapped manifest. Used by send_file_dm_with_mode.
+    fn accept_staged_v6_manifest(
+        &self,
+        peers: &[crate::discovery::PeerRecord],
+        host: ConversationId,
+        target_account: Option<String>,
+        v6_bytes: &[u8],
+        inner_manifest: &FileManifestV3,
+        authorize: &mut impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<crate::eventlog::EventId, NodeError> {
+        use super::delivery_store::OutgoingDelivery;
+        let mut target_account_slot = Some(target_account);
+        let mut accepted = None;
+
+        authorize(&mut || {
+            let target = target_account_slot
+                .take()
+                .ok_or_else(|| NodeError::Authorization("accept is single-use".into()))?;
+
+            let mut store = self.delivery.lock().expect("delivery lock not poisoned");
+            self.recover_delivery(&mut store).map_err(NodeError::Log)?;
+            let clock = super::node::now_millis();
+
+            // V6 manifest is already encoded - wrap in MFM5 image frame if needed
+            let body = crate::file::manifest::encode_image_frame(
+                v6_bytes.to_vec(),
+                inner_manifest
+                    .image_dimensions
+                    .filter(|_| inner_manifest.kind != FileKind::Media),
+            );
+            let plaintext = crate::expiry::wrap(&body, None);
+
+            let destinations =
+                self.prepare_dm_manifest_destinations(peers, target.as_deref(), clock, &plaintext)?;
+
+            let personal = target.as_deref() == Some(self.account_id().as_str())
+                && host
+                    == super::conversation::account_conversation_id(
+                        &self.account_id(),
+                        &self.account_id(),
+                    )
+                && destinations.is_empty();
+
+            let id = if personal {
+                let proof = self.build_personal_manifest_proof(host, clock, &plaintext)?;
+                let id = proof.id;
+                self.account_file_proofs
+                    .lock()
+                    .expect("file proofs lock not poisoned")
+                    .insert(proof)
+                    .map_err(NodeError::Log)?;
+                id
+            } else {
+                destinations
+                    .first()
+                    .ok_or_else(|| NodeError::File("no file destinations".into()))?
+                    .event
+                    .id
+            };
+
+            let transaction = {
+                let log = self.log.lock().expect("log lock not poisoned");
+                store.prepare_outgoing_manifest(
+                    OutgoingDelivery {
+                        logical_id: id,
+                        sender_account: self.account_id(),
+                        recipient_account: target.clone(),
+                        conversation: host,
+                        wall_clock: clock,
+                        destinations,
+                    },
+                    plaintext,
+                    &log,
+                )
+            }
+            .map_err(NodeError::Log)?;
+
+            self.commit_outgoing_transaction(&mut store, transaction)?;
+            self.account_sync_notify.notify_one();
+            accepted = Some(id);
+            Ok(())
+        })?;
+
+        accepted.ok_or_else(|| {
+            NodeError::Authorization("authorization did not execute acceptance".into())
+        })
     }
 
     /// [`Node::send_file_dm`] with a progress callback invoked as chunks are sealed.
