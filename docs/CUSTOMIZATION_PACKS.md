@@ -409,7 +409,7 @@ The desktop app atomically saves the preset in its existing
 `default-app-icon.json` and posts a distributed notification. The signed
 `NSDockTilePlugIn` reads that preference when macOS attaches a tile and on a
 change notification. The Dock tile automatically uses saved custom desktop artwork
-when present. Clearing the custom artwork restores the selected built-in preset.
+when present. Clearing the custom artwork restores the selected built-in preset. Selecting the active preset again requests a fresh Dock redraw and preserves imported artwork.
 Launchpad can continue to show the built-in preset while the Dock shows the custom image.
 The running app
 restores imported Dock artwork before entering the native event loop. The

@@ -386,6 +386,7 @@ it("keeps the active preset on failure and allows retry with a partial native up
   const saved = { ...defaults, defaultPreset: "aurora" };
   native.invoke
     .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(saved)
     .mockRejectedValueOnce(new Error("Cannot write preset"))
     .mockResolvedValueOnce({
       ...saved,
@@ -403,7 +404,9 @@ it("keeps the active preset on failure and allows retry with a partial native up
       )!;
     expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     await act(async () => choice("Aurora").click());
-    expect(native.invoke).toHaveBeenCalledTimes(1);
+    expect(native.invoke).toHaveBeenLastCalledWith("set_default_app_icon", {
+      preset: "aurora",
+    });
     await act(async () => choice("Classic").click());
     expect(choice("Aurora").getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(

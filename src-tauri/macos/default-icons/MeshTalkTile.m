@@ -3,7 +3,6 @@
 @interface MeshTalkTile : NSObject <NSDockTilePlugIn>
 @property(nonatomic, strong) NSDockTile *tile;
 @property(nonatomic, strong) NSURL *preferenceURL;
-@property(nonatomic, copy) NSString *currentPreset;
 @end
 
 @implementation MeshTalkTile
@@ -11,7 +10,6 @@
     NSDistributedNotificationCenter *center = NSDistributedNotificationCenter.defaultCenter;
     [center removeObserver:self];
     self.tile = tile;
-    self.currentPreset = nil;
     if (!tile) return;
 
     NSBundle *plugin = [NSBundle bundleForClass:self.class];
@@ -55,7 +53,6 @@
     NSString *preset = [@[@"classic", @"glacier", @"aurora", @"graphite", @"sorbet", @"pearl"] containsObject:value ?: @""]
         ? value : @"classic";
     NSImage *custom = [self customImage];
-    if (!custom && [self.currentPreset isEqual:preset]) return;
 
     NSBundle *plugin = [NSBundle bundleForClass:self.class];
     NSURL *url = [plugin URLForResource:preset withExtension:@"png"];
@@ -65,11 +62,10 @@
     view.imageScaling = NSImageScaleProportionallyUpOrDown;
     self.tile.contentView = view;
     [self.tile display];
-    self.currentPreset = custom ? @"custom" : preset;
 #ifdef MESH_TILE_TEST
     NSString *host = [plugin objectForInfoDictionaryKey:@"MeshTalkHostIdentifier"];
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:[host stringByAppendingString:@".drawn"]
-            object:self.currentPreset userInfo:nil deliverImmediately:YES];
+            object:(custom ? @"custom" : preset) userInfo:nil deliverImmediately:YES];
 #endif
 }
 @end
