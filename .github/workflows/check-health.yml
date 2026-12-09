@@ -42,10 +42,10 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-26-intel, windows-latest]
         # Keep the required check and evidence key stable while using the
-        # Apple Silicon runner with prebuilt Homebrew bottles for portable health.
+        # available Apple Silicon runner with prebuilt Homebrew bottles.
         include:
           - os: macos-26-intel
-            runner: macos-26
+            runner: macos-latest
     defaults:
       run:
         shell: bash

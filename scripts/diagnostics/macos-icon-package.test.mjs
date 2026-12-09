@@ -43,5 +43,5 @@ test("macOS Health installs the icon renderer before exercising real packaging",
   assert.match(workflow, /runs-on: \$\{\{ .*matrix\.runner \|\| matrix\.os.*\}\}/);
   assert.match(workflow, /VERIFIED_SOURCE: .*\[matrix\.os\]/);
   assert.match(workflow, /name: health-diagnostics-\$\{\{ matrix\.os \}\}-\$\{\{ github\.run_attempt \}\}/);
-  assert.match(workflow, /- os: macos-26-intel\n\s+runner: macos-26/);
+  assert.match(workflow, /- os: macos-26-intel\n\s+runner: macos-latest/);
 });

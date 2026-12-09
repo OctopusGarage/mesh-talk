@@ -955,7 +955,7 @@ test("macOS browsers and backend use Intel while portable Health uses the ARM bo
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
-  assert.match(health, /- os: macos-26-intel\n\s+runner: macos-26/);
+  assert.match(health, /- os: macos-26-intel\n\s+runner: macos-latest/);
   assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.runner \|\| matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])

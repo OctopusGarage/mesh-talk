@@ -80,10 +80,12 @@ measurements before changing a deadline.
 
 For portable macOS Health checks, select a hosted runner that has prebuilt bottles
 for the required native tools. Homebrew on Intel/macOS 26 attempted to build 33
-`librsvg` formulas from source and exhausted the Health job budget; use the Apple
-Silicon macOS runner for this portable cohort while keeping the required check
-name and evidence key stable. Keep Intel-specific acceptance in the dedicated
-Intel native and desktop lanes. Do not widen the timeout or omit the packaging
+`librsvg` formulas from source and exhausted the Health job budget; use the
+available Apple Silicon `macos-latest` runner for this portable cohort while
+keeping the required check name and evidence key stable. Do not pin the scarce
+`macos-26` label here: queued Health jobs with no runner abandon and cascade into
+required UI aggregators. Keep Intel-specific acceptance in the dedicated Intel
+native and desktop lanes. Do not widen the timeout or omit the packaging
 regression to hide toolchain compilation.
 
 Answer four questions in the change when they are material:
