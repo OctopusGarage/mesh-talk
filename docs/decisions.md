@@ -455,7 +455,7 @@ Windows and Linux use the selection’s full-color window, desktop or brand artw
 for a customized tray when available, falling back to the tray artwork. macOS
 keeps using the tray artwork for its template icon.
 The live Windows window selection sets both small and large window icons.
-The optional display name follows the selected brand across login, lock, sidebar, About, document title and logo accessibility labels. About keeps the installed build identity.
+The optional display name follows the selected brand across login, lock, sidebar, About, document title and logo accessibility labels. About keeps the installed build identity. The macOS application menu and the tray open the same in-app About page as the sidebar, including when opening the main window from the background.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.

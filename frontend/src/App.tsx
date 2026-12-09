@@ -28,6 +28,37 @@ const ChatApp = lazy(() =>
   })),
 );
 
+const AboutDialog = lazy(() =>
+  import("@/features/chat/AboutDialog").then(({ AboutDialog }) => ({
+    default: AboutDialog,
+  })),
+);
+
+// The signed-in sidebar owns menu navigation while chat is mounted.
+function EntryScreenAbout() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const listener = listen<string>("tray-navigate", ({ payload }) => {
+      if (
+        active &&
+        ["about", "help", "settings", "diagnostics"].includes(payload)
+      )
+        setOpen(payload === "about");
+    });
+    void listener.catch(() => {});
+    return () => {
+      active = false;
+      void listener.then((stop) => stop()).catch(() => {});
+    };
+  }, []);
+  return open ? (
+    <Suspense fallback={null}>
+      <AboutDialog open onOpenChange={setOpen} hideTrigger />
+    </Suspense>
+  ) : null;
+}
+
 export default function App() {
   useEffect(initializeAppBrand, []);
   const displayName = useAppDisplayName();
@@ -313,6 +344,7 @@ export default function App() {
       )}
       {/* Custom min/max/close for the frameless window (Windows/Linux); null on macOS/web. */}
       <WindowControls />
+      {(!user || locked) && <EntryScreenAbout />}
       {owner && !locked && (
         <SensitiveVerificationDialog
           key={`${owner}:${generation}`}

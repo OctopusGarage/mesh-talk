@@ -50,7 +50,8 @@ export function LoginScreen() {
     let active = true;
     let unlisten: (() => void) | undefined;
     void listen<string>("tray-navigate", ({ payload }) => {
-      if (active && payload === "help") setHelpOpen(true);
+      if (active && (payload === "help" || payload === "about"))
+        setHelpOpen(payload === "help");
     })
       .then((stop) => {
         if (active) unlisten = stop;
