@@ -59,7 +59,7 @@ def main():
                 raise RuntimeError(f"No LLVM profile after {phase}")
         profiles = work / "icons.profdata"
         subprocess.run([llvm / "llvm-profdata", "merge", "-sparse", *work.glob("*.profraw"), "-o", profiles], check=True)
-        sources = [host / "src" / name for name in ("app_icon.rs", "app_icon_defaults.rs", "lib.rs")]
+        sources = [host / "src" / name for name in ("app_icon.rs", "app_icon_defaults.rs", "lib.rs", "tray.rs")]
         sources.append(host / "examples/native-icon-eval.rs")
         with (host / "native-icons.lcov").open("w") as output:
             subprocess.run([llvm / "llvm-cov", "export", "-format=lcov", f"-instr-profile={profiles}",

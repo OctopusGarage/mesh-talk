@@ -7,7 +7,11 @@ import { readFileSync } from "node:fs";
 import { URL as FileURL } from "node:url";
 import { ImageWaitSurface } from "../ReceiveProgress";
 import { Logo } from "@/components/Logo";
-import { useAppBrand } from "@/lib/appIconTheme";
+import {
+  loadAppIconTheme,
+  selectDefaultAppIcon,
+  useAppBrand,
+} from "@/lib/appIconTheme";
 import { useAuth } from "@/store/auth";
 import { usePacks } from "@/store/packs";
 import { AppIconMarketplace } from "./AppIconMarketplace";
@@ -582,4 +586,33 @@ it("skips native icon loading for an unsupported platform", async () => {
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("discards a stale icon theme load after a newer selection updates the brand", async () => {
+  let resolveStale!: (value: unknown) => void;
+  native.invoke
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      ...defaults,
+      desktop: "YXVyb3Jh",
+      brand: "YXVyb3Jh",
+      brandText: "Aurora Brand",
+      defaultPreset: "aurora",
+    });
+  const pendingLoad = loadAppIconTheme();
+  await selectDefaultAppIcon("aurora");
+  resolveStale({
+    ...defaults,
+    desktop: "c3RhbGU=",
+    brand: "c3RhbGU=",
+    brandText: "Stale Brand",
+  });
+  await pendingLoad;
+  expect(useAppBrand.getState().png).toBe("YXVyb3Jh");
+  expect(useAppBrand.getState().text).toBe("Aurora Brand");
 });

@@ -10,6 +10,7 @@ vi.mock("@/lib/api", () => ({
   obs: { envInfo: vi.fn(async () => ({ app_version: "0.4.6-dev" })) },
 }));
 vi.mock("./UpdatePanel", () => ({ UpdatePanel: () => null }));
+import { obs } from "@/lib/api";
 import { useAppBrand } from "@/lib/appIconTheme";
 import { AboutDialog } from "./AboutDialog";
 
@@ -109,6 +110,74 @@ it("loads local notices on request, retries failures, and returns focus to About
     await act(async () => root.unmount());
     useAppBrand.setState({ text: null, png: null });
     vi.unstubAllGlobals();
+    host.remove();
+  }
+});
+
+it("shows loading before envInfo resolves, falls back on failure, and ignores late settlements after unmount", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  type EnvInfo = Awaited<ReturnType<typeof obs.envInfo>>;
+  const envInfo = vi.mocked(obs.envInfo);
+  const dialog = () => document.querySelector('[data-testid="about-dialog"]')!;
+  try {
+    let rejectPending!: (error: Error) => void;
+    envInfo.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectPending = reject;
+        }),
+    );
+    await act(async () =>
+      root.render(
+        createElement(AboutDialog, { open: true, hideTrigger: true }),
+      ),
+    );
+    expect(dialog().textContent).toContain("Loading…");
+    await act(async () => rejectPending(new Error("unavailable")));
+    expect(dialog().textContent).toContain("Version unavailable");
+
+    let resolveLate!: (value: EnvInfo) => void;
+    let rejectLate!: (error: Error) => void;
+    envInfo.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLate = resolve;
+        }),
+    );
+    await act(async () =>
+      root.render(
+        createElement(AboutDialog, { open: false, hideTrigger: true }),
+      ),
+    );
+    await act(async () =>
+      root.render(
+        createElement(AboutDialog, { open: true, hideTrigger: true }),
+      ),
+    );
+    await act(async () => root.unmount());
+    await act(async () => resolveLate({ app_version: "9.9.9" } as EnvInfo));
+
+    const secondRoot = createRoot(host);
+    envInfo.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectLate = reject;
+        }),
+    );
+    await act(async () =>
+      secondRoot.render(
+        createElement(AboutDialog, { open: true, hideTrigger: true }),
+      ),
+    );
+    await act(async () => secondRoot.unmount());
+    await act(async () => rejectLate(new Error("late")));
+  } finally {
+    envInfo.mockReset();
+    envInfo.mockImplementation(
+      async () => ({ app_version: "0.4.6-dev" }) as EnvInfo,
+    );
     host.remove();
   }
 });

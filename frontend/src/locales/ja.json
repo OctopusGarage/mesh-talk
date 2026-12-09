@@ -1312,7 +1312,7 @@
       "restartToUpdate": "再起動して更新",
       "installing": "更新をインストール中…",
       "restarting": "{{appName}} を再起動中…",
-      "automaticHelp": "更新をインストールして再起動します。システムが許可を求める場合があります。",
+      "automaticHelp": "{{appName}} が更新をインストールして再起動します。システムが許可を求める場合があります。",
       "readyToRestart": "更新を検証しました。準備ができたら再起動してください。",
       "downloadManually": "手動でダウンロード",
       "finishCall": "通話を終了してから更新してください。",
