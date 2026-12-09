@@ -105,7 +105,6 @@ export function useAppIconSettings() {
     }
   };
   const chooseDefault = async (preset: DefaultPreset) => {
-    if (preset === presentation?.defaultPreset) return;
     setPendingPreset(preset);
     setBusy(true);
     setFeedback(undefined);

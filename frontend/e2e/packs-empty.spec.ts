@@ -52,6 +52,7 @@ test("starts without avatar and theme libraries but accepts ZIPs", async ({
 test("opens the desktop icon marketplace from the current icon without losing the selected fallback", async ({
   page,
 }, testInfo) => {
+  await page.setViewportSize({ width: 890, height: 660 });
   await enterChat(page);
   await page.evaluate(() => {
     Object.defineProperty(window, "isTauri", {
@@ -100,10 +101,38 @@ test("opens the desktop icon marketplace from the current icon without losing th
     page.getByRole("button", { name: "Remove custom icon and use Aurora" }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Browse icon packs" }).click();
+  const dialog = page.getByTestId("settings-dialog");
+  const close = dialog.locator(":scope > button").filter({ hasText: "Close" });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  const toggle = page.getByTestId("appearance-marketplace-toggle");
+  await expect(toggle).toBeFocused();
+  // The dialog frame must stay fixed while keyboard focus reveals the marketplace.
+  await expect.poll(() => dialog.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(
+    dialog.getByRole("heading", { name: "Settings", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  // A short catalog can hit the end of the pane before its heading reaches the top.
+  await expect
+    .poll(() =>
+      toggle.evaluate((el) => {
+        const panel = el.closest<HTMLElement>("#settings-category-panel")!;
+        const offset =
+          el.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+        return Math.min(
+          Math.abs(offset),
+          panel.scrollHeight - panel.clientHeight - panel.scrollTop,
+        );
+      }),
+    )
+    .toBeLessThan(12);
+  await close.click({ trial: true });
   const market = page.getByRole("region", { name: "Marketplace", exact: true });
   await expect(
     market.getByRole("button", { name: "App icon", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    market.getByRole("button", { name: "App icon", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
   await market.getByRole("button", { name: "Avatars", exact: true }).click();
   await market
     .getByRole("combobox", { name: "Avatars", exact: true })
@@ -113,4 +142,15 @@ test("opens the desktop icon marketplace from the current icon without losing th
   await expect(market.getByTestId("pack-manager-sticker")).toBeVisible();
   await page.getByTestId("appearance-marketplace-toggle").click();
   await expect(market.getByTestId("pack-manager-sticker")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 520 });
+  await page
+    .getByRole("button", { name: "Browse themes", exact: true })
+    .click();
+  await expect(toggle).toBeFocused();
+  await expect(
+    market.getByRole("button", { name: "Themes & wallpapers", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.click();
+  await expect(dialog).toBeHidden();
 });

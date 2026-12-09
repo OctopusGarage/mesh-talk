@@ -1,4 +1,4 @@
-import { useAppBrand } from "@/lib/appIconTheme";
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { useGroupControlOperation } from "./useGroupControlOperation";
@@ -563,11 +563,7 @@ export function Sidebar() {
             {t("sidebar.onlineShort", { count: onlinePeople })}
           </span>
           {/* App's own brand mark — always present (kept distinct from the theme crest above). */}
-          <Logo
-            size={16}
-            className="ml-1.5 shrink-0 opacity-60"
-            title="Mesh-Talk"
-          />
+          <Logo size={16} className="ml-1.5 shrink-0 opacity-60" />
         </div>
         <PresenceAvailability />
       </div>
@@ -646,7 +642,7 @@ export function Sidebar() {
 }
 
 function SidebarBrandText() {
-  const text = useAppBrand((state) => state.text) ?? "Mesh-Talk";
+  const text = useAppDisplayName();
   return (
     <span className="min-w-0 truncate" title={text} dir="auto">
       {text}

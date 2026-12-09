@@ -60,6 +60,9 @@ try verifyRefresh("custom")
 try Data("{}".utf8).write(to: theme, options: .atomic)
 try verifyRefresh("glacier")
 
+// Explicit reapplication must redraw even when the saved preset is unchanged.
+try verifyRefresh("glacier")
+
 // A cleared theme takes precedence over artwork left by an older installation.
 let legacy = data.appendingPathComponent("custom-app-icon.png")
 try artwork.write(to: legacy, options: .atomic)

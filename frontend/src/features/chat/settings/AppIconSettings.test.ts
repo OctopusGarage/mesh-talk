@@ -7,7 +7,11 @@ import { readFileSync } from "node:fs";
 import { URL as FileURL } from "node:url";
 import { ImageWaitSurface } from "../ReceiveProgress";
 import { Logo } from "@/components/Logo";
-import { useAppBrand } from "@/lib/appIconTheme";
+import {
+  loadAppIconTheme,
+  selectDefaultAppIcon,
+  useAppBrand,
+} from "@/lib/appIconTheme";
 import { useAuth } from "@/store/auth";
 import { usePacks } from "@/store/packs";
 import { AppIconMarketplace } from "./AppIconMarketplace";
@@ -129,6 +133,7 @@ it("restores the preview from disk and sends an explicit reset followed by short
     expect(host.querySelector("img")?.getAttribute("src")).toBe(
       "data:image/png;base64,aW1hZ2U=",
     );
+    expect(useAppBrand.getState().png).toBe("aW1hZ2U=");
     const click = (name: string) =>
       act(async () => {
         Array.from(host.querySelectorAll("button"))
@@ -270,7 +275,9 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
       },
       shortcut: true,
     });
-    expect(host.querySelector('svg[aria-label="Brand mark"]')).not.toBeNull();
+    expect(
+      host.querySelector('img[alt="Brand mark"]')?.getAttribute("src"),
+    ).toBe("data:image/png;base64," + encoded);
     expect(useAppBrand.getState().text).toBeNull();
     expect(host.querySelector(".image-wait-trace")).toBeNull();
   } finally {
@@ -386,6 +393,7 @@ it("keeps the active preset on failure and allows retry with a partial native up
   const saved = { ...defaults, defaultPreset: "aurora" };
   native.invoke
     .mockResolvedValueOnce(saved)
+    .mockResolvedValueOnce(saved)
     .mockRejectedValueOnce(new Error("Cannot write preset"))
     .mockResolvedValueOnce({
       ...saved,
@@ -403,7 +411,9 @@ it("keeps the active preset on failure and allows retry with a partial native up
       )!;
     expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     await act(async () => choice("Aurora").click());
-    expect(native.invoke).toHaveBeenCalledTimes(1);
+    expect(native.invoke).toHaveBeenLastCalledWith("set_default_app_icon", {
+      preset: "aurora",
+    });
     await act(async () => choice("Classic").click());
     expect(choice("Aurora").getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
@@ -576,4 +586,33 @@ it("skips native icon loading for an unsupported platform", async () => {
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("discards a stale icon theme load after a newer selection updates the brand", async () => {
+  let resolveStale!: (value: unknown) => void;
+  native.invoke
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    )
+    .mockResolvedValueOnce({
+      ...defaults,
+      desktop: "YXVyb3Jh",
+      brand: "YXVyb3Jh",
+      brandText: "Aurora Brand",
+      defaultPreset: "aurora",
+    });
+  const pendingLoad = loadAppIconTheme();
+  await selectDefaultAppIcon("aurora");
+  resolveStale({
+    ...defaults,
+    desktop: "c3RhbGU=",
+    brand: "c3RhbGU=",
+    brandText: "Stale Brand",
+  });
+  await pendingLoad;
+  expect(useAppBrand.getState().png).toBe("YXVyb3Jh");
+  expect(useAppBrand.getState().text).toBe("Aurora Brand");
 });

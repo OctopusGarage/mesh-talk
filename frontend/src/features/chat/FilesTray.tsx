@@ -275,7 +275,7 @@ export function FilesTray({
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="flex max-h-[min(680px,calc(100vh-2rem))] max-w-2xl flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[min(680px,calc(100vh-2rem))] max-w-2xl flex-col gap-0 overflow-clip p-0"
         data-testid="files-tray"
       >
         <DialogHeader className="border-b px-6 pb-5 pt-6 pr-14">

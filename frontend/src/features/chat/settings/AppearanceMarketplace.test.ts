@@ -201,6 +201,19 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     await click("settings.appIconMarketplaceOpen");
     expect(document.activeElement).toBe(toggle);
     expect(host.querySelector("output")?.textContent).toBe("icons");
+
+    const panel = document.createElement("div");
+    panel.id = "settings-category-panel";
+    panel.scrollTop = 10;
+    panel.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    host.getBoundingClientRect = () => ({ top: 145 }) as DOMRect;
+    panel.append(host);
+    document.body.append(panel);
+    const section = host.lastElementChild as HTMLElement;
+    section.getBoundingClientRect = () => ({ top: 145 }) as DOMRect;
+    await click("packs.browseThemes");
+    expect(panel.scrollTop).toBe(55);
+    panel.remove();
   } finally {
     await act(async () => root.unmount());
     host.remove();
