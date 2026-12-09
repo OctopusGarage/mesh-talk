@@ -5034,22 +5034,61 @@ impl Node {
                 };
                 let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
                     self.storage.clone(),
-                    manifest,
+                    manifest.clone(),
                 );
                 let outcome =
                     super::session::raw_file::receive(channel, &store, file.file_conversation)
                         .await;
                 match outcome {
-                    Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
-                        // All chunks received. Clean up bitmap; leave .part for
-                        // the export layer to rename to the final destination.
-                        // The standard FinalCustody path is not needed for raw
-                        // transfers — mark complete directly.
-                        store.cleanup();
+                    Ok(super::session::raw_file::ReceiveOutcome::Complete { file_hash }) => {
+                        // Rename .part → .raw-{conv}.bin and remove bitmap.
+                        match store.finalize() {
+                            Ok(final_path) => {
+                                log::debug!(
+                                    "raw file receive complete: {} bytes at {}",
+                                    manifest.size(),
+                                    final_path.display()
+                                );
+                            }
+                            Err(e) => {
+                                log::warn!("raw file finalize failed: {e}; cleaning up");
+                                store.cleanup();
+                                return Err(SessionError::Serialization(e.to_string()));
+                            }
+                        }
+                        // Notify the file-incoming channel so the UI can surface
+                        // the completed attachment (same path as event-log completions).
+                        let _ = self.file_incoming.send(super::filebook::ReceivedFile {
+                            image_dimensions: manifest.image_dimensions(),
+                            received_via: None,
+                            protection: manifest.protection(),
+                            expires_at_ms: None,
+                            conv: file.conversation,
+                            is_channel: false,
+                            from: binding.account.clone().unwrap_or_default(),
+                            name: manifest.name().to_owned(),
+                            size: manifest.size(),
+                            mime: manifest.mime().to_owned(),
+                            file_conv: file.file_conversation,
+                            media: manifest
+                                .kind()
+                                .is_some_and(|k| k == crate::file::FileKind::Media),
+                            event_id: file.id,
+                            authored_at: file.wall_clock,
+                            received_at: file.wall_clock,
+                            arrival_kind: "raw-transfer",
+                            own_device: false,
+                            batch_id: None,
+                            batch_complete: true,
+                            batch_size: 1,
+                        });
                         return Ok(self.file_destination_current(file, destination));
                     }
                     Ok(super::session::raw_file::ReceiveOutcome::AlreadyComplete) => {
-                        store.cleanup();
+                        // .bin already exists from a prior session — bitmap cleanup only.
+                        if let Some(p) = store.inner_bitmap_path() {
+                            let _ = std::fs::remove_file(p);
+                        }
                         return Ok(self.file_destination_current(file, destination));
                     }
                     Ok(super::session::raw_file::ReceiveOutcome::Partial { .. }) => {
@@ -5104,8 +5143,6 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         file: &super::delivery_store::FileCard,
     ) -> Result<bool, super::session::SessionError> {
-        use super::session::raw_file::send_raw_frames;
-        use crate::file::AnyManifest;
         use crate::file::open_chunk_for;
 
         // Recover manifest from filebook

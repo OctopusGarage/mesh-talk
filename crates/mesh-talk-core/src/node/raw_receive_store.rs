@@ -109,9 +109,46 @@ impl NodeRawReceiveStoreWithManifest {
         }
     }
 
+    /// Finalize a completed receive: rename `.part` → `.raw-{conv}.bin` and
+    /// delete the bitmap. Returns the path of the finalized plaintext file.
+    ///
+    /// The finalized `.bin` file is the plaintext attachment content, owned
+    /// by this node's storage layer. Callers (e.g. the export system) can
+    /// move or copy it to the user's chosen destination.
+    pub(in crate::node) fn finalize(&self) -> std::io::Result<PathBuf> {
+        let part = self.inner.part_path(self.conv).ok_or_else(|| {
+            std::io::Error::other("storage not available for raw receive finalize")
+        })?;
+        let final_path = self
+            .inner
+            .base_path()
+            .ok_or_else(|| std::io::Error::other("storage not available for raw receive finalize"))?
+            .with_file_name(format!(".raw-{}.bin", hex::encode(self.conv.as_bytes())));
+        std::fs::rename(&part, &final_path)?;
+        // Remove bitmap after successful rename
+        if let Some(bmp) = self.inner.bitmap_path(self.conv) {
+            let _ = std::fs::remove_file(bmp);
+        }
+        Ok(final_path)
+    }
+
     /// Return the `.part` path so the caller can rename it on completion.
     pub(in crate::node) fn part_path(&self) -> PathBuf {
         self.inner.target_path(self.conv)
+    }
+
+    /// Return the finalized `.bin` path (may not exist yet).
+    pub(in crate::node) fn final_path(&self) -> Option<PathBuf> {
+        Some(
+            self.inner
+                .base_path()?
+                .with_file_name(format!(".raw-{}.bin", hex::encode(self.conv.as_bytes()))),
+        )
+    }
+
+    /// Expose the bitmap path for callers that need to clean it up directly.
+    pub(in crate::node) fn inner_bitmap_path(&self) -> Option<PathBuf> {
+        self.inner.bitmap_path(self.conv)
     }
 }
 

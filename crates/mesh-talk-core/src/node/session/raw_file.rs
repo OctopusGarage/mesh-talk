@@ -316,7 +316,7 @@ pub(in crate::node) async fn send<IO>(
     channel: &mut SecureChannel<IO>,
     file_path: &std::path::Path,
     manifest: &AnyManifest,
-    on_progress: &mut dyn FnMut(u32, u32),
+    on_progress: &mut (dyn FnMut(u32, u32) + Send),
 ) -> Result<bool, SessionError>
 where
     IO: AsyncRead + AsyncWrite + Unpin,
@@ -440,7 +440,7 @@ pub(in crate::node) async fn send_preloaded<IO>(
     channel: &mut SecureChannel<IO>,
     manifest: &AnyManifest,
     plaintext_chunks: Vec<Vec<u8>>,
-    on_progress: &mut dyn FnMut(u32, u32),
+    on_progress: &mut (dyn FnMut(u32, u32) + Send),
 ) -> Result<bool, SessionError>
 where
     IO: AsyncRead + AsyncWrite + Unpin,
