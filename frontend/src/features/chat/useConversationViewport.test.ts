@@ -889,6 +889,52 @@ it("does not reverse the latest wheel movement when scrolling stops after row co
   expect(row.getBoundingClientRect().top).toBe(20);
 });
 
+it("restores the reading anchor after layout changes outlive the last wheel gesture", async () => {
+  let now = 1000;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  try {
+    await render("account:alice");
+    const scroller = container.firstElementChild as HTMLElement;
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 2000 },
+      clientHeight: { value: 300 },
+    });
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+    let rowDocumentTop = 500;
+    const row = document.createElement("div");
+    row.dataset.messageId = "reader";
+    row.getBoundingClientRect = () =>
+      ({
+        top: rowDocumentTop - scroller.scrollTop,
+        bottom: rowDocumentTop + 300 - scroller.scrollTop,
+      }) as DOMRect;
+    scroller.append(row);
+    scroller.scrollTop = 560;
+
+    await act(async () => {
+      viewport.stopRestoring({
+        type: "wheel",
+        deltaY: -60,
+      } as React.SyntheticEvent);
+      scroller.scrollTop -= 60;
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    expect(row.getBoundingClientRect().top).toBe(0);
+
+    await act(async () => viewport.onScrollingChange(false));
+    now += 300;
+    rowDocumentTop += 4;
+    await act(async () => viewport.onScrollingChange(false));
+
+    expect(scroller.scrollTop).toBe(504);
+    expect(row.getBoundingClientRect().top).toBe(0);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("restores the reading anchor when older rows shift its virtual index", async () => {
   await render("account:alice");
   const scroller = container.firstElementChild as HTMLElement;

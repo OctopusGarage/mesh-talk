@@ -2541,10 +2541,14 @@ geometry. Layout restoration must retire the preceding gesture window, so its
 own delayed scroll events cannot become fresh reader intent. Pending new input
 still takes priority. At scroll stop, use the wheel-direction guard only while
 the anchor retains the same virtual item index; when older history changes that
-index, restore the exact reader offset despite the last wheel direction. This
-distinguishes a geometry correction from new rows inserted ahead of the reader.
-The viewport regressions exercise both stop directions and shifted virtual
-indices, alongside insertion corrections inside the old gesture window. A
+index, restore the exact reader offset despite the last wheel direction. Also
+limit that guard to the active interaction window: a later layout correction at
+the same index must not inherit stale wheel direction. The
+`restores the reading anchor after layout changes outlive the last wheel gesture`
+regression covers that boundary. This distinguishes a geometry correction from
+new rows inserted ahead of the reader. The viewport regressions exercise both
+stop directions and shifted virtual indices, alongside insertion corrections
+inside the old gesture window. A
 virtualized predecessor can mount
 after scrolling stops; image load capture must restore the existing position and
 select the current first visible row before decode, even after an earlier stop

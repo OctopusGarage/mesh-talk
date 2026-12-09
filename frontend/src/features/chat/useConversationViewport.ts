@@ -533,6 +533,8 @@ export function useConversationViewport(
         anchors.current.has(key) &&
         !pendingScrollIntent.current
       ) {
+        const preserveWheelDirection =
+          performance.now() < userInteractionUntil.current;
         userInteractionUntil.current = 0;
         stationaryMediaAnchor.current = true;
         const anchor = anchors.current.get(key);
@@ -549,7 +551,11 @@ export function useConversationViewport(
           itemIndex !== undefined &&
           Number.isInteger(Number(itemIndex)) &&
           Number(itemIndex) !== anchor?.index;
-        restoreVisibleAnchor(anchorIndexChanged ? 0 : wheelDirection.current);
+        restoreVisibleAnchor(
+          anchorIndexChanged || !preserveWheelDirection
+            ? 0
+            : wheelDirection.current,
+        );
         measureRows();
       }
       setIsScrolling(scrolling);
