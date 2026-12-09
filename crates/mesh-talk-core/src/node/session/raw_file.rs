@@ -762,7 +762,7 @@ mod tests {
     #[test]
     fn frame_offer_round_trips() {
         use crate::eventlog::event::ConversationId;
-        let conv = ConversationId::default();
+        let conv = ConversationId::new([0u8; 32]);
         let frame = Frame::Offer {
             file_conv: conv,
             total: 42,

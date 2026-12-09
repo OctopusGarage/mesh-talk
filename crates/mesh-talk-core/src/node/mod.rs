@@ -119,6 +119,7 @@ mod profile_receive_work;
 pub(crate) mod profile_store;
 pub(crate) mod queries;
 pub(crate) mod ratchet_sessions;
+pub(in crate::node) mod raw_receive_store;
 pub(crate) mod reaction;
 mod reaction_store;
 pub(crate) mod reactions;

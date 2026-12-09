@@ -5003,9 +5003,60 @@ impl Node {
                 }
             }
             FilePhase::RawChunks => {
-                // TODO: wire up raw_file::send/receive
-                // Placeholder until raw_file.rs is integrated.
-                return Err(SessionError::UnexpectedMessage);
+                // Chunk-addressed v2 transfer protocol (MRF1). The local node
+                // acts as the RECEIVER here: the sender (remote) has the file
+                // and streams chunks over the existing Noise channel.
+                //
+                // The manifest was stored in FileCard.transfer_mode when the
+                // file offer was admitted. We recover it from the in-memory
+                // filebook and inject it into the NodeRawReceiveStoreWithManifest
+                // so the session layer can verify each chunk.
+                let manifest = {
+                    self.files
+                        .lock()
+                        .expect("files lock")
+                        .manifest(&file.file_conversation)
+                        .ok()
+                        .flatten()
+                };
+                let Some(manifest) = manifest else {
+                    // Manifest not yet admitted — treat as not ready, retry later.
+                    return Ok(false);
+                };
+                let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
+                    self.storage.clone(),
+                    manifest,
+                );
+                let outcome =
+                    super::session::raw_file::receive(channel, &store, file.file_conversation)
+                        .await;
+                match outcome {
+                    Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
+                        // All chunks received. Clean up bitmap; leave .part for
+                        // the export layer to rename to the final destination.
+                        // The standard FinalCustody path is not needed for raw
+                        // transfers — mark complete directly.
+                        store.cleanup();
+                        return Ok(self.file_destination_current(file, destination));
+                    }
+                    Ok(super::session::raw_file::ReceiveOutcome::AlreadyComplete) => {
+                        store.cleanup();
+                        return Ok(self.file_destination_current(file, destination));
+                    }
+                    Ok(super::session::raw_file::ReceiveOutcome::Partial { .. }) => {
+                        // Progress made; disconnect and retry to get remaining chunks.
+                        return Ok(false);
+                    }
+                    Ok(super::session::raw_file::ReceiveOutcome::Fallback) => {
+                        // Remote wants to fall back to event-log path.
+                        transfer.channel = None;
+                        transfer.legacy = true;
+                        transfer.sync = super::session::SyncProgress::default();
+                        transfer.phase = FilePhase::Dial;
+                        return Ok(false);
+                    }
+                    Err(error) => return Err(error),
+                }
             }
             FilePhase::FinalCustody => {
                 if super::session::request_durable_have(
