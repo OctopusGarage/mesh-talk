@@ -181,27 +181,50 @@ async fn raw_vs_encrypted_16mib_loopback() {
     assert_eq!(rf_raw.file_conv, file_conv_raw);
 
     // Bob verifies the Raw file
-    // For Raw mode, the file should be saved as .raw-{conv}.bin in the events log directory
-    // Since we don't have direct access to Node.storage, we'll construct the expected path
-    let raw_storage_path = dir
-        .path()
-        .join("b")
-        .join(format!("raw-{:?}.bin", rf_raw.file_conv));
+    // Raw mode files are saved as raw-{conv_hex}.bin in the storage directory
+    // The storage directory is derived from the events.log path
+    let bob_events_log = dir.path().join("b/events.log");
+    let bob_storage_dir = bob_events_log.parent().expect("events log has parent");
+
+    let raw_filename = format!("raw-{}.bin", hex::encode(rf_raw.file_conv.as_bytes()));
+    let raw_storage_path = bob_storage_dir.join(&raw_filename);
+
+    eprintln!(
+        "[test] Looking for Raw file at: {}",
+        raw_storage_path.display()
+    );
 
     // Check if the raw file exists and matches
     if raw_storage_path.exists() {
         let raw_content = std::fs::read(&raw_storage_path).unwrap();
-        assert_eq!(raw_content, payload);
-        eprintln!(
-            "[test] Raw file verified: content matches at {:?}",
-            raw_storage_path
+        assert_eq!(
+            raw_content.len(),
+            payload.len(),
+            "Raw file size should match"
         );
+        assert_eq!(raw_content, payload, "Raw file content should match");
+        eprintln!(
+            "[test] ✓ Raw file verified: content matches at {}",
+            raw_storage_path.display()
+        );
+
+        // Also verify Bob can export the file using save_file
+        let dest_raw = dir.path().join("saved-raw.bin");
+        bob_node.save_file(rf_raw.file_conv, &dest_raw).unwrap();
+        assert_eq!(std::fs::read(&dest_raw).unwrap(), payload);
+        eprintln!("[test] ✓ Raw file export via save_file() works");
     } else {
         eprintln!(
-            "[test] WARNING: Raw file not found at {:?}",
-            raw_storage_path
+            "[test] ✗ WARNING: Raw file not found at {}",
+            raw_storage_path.display()
         );
-        eprintln!("[test] This might be expected if export system integration is not complete yet");
+        eprintln!("[test] Directory contents:");
+        if let Ok(entries) = std::fs::read_dir(bob_storage_dir) {
+            for entry in entries.flatten() {
+                eprintln!("[test]   - {}", entry.path().display());
+            }
+        }
+        panic!("Raw mode test failed: .raw-{{conv}}.bin file not created");
     }
 
     // ===================================================================
