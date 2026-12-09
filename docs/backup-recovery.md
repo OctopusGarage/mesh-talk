@@ -58,11 +58,15 @@ locally managed bytes remain visible but their contents may be unavailable.
 Some direct messages after the backup date may return through peer sync.
 
 The backup includes visible message history, received peer avatars, file
-cards, locally managed media referenced by those cards, and Favorites with their
+cards, and Favorites with their
 titles, descriptions, message notes and independently retained attachments. A
 favorite remains recoverable after its source chat history has been cleared.
-Unavailable attachments remain file cards; the preview reports missing ordinary
-media and missing Favorite files separately. It excludes local UI
+Photos, videos, regular files and folders restore as chat cards, including
+items sent to yourself. Save any contents you need separately or retain a
+supported attachment in Favorites.
+The preview counts each ordinary card without backed-up contents as missing
+media, including photo, video, file and folder cards. It reports missing Favorite
+files separately. It excludes local UI
 customizations (including your own avatar override), machine settings, pending
 deliveries, old device keys, and files outside Mesh-Talk's media store. It never
 merges a backup into an existing local profile.
@@ -74,7 +78,16 @@ A password reset cannot supply either one.
 
 ## Snapshot compatibility
 
-New backups use snapshot schema 6 and retain all earlier record tags.
+New backups use snapshot schema 6 and retain all earlier record tags. New
+exports omit ordinary chat media and attachment contents from both the media
+store and signed transfer streams. A staged transfer without a card also stays out of the
+archive. The exporter checks indexed metadata before loading transfer events.
+The `recovery_keeps_attachment_cards_without_transfer_or_cached_bytes` test
+stages 1 MiB without a card and verifies zero additional event-body reads and
+identical snapshot bytes. Readers still restore cached inline media and signed
+file contents included in an older archive.
+Self-chat file cards keep their detached signed proofs, including cards created
+at the same self-chat sequence.
 Schema 5 combines logical Favorites and independently retained attachments with
 signed account profiles and a required immutable account-creation metadata record.
 The restored key and creation metadata are installed together before the account

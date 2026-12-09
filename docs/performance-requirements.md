@@ -38,13 +38,60 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Outgoing file preparation
+
+A send stages signed chunks on a blocking worker and checks retirement
+before reading the next chunk. Opening, idling and finishing a chat
+create no staging worker. Look up the final chunk through the event index and
+validate the signed chain with bounded body pages. Group asset serving walks
+header pages and fetches each selected body as needed. Receiving another chunk checks
+the retained author index without reloading previous chunk bodies. Compute group asset
+digests as encryption produces each chunk. Feed ciphertext directly into the event-ID
+hash and preserve historical wire bytes and IDs. Measure local admission,
+direct delivery and verified export separately with
+`measure_direct_file_transfer_phases`. For bulk transfers, also measure
+`measure_large_file_range_transfer_over_loopback` and record both wall time
+and worker turns. A compatible file-range page admits at most eight signed
+records and 448 KiB of encoded event data in bounded Noise frames. An
+incomplete page cannot advance its checkpoint. Identify the route and build
+profile for timing comparisons. On the separately negotiated original-author
+path, derive the next chunk from the receiver's durable prefix and fetch
+each body by author and sequence. Exercise the production route above the
+200,000-chunk threshold with `twenty_gib_file_is_received_and_saved_over_noise`.
+Measure sender staging, time to first received chunk, completion and verified
+export independently. Include post-export chunk retirement in the save timing,
+and sample the receiver's database, WAL and destination sizes through cleanup.
+New participant attachment writes keep ciphertext in one append file per transfer.
+On original-author pages, accept signed sequence numbers within the current eight-slot
+window and admit contiguous chunks as soon as their predecessors arrive. A gap
+can retain at most seven later frames until disconnect. Large sender staging
+(over 256 chunks) overlaps one reader with the writer through a two-chunk queue.
+Sender staging commits the first chunk immediately and batches up to eight
+subsequent chunks per data sync and index commit. Verify a failed batch
+leaves the prior committed prefix readable and retries without duplicating bytes.
+The profile database stores the signed event metadata and extent offset. Check
+both send and receive with `measure_direct_file_transfer_phases`. In the
+repository regression, 24 MiB of ciphertext must use less than 1% of its size
+for retained event bodies and less than 12 MiB for the sampled database plus
+WAL. Exercise interrupted writes, verified export, cleanup and restoration of
+old inline rows separately. Logical file bytes, WAL high-water marks and
+cumulative physical disk writes are different measurements.
+
+A macOS release loopback run of the 20 GiB case staged in 955 s, received in
+3,110 s and exported with retirement in 449 s. Five-second samples observed
+at most 2.24 MiB of WAL per endpoint. After export, the receiver had zero
+transfer-file bytes and 764 MiB of database plus WAL, including reusable
+database pages. The receive phase sustained 6.6 MiB/s. Track that phase
+separately from WAL size and exercise full-size WAN and group transfers
+before claiming equivalent throughput on those paths.
+
 ### Manual attachment export recovery
 
 One explicit save reserves private staging in the destination volume. An
 unlocked profile open inspects its outstanding operations once on a blocking
-worker. Limit the initial snapshot to 16 operations and 8 GiB of reserved
-staging per local user, account and device. Directory staging reserves space
-for the archive and extraction. Unavailable volumes are retried on a later
+worker. Limit the initial snapshot to 16 operations and no more reserved
+bytes than one maximum-size directory export per local user, account and device.
+Directory staging reserves space for both the archive and extraction. Unavailable volumes are retried on a later
 open. A successful recovery releases its reservation and private staging.
 Queue updates, receipt refreshes and idle sessions schedule no filesystem scan.
 The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)

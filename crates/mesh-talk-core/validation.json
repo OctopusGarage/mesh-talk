@@ -2038,6 +2038,10 @@
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
           {
+            "name": "New backups retain visible chat file, folder, photo and video cards without transfer chunks or cached contents. Peer avatars, independently retained Favorite contents and earlier snapshot formats remain recoverable.",
+            "reference": "docs/backup-recovery.md#snapshot-compatibility"
+          },
+          {
             "name": "Portable restore commits bounded sent-body pages and their original event identities together. A conflicting body or alias rolls back the page before staged profile publication.",
             "reference": "docs/backup-recovery.md#snapshot-compatibility"
           },
@@ -3601,6 +3605,9 @@
       "id": "core-large-directory-enqueue",
       "paths": [
         "crates/mesh-talk-core/tests/large_directory_enqueue.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs",
+        "crates/mesh-talk-core/src/node/session/linear_file.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync/network/linear_file.rs",
         "crates/mesh-talk-core/src/node/files.rs",
         "crates/mesh-talk-core/src/file/manifest.rs",
         "crates/mesh-talk-core/src/file/directory.rs"
@@ -3609,7 +3616,24 @@
         {
           "package": "mesh-talk-core",
           "filters": [
-            "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks"
+            "node::delivery_runtime_tests::large_manifest_uses_compact_wire_format_before_staging_chunks",
+            "large_file_range_resumes_verified_export_over_loopback",
+            "reordered_page_releases_only_contiguous_chunks",
+            "file_batch_downgrades_to_range_and_rejects_invalid_fragment_lengths",
+            "file_batch_keeps_the_single_signed_record_limit",
+            "large_file_sender_batches_to_cold_receiver_before_final_custody",
+            "repository::attachment_payload::tests::",
+            "two_nodes_transfer_a_file_in_a_channel",
+            "original_file_head_survives_reopen_and_retires_with_exact_event",
+            "staged_chain_proof_is_exact_across_interleaved_writes_replacement_and_reopen",
+            "changing_source_length_discards_unpublished_chunks",
+            "sparse_directory_entry_preserves_its_logical_bytes_and_checks_archive_limit",
+            "recovery_keeps_attachment_cards_without_transfer_or_cached_bytes",
+            "personal_file_store_requires_bound_local_owner",
+            "same_ciphertext_signed_by_wrong_chunk_author_cannot_create_completion_or_prune",
+            "existing_blocking_file_stager_stops_allocating_after_runtime_close",
+            "private_file_chunks_resume_immutably_after_early_card_ack_and_sender_restart",
+            "explicit_file_assets_resume_over_noise_with_optional_history_off_and_survive_restart"
           ]
         }
       ],
@@ -3624,7 +3648,7 @@
         ]
       },
       "escalation": [
-        "Run cargo test --locked -p mesh-talk-core --test large_directory_enqueue large_directory_enqueue_uses_compact_manifest_instead_of_frame_error -- --exact --ignored --test-threads=1 separately, then validate the saved stdout/stderr with scripts/evals/backend-runner.mjs --validate-large-folder. The real 110 MiB fixture is explicit backend acceptance, not an ordinary affected-suite test; it proves enqueue/staging and persisted compact-manifest identity, not recipient transfer."
+        "Run cargo test --locked -p mesh-talk-core --test large_directory_enqueue large_directory_enqueue_uses_compact_manifest_instead_of_frame_error -- --exact --ignored --test-threads=1 separately, then validate the saved stdout/stderr with scripts/evals/backend-runner.mjs --validate-large-folder. For regular-file size changes run the ignored large_regular_file_survives_staging_and_verified_export and large_regular_file_group_submission_commits_exact_size tests on a volume with room for a 4 GiB + 1 byte encrypted log and export. For full direct bulk acceptance on a dedicated volume, run the ignored twenty_gib_file_is_received_and_saved_over_noise in release mode. The real 110 MiB fixture is explicit backend acceptance, not an ordinary affected-suite test; it proves enqueue/staging and persisted compact-manifest identity, not recipient transfer."
       ]
     },
     {

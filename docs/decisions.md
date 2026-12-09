@@ -603,3 +603,65 @@ message in its conversation. It does not erase copies already saved by recipient
 ## Keep direct-call summaries in each participant’s account history
 
 The device participating in a direct call checkpoints a private account document on connection and finalizes it at termination. Its monotonic clock measures elapsed time. The peer and local account scope the record, and the personal conversation deletion floor scopes its visibility after clearing history. Certified siblings exchange summaries under the History sync policy after advertising support. Signaling and media remain ephemeral. See [direct call history](help/topics/calls.md#direct-call-history).
+
+## Large attachment transfer and retention
+
+Ordinary file and folder transfers accept up to 64 GiB of encoded payload.
+Both endpoints check the declaration before accepting chunk work. Above the
+200,000-ID legacy inventory, a compatible original sender can serve signed
+chunks in sequence from the receiver's durable prefix. This avoids building
+a whole-file inventory before the first byte. Bounded range reconciliation
+remains available for replicas and older peers. The file card remains in the
+original conversation. A failed send without a committed card is dismissed by
+its local client ID.
+
+Keep participant attachment ciphertext in a separate append file per transfer.
+Index it only after syncing the extent. This preserves signed chunk identity
+and restartable delivery while keeping attachment-sized BLOBs out of SQLite
+and its WAL. Keep existing inline records readable and reclaim large completed
+downloads in bounded transactions. See [attachment storage](ARCHITECTURE.md#device-local-attachment-exports).
+
+History Data measures retained transcript records and file cards. Ordinary
+attachment bytes and transfer state are excluded. New backups keep the cards for
+files, folders and inline media. Only independently retained Favorite attachments
+carry attachment contents. See [Backup and recovery](backup-recovery.md).
+
+## Chunk-addressed file transfer protocol (v2)
+
+File transfers use a chunk-addressed protocol where each chunk is independently
+addressable by its index. The manifest (one event) carries all integrity
+information: `chunk_hashes[i]` (SHA-256 of plaintext chunk `i`), `checksum`
+(whole-file SHA-256), `chunk_count`, `chunk_size`, and a `TransferMode` field.
+
+Chunks are transmitted outside the event log — no per-chunk SQLite writes. Only
+two events are recorded per transfer: the manifest and a completion confirmation.
+This keeps side-channel data at O(1) regardless of file size.
+
+The `TransferMode` in the manifest controls the data path:
+
+- `Encrypted` (default): each chunk is AES-256-GCM encrypted using the per-file
+  key and indexed nonce before transmission. Verified against `chunk_hashes[i]`
+  after decryption.
+- `Raw`: chunk data is transmitted without application-layer encryption. Noise
+  provides transport security. The relay sees plaintext chunk content in this
+  mode; users must accept this trade-off. Verified against `chunk_hashes[i]`
+  on arrival.
+
+Both modes share the same transfer protocol (`RawOffer` / `RawRequest` /
+`RawChunk` / `RawDone` frames over the existing Noise channel), enabling:
+
+- **Out-of-order receipt**: chunks addressed by index, `pwrite(index × chunk_size)`
+  directly to the target file after fallocate pre-allocation.
+- **Concurrent transfer**: multiple connections each requesting different index
+  ranges simultaneously.
+- **Resume and multi-source**: a bitmap tracks received chunks; missing indices
+  are requested from any available peer (group member or post-office) on reconnect.
+- **File-size-independent efficiency**: per-chunk cost is constant; no global
+  locks or accumulated state as file size grows.
+
+The existing encrypted event-log path (`linear_file.rs`) is retained for
+backward compatibility with older peers and offline/relay delivery. New peers
+negotiate the v2 protocol via a capability flag in the manifest. When a direct
+connection is unavailable, transfer falls back to the event-log path. See
+[attachment storage](ARCHITECTURE.md#device-local-attachment-exports) and
+[communication channels](communication-channels.md).

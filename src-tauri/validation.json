@@ -1006,7 +1006,11 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["settings::", "config_store::", "history_storage::"]
+          "filters": ["settings::", "config_store::"]
+        },
+        {
+          "package": "mesh-talk-core",
+          "filters": ["history_data_"]
         }
       ],
       "capability": {

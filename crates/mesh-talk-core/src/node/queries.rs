@@ -10,6 +10,12 @@ use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 
 impl Node {
+    /// Encoded message and file-card bytes retained in this local profile's
+    /// transcript stores, including channel history and stored conversation aliases.
+    pub fn history_data_bytes(&self) -> Result<u64, super::NodeError> {
+        Ok(super::transcript_repository::TranscriptRepository::history_data_bytes(&self.storage)?)
+    }
+
     /// Accounts with committed sent, received or file-card history, including
     /// cleared/pruned account and verified legacy device-pair transcripts.
     /// Binding alone is not history. Each read selects at most 128 indexed keys;

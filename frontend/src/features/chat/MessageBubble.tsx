@@ -96,6 +96,7 @@ function FileBubble({
   mine,
   metadataPending,
   failed,
+  failReason,
   sendKey,
   messageId,
   isChannel,
@@ -107,6 +108,7 @@ function FileBubble({
   mine: boolean;
   metadataPending?: boolean;
   failed?: boolean;
+  failReason?: ChatMessage["failReason"];
   sendKey?: string;
   messageId?: string | null;
   isChannel: boolean;
@@ -238,7 +240,11 @@ function FileBubble({
             ) : (
               <div className="font-mono text-[11px] tabular-nums opacity-70">
                 {failed && metadataPending
-                  ? t("message.fail.unknown")
+                  ? t(
+                      failReason === "file-too-large"
+                        ? "message.fail.file-too-large"
+                        : "message.fail.unknown",
+                    )
                   : readOnly && !available
                     ? t("recovery.mediaUnavailable")
                     : humanSize(file.size)}
@@ -779,6 +785,7 @@ export function MessageBubble({
                     mine={mine}
                     metadataPending={m.metadataPending}
                     failed={m.failed}
+                    failReason={m.failReason}
                     sendKey={m.clientId}
                     messageId={m.id}
                     isChannel={isChannel}
@@ -918,7 +925,7 @@ export function MessageBubble({
                   <ContextMenuItem
                     data-testid="msg-delete"
                     className="text-destructive focus:text-destructive"
-                    disabled={!m.id}
+                    disabled={!m.id && !(m.failed && m.clientId)}
                     onSelect={() => onDelete(m)}
                   >
                     <Trash2 className="h-3.5 w-3.5 opacity-70" />
@@ -1027,16 +1034,18 @@ export function MessageBubble({
             {!(m.file && m.metadataPending && !m.file.media) && (
               <span>{t(`message.fail.${m.failReason ?? "unknown"}`)}</span>
             )}
-            <button
-              type="button"
-              onClick={() => m.clientId && onRetry(m.clientId)}
-              disabled={!m.clientId || readOnly}
-              aria-label={t("message.retry")}
-              className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded px-1.5 font-medium underline underline-offset-2 hover:bg-destructive/10 disabled:opacity-40"
-            >
-              <RotateCw className="h-2.5 w-2.5" />
-              {t("message.retry")}
-            </button>
+            {m.failReason !== "file-too-large" && (
+              <button
+                type="button"
+                onClick={() => m.clientId && onRetry(m.clientId)}
+                disabled={!m.clientId || readOnly}
+                aria-label={t("message.retry")}
+                className="inline-flex min-h-6 shrink-0 items-center gap-1 rounded px-1.5 font-medium underline underline-offset-2 hover:bg-destructive/10 disabled:opacity-40"
+              >
+                <RotateCw className="h-2.5 w-2.5" />
+                {t("message.retry")}
+              </button>
+            )}
           </span>
         )}
       </div>

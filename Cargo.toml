@@ -64,6 +64,18 @@ lazy_static = "1.4"
 # Dev
 tempfile = "3.8"
 
+# Dev debug-info: line tables only. Keeps panic backtraces and line numbers;
+# strips local variable DWARF that is rarely needed interactively. Reduces
+# debug/incremental and debug/deps by ~40–60% vs the default debug=2.
+# To temporarily restore full symbols: CARGO_PROFILE_DEV_DEBUG=2 cargo build
+[profile.dev]
+debug = "line-tables-only"
+
+# Third-party dependencies: no debug symbols at all. They are almost never
+# stepped through interactively; this is the biggest single size saving.
+[profile.dev.package."*"]
+debug = false
+
 # Mutation testing rebuilds once per injected bug; symbols add cost without useful
 # diagnostics for these expected failures. Normal dev/test profiles stay unchanged.
 [profile.mutants]

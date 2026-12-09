@@ -19,6 +19,7 @@ use crate::eventlog::sync::{
 use crate::transport::{MAX_PLAINTEXT, SecureChannel, TransportError};
 mod backend;
 mod have_budget;
+pub(in crate::node) mod linear_file;
 pub(crate) mod mailbox;
 pub(crate) mod mailbox_watch;
 pub(in crate::node) mod range_sync;
@@ -3611,6 +3612,44 @@ pub(super) async fn request_legacy_turn_paged<
     }
     // Only complete exchanges are reusable. Committed work survives retirement.
     Err(SessionError::ResourceUnavailable)
+}
+
+/// Legacy reconciliation requires one Have ID per chunk. Larger attachments
+/// use negotiated original-chain pages or bounded range reconciliation.
+pub(in crate::node) fn file_requires_range(chunks: u32) -> bool {
+    chunks as usize > MAX_HAVE_IDS_TOTAL
+}
+
+pub(in crate::node) async fn request_large_file_turn<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    channel: &mut SecureChannel<IO>,
+    store: &Mutex<crate::node::privacy_sync::GuardedSyncStore<'_>>,
+    conversation: ConversationId,
+    final_custody: Option<EventId>,
+) -> Result<bool, SessionError> {
+    if let Some(complete) =
+        linear_file::request(channel, store, conversation, final_custody).await?
+    {
+        return Ok(complete);
+    }
+    match range_sync::request_file(channel, store, conversation).await? {
+        range_sync::Turn::Complete(_) => match final_custody {
+            Some(id) => request_durable_have(channel, conversation, id).await,
+            None => Ok(true),
+        },
+        range_sync::Turn::More(_) => Ok(false),
+        range_sync::Turn::Limited(_) => {
+            // The remote may hold the complete immutable chain before its reverse
+            // selection can reconcile both snapshots. Only exact custody of the
+            // signed terminal chunk can satisfy the sender's destination here.
+            if let Some(id) = final_custody
+                && request_durable_have(channel, conversation, id).await?
+            {
+                return Ok(true);
+            }
+            Err(SessionError::ResourceUnavailable)
+        }
+        range_sync::Turn::Unsupported => Err(SessionError::ResourceUnavailable),
+    }
 }
 
 pub(in crate::node) async fn request_file_round_paged<

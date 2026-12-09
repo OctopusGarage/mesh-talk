@@ -24,6 +24,13 @@ availability separately. Recovery must preserve external edits and the ordering
 of subsequent user actions. The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
 owns the relevant native regressions.
 
+A separately stored attachment extent must reach disk before its durable
+database reference. Test rollback tails, duplicate delivery, altered
+ciphertext, process restart and last-reference deletion. Test peak database
+and WAL sizes during cleanup of old inline records as well as new external
+payloads. The [attachment performance contract](performance-requirements.md#outgoing-file-preparation)
+owns these checks.
+
 ## Validate the data that authorizes a durable cursor
 
 A native receipt checkpoint accepts the complete bounded ledger before publishing
@@ -1523,6 +1530,12 @@ storage contract. Apply the same classification to a persisted field inside a
 larger store and to bytes referenced by a record, such as an installed pack's
 archive. A durable catalog entry alone cannot restore missing bytes.
 
+Restore each record through the owner that originally committed it. A signed
+proof may reference a log frontier without occupying a sequence in that log.
+Exercise two independent records at the same frontier during a restore;
+the [recovery tests](../crates/mesh-talk-core/src/node/recovery.rs) cover this
+for personal file cards.
+
 Keep one authoritative writer. The native owner validates the scope and full
 record and commits it before the UI reports success. Persist a receipt ledger
 and its cursor before retiring acknowledged work. When moving legacy browser
@@ -1991,6 +2004,13 @@ initialization; connection close discards plans without discarding source facts.
 [packs tests](../frontend/src/store/packs.test.ts) and real
 [IndexedDB browser scenario](../frontend/e2e/customization-pending-storage.spec.ts)
 checks empty pending reads, old-data migration and failed writes.
+
+For each attachment chunk, query the retained author index when checking who
+owns the stream. If a commit or recovery requires verification of all signed
+bodies, consume one bounded page at a time. Exercise both admission and commit
+on a real multi-gigabyte fixture; a compact manifest alone exercises neither.
+The [file transfer budgets](performance-requirements.md#outgoing-file-preparation)
+cover send, receive and export.
 
 Read-only retry selection must not renumber a queue that already fits one turn.
 Retain authority checks and exact-revision completion; rotate durably only when

@@ -1795,8 +1795,9 @@ impl SyncStore for GuardedSyncStore<'_> {
                     .log
                     .lock()
                     .expect("log lock not poisoned")
-                    .events(&event.conversation_id)?
-                    .is_empty();
+                    .count_and_last_id(&event.conversation_id)?
+                    .0
+                    == 0;
                 if first_chunk && (event.seq != 1 || !event.parents.is_empty()) {
                     self.denied = true;
                     return Err(LogError::AdmissionRejected(
@@ -1878,9 +1879,9 @@ impl SyncStore for GuardedSyncStore<'_> {
         if event.kind == EventKind::Message
             && known_file
             && log
-                .events(&event.conversation_id)?
-                .iter()
-                .any(|chunk| chunk.author != event.author)
+                .version_vector(&event.conversation_id)?
+                .keys()
+                .any(|author| *author != event.author)
         {
             self.denied = true;
             return Err(LogError::AdmissionRejected(
@@ -1894,6 +1895,8 @@ impl SyncStore for GuardedSyncStore<'_> {
                     .reception_effects
                     .record_origin_on(c, domain, event, &origin)
             })
+        } else if known_file && event.kind == EventKind::Message {
+            log.append_file_chunk(event)
         } else if matches!(event.kind, EventKind::Message | EventKind::FileManifest) {
             log.append_durable(event)
         } else {

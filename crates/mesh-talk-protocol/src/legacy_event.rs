@@ -150,6 +150,7 @@ pub struct Event {
     pub lamport: u64,
     pub wall_clock: u64,
     pub kind: EventKind,
+    #[serde(serialize_with = "serialize_ciphertext")]
     pub ciphertext: Vec<u8>,
     pub sig: Vec<u8>,
 }
@@ -165,14 +166,27 @@ struct EventContent<'a> {
     lamport: u64,
     wall_clock: u64,
     kind: EventKind,
+    #[serde(serialize_with = "serialize_ciphertext")]
     ciphertext: &'a [u8],
 }
 
+// Bincode encodes a byte sequence and a byte slice with identical length and
+// contents. Supply the whole slice so its writer can consume it in one call.
+fn serialize_ciphertext<S: serde::Serializer>(
+    bytes: &[u8],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if serializer.is_human_readable() {
+        bytes.serialize(serializer)
+    } else {
+        serializer.serialize_bytes(bytes)
+    }
+}
+
 fn hash_content(content: &EventContent) -> EventId {
-    let bytes = bincode::serialize(content).expect("event content is serializable");
     let mut hasher = Sha256::new();
     hasher.update(EVENT_DOMAIN);
-    hasher.update(&bytes);
+    bincode::serialize_into(&mut hasher, content).expect("event content is serializable");
     EventId(hasher.finalize().into())
 }
 
@@ -272,6 +286,44 @@ mod tests {
 
     fn conv() -> ConversationId {
         ConversationId::new([1u8; 32])
+    }
+
+    #[test]
+    fn streamed_ciphertext_preserves_historical_ids_and_event_bytes() {
+        let device = DeviceIdentity::generate();
+        for len in [0, 1, 48 * 1024 + 16] {
+            let event = Event::new(
+                &device,
+                conv(),
+                7,
+                vec![EventId([3; 32])],
+                9,
+                10,
+                EventKind::Message,
+                (0..len).map(|n| n as u8).collect(),
+            );
+            let historical_fields = (
+                &event.conversation_id,
+                &event.author,
+                event.seq,
+                &event.parents,
+                event.lamport,
+                event.wall_clock,
+                event.kind,
+                &event.ciphertext,
+            );
+            let mut hash = Sha256::new();
+            hash.update(EVENT_DOMAIN);
+            hash.update(bincode::serialize(&historical_fields).unwrap());
+            assert_eq!(event.id, EventId(hash.finalize().into()));
+            let historical_wire =
+                bincode::serialize(&(event.id, historical_fields, &event.sig)).unwrap();
+            assert_eq!(bincode::serialize(&event).unwrap(), historical_wire);
+            assert_eq!(
+                bincode::deserialize::<Event>(&historical_wire).unwrap(),
+                event
+            );
+        }
     }
 
     #[test]

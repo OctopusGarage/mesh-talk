@@ -95,6 +95,19 @@ impl Write for ChecksumWriter<'_> {
     }
 }
 
+pub(in crate::node) fn check_file_size(size: u64, kind: FileKind) -> Result<(), NodeError> {
+    let limit = match kind {
+        FileKind::File => MAX_FILE_SIZE,
+        FileKind::Media => super::session::MAX_HAVE_IDS_TOTAL as u64 * CHUNK_SIZE as u64,
+    };
+    if size > limit {
+        return Err(NodeError::InvalidInput(format!(
+            "file too large: {size} bytes (max {limit})"
+        )));
+    }
+    Ok(())
+}
+
 pub(in crate::node) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     use bincode::Options;
     let (_, bytes) = crate::expiry::split(bytes)?;
@@ -134,7 +147,14 @@ pub(in crate::node) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     {
         return None;
     }
-    if manifest.size() > MAX_FILE_SIZE || manifest.chunk_count() == 0 {
+    if manifest.size() > MAX_FILE_SIZE
+        || (manifest.mime() == crate::file::directory::MIME
+            && manifest.size() > crate::file::directory::MAX_ARCHIVE_BYTES)
+        || manifest.chunk_count() == 0
+        || (super::session::file_requires_range(manifest.chunk_count())
+            && !matches!(manifest.unprotected(), AnyManifest::V4(m)
+                if m.v3.kind == FileKind::File && m.v3.v2.chunk_size as usize == CHUNK_SIZE))
+    {
         return None;
     }
     if crate::file::sticker::is_sticker_name(manifest.name())
@@ -1263,7 +1283,7 @@ impl Node {
                     let file = manifest.v2.file_conv;
                     return Ok((manifest, file));
                 }
-                node.stage_sticker_snapshot(name, &bytes, on_progress)
+                node.stage_sticker_snapshot(name, &bytes, on_progress, &mut |_, _| {})
             })
             .await
             .map_err(|error| NodeError::File(format!("stage join error: {error}")))?
@@ -1280,12 +1300,22 @@ impl Node {
         kind: FileKind,
         on_progress: impl FnMut(FileProgress),
     ) -> Result<(FileManifestV3, ConversationId), NodeError> {
+        self.stage_file_with_chunks(path, kind, on_progress, &mut |_, _| {})
+    }
+
+    pub(in crate::node) fn stage_file_with_chunks(
+        &self,
+        path: &Path,
+        kind: FileKind,
+        on_progress: impl FnMut(FileProgress),
+        on_sealed_chunk: &mut dyn FnMut(u32, &[u8]),
+    ) -> Result<(FileManifestV3, ConversationId), NodeError> {
         if let Some(bytes) = super::sticker_media::snapshot(path, kind)? {
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("");
-            return self.stage_sticker_snapshot(name, &bytes, on_progress);
+            return self.stage_sticker_snapshot(name, &bytes, on_progress, on_sealed_chunk);
         }
         if path.is_dir() {
             let archive = crate::file::directory::pack(path)?;
@@ -1295,9 +1325,10 @@ impl Node {
                 FileKind::File,
                 on_progress,
                 Some((name, crate::file::directory::MIME)),
+                on_sealed_chunk,
             );
         }
-        self.stage_regular_file(path, kind, on_progress, None)
+        self.stage_regular_file(path, kind, on_progress, None, on_sealed_chunk)
     }
 
     pub(super) fn stage_regular_file(
@@ -1306,15 +1337,14 @@ impl Node {
         kind: FileKind,
         mut on_progress: impl FnMut(FileProgress),
         directory: Option<(String, &str)>,
+        on_sealed_chunk: &mut dyn FnMut(u32, &[u8]),
     ) -> Result<(FileManifestV3, ConversationId), NodeError> {
-        let size = std::fs::metadata(path)
+        let file = std::fs::File::open(path).map_err(|e| NodeError::File(format!("open: {e}")))?;
+        let size = file
+            .metadata()
             .map_err(|e| NodeError::File(format!("stat file: {e}")))?
             .len();
-        if size > MAX_FILE_SIZE {
-            return Err(NodeError::InvalidInput(format!(
-                "file too large: {size} bytes (max {MAX_FILE_SIZE})"
-            )));
-        }
+        check_file_size(size, kind)?;
         let name = directory.as_ref().map_or_else(
             || {
                 path.file_name()
@@ -1351,7 +1381,7 @@ impl Node {
         let file_conv = crate::channel::new_channel_id();
         let chunk_count = chunk_count_for(size);
 
-        let file = std::fs::File::open(path).map_err(|e| NodeError::File(format!("open: {e}")))?;
+        let mut unpublished = UnpublishedFile::new(self, file_conv);
         let mut reader = BufReader::new(file);
         let mut whole = Sha256::new();
         let mut chunk_hashes: Vec<[u8; 32]> = if compact {
@@ -1362,31 +1392,103 @@ impl Node {
         let mut image_dimensions = None;
         let mut buf = vec![0u8; CHUNK_SIZE];
 
-        for index in 0..chunk_count {
+        let mut staged_chain = ChunkChain::default();
+        let mut batch = Vec::with_capacity(crate::eventlog::repository::STAGING_BATCH);
+        let mut produce =
+            |emit: &mut dyn FnMut(u32, Vec<u8>) -> Result<(), NodeError>| -> Result<(), NodeError> {
+                for index in 0..chunk_count {
+                    if self.runtime_work.is_closed() {
+                        return Err(NodeError::File("participant runtime is stopping".into()));
+                    }
+                    let n = read_full(&mut reader, &mut buf)
+                        .map_err(|e| NodeError::File(format!("read: {e}")))?;
+                    let expected =
+                        (size - u64::from(index) * CHUNK_SIZE as u64).min(CHUNK_SIZE as u64);
+                    if n as u64 != expected {
+                        return Err(NodeError::File("file size changed while preparing".into()));
+                    }
+                    let plain = &buf[..n];
+                    if index == 0
+                        && kind == FileKind::Media
+                        && size <= 16 * 1024 * 1024
+                        && !crate::file::sticker::is_sticker_name(&name)
+                    {
+                        image_dimensions = image_frame::display_dimensions(plain, &mime);
+                    }
+                    whole.update(plain);
+                    if !compact {
+                        chunk_hashes.push(chunk_hash(plain));
+                    }
+                    let sealed = seal_chunk_indexed(&key, &file_nonce, index, plain)
+                        .map_err(|e| NodeError::File(format!("chunk seal: {e}")))?;
+                    emit(index, sealed)?;
+                }
+                Ok(())
+            };
+        let mut persist = |index: u32, sealed: Vec<u8>| -> Result<(), NodeError> {
             if self.runtime_work.is_closed() {
                 return Err(NodeError::File("participant runtime is stopping".into()));
             }
-            let n = read_full(&mut reader, &mut buf)
-                .map_err(|e| NodeError::File(format!("read: {e}")))?;
-            let plain = &buf[..n];
+            on_sealed_chunk(index, &sealed);
+            batch.push(sealed);
             if index == 0
-                && kind == FileKind::Media
-                && size <= 16 * 1024 * 1024
-                && !crate::file::sticker::is_sticker_name(&name)
+                || batch.len() == crate::eventlog::repository::STAGING_BATCH
+                || index + 1 == chunk_count
             {
-                image_dimensions = image_frame::display_dimensions(plain, &mime);
+                let first_done = index + 2 - batch.len() as u32;
+                self.append_staged_chunks(file_conv, &mut batch, &mut staged_chain)?;
+                for done in first_done..=index + 1 {
+                    on_progress(FileProgress {
+                        done,
+                        total: chunk_count,
+                    });
+                }
             }
-            whole.update(plain);
-            if !compact {
-                chunk_hashes.push(chunk_hash(plain));
-            }
-            let sealed = seal_chunk_indexed(&key, &file_nonce, index, plain)
-                .map_err(|e| NodeError::File(format!("chunk seal: {e}")))?;
-            self.append_event(file_conv, EventKind::Message, sealed)?;
-            on_progress(FileProgress {
-                done: index + 1,
-                total: chunk_count,
-            });
+            Ok(())
+        };
+        if chunk_count > 256 {
+            // Overlap sequential reads, hashing and sealing with durable batch writes.
+            // Dropping rx on a consumer error also wakes a blocked producer.
+            std::thread::scope(|scope| -> Result<(), NodeError> {
+                let (tx, rx) = std::sync::mpsc::sync_channel(2);
+                let producer = std::thread::Builder::new()
+                    .name("attachment-reader".into())
+                    .spawn_scoped(scope, move || {
+                        produce(&mut |index, bytes| {
+                            tx.send((index, bytes))
+                                .map_err(|_| NodeError::File("attachment writer stopped".into()))
+                        })
+                    })
+                    .map_err(|e| NodeError::File(format!("start attachment reader: {e}")))?;
+                let stored = rx
+                    .into_iter()
+                    .try_for_each(|(index, bytes)| persist(index, bytes));
+                let read = producer
+                    .join()
+                    .map_err(|_| NodeError::File("attachment reader stopped".into()))?;
+                stored.and(read)
+            })?;
+        } else {
+            produce(&mut persist)?;
+        }
+
+        if reader
+            .get_ref()
+            .metadata()
+            .map_err(|e| NodeError::File(format!("stat source: {e}")))?
+            .len()
+            != size
+            || read_full(&mut reader, &mut [0])
+                .map_err(|e| NodeError::File(format!("read: {e}")))?
+                != 0
+        {
+            return Err(NodeError::File("file size changed while preparing".into()));
+        }
+
+        {
+            let mut delivery = self.delivery.lock().expect("delivery lock");
+            let log = self.log.lock().expect("log lock");
+            delivery.remember_staged_chain(file_conv, staged_chain, &log)?;
         }
 
         // MEDIA vs ATTACHMENT split (storage side) — now driven by the sender's INTENT, not
@@ -1415,6 +1517,7 @@ impl Node {
             },
             kind,
         };
+        unpublished.retain();
         Ok((manifest, file_conv))
     }
 
@@ -1860,7 +1963,15 @@ impl Node {
             .manifest(file_conv)?
             .ok_or_else(|| NodeError::File("unknown file".into()))?;
         let total = manifest.chunk_count();
-        let candidates = self.completion_candidates(file_conv)?;
+        let cards = if commit_completion {
+            self.delivery
+                .lock()
+                .expect("delivery lock")
+                .cards_for_file(file_conv)
+        } else {
+            Vec::new()
+        };
+        let mut chain = (!cards.is_empty()).then(ChunkChain::default);
         let chunk_ids = self.chunk_ids(file_conv)?;
         if chunk_ids.total != u64::from(total) {
             if self
@@ -1917,8 +2028,18 @@ impl Node {
                 .map_err(|e| NodeError::File(format!("create part: {e}")))?;
             let mut writer = std::io::BufWriter::new(f);
             for (i, id) in chunk_ids.enumerate() {
-                let ct = self.chunk_ciphertext(id?)?;
-                let plain = open_chunk_for(&manifest, i as u32, &ct)
+                // file_event checks the retained content address and signature.
+                // Use that same read for decryption and original-author ancestry.
+                let event = self.file_event(id?)?;
+                if event.kind != EventKind::Message {
+                    return Err(NodeError::File("file chunk is no longer available".into()));
+                }
+                if let Some(proof) = &mut chain
+                    && !proof.accept_signed_header(&event)
+                {
+                    chain = None;
+                }
+                let plain = open_chunk_for(&manifest, i as u32, &event.ciphertext)
                     .map_err(|e| NodeError::File(format!("open chunk {i}: {e}")))?;
                 verifier
                     .push(i as u32, &plain)
@@ -1968,9 +2089,49 @@ impl Node {
         }
         // The file is fully reassembled + verified on disk: reclaim its chunk events.
         if commit_completion && !legacy {
+            let candidates = chain
+                .map(|proof| self.file_chain_candidates(cards, &proof))
+                .unwrap_or_default();
             self.commit_file_completion(file_conv, &candidates)?;
         }
         Ok(())
+    }
+}
+
+/// A fresh transfer scope has no recipients before its staging owner publishes it.
+pub(in crate::node) struct UnpublishedFile<'a> {
+    node: &'a Node,
+    conversation: ConversationId,
+    retained: bool,
+}
+
+impl<'a> UnpublishedFile<'a> {
+    pub(in crate::node) fn new(node: &'a Node, conversation: ConversationId) -> Self {
+        Self {
+            node,
+            conversation,
+            retained: false,
+        }
+    }
+    pub(in crate::node) fn retain(&mut self) {
+        self.retained = true;
+    }
+}
+
+impl Drop for UnpublishedFile<'_> {
+    fn drop(&mut self) {
+        if !self.retained {
+            let queued = self
+                .node
+                .log
+                .lock()
+                .expect("event log mutex")
+                .start_file_cleanup(self.conversation);
+            if matches!(queued, Ok(true)) {
+                let _ = self.node.finish_file_cleanup(self.conversation);
+            }
+            let _ = self.node.media.remove(self.conversation);
+        }
     }
 }
 
@@ -2168,6 +2329,34 @@ mod indexed_file_payload_tests {
             CHUNK_SIZE as u64 * u64::from(count),
             count,
         )
+    }
+
+    #[test]
+    fn changing_source_length_discards_unpublished_chunks() {
+        let directory = tempfile::tempdir().unwrap();
+        let (node, _) = retained_file(directory.path(), 1);
+        let path = directory.path().join("mutable.bin");
+        let before = node.log.lock().unwrap().conversations().unwrap();
+        for resized in [0, CHUNK_SIZE * 4] {
+            std::fs::write(&path, vec![5; CHUNK_SIZE * 3]).unwrap();
+            let mut staged = 0;
+            let result = node.stage_file(&path, FileKind::File, |progress| {
+                staged = progress.done;
+                if staged == 1 {
+                    std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&path)
+                        .unwrap()
+                        .set_len(resized as u64)
+                        .unwrap();
+                }
+            });
+            assert!(
+                matches!(result, Err(NodeError::File(reason)) if reason.contains("size changed"))
+            );
+            assert!((1..=3).contains(&staged));
+            assert_eq!(node.log.lock().unwrap().conversations().unwrap(), before);
+        }
     }
 
     fn retained_file_with_size(

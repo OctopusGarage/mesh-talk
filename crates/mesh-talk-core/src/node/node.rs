@@ -29,13 +29,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-/// Maximum raw file size for `send_file_*`. The `have` id-set is now STREAMED across
-/// multiple `ReqHave`/`RespHave` frames (see `node::session`), so the old one-frame
-/// id-set limit is gone; the real constraints are now (a) bounded memory — both sides
-/// stream chunk-by-chunk to/from disk (see `stage_file` / `assemble_file`), and (b)
-/// the relay's `MAX_HAVE_IDS_TOTAL` (200 000 ids). At 48 KiB/chunk that ceiling is
-/// ~9 GB; we cap at a conservative 4 GiB and reject only absurd sizes up front.
-pub(in crate::node) const MAX_FILE_SIZE: u64 = 4 * 1024 * 1024 * 1024;
+pub(in crate::node) use crate::file::MAX_TRANSFER_BYTES as MAX_FILE_SIZE;
 
 #[derive(Default)]
 pub(in crate::node) struct ProfileCompactionLeases {
@@ -1912,6 +1906,7 @@ impl Node {
                 payload: None,
             }),
             None,
+            false,
             |_| Ok(()),
         )
     }
@@ -1931,19 +1926,27 @@ impl Node {
                 payload: Some((peer, wire)),
             }),
             None,
+            false,
             |_| Ok(()),
         )
     }
 
-    pub(in crate::node) fn append_event_if(
+    pub(in crate::node) fn append_file_chunk_if(
         &self,
         channel: ConversationId,
-        kind: EventKind,
         ciphertext: Vec<u8>,
         check: impl FnOnce(&super::delivery_store::DeliveryStore) -> Result<(), NodeError>,
     ) -> Result<u64, NodeError> {
-        self.append_event_checked(channel, kind, ciphertext, None, None, check)
-            .map(|(seq, _)| seq)
+        self.append_event_checked(
+            channel,
+            EventKind::Message,
+            ciphertext,
+            None,
+            None,
+            true,
+            check,
+        )
+        .map(|(seq, _)| seq)
     }
 
     pub(in crate::node) fn append_channel_control_from_source(
@@ -1952,9 +1955,60 @@ impl Node {
         kind: EventKind,
         ciphertext: Vec<u8>,
     ) -> Result<(), NodeError> {
-        self.append_event_checked(source.channel, kind, ciphertext, None, Some(source), |_| {
-            Ok(())
-        })?;
+        self.append_event_checked(
+            source.channel,
+            kind,
+            ciphertext,
+            None,
+            Some(source),
+            false,
+            |_| Ok(()),
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::node) fn append_staged_chunks(
+        &self,
+        file: ConversationId,
+        chunks: &mut Vec<Vec<u8>>,
+        chain: &mut super::files::ChunkChain,
+    ) -> Result<(), NodeError> {
+        // A fresh unpublished file has its own author sequence and causal head.
+        // Recheck both at each batch boundary under the usual allocation locks.
+        let mut delivery = self.delivery.lock().expect("delivery lock");
+        self.recover_delivery(&mut delivery)?;
+        let log = self.log.lock().expect("log lock");
+        let (mut parents, clock) = log.prepare(&file)?;
+        let seq = log.next_sequence(
+            &file,
+            &Author::from_ed25519(self.identity.public().ed25519_pub),
+        )?;
+        let mut events = Vec::with_capacity(chunks.len());
+        for (i, bytes) in chunks.drain(..).enumerate() {
+            let offset = i as u64;
+            let seq = seq
+                .checked_add(offset)
+                .ok_or(crate::eventlog::LogError::RepositoryCounterExhausted)?;
+            let time = clock
+                .checked_add(offset)
+                .ok_or(crate::eventlog::LogError::RepositoryCounterExhausted)?;
+            let event = Event::new(
+                &self.identity,
+                file,
+                seq,
+                parents,
+                time,
+                now_millis(),
+                EventKind::Message,
+                bytes,
+            );
+            if !chain.accept_signed_header(&event) {
+                return Err(NodeError::File("invalid staged file chunk ancestry".into()));
+            }
+            parents = vec![event.id];
+            events.push(event);
+        }
+        log.repository()?.append_file_chunks(&events)?;
         Ok(())
     }
 
@@ -1965,6 +2019,7 @@ impl Node {
         ciphertext: Vec<u8>,
         profile: Option<super::profile_io::LocalProfilePublication<'_>>,
         source: Option<&super::channel::checkpoint::ChannelSource>,
+        is_file_chunk: bool,
         check: impl FnOnce(&super::delivery_store::DeliveryStore) -> Result<(), NodeError>,
     ) -> Result<(u64, EventId), NodeError> {
         if self
@@ -2081,6 +2136,8 @@ impl Node {
         if let Some((key, _, _)) = publication {
             log.append_profile_publication(event, &key)
                 .map_err(NodeError::Log)?;
+        } else if is_file_chunk {
+            log.append_file_chunk(event)?;
         } else {
             log.append(event).map_err(NodeError::Log)?;
         }

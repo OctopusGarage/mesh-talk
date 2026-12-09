@@ -23,6 +23,101 @@ fn open(dir: &Path, identity: DeviceIdentity, account: Account) -> Arc<Node> {
 }
 
 #[tokio::test]
+#[ignore = "writes and verifies more than 4 GiB on disk"]
+async fn large_regular_file_survives_staging_and_verified_export() {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let node = open(dir.path(), DeviceIdentity::generate(), Account::generate());
+    let path = dir.path().join("large.iso");
+    let size = (1u64 << 32) + 1;
+    let mut input = std::fs::File::create(&path).unwrap();
+    input.seek(SeekFrom::Start(size - 1)).unwrap();
+    input.write_all(&[37]).unwrap();
+    drop(input);
+    let start = std::time::Instant::now();
+    let (_, file) = node
+        .enqueue_file_to_account(&node.account_id(), &path, FileKind::File)
+        .await
+        .unwrap();
+    eprintln!("large file admitted after {:?}", start.elapsed());
+    std::fs::remove_file(path).unwrap();
+    let output = dir.path().join("saved.iso");
+    node.save_file(file, &output).unwrap();
+    let mut saved = std::fs::File::open(output).unwrap();
+    assert_eq!(saved.metadata().unwrap().len(), size);
+    saved.seek(SeekFrom::End(-1)).unwrap();
+    let mut last = [0];
+    saved.read_exact(&mut last).unwrap();
+    assert_eq!(last, [37]);
+}
+
+#[test]
+fn staged_chain_proof_is_exact_across_interleaved_writes_replacement_and_reopen() {
+    use super::super::delivery_store::FileCard;
+    use crate::eventlog::Author;
+    let dir = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::generate();
+    let secret = identity.secret_bytes();
+    let account = Account::generate();
+    let account_secret = account.secret_bytes();
+    let node = open(dir.path(), identity, account);
+    let path = dir.path().join("file.bin");
+    std::fs::write(&path, vec![42; CHUNK_SIZE + 1]).unwrap();
+    let mut interleaved = None;
+    let (_, file) = node
+        .stage_file(&path, FileKind::File, |progress| {
+            if progress.done == 1 {
+                interleaved = Some(node.stage_file(&path, FileKind::File, |_| {}).unwrap().1);
+            }
+        })
+        .unwrap();
+    let author = Author::from_ed25519(node.identity.public().ed25519_pub);
+    let card_for = |conversation| {
+        let log = node.log.lock().unwrap();
+        let (count, last) = log.count_and_last_id(&conversation).unwrap();
+        FileCard {
+            id: last.unwrap(),
+            conversation,
+            wall_clock: 0,
+            file_conversation: conversation,
+            final_chunk: last,
+            chunk_count: count as u32,
+            destinations: vec![],
+            completion_binding: None,
+        }
+    };
+    let card = card_for(file);
+    let other = card_for(interleaved.unwrap());
+    let reads = |node: &Node, card: &FileCard| {
+        let delivery = node.delivery.lock().unwrap();
+        let log = node.log.lock().unwrap();
+        let repository = log.repository().unwrap();
+        let before = repository.body_read_counts().0;
+        delivery.validate_staged_file(card, &log, &author).unwrap();
+        repository.body_read_counts().0 - before
+    };
+    assert_eq!(reads(&node, &card), 0);
+    assert_eq!(reads(&node, &other), 0);
+    {
+        let mut log = node.log.lock().unwrap();
+        let events = log.events(&file).unwrap();
+        log.drop_conversation(&file).unwrap();
+        for event in events {
+            log.append_durable(event).unwrap();
+        }
+    }
+    assert_eq!(reads(&node, &card), 2);
+    assert_eq!(reads(&node, &other), 0);
+    drop(node);
+    let reopened = open(
+        dir.path(),
+        DeviceIdentity::from_secret_bytes(secret.0, secret.1),
+        Account::from_secret_bytes(account_secret),
+    );
+    assert_eq!(reads(&reopened, &other), 2);
+}
+
+#[tokio::test]
 async fn personal_file_is_durable_without_siblings() {
     let dir = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();

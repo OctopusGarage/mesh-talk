@@ -5,7 +5,8 @@ use super::*;
 use crate::node::media_store::sync_parent;
 
 const ROW_LIMIT: i64 = 16;
-const STAGING_LIMIT: i64 = (2 * MAX_FILE_SIZE) as i64;
+// Extraction retains both the verified tar and the staged output until publication.
+const STAGING_LIMIT: i64 = 2 * crate::file::directory::MAX_ARCHIVE_BYTES as i64;
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS manual_file_exports(
     token TEXT PRIMARY KEY,owner TEXT NOT NULL,account TEXT NOT NULL,device TEXT NOT NULL,
     reserved INTEGER NOT NULL,intent TEXT NOT NULL);
@@ -690,7 +691,7 @@ impl Node {
     }
 
     /// Inspect the bounded initial snapshot once. The same transaction caps all
-    /// outstanding staging at 16 operations and 8 GiB, including directory extraction.
+    /// outstanding staging at 16 operations and one maximum-sized file, including directory extraction.
     pub fn recover_manual_exports_if(
         &self,
         owner: &str,

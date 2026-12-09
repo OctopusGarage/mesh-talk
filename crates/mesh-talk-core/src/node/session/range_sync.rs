@@ -13,6 +13,16 @@ use std::collections::HashSet;
 fn marker() -> [u8; 32] {
     Sha256::digest(b"mesh-talk-range-profile-v2-capability").into()
 }
+// File-only receivers negotiate a larger ordered page without changing Noise's frame
+// limit or the generic history reconciliation budget.
+const FILE_PAGE_EVENTS: usize = 8;
+const FILE_PAGE_BYTES: usize = 448 * 1024;
+const FILE_PAGE_WIRE: usize = FILE_PAGE_BYTES + 1024;
+
+fn file_marker() -> [u8; 32] {
+    Sha256::digest(b"mesh-talk-file-range-batch-v1-capability").into()
+}
+
 fn probe(bytes: &[u8]) -> Option<ConversationId> {
     match decode(bytes).ok()? {
         SyncWire::FpRequest(r)
@@ -21,6 +31,7 @@ fn probe(bytes: &[u8]) -> Option<ConversationId> {
         | SyncWire::FpRequestV4(r)
         | SyncWire::FpRequestV5(r)
             if r.fingerprint == marker()
+                || r.fingerprint == file_marker()
                 || r.fingerprint
                     == <[u8; 32]>::from(Sha256::digest(
                         b"mesh-talk-range-profile-v1-capability",
@@ -38,6 +49,7 @@ pub(in crate::node) struct Service<V> {
     requests: usize,
     continuing: bool,
     ordered: bool,
+    file_batch: bool,
 }
 impl<V> Default for Service<V> {
     fn default() -> Self {
@@ -51,6 +63,7 @@ impl<V> Default for Service<V> {
             requests: 0,
             continuing: true,
             ordered: true,
+            file_batch: false,
         }
     }
 }
@@ -113,10 +126,14 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     }
     let open = probe(bytes);
     if open.is_some() {
-        state.ordered =
-            matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.fingerprint == marker());
+        state.file_batch =
+            matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.fingerprint == file_marker());
+        state.ordered = state.file_batch
+            || matches!(decode(bytes), Ok(SyncWire::FpRequest(r)) if r.fingerprint == marker());
     }
-    let range = bytes.starts_with(b"MRT1")
+    let batch_request = bytes.starts_with(b"MRT2");
+    let range = batch_request
+        || bytes.starts_with(b"MRT1")
         || bytes.starts_with(b"MRB1")
         || bytes.starts_with(b"MRGQ")
         || bytes.starts_with(b"MRD1")
@@ -128,6 +145,23 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     let conversation = open
         .or_else(|| scope(bytes))
         .ok_or(SessionError::UnexpectedMessage)?;
+    if open.is_some() && state.file_batch {
+        let supported = {
+            let mut source = store.lock().expect("store lock");
+            source.bind_session_peer(channel.peer_identity());
+            source.supports_file_chunk_scope(&conversation)?
+        };
+        if !supported {
+            state.retire(store);
+            state.file_batch = false;
+            channel
+                .send(&encode(&SyncWire::FpResponse(FpResponse {
+                    matched: false,
+                }))?)
+                .await?;
+            return Ok(Some(Served::Handled(conversation)));
+        }
+    }
     // Each probe opens a freshly requalified finite snapshot. Qualified cached
     // preparation can resume, but a previous completed snapshot is never reused
     // blindly on a pooled connection after appends or policy changes.
@@ -197,6 +231,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             remote_token,
             remote_revision,
             state.ordered,
+            state.file_batch,
             2,
             100,
             512 * 1024,
@@ -246,7 +281,12 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
                     }
                 },
             }
-        } else if bytes.starts_with(b"MRT1") {
+        } else if batch_request || bytes.starts_with(b"MRT1") {
+            if batch_request
+                && (!state.file_batch || !source.supports_file_chunk_scope(&conversation)?)
+            {
+                return Err(SessionError::UnexpectedMessage);
+            }
             if !state.ordered || bytes.len() < 83 {
                 return Err(SessionError::UnexpectedMessage);
             }
@@ -254,13 +294,18 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             let after = i64::from_le_bytes(bytes[68..76].try_into().unwrap());
             let count = u16::from_le_bytes(bytes[76..78].try_into().unwrap()) as usize;
             let limit = u32::from_le_bytes(bytes[78..82].try_into().unwrap()) as usize;
+            let (max_events, max_body, max_wire) = if batch_request {
+                (FILE_PAGE_EVENTS, FILE_PAGE_BYTES, FILE_PAGE_WIRE)
+            } else {
+                (100, 57 * 1024, MAX_PLAINTEXT)
+            };
             if state.token != Some(token)
                 || after < -1
                 || count == 0
-                || count > 100
+                || count > max_events
                 || count > state.sent.records
                 || limit == 0
-                || limit > 57 * 1024
+                || limit > max_body
                 || limit > state.sent.body_bytes
             {
                 return Err(SessionError::UnexpectedMessage);
@@ -288,6 +333,9 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
                     },
                 )?
                 .ok_or(SessionError::ResourceUnavailable)?;
+            if batch_request {
+                validate_file_events(&events)?;
+            }
             state.sent.charge_events(&events)?;
             let payload = bincode::serialize(&OrderedRecords {
                 scope: conversation,
@@ -298,7 +346,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
                 events,
             })
             .map_err(|e| SessionError::Serialization(e.to_string()))?;
-            if payload.len() + 4 > MAX_PLAINTEXT {
+            if payload.len() + 4 > max_wire {
                 return Err(SessionError::ResourceUnavailable);
             }
             [b"MRU1".as_slice(), &payload].concat()
@@ -367,8 +415,44 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
         source.validate_view(view)?;
         response
     };
-    channel.send(&response).await?;
+    if batch_request {
+        let length =
+            u32::try_from(response.len()).map_err(|_| SessionError::ResourceUnavailable)?;
+        channel
+            .send(&[b"MRX1".as_slice(), &length.to_le_bytes()].concat())
+            .await?;
+        for block in response.chunks(MAX_PLAINTEXT) {
+            store.lock().expect("store lock").validate_view(view)?;
+            channel.send(block).await?;
+        }
+    } else {
+        channel.send(&response).await?;
+    }
     Ok(Some(Served::Handled(conversation)))
+}
+
+/// The authenticated stream provides order. The first length bounds allocation and the
+/// exact fragment sizes keep a partial or truncated page from advancing the checkpoint.
+async fn receive_file_page<IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+) -> Result<Vec<u8>, SessionError> {
+    let header = channel.recv().await?;
+    if header.len() != 8 || !header.starts_with(b"MRX1") {
+        return Err(SessionError::UnexpectedMessage);
+    }
+    let len = u32::from_le_bytes(header[4..].try_into().unwrap()) as usize;
+    if !(4..=FILE_PAGE_WIRE).contains(&len) {
+        return Err(SessionError::UnexpectedMessage);
+    }
+    let mut payload = Vec::with_capacity(len);
+    while payload.len() < len {
+        let block = channel.recv().await?;
+        if block.len() != (len - payload.len()).min(MAX_PLAINTEXT) {
+            return Err(SessionError::UnexpectedMessage);
+        }
+        payload.extend_from_slice(&block);
+    }
+    Ok(payload)
 }
 
 pub(in crate::node) enum Turn {
@@ -384,6 +468,29 @@ pub(in crate::node) async fn request<S: NetworkSyncStore, IO: AsyncRead + AsyncW
     store: &Mutex<S>,
     conversation: ConversationId,
 ) -> Result<Turn, SessionError> {
+    request_profile(channel, store, conversation, false).await
+}
+
+pub(in crate::node) async fn request_file<
+    S: NetworkSyncStore,
+    IO: AsyncRead + AsyncWrite + Unpin,
+>(
+    channel: &mut SecureChannel<IO>,
+    store: &Mutex<S>,
+    conversation: ConversationId,
+) -> Result<Turn, SessionError> {
+    match request_profile(channel, store, conversation, true).await? {
+        Turn::Unsupported => request(channel, store, conversation).await,
+        result => Ok(result),
+    }
+}
+
+async fn request_profile<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+    store: &Mutex<S>,
+    conversation: ConversationId,
+    file_batch: bool,
+) -> Result<Turn, SessionError> {
     store
         .lock()
         .expect("store lock")
@@ -391,7 +498,7 @@ pub(in crate::node) async fn request<S: NetworkSyncStore, IO: AsyncRead + AsyncW
     channel
         .send(&encode(&SyncWire::FpRequest(FpRequest {
             conversation,
-            fingerprint: marker(),
+            fingerprint: if file_batch { file_marker() } else { marker() },
         }))?)
         .await?;
     let reply = channel.recv().await?;
@@ -428,6 +535,7 @@ pub(in crate::node) async fn request<S: NetworkSyncStore, IO: AsyncRead + AsyncW
         token,
         revision,
         true,
+        file_batch,
         2,
         100,
         512 * 1024,
@@ -469,7 +577,10 @@ pub(in crate::node) async fn request<S: NetworkSyncStore, IO: AsyncRead + AsyncW
         }
         return Ok(forward);
     }
-    let mut service = Service::default();
+    let mut service = Service {
+        file_batch,
+        ..Service::default()
+    };
     let (source_view, ready) = {
         let mut source = store.lock().expect("store lock");
         let source_view = match source.take_custody_view(&conversation)? {
@@ -568,6 +679,7 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
     token: [u8; 32],
     revision: u64,
     allow_ordered: bool,
+    file_batch: bool,
     summary_rpcs: usize,
     record_limit: usize,
     byte_limit: usize,
@@ -616,11 +728,20 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
         if !allow_ordered {
             return Err(SessionError::ResourceUnavailable);
         }
-        let limit = byte_limit.min(57 * 1024);
+        let record_limit = if file_batch {
+            record_limit.min(FILE_PAGE_EVENTS)
+        } else {
+            record_limit
+        };
+        let limit = byte_limit.min(if file_batch {
+            FILE_PAGE_BYTES
+        } else {
+            57 * 1024
+        });
         channel
             .send(
                 &[
-                    b"MRT1".as_slice(),
+                    if file_batch { b"MRT2" } else { b"MRT1" }.as_slice(),
                     conversation.as_bytes(),
                     &token,
                     &after.to_le_bytes(),
@@ -632,17 +753,24 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
                 .concat(),
             )
             .await?;
-        let reply = channel.recv().await?;
-        if !reply.starts_with(b"MRU1") || reply.len() > MAX_PLAINTEXT {
+        let reply = if file_batch {
+            receive_file_page(channel).await?
+        } else {
+            channel.recv().await?
+        };
+        if !reply.starts_with(b"MRU1") {
             return Err(SessionError::UnexpectedMessage);
         }
         let response: OrderedRecords = bincode::DefaultOptions::new()
             .with_fixint_encoding()
-            .with_limit(MAX_PLAINTEXT as u64)
+            .with_limit(reply.len() as u64)
             .reject_trailing_bytes()
             .deserialize(&reply[4..])
             .map_err(|e| SessionError::Serialization(e.to_string()))?;
         validate_ordered_records(&response, conversation, token, after)?;
+        if file_batch {
+            validate_file_events(&response.events)?;
+        }
         SyncTurnBudget {
             records: record_limit,
             body_bytes: limit,
@@ -666,7 +794,7 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
         if applied_view_invalidated(&*source, view, &report)? {
             return Ok(Turn::More(report));
         }
-        if checkpoint.ordered_is_warm() && report.applied > 0 {
+        if !file_batch && checkpoint.ordered_is_warm() && report.applied > 0 {
             checkpoint.acknowledge_ordered_page(response.next, true);
         } else if !missing_parents.is_empty() {
             checkpoint.begin_ordered_repair_with_anchors(&missing_parents);
@@ -782,6 +910,12 @@ async fn request_ready<S: NetworkSyncStore, IO: AsyncRead + AsyncWrite + Unpin>(
         }
         if !missing_parents.is_empty() && allow_ordered {
             checkpoint.begin_ordered_repair_with_anchors(&missing_parents);
+            if file_batch && !checkpoint.ordered_is_warm() {
+                // Sparse overlap gives a hash-selected child anywhere in the file.
+                // Walk its signed chain forward once rather than repeatedly fetching
+                // windows backwards from that child looking for the missing prefix.
+                checkpoint.begin_ordered_repair_with_anchors(&[]);
+            }
             store
                 .lock()
                 .expect("store lock")
@@ -1029,6 +1163,82 @@ mod production_tests {
         identity::{account::Account, device::DeviceIdentity},
     };
     use std::sync::Arc;
+    #[tokio::test]
+    async fn file_batch_downgrades_to_range_and_rejects_invalid_fragment_lengths() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let announce = Announce::new_with_account(&peer, &Account::generate(), "Sender", 9);
+        let (receiver, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &announce,
+        );
+        let scope = ConversationId::new([91; 32]);
+        let (a, b) = tokio::io::duplex(128 * 1024);
+        let remote = peer.public();
+        let task = tokio::spawn(async move {
+            let mut channel = SecureChannel::accept(b, &peer).await.unwrap();
+            for (expected, reply) in [
+                (
+                    file_marker(),
+                    encode(&SyncWire::FpResponse(FpResponse { matched: false })).unwrap(),
+                ),
+                (marker(), [b"MRP1".as_slice(), scope.as_bytes()].concat()),
+            ] {
+                assert!(
+                    matches!(decode(&channel.recv().await.unwrap()), Ok(SyncWire::FpRequest(r)) if r.conversation == scope && r.fingerprint == expected)
+                );
+                channel.send(&reply).await.unwrap();
+            }
+            channel
+                .send(
+                    &encode(&SyncWire::FpRequest(FpRequest {
+                        conversation: scope,
+                        fingerprint: file_marker(),
+                    }))
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                decode(&channel.recv().await.unwrap()),
+                Ok(SyncWire::FpResponse(FpResponse { matched: false }))
+            ));
+            for len in [FILE_PAGE_WIRE + 1, MAX_PLAINTEXT + 1] {
+                channel
+                    .send(&[b"MRX1".as_slice(), &(len as u32).to_le_bytes()].concat())
+                    .await
+                    .unwrap();
+            }
+            channel.send(&[1, 2, 3]).await.unwrap();
+        });
+        let mut channel = SecureChannel::connect(a, &receiver.identity, Some(&remote))
+            .await
+            .unwrap();
+        let store = receiver.pull_sync_store(&remote);
+        assert!(matches!(
+            request_file(&mut channel, &store, scope).await.unwrap(),
+            Turn::More(_)
+        ));
+        // A negotiated file batch cannot be opened on an arbitrary history scope.
+        let request = channel.recv().await.unwrap();
+        let responder = receiver.serve_sync_store(&remote);
+        assert!(
+            serve(&mut channel, &responder, &mut Service::default(), &request)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        for _ in 0..2 {
+            assert!(matches!(
+                receive_file_page(&mut channel).await,
+                Err(SessionError::UnexpectedMessage)
+            ));
+        }
+        task.await.unwrap();
+    }
+
     #[tokio::test]
     async fn range_production_group_turns_converge_both_directions_and_refresh_pooled_view() {
         let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
@@ -1309,6 +1519,20 @@ struct OrderedRecords {
     events: Vec<crate::eventlog::Event>,
 }
 
+/// Batching raises only the page limit. Every original signed chunk still fits
+/// the existing single-record ordered repair budget.
+fn validate_file_events(events: &[crate::eventlog::Event]) -> Result<(), SessionError> {
+    if events.len() > FILE_PAGE_EVENTS
+        || events.iter().any(|event| {
+            event.kind != EventKind::Message
+                || !bincode::serialized_size(event).is_ok_and(|size| size <= 57 * 1024)
+        })
+    {
+        return Err(SessionError::UnexpectedMessage);
+    }
+    Ok(())
+}
+
 fn validate_ordered_records(
     response: &OrderedRecords,
     conversation: ConversationId,
@@ -1334,6 +1558,28 @@ fn validate_ordered_records(
 #[cfg(test)]
 mod ordered_wire_tests {
     use super::*;
+    #[test]
+    fn file_batch_keeps_the_single_signed_record_limit() {
+        let who = crate::identity::device::DeviceIdentity::generate();
+        let chunk = |kind, len| {
+            crate::eventlog::Event::new(
+                &who,
+                ConversationId::new([4; 32]),
+                1,
+                vec![],
+                1,
+                0,
+                kind,
+                vec![0; len],
+            )
+        };
+        let event = chunk(EventKind::Message, crate::file::CHUNK_SIZE + 16);
+        assert!(validate_file_events(&vec![event.clone(); FILE_PAGE_EVENTS]).is_ok());
+        assert!(validate_file_events(&vec![event; FILE_PAGE_EVENTS + 1]).is_err());
+        assert!(validate_file_events(&[chunk(EventKind::Message, 57 * 1024)]).is_err());
+        assert!(validate_file_events(&[chunk(EventKind::MembershipChange, 16)]).is_err());
+    }
+
     #[test]
     fn rejects_nonadvancing_and_wrong_binding() {
         let scope = ConversationId::new([1; 32]);

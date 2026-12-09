@@ -1,6 +1,7 @@
 //! Production participant network adapter. A finite authorization selection lives
 //! in the encrypted profile DB; unchanged pages only check scalar revisions.
 //! Preparation advances bounded header/edge pages and yields in the session owner.
+mod linear_file;
 mod recent_history;
 use super::prepared_views::Purpose;
 use super::*;

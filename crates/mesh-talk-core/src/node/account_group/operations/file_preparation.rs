@@ -192,22 +192,14 @@ impl Node {
             return false;
         };
         let file = manifest.file_conv();
-        let ids: Vec<_> = {
-            let log = self.log.lock().expect("event log mutex");
-            let events = match log.events(&file) {
-                Ok(events) => events,
-                Err(error) => {
-                    log::warn!("Group file asset service deferred after storage failure: {error}");
-                    return false;
-                }
-            };
-            events
-                .into_iter()
-                .filter(|event| event.kind == crate::eventlog::EventKind::Message)
-                .map(|event| event.id)
-                .collect()
+        let ids = match self.chunk_ids(file) {
+            Ok(ids) => ids,
+            Err(error) => {
+                log::warn!("Group file asset service deferred after storage failure: {error}");
+                return false;
+            }
         };
-        if ids.len() != manifest.chunk_count() as usize {
+        if ids.total != u64::from(manifest.chunk_count()) {
             return false;
         }
         let (_, revision) = self.device_sync_policy_snapshot();
@@ -230,23 +222,26 @@ impl Node {
                 return false;
             }
         }
-        for (index, id) in ids.iter().enumerate().skip(request.start_chunk as usize) {
-            let ciphertext = {
+        for (index, id) in ids.enumerate() {
+            let Ok(id) = id else {
+                return false;
+            };
+            if index < request.start_chunk as usize {
+                continue;
+            }
+            let verified = {
                 let log = self.log.lock().expect("event log mutex");
-                let event = match log.get(id) {
+                match log.get_verified_retained(&id) {
                     Ok(Some(event)) => event,
                     Ok(None) => return false,
                     Err(error) => {
                         log::warn!("Group file asset chunk read failed: {error}");
                         return false;
                     }
-                };
-                if !event.verify_integrity() || !event.verify_signature() {
-                    return false;
                 }
-                event.ciphertext.clone()
             };
-            if crate::file::open_chunk_for(&manifest, index as u32, &ciphertext).is_err() {
+            let ciphertext = &verified.event().ciphertext;
+            if crate::file::open_chunk_for(&manifest, index as u32, ciphertext).is_err() {
                 return false;
             }
             for bytes in ciphertext.chunks(MAX_CHUNK) {
@@ -382,9 +377,12 @@ impl Node {
             let size = std::fs::metadata(source_path)
                 .map_err(|_| NodeError::File("file is unavailable".into()))?
                 .len();
-            if size > crate::node::node::MAX_FILE_SIZE {
-                return Err(NodeError::InvalidInput("file too large".into()));
-            }
+            let kind = if directory.is_some() {
+                FileKind::File
+            } else {
+                kind
+            };
+            crate::node::files::check_file_size(size, kind)?;
             let name = if directory.is_some() {
                 crate::file::directory::archive_name(&path)?
             } else if protection.is_some() {
@@ -403,11 +401,6 @@ impl Node {
                 crate::file::directory::MIME.to_owned()
             } else {
                 crate::node::files::mime_from_name(&name)
-            };
-            let kind = if directory.is_some() {
-                FileKind::File
-            } else {
-                kind
             };
             let mut reader = std::io::BufReader::new(
                 std::fs::File::open(source_path)
@@ -497,12 +490,19 @@ impl Node {
                 .expect("group operation journal mutex")
                 .preflight_file_preparation()
                 .map_err(NodeError::Log)?;
-            let (mut manifest, file_conv) = node.stage_file(source_path, kind, on_progress)?;
-            let mut unaccepted = UnacceptedGroupFile {
-                node: Arc::clone(&node),
-                file_conv,
-                retained: false,
-            };
+            let mut asset_hash = Sha256::new();
+            asset_hash.update(b"mesh-talk-account-group-file-asset-v1");
+            let (mut manifest, file_conv) = node.stage_file_with_chunks(
+                source_path,
+                kind,
+                on_progress,
+                &mut |index, ciphertext| {
+                    asset_hash.update(u64::from(index).to_be_bytes());
+                    asset_hash.update((ciphertext.len() as u64).to_be_bytes());
+                    asset_hash.update(ciphertext);
+                },
+            )?;
+            let mut unaccepted = crate::node::files::UnpublishedFile::new(&node, file_conv);
             manifest.v2.name = logical_payload.logical.name.clone();
             manifest.v2.mime = logical_payload.logical.mime.clone();
             if protection.is_some() {
@@ -518,29 +518,6 @@ impl Node {
             if GroupFileLogical::from_manifest(&encoded).as_ref() != Some(&logical_payload.logical)
             {
                 return Err(NodeError::File("file changed while preparing".into()));
-            }
-            let ids: Vec<_> = {
-                let log = node.log.lock().expect("event log mutex");
-                log.events(&file_conv)?
-                    .into_iter()
-                    .filter(|event| event.kind == crate::eventlog::EventKind::Message)
-                    .map(|event| event.id)
-                    .collect()
-            };
-            let mut asset_hash = Sha256::new();
-            asset_hash.update(b"mesh-talk-account-group-file-asset-v1");
-            for (index, id) in ids.iter().enumerate() {
-                let ciphertext = node
-                    .log
-                    .lock()
-                    .expect("event log mutex")
-                    .get(id)?
-                    .ok_or_else(|| NodeError::File("prepared file chunk unavailable".into()))?
-                    .ciphertext
-                    .clone();
-                asset_hash.update((index as u64).to_be_bytes());
-                asset_hash.update((ciphertext.len() as u64).to_be_bytes());
-                asset_hash.update(&ciphertext);
             }
             let asset_digest = asset_hash.finalize().into();
             let descriptor =
@@ -580,31 +557,12 @@ impl Node {
                     .expect("group operation journal mutex")
                     .put_file_asset_receipt(payload.clone(), receipt)
                     .map_err(NodeError::Log)?;
-                unaccepted.retained = true;
+                unaccepted.retain();
             }
             Ok(payload)
         })
         .await
         .map_err(|_| NodeError::File("file preparation task failed".into()))?
-    }
-}
-
-struct UnacceptedGroupFile {
-    node: Arc<Node>,
-    file_conv: ConversationId,
-    retained: bool,
-}
-impl Drop for UnacceptedGroupFile {
-    fn drop(&mut self) {
-        if !self.retained {
-            let _ = self
-                .node
-                .log
-                .lock()
-                .expect("event log mutex")
-                .drop_conversation(&self.file_conv);
-            let _ = self.node.media.remove(self.file_conv);
-        }
     }
 }
 
@@ -963,6 +921,50 @@ mod tests {
                 .unwrap(),
         )
     }
+    #[tokio::test]
+    #[ignore = "prepares and commits more than 4 GiB on disk"]
+    async fn large_regular_file_group_submission_commits_exact_size() {
+        let (dir, node, account, group, _, _, _) = fixture();
+        let path = dir.path().join("group.iso");
+        let size = (1u64 << 32) + 1;
+        std::fs::File::create(&path).unwrap().set_len(size).unwrap();
+        let id = node
+            .new_account_group_operation_id(&account.account_id())
+            .unwrap();
+        node.submit_account_group_file_if(
+            &account.account_id(),
+            id,
+            group,
+            &path,
+            FileKind::File,
+            None,
+            None,
+            |_| {},
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+        node.maintain_account_group_operation_effects();
+        let status = node
+            .account_group_operation_status(&account.account_id(), id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.phase, AccountGroupOperationPhase::Committed);
+        let row = node
+            .received_files
+            .lock()
+            .unwrap()
+            .entry(status.primary_event.unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            crate::node::files::validated_manifest(&row.plaintext)
+                .unwrap()
+                .size(),
+            size
+        );
+    }
+
     #[tokio::test]
     async fn raw_file_preparation_cannot_publish_ready_before_ciphertext_sync() {
         let (dir, node, account, group, _, _, _) = fixture();
@@ -1596,11 +1598,24 @@ mod tests {
     fn existing_blocking_file_stager_stops_allocating_after_runtime_close() {
         let (dir, node, _account, _group, _logical, _manifest, _chunk) = fixture();
         let path = dir.path().join("retired-stage.bin");
-        std::fs::write(&path, vec![0x25; crate::file::CHUNK_SIZE * 3]).unwrap();
+        // Use a sparse source large enough to put the producer ahead of the writer.
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(crate::file::CHUNK_SIZE as u64 * 257)
+            .unwrap();
         let before = node.log.lock().unwrap().conversations().unwrap();
         let mut progress = 0u32;
         let result = node.stage_file(&path, FileKind::File, |_| {
             progress += 1;
+            let log = node.log.lock().unwrap();
+            let current: Vec<_> = log
+                .conversations()
+                .unwrap()
+                .into_iter()
+                .filter(|id| !before.contains(id))
+                .collect();
+            assert_eq!(current.len(), 1);
+            assert_eq!(log.conversation_len(&current[0]).unwrap(), 1);
             node.runtime_work.close();
         });
         assert!(
@@ -1615,8 +1630,10 @@ mod tests {
             .into_iter()
             .filter(|conv| !before.contains(conv))
             .collect();
-        assert_eq!(staged.len(), 1);
-        assert_eq!(log.conversation_len(&staged[0]).unwrap(), 1);
+        assert!(
+            staged.is_empty(),
+            "aborted unpublished chunks must be reclaimed"
+        );
     }
     #[test]
     fn file_result_descriptor_binds_the_original_request_and_old_results_keep_their_bytes() {

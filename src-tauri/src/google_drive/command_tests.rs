@@ -396,7 +396,8 @@ fn registered_cloud_commands_round_trip_real_archive_and_restart_runtime() {
     assert_eq!(backup["preview"]["account_id"], account);
     assert_eq!(backup["preview"]["favorites"], 1);
     assert_eq!(backup["preview"]["favorite_files"], 2);
-    assert_eq!(backup["preview"]["media_files"], 1);
+    assert_eq!(backup["preview"]["media_files"], 0);
+    assert_eq!(backup["preview"]["missing_media"], 2);
     assert_eq!(backup["preview"]["missing_favorite_files"], 0);
     source.wait_for_runtime();
     assert_eq!(
@@ -498,6 +499,9 @@ fn registered_cloud_commands_round_trip_real_archive_and_restart_runtime() {
         target.root.path(),
     )
     .unwrap();
+    assert!(!reopened.file_ready_to_save(attachment).unwrap());
+    assert!(reopened.read_media(media).is_none());
+    assert!(!reopened.file_ready_to_save(media).unwrap());
     assert_eq!(offline_preview.favorites, 1);
     assert_eq!(offline_preview.favorite_files, 2);
     assert_eq!(offline_preview.missing_favorite_files, 0);

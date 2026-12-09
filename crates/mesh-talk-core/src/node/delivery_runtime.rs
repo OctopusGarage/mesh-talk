@@ -4836,6 +4836,9 @@ impl Node {
                             }
                         }
                         Ok(_) => {}
+                        Err(error) if super::session::file_requires_range(file.chunk_count) => {
+                            return Err(error);
+                        }
                         Err(_) => {
                             transfer.channel = None;
                             transfer.legacy = true;
@@ -4923,6 +4926,9 @@ impl Node {
                             }
                         }
                     }
+                    Err(error) if super::session::file_requires_range(file.chunk_count) => {
+                        return Err(error);
+                    }
                     Err(_) => {
                         // Pre-consent clients do not understand the appended query.
                         // Their old automatic transfer path remains available.
@@ -4934,6 +4940,10 @@ impl Node {
                 }
             }
             FilePhase::InitialCustody => {
+                if super::session::file_requires_range(file.chunk_count) {
+                    transfer.phase = FilePhase::Chunks;
+                    return Ok(false);
+                }
                 if super::session::request_durable_have(
                     channel,
                     file.file_conversation,
@@ -4946,6 +4956,20 @@ impl Node {
                 transfer.phase = FilePhase::Chunks;
             }
             FilePhase::Chunks => {
+                if super::session::file_requires_range(file.chunk_count) {
+                    if super::session::request_large_file_turn(
+                        channel,
+                        &store,
+                        file.file_conversation,
+                        Some(final_chunk),
+                    )
+                    .await?
+                    {
+                        transfer.phase = FilePhase::FinalCustody;
+                        return Ok(self.file_destination_current(file, destination));
+                    }
+                    return Ok(false);
+                }
                 let complete = transfer
                     .sync
                     .step_burst_paged(
@@ -5298,6 +5322,9 @@ impl Node {
                                 return false;
                             }
                         }
+                        Err(_) if super::session::file_requires_range(file.chunk_count) => {
+                            return false;
+                        }
                         Err(_) => {
                             // Reconnect before speaking the original chunk protocol.
                             drop(channel);
@@ -5325,7 +5352,7 @@ impl Node {
                 };
                 // A target may have verified/saved the file and reclaimed chunks
                 // while its early card receipt was already in flight.
-                if !relay {
+                if !relay && !super::session::file_requires_range(file.chunk_count) {
                     #[cfg(test)]
                     phase.store(2, std::sync::atomic::Ordering::Relaxed);
                     match super::session::request_durable_have(
@@ -5371,7 +5398,21 @@ impl Node {
                 }
                 #[cfg(test)]
                 phase.store(4, std::sync::atomic::Ordering::Relaxed);
-                if super::session::request_file_round_paged(
+                if super::session::file_requires_range(file.chunk_count) {
+                    if !matches!(
+                        super::session::request_large_file_turn(
+                            &mut channel,
+                            &store,
+                            file.file_conversation,
+                            Some(final_chunk),
+                        )
+                        .await,
+                        Ok(true)
+                    ) {
+                        return false;
+                    }
+                    return current() && (!relay || self.relay_send_allowed(&peer.public));
+                } else if super::session::request_file_round_paged(
                     &mut channel,
                     &store,
                     file.file_conversation,

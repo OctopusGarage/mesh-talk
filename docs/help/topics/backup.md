@@ -38,6 +38,8 @@ Restoring retains the account fingerprint but creates a new device fingerprint. 
 
 ## Know what is excluded
 
+Chat photos, videos, files and folders restore as cards, including items sent to yourself. Save any contents you need separately or retain a supported attachment in Favorites. Received peer avatars are included as part of peer profiles.
+
 Backups include Favorites, their titles and notes, and retained Favorite attachments, even if the original chat history was cleared. Expired content stays unavailable. File cards without retained bytes remain visible; the preview reports missing Favorite files separately. Backups made before Favorites backup support contain no Favorites.
 
 Backups exclude machine settings, local UI customizations, pending deliveries, old device keys and files outside Mesh-Talk's managed stores. There is no vendor password-reset or recovery service. To restore from an archive, you need both the archive and its matching recovery key.

@@ -286,25 +286,6 @@ impl Node {
                 .map_err(NodeError::Log)?;
         }
         let file = manifest.file_conv();
-        let ids: Vec<_> = {
-            let log = self.log.lock().expect("event log mutex");
-            let events = log.events(&file)?;
-            let author = events.first().map(|event| event.author);
-            if events
-                .iter()
-                .any(|event| event.kind != EventKind::Message || Some(event.author) != author)
-                || result_event.is_none()
-                    && author.is_some_and(|author| {
-                        author.ed25519_pub() != &self.identity.public().ed25519_pub
-                    })
-            {
-                return Err(unavailable());
-            }
-            events.into_iter().map(|event| event.id).collect()
-        };
-        if ids.len() > manifest.chunk_count() as usize {
-            return Err(unavailable());
-        }
         // Result content belongs in the existing private managed cache. Public
         // signed chunks may arrive independently; never compete in their DAG.
         // An existing verified prefix remains a reusable input, not a new author.
@@ -326,8 +307,20 @@ impl Node {
         asset_hash.update(b"mesh-talk-account-group-file-asset-v1");
         let mut plaintext_hash = Sha256::new();
         let mut plaintext_len = 0u64;
-        for (index, id) in ids.iter().enumerate() {
-            if index != 0 && index % 16 == 0 {
+        let mut author = None;
+        let mut index = 0u32;
+        for header in self.file_headers(file)? {
+            let header = header?;
+            if header.kind != EventKind::Message
+                || author.is_some_and(|previous| previous != header.author)
+                || result_event.is_none()
+                    && header.author.ed25519_pub() != &self.identity.public().ed25519_pub
+                || index >= manifest.chunk_count()
+            {
+                return Err(unavailable());
+            }
+            author = Some(header.author);
+            if index != 0 && index.is_multiple_of(16) {
                 tokio::task::yield_now().await;
             }
             if !self.group_file_fetch_current(&reference, &payload, result_event.as_ref())? {
@@ -337,12 +330,12 @@ impl Node {
                 .log
                 .lock()
                 .expect("event log mutex")
-                .get(id)?
+                .get(&header.id)?
                 .ok_or_else(unavailable)?;
             if !event.verify_integrity() || !event.verify_signature() {
                 return Err(unavailable());
             }
-            let plaintext = crate::file::open_chunk_for(&manifest, index as u32, &event.ciphertext)
+            let plaintext = crate::file::open_chunk_for(&manifest, index, &event.ciphertext)
                 .map_err(|_| unavailable())?;
             if let Some(output) = media_output.as_mut() {
                 output
@@ -352,11 +345,11 @@ impl Node {
             }
             plaintext_len += plaintext.len() as u64;
             plaintext_hash.update(&plaintext);
-            asset_hash.update((index as u64).to_be_bytes());
+            asset_hash.update(u64::from(index).to_be_bytes());
             asset_hash.update((event.ciphertext.len() as u64).to_be_bytes());
             asset_hash.update(&event.ciphertext);
+            index += 1;
         }
-        let mut index = ids.len() as u32;
         if index < manifest.chunk_count() {
             let origin = if result_event.is_some() {
                 reference.executor.device.clone()
@@ -502,35 +495,30 @@ impl Node {
                                 let append_payload = payload.clone();
                                 let append_result = result_event.clone();
                                 self.account_blocking(move |node| {
-                                    node.append_event_if(
-                                        file,
-                                        EventKind::Message,
-                                        ciphertext,
-                                        |delivery| {
-                                            let current = match append_result.as_ref() {
-                                                Some(event) => {
-                                                    !delivery.manifest_event_erased(event.id)
-                                                        && node.group_file_result_current(
-                                                            &append_reference,
-                                                            &append_payload,
-                                                            event,
-                                                        )?
-                                                }
-                                                None => node.group_file_executor_current(
-                                                    &append_reference,
-                                                )?,
-                                            };
-                                            if !current
-                                                || append_payload
-                                                    .logical
-                                                    .expires_at_ms
-                                                    .is_some_and(|time| time <= node.expiry_now())
-                                            {
-                                                return Err(unavailable());
+                                    node.append_file_chunk_if(file, ciphertext, |delivery| {
+                                        let current = match append_result.as_ref() {
+                                            Some(event) => {
+                                                !delivery.manifest_event_erased(event.id)
+                                                    && node.group_file_result_current(
+                                                        &append_reference,
+                                                        &append_payload,
+                                                        event,
+                                                    )?
                                             }
-                                            Ok(())
-                                        },
-                                    )
+                                            None => {
+                                                node.group_file_executor_current(&append_reference)?
+                                            }
+                                        };
+                                        if !current
+                                            || append_payload
+                                                .logical
+                                                .expires_at_ms
+                                                .is_some_and(|time| time <= node.expiry_now())
+                                        {
+                                            return Err(unavailable());
+                                        }
+                                        Ok(())
+                                    })
                                     .map(|_| ())
                                 })
                                 .await?;

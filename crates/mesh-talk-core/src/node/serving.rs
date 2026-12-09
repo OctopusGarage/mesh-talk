@@ -1167,6 +1167,15 @@ impl Node {
         let mut range_state = super::session::range_sync::Service::default();
         let mut recent_state = super::session::recent_history::Service::default();
         let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+            if let Some(result) = Box::pin(super::session::linear_file::serve(
+                &mut channel,
+                &store,
+                &first,
+            ))
+            .await?
+            {
+                return Ok(result);
+            }
             if let Some(result) = Box::pin(super::session::recent_history::serve(
                 &mut channel,
                 &store,
@@ -1220,6 +1229,15 @@ impl Node {
                 #[cfg(test)]
                 if let Some(tag) = bytes.get(..4) {
                     frame_tag.copy_from_slice(tag);
+                }
+                if let Some(result) = Box::pin(super::session::linear_file::serve(
+                    &mut channel,
+                    &store,
+                    &bytes,
+                ))
+                .await?
+                {
+                    return Ok(result);
                 }
                 if let Some(result) = Box::pin(super::session::recent_history::serve(
                     &mut channel,
@@ -1524,6 +1542,11 @@ impl Node {
         );
     }
     pub(super) async fn pull_pending_files_direct(&self) {
+        self.pull_pending_files_with_inventory_limit(super::session::MAX_HAVE_IDS_TOTAL)
+            .await;
+    }
+
+    pub(super) async fn pull_pending_files_with_inventory_limit(&self, inventory_limit: usize) {
         let result: Result<(), NodeError> = async {
             use futures_util::stream::{self, StreamExt};
             let Ok(_pull) = self.file_pull_gate.try_lock() else {
@@ -1574,7 +1597,9 @@ impl Node {
                                     return Ok(());
                                 }
                             };
-                            let mut received = self.file_progress(fc)?.map(|progress| progress.done);
+                            let progress = self.file_progress(fc)?;
+                            let range_required = progress.as_ref().is_some_and(|progress| progress.total as usize > inventory_limit);
+                            let mut received = progress.map(|progress| progress.done);
                             // A replica can hold the original author's signed
                             // blocks even though it did not issue its own offer.
                             let signed_author = self.incoming_offer(fc, None, None)?
@@ -1651,6 +1676,16 @@ impl Node {
                                             }
                                         }
                                     }
+                                            if range_required {
+                                                let store = self.pull_sync_store(channel.peer_identity());
+                                                if let Ok(complete) = super::session::request_large_file_turn(&mut channel, &store, fc, None).await {
+                                                    self.recycle_sync_channel(channel);
+                                                    if !complete {
+                                                        self.file_pull_notify.notify_one();
+                                                    }
+                                                }
+                                                return;
+                                            }
                                             match self.try_pull_signed_file_chunk(
                                                 &mut channel, &store, fc, signed_author,
                                                 (chunk_base, source as u32, source_count, round),

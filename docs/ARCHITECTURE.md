@@ -975,6 +975,29 @@ per chunk and a whole-file SHA-256 checksum without the frame-sized hash list.
 The receiver validates the declared chunk geometry and verifies the whole file
 before exposing a save. Older clients continue receiving MFM3-sized files but
 must upgrade to receive MFM4 offers. Empty files retain their one-empty-chunk encoding.
+Ordinary files and directory archives admit up to 64 GiB. Above the legacy
+200,000-ID inventory, compatible peers can request consecutive signed chunks from
+the original sender using the accepted offer and the receiver's last durable
+chunk. Each page checks the predecessor and the final chunk must match the
+original chain head. Replicas and peers without this capability use bounded
+range reconciliation.
+An incomplete transfer retains its original signed chunks across restart.
+Post-office custody has its own quota and cannot guarantee an offline route
+for a file of this size.
+
+Participant senders and receivers store new signed file-event ciphertext in
+a private per-transfer append file alongside their profile database. SQLCipher
+retains the signed metadata, extent and committed end offset. The sender commits the first chunk immediately, then stages at most eight
+sealed chunks per transaction. Each batch syncs its bytes before committing
+the index. Incoming chunks remain independently durable. A retry overwrites an
+uncommitted tail. Indexed reads reconstruct the original event and verify
+its content address and signature; old inline event bodies remain readable.
+The existing export writer decrypts and verifies into a temporary file on the
+destination volume before renaming it. An authorized replica can keep its
+encrypted transfer file. Completion of an ordinary direct download releases
+the transfer file when its last reference retires. Large completion cleanup
+uses bounded transactions; interrupted cleanup resumes through profile
+maintenance. Neither the transfer file nor its index adds content to backups.
 
 Directory attachments are packed into a tar payload and sent through this same
 encrypted, chunked MFM3/MFM4 file path. A dedicated MIME marker identifies folders to
@@ -2922,7 +2945,7 @@ otherwise a backup containing that plaintext is required. Offline DM peers are
 discovered from durable account history.
 
 Snapshots include visible plaintext history, signed event provenance, file cards,
-managed media referenced by visible cards, received peer avatars, signed public
+received peer avatars, signed public
 account profiles, immutable account creation metadata, legacy compatibility records,
 recall marks, and account-owned Favorites with their metadata, notes and independently
 retained attachment bytes. Schema 6 adds exact conversation/message local suppression
@@ -2936,6 +2959,8 @@ The Favorites owner applies one eligible record projection to archive count, rec
 encoding and retained-file authorization. Expired and canonical protected Favorite
 content is withheld, while removal generations/tombstones remain. Favorite media
 has a separate namespace from ordinary media and shares the archive's byte budget.
+Ordinary file, folder, inline photo and video cards are portable metadata. Their transfer conversations,
+managed file copies and external downloads are excluded from new snapshots.
 Verified peer recall marks are persisted before export so a restored device does not
 redisplay recalled plaintext it cannot decrypt from the old device's events. A
 password-encrypted local index retains original IDs for restored outgoing messages;

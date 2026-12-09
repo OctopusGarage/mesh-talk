@@ -14,6 +14,13 @@ An attachment card and completed local file bytes are separate things. A file ca
 
 Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
 
+Ordinary files and packed folders can be up to 64 GiB each. Use **Attach a
+file** or **Attach a folder** for large items. Transfers above the legacy
+inventory size (about 9.16 GiB) need compatible endpoints. Allow space for
+encrypted transfer data as well as the download. Saving a folder temporarily
+requires space for both its archive and extracted contents. A post office uses its
+own custody quota. Use a reachable compatible peer for files beyond that quota.
+
 ## Read a QR code in an image
 
 Open an ordinary chat image and choose **Recognize QR code** from its image actions. Review the decoded text. A recognized web address offers a separate action to open it; scanning the image alone does not visit the address.

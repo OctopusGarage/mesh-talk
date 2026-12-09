@@ -50,6 +50,39 @@ it("describes a legacy sticker without its pack instead of treating its emoji fa
     await act(async () => root.unmount());
   }
 });
+it("explains which attachment contents will be backed up before saving", async () => {
+  const root = createRoot(document.createElement("div"));
+  const render = (value: FavoriteDraft) =>
+    act(async () =>
+      root.render(
+        createElement(FavoriteEditor, { draft: value, onClose: () => {} }),
+      ),
+    );
+  try {
+    await render(draft);
+    expect(document.body.textContent).not.toContain("64 MiB");
+    await render({
+      ...draft,
+      messages: [
+        {
+          ...draft.messages[0],
+          file: {
+            name: "archive.tar",
+            size: 50 * 1024 ** 3,
+            mime: "application/x-tar",
+            media: false,
+            fileConv: "archive",
+          },
+        },
+      ],
+    });
+    expect(document.body.textContent).toContain(
+      "Larger files keep their card and notes only",
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 it("withholds original content when its explicit deadline passes in an open editor", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(10_000);

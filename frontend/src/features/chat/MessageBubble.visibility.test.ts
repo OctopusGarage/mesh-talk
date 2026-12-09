@@ -86,6 +86,47 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       button.click();
     });
   try {
+    for (const isChannel of [false, true]) {
+      const failed = {
+        ...m,
+        id: null,
+        clientId: "local-upload",
+        failed: true,
+        metadataPending: true,
+        failReason: "file-too-large" as const,
+        file: {
+          name: "install.iso",
+          size: 0,
+          mime: "application/octet-stream",
+          fileConv: "",
+          media: false,
+        },
+      };
+      await act(async () =>
+        root.render(h(MessageBubble, { ...props, m: failed, isChannel })),
+      );
+      const remove = el.querySelector<HTMLButtonElement>(
+        '[data-testid="msg-delete"]',
+      )!;
+      expect(remove.disabled).toBe(false);
+      expect(el.textContent).toContain("File exceeds the transfer size limit");
+      expect(el.querySelector('button[aria-label="Retry"]')).toBeNull();
+      await click(remove);
+      expect(props.onDelete).toHaveBeenLastCalledWith(failed);
+      await act(async () =>
+        root.render(
+          h(MessageBubble, {
+            ...props,
+            m: { ...failed, failed: false, pending: true },
+            isChannel,
+          }),
+        ),
+      );
+      expect(
+        el.querySelector<HTMLButtonElement>('[data-testid="msg-delete"]')!
+          .disabled,
+      ).toBe(true);
+    }
     await act(async () => root.render(h(MessageBubble, props)));
     const menu = el.querySelector("menu")!;
     expect(

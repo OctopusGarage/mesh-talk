@@ -7,14 +7,14 @@ use crate::file::AnyManifest;
 use crate::node::{Node, NodeError};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 pub const MIME: &str = "application/x-mesh-talk-directory-tar";
 const MAX_ENTRIES: usize = 10_000;
 const MAX_DEPTH: usize = 32;
 const MAX_PATH_BYTES: usize = 1024;
-const MAX_ARCHIVE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+pub(crate) const MAX_ARCHIVE_BYTES: u64 = crate::file::MAX_TRANSFER_BYTES;
 
 fn invalid(message: &str) -> NodeError {
     NodeError::InvalidInput(message.into())
@@ -117,19 +117,29 @@ pub fn pack(root: &Path) -> Result<tempfile::NamedTempFile, NodeError> {
             } else if kind.is_file() {
                 let mut file =
                     File::open(&path).map_err(|e| NodeError::File(format!("open entry: {e}")))?;
-                let size = file
+                let metadata = file
                     .metadata()
-                    .map_err(|e| NodeError::File(format!("inspect entry: {e}")))?
-                    .len();
+                    .map_err(|e| NodeError::File(format!("inspect entry: {e}")))?;
+                let size = metadata.len();
                 estimated_size = estimated_size
                     .saturating_add(512)
                     .saturating_add(size.div_ceil(512).saturating_mul(512));
                 if estimated_size > MAX_ARCHIVE_BYTES {
                     return Err(invalid("directory archive is too large"));
                 }
+                // Encode sparse inputs as ordinary files. A receiver verifies that
+                // extracted bytes fit the archive before publishing the directory.
+                let mut header = tar::Header::new_gnu();
+                header.set_metadata(&metadata);
+                let mut contents = (&mut file).take(size);
                 builder
-                    .append_file(&next, &mut file)
+                    .append_data(&mut header, &next, &mut contents)
                     .map_err(|e| NodeError::File(format!("archive file: {e}")))?;
+                if contents.limit() != 0
+                    || file.metadata().map(|meta| meta.len()).ok() != Some(size)
+                {
+                    return Err(invalid("file changed while archiving directory"));
+                }
             } else {
                 return Err(invalid("directory contains a symlink or unsupported entry"));
             }
@@ -357,6 +367,31 @@ mod tests {
             b"hello"
         );
         assert!(target.path().join("nested/empty").is_dir());
+    }
+
+    #[test]
+    fn sparse_directory_entry_preserves_its_logical_bytes_and_checks_archive_limit() {
+        let source = tempfile::tempdir().unwrap();
+        let file = File::create(source.path().join("sparse.bin")).unwrap();
+        file.set_len(2 * 1024 * 1024).unwrap();
+        let archive = pack(source.path()).unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let size = archive.as_file().metadata().unwrap().len();
+        extract(archive.path(), target.path(), size).unwrap();
+        assert_eq!(
+            fs::metadata(target.path().join("sparse.bin"))
+                .unwrap()
+                .len(),
+            2 * 1024 * 1024
+        );
+
+        #[cfg(unix)]
+        {
+            file.set_len(MAX_ARCHIVE_BYTES).unwrap();
+            assert!(
+                matches!(pack(source.path()), Err(NodeError::InvalidInput(reason)) if reason.contains("too large"))
+            );
+        }
     }
 
     #[test]

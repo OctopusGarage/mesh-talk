@@ -541,7 +541,7 @@ impl MediaStore {
 
     /// Read the stored media bytes for `file_conv` (used by the `read_media` IPC accessor).
     /// Refuses to load a file larger than [`MAX_INLINE_MEDIA_BYTES`] fully into memory — an
-    /// oversized media file (up to the 4 GiB file cap) would OOM the process; the UI gates
+    /// oversized media file (up to the transfer size limit) would OOM the process; the UI gates
     /// previews well under this, so a `None` here just means "no inline preview".
     pub fn read(&self, file_conv: ConversationId) -> Option<Vec<u8>> {
         let (path, eligible) = self.selected_file(file_conv).ok()??;

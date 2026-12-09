@@ -26,7 +26,7 @@ Clearing ordinary chat history does not clear Favorites. An explicit per-message
 expiry still applies to saved content; your notes and other saved messages remain.
 A saved file card may have unavailable contents. Already available authorized files
 up to 64 MiB can be retained independently; saving a card does not approve a
-transfer or guarantee that a larger file is retained.
+transfer. For larger files, Favorites retains the card and notes only. Keep the downloaded file if you need its contents.
 
 ## Use Favorites on linked devices
 

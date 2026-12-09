@@ -2,6 +2,9 @@
 //! (`crypto`) and the `FileManifest` data model (`manifest`). Pure — the node layer
 //! carries chunks as events and seals the manifest with the conversation crypto.
 
+/// Maximum ordinary attachment, including a directory's encoded tar stream.
+pub(crate) const MAX_TRANSFER_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+
 pub mod crypto;
 pub(crate) mod directory;
 pub mod manifest;

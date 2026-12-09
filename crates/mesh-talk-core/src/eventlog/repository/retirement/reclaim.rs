@@ -1,5 +1,5 @@
 use super::*;
-pub(super) const SELECT_VERTEX_METADATA: &str = "SELECT stored_bytes,ciphertext_bytes,parent_count,kind FROM retained_events WHERE domain=?1 AND conversation=?2 AND id=?3";
+pub(super) const SELECT_VERTEX_METADATA: &str = "SELECT encoded_bytes,ciphertext_bytes,parent_count,kind FROM retained_events WHERE domain=?1 AND conversation=?2 AND id=?3";
 pub(super) const SELECT_VERTEX_MAXIMUM: &str = "SELECT id,commit_ordinal FROM retained_events INDEXED BY retained_events_commit WHERE domain=?1 AND conversation=?2 ORDER BY commit_ordinal DESC,id DESC LIMIT 1";
 const AUX_BYTES: usize = 128;
 const EDGE_BYTES: usize = 64;
