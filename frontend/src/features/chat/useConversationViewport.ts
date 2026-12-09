@@ -526,7 +526,7 @@ export function useConversationViewport(
       ) {
         userInteractionUntil.current = 0;
         stationaryMediaAnchor.current = true;
-        restoreVisibleAnchor();
+        restoreVisibleAnchor(wheelDirection.current);
         measureRows();
       }
       setIsScrolling(scrolling);
