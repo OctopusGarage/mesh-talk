@@ -2122,6 +2122,53 @@ impl Node {
             .expect("files mutex not poisoned")
             .manifest(file_conv)?
             .ok_or_else(|| NodeError::File("unknown file".into()))?;
+
+        // Check if this is a Raw mode file first
+        // Raw mode files are saved directly as .raw-{conv}.bin
+        if manifest.transfer_mode() == crate::file::TransferMode::Raw {
+            let storage_path = self
+                .storage
+                .participant_database()
+                .and_then(|db| Some(db.storage_path().to_path_buf()));
+
+            if let Some(storage_dir) = storage_path {
+                let raw_filename = format!("raw-{}.bin", hex::encode(file_conv.as_bytes()));
+                let raw_path = storage_dir.with_file_name(&raw_filename);
+
+                if raw_path.exists() {
+                    // Raw file exists - copy it directly to destination
+                    let part = part_path(dest);
+                    let mut guard = PartFileGuard::new(part.clone());
+
+                    std::fs::copy(&raw_path, &part)
+                        .map_err(|e| NodeError::File(format!("copy raw file: {e}")))?;
+
+                    // Verify checksum matches manifest
+                    let mut file = std::fs::File::open(&part)
+                        .map_err(|e| NodeError::File(format!("open part: {e}")))?;
+                    let mut checksum = Sha256::new();
+                    std::io::copy(&mut file, &mut checksum)
+                        .map_err(|e| NodeError::File(format!("hash part: {e}")))?;
+                    let actual: [u8; 32] = checksum.finalize().into();
+
+                    if actual != manifest.checksum() {
+                        return Err(NodeError::File("raw file checksum mismatch".into()));
+                    }
+
+                    std::fs::rename(&part, dest)
+                        .map_err(|e| NodeError::File(format!("finalize rename: {e}")))?;
+                    guard.disarm();
+                    super::media_store::sync_parent(dest)
+                        .map_err(|e| NodeError::File(format!("sync directory: {e}")))?;
+
+                    let total = manifest.chunk_count();
+                    on_progress(FileProgress { done: total, total });
+                    return Ok(());
+                }
+            }
+            // If raw file doesn't exist, fall through to encrypted path
+        }
+
         let total = manifest.chunk_count();
         let cards = if commit_completion {
             self.delivery
