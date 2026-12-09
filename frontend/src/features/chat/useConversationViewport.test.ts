@@ -915,7 +915,7 @@ it("restores the reading anchor after layout changes outlive the last wheel gest
       viewport.stopRestoring({
         type: "wheel",
         deltaY: -60,
-      } as React.SyntheticEvent);
+      } as unknown as React.SyntheticEvent);
       scroller.scrollTop -= 60;
       viewport.onScroll({
         currentTarget: scroller,
