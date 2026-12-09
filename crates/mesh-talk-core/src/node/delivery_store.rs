@@ -2504,7 +2504,7 @@ impl DeliveryStore {
             file_conversation: manifest.file_conv(),
             final_chunk: log.count_and_last_id(&manifest.file_conv())?.1,
             chunk_count: manifest.chunk_count(),
-            transfer_mode: crate::file::TransferMode::Encrypted,
+            transfer_mode: manifest.transfer_mode(),
             destinations: message
                 .destinations
                 .iter()

@@ -428,6 +428,87 @@ where
     }
 }
 
+/// Send pre-decrypted plaintext chunks over `channel` using the MRF1 sub-protocol.
+///
+/// Used by the delivery runtime when staged ciphertext has already been decrypted
+/// from the event-log `.pack` file. `plaintext_chunks` must contain exactly
+/// `manifest.chunk_count()` items in order.
+///
+/// Returns `true` when the receiver confirmed receipt, `false` on partial progress
+/// or fallback.
+pub(in crate::node) async fn send_preloaded<IO>(
+    channel: &mut SecureChannel<IO>,
+    manifest: &AnyManifest,
+    plaintext_chunks: Vec<Vec<u8>>,
+    on_progress: &mut dyn FnMut(u32, u32),
+) -> Result<bool, SessionError>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+{
+    let total = manifest.chunk_count();
+    let chunk_size = manifest
+        .chunk_size()
+        .ok_or(SessionError::ResourceUnavailable)?;
+    let file_conv = manifest.file_conv();
+
+    if plaintext_chunks.len() != total as usize {
+        return Err(SessionError::ResourceUnavailable);
+    }
+
+    // 1. Offer — always advertise Raw since we send plaintext
+    channel
+        .send(&packet(&Frame::Offer {
+            file_conv,
+            total,
+            chunk_size,
+            mode: TransferMode::Raw,
+        })?)
+        .await?;
+
+    // 2. Wait for receiver's missing list
+    let missing: Vec<u32> = match unpack(&channel.recv().await?)? {
+        Frame::Request { missing } => {
+            if missing.is_empty() {
+                (0..total).collect()
+            } else {
+                for &idx in &missing {
+                    if idx >= total {
+                        return Err(SessionError::UnexpectedMessage);
+                    }
+                }
+                missing
+            }
+        }
+        Frame::AlreadyComplete => return Ok(true),
+        Frame::Fallback => return Ok(false),
+        _ => return Err(SessionError::UnexpectedMessage),
+    };
+
+    // 3-4. Stream each requested chunk as plaintext
+    let mut sent: u32 = 0;
+    for &index in &missing {
+        let pt = plaintext_chunks
+            .get(index as usize)
+            .ok_or(SessionError::ResourceUnavailable)?;
+        channel.send(&packet(&Frame::Chunk { index })?).await?;
+        channel.send(pt).await?;
+        sent += 1;
+        on_progress(sent, total);
+    }
+
+    // 5. Wait for whole-file confirmation
+    match unpack(&channel.recv().await?)? {
+        Frame::Done { file_hash } => {
+            if file_hash != manifest.checksum() {
+                return Err(SessionError::UnexpectedMessage);
+            }
+            Ok(true)
+        }
+        Frame::Fallback => Ok(false),
+        _ => Err(SessionError::UnexpectedMessage),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Receiver
 // ---------------------------------------------------------------------------

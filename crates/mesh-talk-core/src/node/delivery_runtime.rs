@@ -4964,6 +4964,15 @@ impl Node {
                 transfer.phase = FilePhase::Chunks;
             }
             FilePhase::Chunks => {
+                // Raw 모드이면 event-log 경로를 건너뛰고 raw_file::send() 경로로 분기
+                if file.transfer_mode == crate::file::TransferMode::Raw {
+                    let done = self.send_raw_file_turn(channel, file).await?;
+                    if done {
+                        transfer.phase = FilePhase::FinalCustody;
+                        return Ok(self.file_destination_current(file, destination));
+                    }
+                    return Ok(false);
+                }
                 if super::session::file_requires_range(file.chunk_count) {
                     if super::session::request_large_file_turn(
                         channel,
@@ -5080,6 +5089,75 @@ impl Node {
             | FilePhase::RelayHeld => unreachable!(),
         }
         Ok(false)
+    }
+
+    /// Send a file over the raw (MRF1) chunk protocol.
+    ///
+    /// Reads staged ciphertext from the event log, decrypts each chunk using
+    /// the per-file key/nonce from the manifest, and streams plaintext to the
+    /// receiver via [`super::session::raw_file::send`].
+    ///
+    /// Returns `true` when the receiver confirmed successful receipt of all
+    /// chunks, `false` when partial progress was made or fallback was requested.
+    async fn send_raw_file_turn<IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        file: &super::delivery_store::FileCard,
+    ) -> Result<bool, super::session::SessionError> {
+        use super::session::raw_file::send_raw_frames;
+        use crate::file::AnyManifest;
+        use crate::file::open_chunk_for;
+
+        // Recover manifest from filebook
+        let manifest = self
+            .files
+            .lock()
+            .expect("files lock")
+            .manifest(&file.file_conversation)
+            .ok()
+            .flatten();
+        let Some(manifest) = manifest else {
+            return Ok(false);
+        };
+
+        // Collect staged ciphertext chunks from the event log in order
+        let ciphertexts: Result<Vec<Vec<u8>>, _> = {
+            let log = self.log.lock().expect("log lock not poisoned");
+            log.project_events(&file.file_conversation, |event| event.ciphertext.clone())
+        };
+        let ciphertexts = ciphertexts.map_err(|e: crate::eventlog::LogError| {
+            super::session::SessionError::Serialization(e.to_string())
+        })?;
+
+        if ciphertexts.len() != file.chunk_count as usize {
+            // Staging not complete yet — retry later
+            return Ok(false);
+        }
+
+        // Decrypt staged ciphertexts to get plaintext chunks
+        // For Raw mode the receiver expects plaintext; we decrypt locally then send.
+        let mut plaintext_chunks: Vec<Vec<u8>> = Vec::with_capacity(ciphertexts.len());
+        for (index, ct) in ciphertexts.iter().enumerate() {
+            let pt = open_chunk_for(&manifest, index as u32, ct).map_err(|e| {
+                super::session::SessionError::Serialization(format!(
+                    "raw send decrypt chunk {index}: {e}"
+                ))
+            })?;
+            plaintext_chunks.push(pt);
+        }
+
+        // Delegate to raw_file::send_preloaded which accepts pre-decrypted chunks
+        let mut sent = 0u32;
+        let total = file.chunk_count;
+        super::session::raw_file::send_preloaded(
+            channel,
+            &manifest,
+            plaintext_chunks,
+            &mut |s, _t| {
+                sent = s;
+            },
+        )
+        .await
     }
 
     async fn advance_relay_file_transfer(
