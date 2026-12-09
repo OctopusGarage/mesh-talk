@@ -456,12 +456,12 @@ and live window icon, including the running taskbar button. Linux supports the
 tray and live window where the desktop environment displays them. The application logo in the sidebar, sign-in screen
 and About dialog can change on all three platforms.
 
-Each design may also specify optional `brandText` for the sidebar heading.
+Each design may also specify optional `brandText` for the application display name.
 It accepts up to 32 Unicode code points on one line. A missing or blank value
 uses the default Mesh-Talk heading.
 
 Each new theme can independently supply desktop, tray, brand and window
-artwork. A missing field restores that surface to its default. When tray
+artwork. The in-app logo uses brand artwork first, then desktop artwork, then its default. Other missing artwork uses the default for that surface. When tray
 customization is enabled, Windows and Linux scale down the window, desktop or
 brand artwork in that order, falling back to the supplied tray image. macOS
 uses the tray image directly for its template icon. Legacy packs

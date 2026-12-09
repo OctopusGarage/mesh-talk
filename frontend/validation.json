@@ -2280,6 +2280,7 @@
     {
       "id": "frontend-app-icon",
       "paths": [
+        "frontend/src/components/Logo.tsx",
         "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/useAppIconSettings.ts",
@@ -2289,6 +2290,8 @@
       ],
       "frontend": [
         "src/features/chat/settings/AppIconSettings.test.ts",
+        "src/features/chat/AboutDialog.test.ts",
+        "src/features/auth/LoginScreen.test.ts",
         "src/lib/marketplace.test.ts",
         "src/lib/pack.test.ts"
       ],

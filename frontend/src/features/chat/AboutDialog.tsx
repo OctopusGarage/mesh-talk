@@ -11,6 +11,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { Logo } from "@/components/Logo";
 import { obs } from "@/lib/api";
 import { LegalNotices } from "./LegalNotices";
@@ -35,18 +36,22 @@ export function AboutDialog({
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
-  const [version, setVersion] = useState<string | null>(null);
+  const [version, setVersion] = useState<string | null>();
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     void obs.envInfo().then(
       (e) => {
-        setVersion(e.app_version);
+        if (active) setVersion(e.app_version);
       },
       () => {
-        setVersion(null);
+        if (active) setVersion(null);
       },
     );
+    return () => {
+      active = false;
+    };
   }, [open]);
 
   return (
@@ -74,7 +79,8 @@ export function AboutDialog({
   );
 }
 
-function AboutPages({ version }: { version: string | null }) {
+function AboutPages({ version }: { version: string | null | undefined }) {
+  const displayName = useAppDisplayName();
   const { t } = useTranslation();
   const [notices, setNotices] = useState(false);
   const link = useRef<HTMLButtonElement>(null);
@@ -120,12 +126,14 @@ function AboutPages({ version }: { version: string | null }) {
           <Logo size={48} className="shrink-0" />
           <div className="min-w-0">
             <div className="font-display text-xl font-semibold tracking-tight">
-              Mesh-Talk
+              {displayName}
             </div>
             <div className="font-mono text-xs text-muted-foreground">
               {version
                 ? t("about.version", { version })
-                : t("diagnostics.nodeNotReady")}
+                : version === undefined
+                  ? t("common.loading")
+                  : t("about.versionUnavailable")}
             </div>
           </div>
         </div>

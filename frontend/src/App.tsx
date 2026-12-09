@@ -1,5 +1,5 @@
 import { nativeAppearance } from "@/lib/appearancePersistence";
-import { initializeAppBrand } from "@/lib/appIconTheme";
+import { initializeAppBrand, useAppDisplayName } from "@/lib/appIconTheme";
 import { startNativeWindowVisibility } from "@/lib/nativeWindowVisibility";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Loader2, LockKeyhole } from "lucide-react";
@@ -30,6 +30,10 @@ const ChatApp = lazy(() =>
 
 export default function App() {
   useEffect(initializeAppBrand, []);
+  const displayName = useAppDisplayName();
+  useEffect(() => {
+    document.title = displayName;
+  }, [displayName]);
   const { t } = useTranslation();
   const user = useAuth((s) => s.user);
   const owner = user?.id ?? null;
@@ -343,6 +347,7 @@ export default function App() {
 }
 
 function LockScreen() {
+  const displayName = useAppDisplayName();
   const { t } = useTranslation();
   const [password, setPassword] = useState("");
   const attemptedMacAuth = useRef(false);
@@ -377,7 +382,9 @@ function LockScreen() {
           className="h-7 w-7 text-muted-foreground"
           aria-hidden="true"
         />
-        <h1 className="text-xl font-semibold">{t("settings.lockedTitle")}</h1>
+        <h1 className="text-xl font-semibold">
+          {t("settings.lockedTitle", { appName: displayName })}
+        </h1>
         <p className="text-sm text-muted-foreground">
           {t("settings.lockedDescription")}
         </p>

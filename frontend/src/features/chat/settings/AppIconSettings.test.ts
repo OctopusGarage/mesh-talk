@@ -129,6 +129,7 @@ it("restores the preview from disk and sends an explicit reset followed by short
     expect(host.querySelector("img")?.getAttribute("src")).toBe(
       "data:image/png;base64,aW1hZ2U=",
     );
+    expect(useAppBrand.getState().png).toBe("aW1hZ2U=");
     const click = (name: string) =>
       act(async () => {
         Array.from(host.querySelectorAll("button"))
@@ -270,7 +271,9 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
       },
       shortcut: true,
     });
-    expect(host.querySelector('svg[aria-label="Brand mark"]')).not.toBeNull();
+    expect(
+      host.querySelector('img[alt="Brand mark"]')?.getAttribute("src"),
+    ).toBe("data:image/png;base64," + encoded);
     expect(useAppBrand.getState().text).toBeNull();
     expect(host.querySelector(".image-wait-trace")).toBeNull();
   } finally {

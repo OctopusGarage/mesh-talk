@@ -10,6 +10,7 @@ vi.mock("@/lib/api", () => ({
   obs: { envInfo: vi.fn(async () => ({ app_version: "0.4.6-dev" })) },
 }));
 vi.mock("./UpdatePanel", () => ({ UpdatePanel: () => null }));
+import { useAppBrand } from "@/lib/appIconTheme";
 import { AboutDialog } from "./AboutDialog";
 
 const catalog = {
@@ -52,6 +53,16 @@ it("loads local notices on request, retries failures, and returns focus to About
         createElement(AboutDialog, { open: true, hideTrigger: true }),
       ),
     );
+    await act(async () =>
+      useAppBrand.setState({ text: "Ball Talk", png: "YQ==" }),
+    );
+    expect(dialog().textContent).toContain("Ball Talk");
+    expect(dialog().textContent).toContain("0.4.6-dev");
+    expect(
+      dialog().querySelector('img[alt="Ball Talk"]')?.getAttribute("src"),
+    ).toBe("data:image/png;base64,YQ==");
+    await act(async () => useAppBrand.setState({ text: null, png: null }));
+    expect(dialog().querySelector('svg[aria-label="Mesh-Talk"]')).toBeTruthy();
     expect(fetchLocal).not.toHaveBeenCalled();
     await click(button("Licenses and notices"));
     expect(dialog().querySelector('[role="alert"]')).toBeTruthy();
@@ -96,6 +107,7 @@ it("loads local notices on request, retries failures, and returns focus to About
     );
   } finally {
     await act(async () => root.unmount());
+    useAppBrand.setState({ text: null, png: null });
     vi.unstubAllGlobals();
     host.remove();
   }
