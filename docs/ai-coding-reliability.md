@@ -2435,6 +2435,12 @@ Shared audit helpers must make teardown explicit when a later assertion still
 needs the open menu; preserve default cleanup for other callers. The
 [focus owner](module-boundaries.md#dialog-focus-ownership) retains real keyboard
 navigation and activation controls in both themes.
+For dialogs with an independently scrolling body, keep the frame outside the scroll
+chain. When a shortcut expands a section, reveal it inside the body after layout.
+Check that its controls and the dialog close button are simultaneously reachable.
+The [marketplace regression](../frontend/e2e/packs-empty.spec.ts) exercises both
+appearance shortcuts and closes the dialog at narrow width.
+
 Visibility during an exit animation does not certify an open popup. Check the
 semantic open state and complete the new action; observing the transient shell
 alone can accept an already dismissed interaction. Retire live call controls and players

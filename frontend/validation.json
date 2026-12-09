@@ -1190,6 +1190,7 @@
         "src/store/packs.test.ts"
       ],
       "escalation": [
+        "Exercise both marketplace shortcuts in WebKit and Chromium at desktop and narrow widths. Check the dialog header, close action, keyboard focus and visible catalog controls.",
         "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
       ]
     },
