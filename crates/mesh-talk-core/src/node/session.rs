@@ -23,6 +23,7 @@ pub(in crate::node) mod linear_file;
 pub(crate) mod mailbox;
 pub(crate) mod mailbox_watch;
 pub(in crate::node) mod range_sync;
+pub(in crate::node) mod raw_file;
 pub(in crate::node) mod recent_history;
 use backend::*;
 use bincode::Options;

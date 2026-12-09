@@ -461,6 +461,8 @@ enum FilePhase {
     ConsentWait,
     InitialCustody,
     Chunks,
+    /// 新增：chunk-addressed v2 传输协议（Raw 或 Encrypted 均可用此路径）
+    RawChunks,
     FinalCustody,
     RelayManifestLegacy,
     RelayManifestFederated,
@@ -4590,6 +4592,7 @@ impl Node {
             FilePhase::ConsentWait => "file-consent-wait",
             FilePhase::InitialCustody => "file-initial-custody",
             FilePhase::Chunks => "file-chunk-exchange",
+            FilePhase::RawChunks => "file-raw-chunk-exchange",
             FilePhase::FinalCustody => "file-final-custody",
             FilePhase::RelayManifestLegacy => "file-relay-legacy-manifest",
             FilePhase::RelayManifestFederated => "file-relay-federated-manifest",
@@ -4906,7 +4909,12 @@ impl Node {
                 {
                     Ok(status) => {
                         if status == crate::eventlog::sync::FileConsentStatus::Accepted {
-                            transfer.phase = FilePhase::InitialCustody;
+                            // 如果 FileCard 携带 Raw mode，直接跳到 RawChunks 跳过旧 custody 路径
+                            transfer.phase = if transfer.file.transfer_mode.is_encrypted() {
+                                FilePhase::InitialCustody
+                            } else {
+                                FilePhase::RawChunks
+                            };
                         } else {
                             // The consent reply ended this request. Return a
                             // healthy channel to the bounded, policy-fenced pool.
@@ -4993,6 +5001,11 @@ impl Node {
                 if complete {
                     transfer.phase = FilePhase::FinalCustody;
                 }
+            }
+            FilePhase::RawChunks => {
+                // TODO: wire up raw_file::send/receive
+                // Placeholder until raw_file.rs is integrated.
+                return Err(SessionError::UnexpectedMessage);
             }
             FilePhase::FinalCustody => {
                 if super::session::request_durable_have(

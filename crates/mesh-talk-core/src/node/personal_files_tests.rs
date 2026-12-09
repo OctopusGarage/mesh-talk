@@ -82,6 +82,7 @@ fn staged_chain_proof_is_exact_across_interleaved_writes_replacement_and_reopen(
             file_conversation: conversation,
             final_chunk: last,
             chunk_count: count as u32,
+            transfer_mode: crate::file::TransferMode::Encrypted,
             destinations: vec![],
             completion_binding: None,
         }

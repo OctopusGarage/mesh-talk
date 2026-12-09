@@ -343,6 +343,7 @@ pub(crate) struct FileCard {
     pub(crate) file_conversation: ConversationId,
     pub(crate) final_chunk: Option<EventId>,
     pub(crate) chunk_count: u32,
+    pub(crate) transfer_mode: crate::file::TransferMode,
     pub(crate) destinations: Vec<FileDestination>,
     pub(crate) completion_binding: Option<FileCompletionBinding>,
 }
@@ -360,6 +361,7 @@ impl FileCard {
             wall_clock: received.wall_clock,
             file_conversation: manifest.file_conv(),
             chunk_count: manifest.chunk_count(),
+            transfer_mode: manifest.transfer_mode(),
             final_chunk: None,
             destinations: vec![],
             completion_binding: Some(binding),
@@ -2502,6 +2504,7 @@ impl DeliveryStore {
             file_conversation: manifest.file_conv(),
             final_chunk: log.count_and_last_id(&manifest.file_conv())?.1,
             chunk_count: manifest.chunk_count(),
+            transfer_mode: crate::file::TransferMode::Encrypted,
             destinations: message
                 .destinations
                 .iter()
