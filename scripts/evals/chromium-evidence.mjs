@@ -141,6 +141,15 @@ export async function collectShards(input, expectedIdentity) {
 }
 
 const operatingSystems = ["ubuntu-24.04", "macos-26-intel", "windows-latest"];
+function selectedOperatingSystems(variable = "CHROMIUM_PORTABLE_OSES") {
+  const raw = process.env[variable];
+  if (!raw) return operatingSystems;
+  const parsed = JSON.parse(raw);
+  assert.ok(Array.isArray(parsed) && parsed.length > 0, `${variable} must be a non-empty JSON array`);
+  for (const value of parsed) assert.ok(operatingSystems.includes(value), `Unknown Chromium platform: ${value}`);
+  assert.equal(new Set(parsed).size, parsed.length, `${variable} contains duplicates`);
+  return parsed;
+}
 export async function latestShardArtifact(input, prefix, os, shard, runAttempt) {
   const stem = `${prefix}-${os}-${shard}-`;
   const candidates = (await readdir(input)).filter(name => name.startsWith(stem));
@@ -158,7 +167,7 @@ export async function latestShardArtifact(input, prefix, os, shard, runAttempt) 
 }
 
 export async function collectDownloadedShards(input, output, expectedIdentity, { collect = collectShards } = {}) {
-  for (const os of operatingSystems) {
+  for (const os of selectedOperatingSystems("CHROMIUM_PORTABLE_OSES")) {
     const destination = resolve(output, os);
     await mkdir(destination, { recursive: true });
     let runtimePlatform = null;
@@ -187,7 +196,7 @@ export async function renderDownloadedReports(input, output, { runAttempt, linux
   assert.match(runAttempt ?? "", /^\d+$/, "Missing workflow attempt");
   let rendered = 0;
   const failures = [];
-  for (const os of operatingSystems) {
+  for (const os of selectedOperatingSystems("CHROMIUM_REPORT_OSES")) {
     const result = { "ubuntu-24.04": linuxResult, "macos-26-intel": desktopResult, "windows-latest": windowsResult }[os];
     if (result === "skipped") continue;
     if (!["success", "failure", "cancelled"].includes(result)) { failures.push(`Unknown producer conclusion for ${os}: ${result}`); continue; }

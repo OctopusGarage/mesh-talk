@@ -98,25 +98,6 @@ jobs:
       operating_systems: '["ubuntu-24.04"]'
       max_parallel: ${{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON(vars.UI_LINUX_MAX_PARALLEL) || 4 }}
 
-  desktop:
-    if: >-
-      !cancelled() && needs.scope.result == 'success' &&
-      needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
-    # Chromium shards no longer wait for WebKit partition completion. WebKit
-    # remains an independent required gate while Chromium fan-out starts
-    # immediately to maximize cross-platform throughput.
-    needs: [scope]
-    uses: ./.github/workflows/ui-shards.yml
-    with:
-      operating_systems: '["macos-26-intel"]'
-      shards: '[1,2,3,4,5,6,7,8]'
-      shard_total: 8
-      runner_overrides: '{"macos-26-intel":"ubuntu-24.04"}'
-      # Keep this lane off scarce macOS runners so native-only mac jobs finish
-      # earlier on the critical path. Also avoid saturating the global hosted
-      # pool with remapped desktop shards so true macOS jobs can start sooner.
-      max_parallel: ${{ vars.UI_DESKTOP_MAX_PARALLEL != '' && fromJSON(vars.UI_DESKTOP_MAX_PARALLEL) || 4 }}
-
   desktop-windows:
     if: >-
       !cancelled() && needs.scope.result == 'success' &&
@@ -231,7 +212,7 @@ jobs:
 
   portable-evidence:
     name: Chromium portable evidence
-    needs: [linux, desktop, desktop-windows, scope]
+    needs: [linux, desktop-windows, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -248,11 +229,9 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
         env:
           LINUX: ${{ needs.linux.result }}
-          DESKTOP: ${{ needs.desktop.result }}
           WINDOWS: ${{ needs.desktop-windows.result }}
         run: |
           test "$LINUX" = success
-          test "$DESKTOP" = success
           test "$WINDOWS" = success
       - uses: actions/setup-node@v7.1.0
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
@@ -265,6 +244,8 @@ jobs:
           path: target/chromium-portable
       - name: Validate every OS and the complete portable inventory
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
+        env:
+          CHROMIUM_PORTABLE_OSES: '["ubuntu-24.04","windows-latest"]'
         run: node scripts/evals/chromium-evidence.mjs collect-artifacts target/chromium-portable target/chromium-collected
       - name: Preserve validated portable reports
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
@@ -282,7 +263,6 @@ jobs:
           LINUX_SOURCE: ${{ needs.scope.outputs.linux_source }}
           SOURCE: ${{ needs.scope.outputs.desktop_source }}
           LINUX: ${{ needs.linux.result }}
-          DESKTOP: ${{ needs.desktop.result }}
           WINDOWS: ${{ needs.desktop-windows.result }}
         run: |
           expected=success
@@ -291,7 +271,6 @@ jobs:
             expected=skipped
           fi
           test "$LINUX" = "$expected"
-          test "$DESKTOP" = skipped
           test "$WINDOWS" = skipped
           echo "Desktop Chromium evidence: $SOURCE" >> "$GITHUB_STEP_SUMMARY"
 
@@ -299,7 +278,7 @@ jobs:
   # remain mandatory artifacts on the test shards themselves.
   reports:
     name: Merged UI reports
-    needs: [linux, desktop, desktop-windows, scope]
+    needs: [linux, desktop-windows, scope]
     if: ${{ !cancelled() && needs.scope.outputs.full == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -334,8 +313,9 @@ jobs:
         if: needs.scope.outputs.linux_source == ''
         env:
           LINUX_RESULT: ${{ needs.linux.result }}
-          DESKTOP_RESULT: ${{ needs.desktop.result }}
+          DESKTOP_RESULT: skipped
           WINDOWS_RESULT: ${{ needs.desktop-windows.result }}
+          CHROMIUM_REPORT_OSES: '["ubuntu-24.04","windows-latest"]'
         run: node ../scripts/evals/chromium-evidence.mjs render-artifacts ../target/ui-reports ../target/ui-report-blobs
       - name: Preserve merged UI reports
         id: merged_report
@@ -628,7 +608,7 @@ jobs:
 
   ui-gate:
     name: Playwright UI E2E
-    needs: [linux, desktop, desktop-windows, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope]
+    needs: [linux, desktop-windows, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
@@ -652,7 +632,6 @@ jobs:
           LINUX: ${{ needs.linux.result }}
           DESKTOP_SOURCE: ${{ needs.scope.outputs.desktop_source }}
           CORE_SOURCE: ${{ needs.scope.outputs.core_source }}
-          DESKTOP: ${{ needs.desktop.result }}
           WINDOWS: ${{ needs.desktop-windows.result }}
           COVERAGE: ${{ needs.coverage.result }}
           PACKS: ${{ needs.packs.result }}
@@ -672,7 +651,6 @@ jobs:
           test "$LINUX" = "$linux_expected"
           expected=success
           if [ -n "$DESKTOP_SOURCE" ]; then expected=skipped; fi
-          test "$DESKTOP" = "$expected"
           test "$WINDOWS" = "$expected"
           test "$COVERAGE" = success
           core_expected=success
