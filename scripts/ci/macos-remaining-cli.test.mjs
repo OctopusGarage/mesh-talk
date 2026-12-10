@@ -19,7 +19,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { collectMacRemaining } from "./windows-coverage.mjs";
+import {
+  collectMacRemaining,
+  macosRemainingPartitions,
+} from "./windows-coverage.mjs";
 
 const runner = fileURLToPath(
   new URL("./windows-coverage.mjs", import.meta.url),
@@ -290,7 +293,10 @@ test(
       }),
     );
     assert.equal(manifest.scheduling.testThreads, 4);
-    assert.equal(manifest.scheduling.partitions, 2);
+    assert.equal(
+      manifest.scheduling.partitions,
+      macosRemainingPartitions.length,
+    );
     assert.equal(manifest.testCount, 21);
     assert.equal(manifest.runnableCount, 20);
     assert.equal(manifest.identity.llvmCov, "");
