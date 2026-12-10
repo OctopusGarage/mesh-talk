@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   e2e:
-    name: Full UI regression (${{ matrix.os }} via ${{ fromJSON(inputs.runner_overrides || '{}')[matrix.os] || matrix.os }}, shard ${{ matrix.shard }}/${{ inputs.shard_total }})
+    name: Full UI regression (shard ${{ matrix.shard }}/${{ inputs.shard_total }})
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max_parallel }}

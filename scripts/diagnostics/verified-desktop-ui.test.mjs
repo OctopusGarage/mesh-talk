@@ -168,7 +168,7 @@ function linuxFixture() {
   const complete = (name, ...steps) => ({ name, run_attempt: 1, conclusion: "success",
     steps: steps.map(name => ({ name, conclusion: "success" })) });
   for (let shard = 1; shard <= 4; shard++) {
-    evidence.jobs.push(complete(`linux / Full UI regression (ubuntu-24.04, shard ${shard}/4)`,
+    evidence.jobs.push(complete(`linux / Full UI regression (shard ${shard}/4)`,
       "Run UI E2E", "Validate portable evidence from this full-suite shard", "Upload portable shard evidence",
       "Upload Linux coverage parts", "Upload UI evidence"));
   }
