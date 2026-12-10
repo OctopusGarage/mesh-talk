@@ -14,7 +14,9 @@ export function chromiumShardCount(platform) {
 }
 export function validateShardLayout(os, shards, total, shard, platform = process.platform) {
   const count = chromiumShardCount(os);
-  assert.equal(platform, process.platform, "Chromium runtime platform mismatch");
+  const declared = platforms[platform];
+  assert.ok(declared, "Unknown Chromium shard platform");
+  assert.equal(declared, platforms[os], "Chromium shard platform does not match selected OS");
   assert.equal(total, count, "Unexpected Chromium partition count");
   assert.deepEqual(shards, Array.from({ length: count }, (_, index) => index + 1), "Incomplete or duplicate Chromium partition layout");
   assert.ok(shards.includes(shard), "Unknown Chromium partition");

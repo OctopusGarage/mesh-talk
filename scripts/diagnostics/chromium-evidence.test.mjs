@@ -140,7 +140,14 @@ test("downloaded collectors preserve attempt, OS partitions and diagnostic produ
       collect: async (directory, actual) => collected.push({ files: await readdir(directory), actual }),
     });
     assert.deepEqual(collected.map(row => row.files.length), [4, 8, 4]);
-    assert.deepEqual(collected.map(row => row.actual), ["linux", "darwin", "win32"].map(platform => ({ ...identity, platform })));
+    assert.deepEqual(
+      collected.map(row => row.actual),
+      [
+        { ...identity, os: "ubuntu-24.04", total: 4, platform: "linux" },
+        { ...identity, os: "macos-26-intel", total: 8, platform: "darwin" },
+        { ...identity, os: "windows-latest", total: 4, platform: "win32" },
+      ],
+    );
     const rendered = [];
     const options = { merge: async (_directory, os) => rendered.push(os), log() {} };
     await renderDownloadedReports(join(root, "reports"), join(root, "merged"), { runAttempt: "2", linuxResult: "failure", desktopResult: "cancelled", windowsResult: "failure" }, options);
