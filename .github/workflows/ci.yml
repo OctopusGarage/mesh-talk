@@ -219,7 +219,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, llvm-tools-preview
+          components: llvm-tools-preview
 
       - name: Cache Rust build
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -263,22 +263,6 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: frontend
         run: npm run build
-
-      - name: Check built JavaScript for macOS 12 WKWebView
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
-        working-directory: frontend
-        run: npm run check:build-syntax
-
-      # Keep native lint, production builds and complete tests on every OS.
-      - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
-        working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Build workspace
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
-        working-directory: src-tauri
-        run: cargo build --workspace --locked
 
       - name: Build headless node for current Linux measurements
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}
@@ -331,10 +315,6 @@ jobs:
           path: ${{ runner.temp }}/resource-benchmark.json
           retention-days: 14
           if-no-files-found: error
-
-      - name: Workspace doctests (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
-        run: cargo test --workspace --doc --locked
 
       - name: Produce sealed Linux workspace archive
         id: archive
@@ -445,10 +425,91 @@ jobs:
       upstream_result: ${{ needs.scope.result }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
 
+  linux-static-quality:
+    name: Linux static quality checks
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+    needs: [scope, verified-workspace]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: ${{ needs.scope.outputs.full }}
+          upstream_result: ${{ needs.scope.result }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare Ubuntu archive source
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        shell: bash
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
+      - name: Install Tauri system dependencies (Linux)
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: |
+          sudo apt-get update -o Acquire::Retries=3 --error-on=any
+          sudo apt-get install -y -o Acquire::Retries=3 \
+            libc6 \
+            libgtk-3-0t64 \
+            libwebkit2gtk-4.1-0 \
+            libayatana-appindicator3-1 \
+            librsvg2-2 \
+            libstdc++6 \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            gdb
+      - name: Install Rust toolchain
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, llvm-tools-preview
+      - name: Cache Rust build
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: . -> target
+          shared-key: workspace-checks-checks
+          cache-on-failure: true
+      - name: Install frontend dependencies
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        shell: bash
+        run: |
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
+      # Tauri reads frontendDist, so build the frontend before any Cargo step.
+      - name: Build frontend
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: frontend
+        run: npm run build
+      - name: Check built JavaScript for macOS 12 WKWebView
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: frontend
+        run: npm run check:build-syntax
+      - name: Clippy
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: src-tauri
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build workspace
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: src-tauri
+        run: cargo build --workspace --locked
+      - name: Workspace doctests (Linux)
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: cargo test --workspace --doc --locked
+
   checks-linux:
     name: checks (ubuntu-latest)
     if: ${{ !cancelled() }}
-    needs: [scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests]
+    needs: [scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests, linux-static-quality]
     permissions:
       contents: read
       actions: read
@@ -494,10 +555,12 @@ jobs:
           PRODUCER_RESULT: ${{ needs.checks.result }}
           DEFAULT_RESULT: ${{ needs.linux-default-tests.result }}
           IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
+          STATIC_RESULT: ${{ needs.linux-static-quality.result }}
         run: |
           test "$PRODUCER_RESULT" = success
           test "$DEFAULT_RESULT" = skipped
           test "$IGNORED_RESULT" = skipped
+          test "$STATIC_RESULT" = skipped
           printf 'Accepted Linux execution and coverage from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Require every actual Linux lane before collection
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
@@ -506,11 +569,13 @@ jobs:
           PRODUCER_RESULT: ${{ needs.checks.result }}
           CONSUMERS_RESULT: ${{ needs.linux-default-tests.result }}
           IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
+          STATIC_RESULT: ${{ needs.linux-static-quality.result }}
         run: |
           [[ "$METADATA_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
           test "$PRODUCER_RESULT" = success
           test "$CONSUMERS_RESULT" = success
           test "$IGNORED_RESULT" = success
+          test "$STATIC_RESULT" = success
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
@@ -560,6 +625,7 @@ jobs:
           MESH_LINUX_PRODUCER_RESULT: ${{ needs.checks.result }}
           MESH_LINUX_CONSUMERS_RESULT: ${{ needs.linux-default-tests.result }}
           MESH_LINUX_IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
+          MESH_LINUX_STATIC_RESULT: ${{ needs.linux-static-quality.result }}
           MANIFEST_SHA: ${{ needs.checks.outputs.manifestSha256 }}
           ARCHIVE_SHA: ${{ needs.checks.outputs.archiveSha256 }}
         run: node scripts/evals/backend-runner.mjs --collect-linux "$RUNNER_TEMP/linux-workspace-metadata" "$RUNNER_TEMP/linux-default-results-1" "$RUNNER_TEMP/linux-default-results-2" "$RUNNER_TEMP/backend-eval-results" "$MANIFEST_SHA" "$ARCHIVE_SHA"

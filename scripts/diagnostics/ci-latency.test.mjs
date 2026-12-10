@@ -124,14 +124,15 @@ test("docs eligibility is recomputed locally and never fabricates provider or te
 });
 
 test("Linux archives preserve the sole native cache writer and strict required aggregate", () => {
-  const ci=read("ci.yml"), producer=workflowJob(ci,"checks"), aggregate=workflowJob(ci,"checks-linux");
+  const ci=read("ci.yml"), producer=workflowJob(ci,"checks"), aggregate=workflowJob(ci,"checks-linux"), staticQuality=workflowJob(ci,"linux-static-quality");
   assert.match(producer,/name: Linux native archive producer/u);
   assert.match(producer,/shared-key: workspace-checks-checks/u);
   assert.match(producer,/save-if: \$\{\{ github.ref == 'refs\/heads\/main' \}\}/u);
-  for(const command of ["cargo clippy --workspace --all-targets -- -D warnings","cargo build --workspace --locked","cargo test --workspace --doc --locked","linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);
+  for(const command of ["linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);
   assert.ok(producer.indexOf("linux-workspace-cli.test.mjs")<producer.indexOf("linux-workspace.sh produce"));
+  for(const command of ["cargo clippy --workspace --all-targets -- -D warnings","cargo build --workspace --locked","cargo test --workspace --doc --locked"]) assert.ok(staticQuality.includes(command),command);
   assert.match(aggregate,/name: checks \(ubuntu-latest\)/u);
-  assert.match(aggregate,/needs: \[scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests\]/u);
+  assert.match(aggregate,/needs: \[scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests, linux-static-quality\]/u);
   assert.match(aggregate,/timeout-minutes: 15/u);assert.match(producer,/timeout-minutes: 90/u);
   const guard=step(aggregate,"Require every actual Linux lane before collection");
   assert.ok(guard); assert.ok(aggregate.indexOf("Require every actual Linux lane")<aggregate.indexOf("uses: actions/download-artifact@"));
@@ -435,9 +436,10 @@ test("one complete Linux frontend unit cohort owns coverage without duplicate OS
 test("CI caches the workspace output and retains native lint and build coverage", () => {
   const ci = read("ci.yml");
   assert.match(ci, /workspaces: ['"]?\. -> target/);
-  assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
+  assert.match(workflowJob(ci, "linux-static-quality"), /if: \$\{\{ !cancelled\(\) && needs\.scope\.result == 'success' && needs\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
+  assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
   assert.match(step(ci, "Build workspace"), /cargo build --workspace --locked/);
-  assert.ok(step(ci, "Build workspace").includes("needs.verified-workspace.outputs.linux_source == ''"));
+  assert.ok(step(ci, "Build workspace").includes("steps.scope.outputs.full == 'true'"));
 });
 
 test("health owns fast checks without repeating Rust or browser suites", () => {
@@ -911,6 +913,7 @@ test("Codecov receives the frontend and Rust coverage produced by CI", () => {
 
 test("native workspace jobs retain their own builds, doctests and platform coverage", () => {
   const workflow=read("ci.yml");
+  const staticQuality=workflowJob(workflow,"linux-static-quality");
   for(const [id,os] of [["checks","ubuntu-latest"],["macos-native","macos-latest"]]) {
     const block=workflowJob(workflow,id);
     assert.match(block,new RegExp(`runs-on: ${os}`,"u"));assert.match(block,/shell: bash/u);assert.doesNotMatch(block,/matrix:/u);
@@ -918,11 +921,8 @@ test("native workspace jobs retain their own builds, doctests and platform cover
     assert.ok(install.includes(id === "checks" ? "steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == ''" : "steps.scope.outputs.full == 'true' }}"));
     assert.ok(install.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
     if (id === "checks") {
-      for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"]]) {
-        const boundary=step(block,name);assert.ok(boundary.includes(command));
-        assert.match(boundary,/working-directory: src-tauri/u);assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
-        assert.ok(block.indexOf("name: Build frontend")<block.indexOf(`name: ${name}`));
-      }
+      assert.equal(step(block, "Clippy"), undefined);
+      assert.equal(step(block, "Build workspace"), undefined);
     } else {
       assert.equal(step(block, "Clippy"), undefined);
       const build = step(block, "Build workspace");
@@ -931,8 +931,14 @@ test("native workspace jobs retain their own builds, doctests and platform cover
       assert.match(build, /steps\.scope\.outputs\.full == 'true'/u);
       assert.ok(block.indexOf("name: Build frontend") < block.indexOf("name: Build workspace"));
     }
-    assert.deepEqual([...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map(match=>match[1].trim()),[id==="checks"?"--doc --locked":"--doc"],"native doctests must remain without a duplicate default execution");
+    assert.deepEqual([...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map(match=>match[1].trim()),[id==="checks"?undefined:"--doc"].filter(Boolean),"native doctests must remain without a duplicate default execution");
   }
+  for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"],["Workspace doctests (Linux)","cargo test --workspace --doc --locked"]]) {
+    const boundary=step(staticQuality,name);assert.ok(boundary.includes(command));
+    if (name !== "Workspace doctests (Linux)") assert.match(boundary,/working-directory: src-tauri/u);
+    assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
+  }
+  assert.ok(staticQuality.indexOf("name: Build frontend") < staticQuality.indexOf("name: Clippy"));
   const linux=workflowJob(workflow,"checks");
   assert.match(step(linux,"Produce sealed Linux workspace archive"),/linux-workspace.sh produce/u);
   assert.doesNotMatch(linux,/workspace-coverage.sh linux|name: Upload coverage to Codecov/u);
@@ -979,13 +985,13 @@ test("portable labels stay stable while their execution shifts off scarce macOS 
 
 test("Linux full-scope aggregate rejects unsuccessful or missing lanes before downloads", () => {
   const collector=workflowJob(read("ci.yml"),"checks-linux");
-  const values={METADATA_ID:"123",PRODUCER_RESULT:"success",CONSUMERS_RESULT:"success",IGNORED_RESULT:"success"};
+  const values={METADATA_ID:"123",PRODUCER_RESULT:"success",CONSUMERS_RESULT:"success",IGNORED_RESULT:"success",STATIC_RESULT:"success"};
   assert.equal(runGate("ci.yml","Require every actual Linux lane before collection",values).status,0);
   for (const id of ["", "0", "abc"]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,METADATA_ID:id}).status,0);
-  for(const variable of ["PRODUCER_RESULT","CONSUMERS_RESULT","IGNORED_RESULT"]) for(const status of ["failure","cancelled","skipped","unknown",""]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,[variable]:status}).status,0);
+  for(const variable of ["PRODUCER_RESULT","CONSUMERS_RESULT","IGNORED_RESULT","STATIC_RESULT"]) for(const status of ["failure","cancelled","skipped","unknown",""]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,[variable]:status}).status,0);
   assert.match(collector,/collect-linux .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
   assert.doesNotMatch(collector,/linux-workspace-binaries|rust-toolchain|rust-cache/u);
-  for(const value of ["PRODUCER","CONSUMERS","IGNORED"]) assert.ok(collector.includes(`MESH_LINUX_${value}_RESULT`));
+  for(const value of ["PRODUCER","CONSUMERS","IGNORED","STATIC"]) assert.ok(collector.includes(`MESH_LINUX_${value}_RESULT`));
   for(const lane of ["linux-default-tests","linux-ignored-tests"]) assert.match(workflowJob(read("ci.yml"),lane),/needs: \[scope, verified-workspace, checks\]/u);
 });
 
@@ -1129,7 +1135,7 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
     for (const shard of shards) assert.ok(upload.includes(`/${platform}-${shard}.lcov`));
   }
   const gate = "Accept verified Linux execution with the current resource build";
-  const values = { PRODUCER_RESULT: "success", DEFAULT_RESULT: "skipped", IGNORED_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
+  const values = { PRODUCER_RESULT: "success", DEFAULT_RESULT: "skipped", IGNORED_RESULT: "skipped", STATIC_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
   assert.equal(runGate("ci.yml", gate, values).status, 0);
   for (const key of Object.keys(values).filter(key => key.endsWith("_RESULT"))) {
     for (const result of ["success", "skipped", "cancelled", "failure", ""]) {
@@ -1137,7 +1143,7 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
     }
   }
   const linuxProducer = workflowJob(ci, "checks");
-  for (const name of ["Install frontend dependencies", "Build frontend", "Build workspace", "Install Tauri system dependencies (Linux)"]) {
+  for (const name of ["Install frontend dependencies", "Build frontend", "Install Tauri system dependencies (Linux)"]) {
     assert.ok(step(linuxProducer, name).includes("needs.verified-workspace.outputs.linux_source == ''"), name);
   }
   const headless = step(linuxProducer, "Build headless node for current Linux measurements");
