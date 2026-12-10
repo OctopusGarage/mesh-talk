@@ -1028,7 +1028,7 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
     rowDocumentTop += 2;
     await act(async () => {
       callbacks[0](
-        [{ target: list } as ResizeObserverEntry],
+        [{ target: list } as unknown as ResizeObserverEntry],
         {} as ResizeObserver,
       );
     });
