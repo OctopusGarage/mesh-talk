@@ -39,7 +39,10 @@ test("help discovery preserves canonical version scope and escapes metadata", as
     const article = await readFile(join(out, prefix, "connect.md"), "utf8");
     assert.match(article, /^# Connect devices\n\nDocumentation source version: 0\.4\.0\./);
     assert.ok(article.includes(`[Canonical HTML article](${base}${prefix}connect.html)`));
-    assert.ok(article.includes("https://github.com/OctopusGarage/mesh-talk/releases/latest"));
+    assert.match(
+      article,
+      /\[Latest Stable release\]\(https:\/\/github\.com\/OctopusGarage\/mesh-talk\/releases\/latest\)/,
+    );
     assert.ok(article.includes("[Again](connect.md)"));
     const full = await readFile(join(out, prefix, "llms-full.txt"), "utf8");
     assert.ok(full.includes(`${base}${prefix}connect.html`));
