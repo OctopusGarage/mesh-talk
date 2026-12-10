@@ -9,15 +9,12 @@ name: Sanitizers
 # fix from here, so the app is deliberately excluded.
 #
 # Run on PRs targeting main so branch protection can require this memory-safety
-# check before merge. Main verifies the squash result or executes fresh tests.
-# Weekly execution checks for toolchain and dependency drift.
+# check before merge. Weekly execution checks for toolchain and dependency drift.
 # ASan needs the nightly toolchain + `-Z build-std` (a full std rebuild).
 on:
   merge_group:
     types: [checks_requested]
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC

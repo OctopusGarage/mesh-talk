@@ -9,7 +9,8 @@ for (const name of ["ci", "e2e-backend", "e2e-ui", "sanitizers", "codeql", "gitl
     const workflow = read(name);
     assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/m);
     assert.match(workflow, /^  pull_request:/m);
-    if (name !== "dependency-review") assert.match(workflow, /^  push:/m);
+    if (["ci", "e2e-ui", "codeql", "gitleaks", "mutants"].includes(name)) assert.match(workflow, /^  push:/m);
+    else assert.doesNotMatch(workflow, /^  push:/m);
   });
 }
 
@@ -35,7 +36,7 @@ test("Health checks are called by the merge-candidate UI orchestrator", () => {
   assert.match(read("e2e-ui"), /uses: \.\/\.github\/workflows\/check-health\.yml/);
 });
 
-for (const name of ["ci", "check-health", "e2e-backend", "e2e-ui", "sanitizers", "codeql", "gitleaks", "mutants"]) {
+for (const name of ["ci", "check-health", "e2e-ui", "codeql", "gitleaks", "mutants"]) {
   test(`${name} preserves every push while cancelling superseded PRs`, () => {
     const workflow = read(name);
     assert.match(workflow, /group: .*github.event_name == 'push' && github.run_id/);

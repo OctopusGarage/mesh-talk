@@ -61,9 +61,10 @@ collector may also have failed solely at its upstream-result guard when all
 other prerequisite lanes passed. Concurrent reruns, ambiguous metadata and
 mixed failures leave the original run for operator review.
 
-For `main` failures in other workflows (for example UI E2E, Backend E2E or
-Sanitizers), inspect and respond from the original workflow run directly; they
-are not auto-triaged by **Main first failure**.
+UI E2E, Backend E2E and Sanitizers now run on PR/merge-group candidates plus
+their scheduled/manual lanes (not on `push` to `main`). For `main` push failures
+outside CI (for example CodeQL or Gitleaks), inspect and respond from the
+original workflow run directly; they are not auto-triaged by **Main first failure**.
 
 Use the [main push timing report](testing-feedback-loop.md) to measure
 first-pass and eventual success separately.

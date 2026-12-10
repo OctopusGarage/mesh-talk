@@ -9,8 +9,6 @@ name: Backend E2E
 on:
   merge_group:
     types: [checks_requested]
-  push:
-    branches: ["main"]
   pull_request:
     branches: ["main"]
   schedule:
