@@ -40,6 +40,7 @@ struct DownloadJob {
     work: super::filebook::FileDownload,
     manifest: Result<Option<crate::file::AnyManifest>, LogError>,
     short: bool,
+    wait_for_previous_receive: bool,
 }
 
 impl DownloadJob {
@@ -59,12 +60,13 @@ impl DownloadJob {
             work,
             manifest,
             short,
+            wait_for_previous_receive: false,
         }
     }
 }
 
 struct ActiveDownload {
-    file: ConversationId,
+    work: super::filebook::FileDownload,
     short: bool,
     abort: futures_util::future::AbortHandle,
 }
@@ -1857,16 +1859,26 @@ impl Node {
             manifest.clone(),
         )
         .with_publication_guard(&self.raw_receive_claims);
-        let Some(_receive) = store.claim(&self.raw_receive_claims) else {
+        let Some(receive) = store.claim(&self.raw_receive_claims) else {
+            return Ok(false);
+        };
+        let Some(permit) = self.runtime_work.admit() else {
             return Ok(false);
         };
         let advanced = std::sync::atomic::AtomicBool::new(false);
-        let outcome =
-            raw_file::receive_from_sources(sources, &store, manifest.clone(), current, || {
+        let outcome = raw_file::receive_from_sources(
+            sources,
+            store,
+            receive,
+            permit,
+            manifest.clone(),
+            current,
+            || {
                 advanced.store(true, std::sync::atomic::Ordering::Relaxed);
                 self.note_file_progress_change();
-            })
-            .await;
+            },
+        )
+        .await;
         if advanced.into_inner() {
             self.file_pull_notify.notify_one();
         }
@@ -1952,7 +1964,6 @@ impl Node {
         let mut turns = FuturesUnordered::new();
         let mut active = Vec::with_capacity(DOWNLOAD_SLOTS);
         let mut promoted = false;
-        let mut yielded = false;
         loop {
             while active.len() < DOWNLOAD_SLOTS {
                 let Some(job) = pending.pop_front() else {
@@ -1961,7 +1972,7 @@ impl Node {
                 let file = job.work.file;
                 let (abort, registration) = futures_util::future::AbortHandle::new_pair();
                 active.push(ActiveDownload {
-                    file,
+                    work: job.work,
                     short: job.short,
                     abort,
                 });
@@ -2002,10 +2013,22 @@ impl Node {
             }
             tokio::select! {
                 Some((file, result)) = turns.next() => {
-                    active.retain(|turn| turn.file != file);
+                    let index = active
+                        .iter()
+                        .position(|turn| turn.work.file == file)
+                        .expect("download completion belongs to an active turn");
+                    let turn = active.remove(index);
                     match result {
                         Ok(Err(error)) => log::warn!("file receive deferred after storage failure: {error}"),
-                        Err(_) => yielded = true,
+                        Err(_) => {
+                            // The original durable ticket is still pending.
+                            // Give the promoted job first use of the slot, then
+                            // resume this turn without waiting for another file.
+                            let next = usize::from(pending.front().is_some_and(|job| job.short));
+                            let mut job = DownloadJob::new(&book, turn.work);
+                            job.wait_for_previous_receive = true;
+                            pending.insert(next, job);
+                        }
                         Ok(Ok(())) => {}
                     }
                 }
@@ -2037,7 +2060,7 @@ impl Node {
                     frontier = next;
                     for work in recent {
                         if seen.get(&work.file).is_some_and(|&revision| revision >= work.revision)
-                            || active.iter().any(|turn| turn.file == work.file)
+                            || active.iter().any(|turn| turn.work.file == work.file)
                             || pending.iter().any(|job| job.work.file == work.file)
                         {
                             continue;
@@ -2059,10 +2082,6 @@ impl Node {
                 }
             }
         }
-        if yielded {
-            // Cancelled work still has its exact durable ticket and checkpoint.
-            self.file_pull_notify.notify_one();
-        }
         Ok(())
     }
 
@@ -2073,6 +2092,11 @@ impl Node {
         cursor: usize,
         inventory_limit: usize,
     ) -> Result<(), NodeError> {
+        if job.wait_for_previous_receive {
+            self.raw_receive_claims
+                .wait_until_released(job.work.file)
+                .await;
+        }
         let _slot = self
             .file_download_slots
             .acquire()
@@ -4519,7 +4543,7 @@ mod file_recovery_tests {
     use crate::identity::{account::Account, device::DeviceIdentity};
 
     #[tokio::test]
-    async fn new_small_attachment_advances_before_a_burst_of_bulk_downloads() {
+    async fn new_small_attachment_advances_before_a_burst_and_resumes_yielded_bulk() {
         use super::TcpListener;
         use crate::file::{CHUNK_SIZE, FileKind};
         use crate::node::{Node, test_support::node_with_files};
@@ -4527,11 +4551,14 @@ mod file_recovery_tests {
 
         let profiles = tempfile::tempdir().unwrap();
         let bulk_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let small_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let bulk_identity = DeviceIdentity::generate();
+        let other_identity = DeviceIdentity::generate();
         let small_identity = DeviceIdentity::generate();
         let receiver_identity = DeviceIdentity::generate();
         let bulk_account = Account::generate();
+        let other_account = Account::generate();
         let small_account = Account::generate();
         let receiver_account = Account::generate();
         let bulk_proof = Announce::new_with_account(
@@ -4539,6 +4566,12 @@ mod file_recovery_tests {
             &bulk_account,
             "Bulk",
             bulk_listener.local_addr().unwrap().port(),
+        );
+        let other_proof = Announce::new_with_account(
+            &other_identity,
+            &other_account,
+            "Other bulk",
+            other_listener.local_addr().unwrap().port(),
         );
         let small_proof = Announce::new_with_account(
             &small_identity,
@@ -4548,13 +4581,19 @@ mod file_recovery_tests {
         );
         let receiver_proof =
             Announce::new_with_account(&receiver_identity, &receiver_account, "Receiver", 9);
-        for name in ["bulk", "small", "receiver"] {
+        for name in ["bulk", "other", "small", "receiver"] {
             std::fs::create_dir(profiles.path().join(name)).unwrap();
         }
         let (bulk, _, _) = node_with_files(
             &profiles.path().join("bulk"),
             bulk_identity,
             bulk_account,
+            &receiver_proof,
+        );
+        let (other_bulk, _, _) = node_with_files(
+            &profiles.path().join("other"),
+            other_identity,
+            other_account,
             &receiver_proof,
         );
         let (small, _, _) = node_with_files(
@@ -4569,11 +4608,13 @@ mod file_recovery_tests {
             receiver_account,
             &bulk_proof,
         );
-        receiver.roster.lock().unwrap().update(
-            &small_proof,
-            "127.0.0.1".parse().unwrap(),
-            &receiver.user_id(),
-        );
+        for proof in [&small_proof, &other_proof] {
+            receiver.roster.lock().unwrap().update(
+                proof,
+                "127.0.0.1".parse().unwrap(),
+                &receiver.user_id(),
+            );
+        }
         receiver.cached_peer_snapshot_async().await.unwrap();
         receiver.set_post_office_enabled(false);
         receiver.set_attachment_global_auto(true).unwrap();
@@ -4629,7 +4670,7 @@ mod file_recovery_tests {
         )
         .await;
         let second = prepare_offer(
-            &bulk,
+            &other_bulk,
             &receiver,
             &profiles.path().join("second"),
             &bulk_bytes,
@@ -4662,9 +4703,10 @@ mod file_recovery_tests {
         let running = receiver.clone();
         let pull = tokio::spawn(async move { running.pull_pending_files_in_runtime().await });
         let result = tokio::time::timeout(Duration::from_secs(8), async {
-            // Withhold the handshake on a live bulk connection until after
-            // the fresh small file has reached verified export.
-            let (stalled, _) = bulk_listener.accept().await.unwrap();
+            // Both bulk turns must reach their source before the small offer
+            // arrives. Keep the surviving turn blocked until the other resumes.
+            let (stalled_first, _) = bulk_listener.accept().await.unwrap();
+            let (stalled_second, _) = other_listener.accept().await.unwrap();
             let mut changes = receiver.subscribe_file_changes();
             // Install the entire burst without yielding to the scheduler so
             // the demand watch can coalesce these nine durable tickets.
@@ -4681,7 +4723,17 @@ mod file_recovery_tests {
             let exported = profiles.path().join("saved");
             receiver.save_file(file, &exported).unwrap();
             assert_eq!(std::fs::read(exported).unwrap(), wanted);
-            drop(stalled);
+            let resumed = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::select! {
+                    socket = bulk_listener.accept() => socket,
+                    socket = other_listener.accept() => socket,
+                }
+            })
+            .await
+            .expect("the yielded bulk job must reuse the free slot in this pass")
+            .unwrap();
+            assert!(!pull.is_finished());
+            drop((stalled_first, stalled_second, resumed));
         })
         .await;
         pull.abort();

@@ -3,9 +3,14 @@
 //! after it fails. Payload writes and range verification run outside the lock.
 
 use super::*;
+use crate::node::{raw_receive_store::RawReceiveTurn, runtime_work::WorkPermit};
 use crate::transport::plain_file::{ReceiveFile, with_staged_file_io};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
-use std::{collections::VecDeque, fs::File, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    fs::File,
+    sync::{Arc, Mutex},
+};
 use tokio::{net::TcpStream, sync::Notify};
 
 pub(in crate::node) struct RangePeer<'a> {
@@ -15,6 +20,7 @@ pub(in crate::node) struct RangePeer<'a> {
     available: Option<Vec<u8>>,
     feedback: bool,
     requested: bool,
+    advertised: u32,
 }
 
 impl<'a> RangePeer<'a> {
@@ -30,6 +36,7 @@ impl<'a> RangePeer<'a> {
             available: None,
             feedback: false,
             requested: false,
+            advertised: 0,
         }
     }
 
@@ -94,29 +101,79 @@ impl Allocation {
     }
 }
 
+struct ReceiveStorage {
+    store: Box<dyn RawReceiveStore>,
+    // The blocking write retains the claim and the runtime's profile access
+    // even when the receiver's scheduling turn is aborted.
+    _turn: RawReceiveTurn,
+    _permit: WorkPermit,
+}
+
+impl ReceiveStorage {
+    async fn run<T: Send + 'static>(
+        self: &Arc<Self>,
+        operation: impl FnOnce(&dyn RawReceiveStore) -> T + Send + 'static,
+    ) -> io::Result<T> {
+        let owned = self.clone();
+        let (result, _storage) = tokio::task::spawn_blocking(move || {
+            let storage = owned;
+            let result = operation(storage.store.as_ref());
+            // Drop returned handles and mappings before the last claim, even
+            // when the result has no live async consumer.
+            (result, storage)
+        })
+        .await
+        .map_err(io::Error::other)?;
+        Ok(result)
+    }
+
+    async fn sync<T: Send + 'static>(
+        self: &Arc<Self>,
+        operation: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> Result<T, SessionError> {
+        // The syscall can outlive the observation. A sync job owns no mapped
+        // view and cannot write another payload, proof or bitmap.
+        tokio::time::timeout(CHUNK_IDLE, self.run(move |_| operation()))
+            .await
+            .map_err(timeout_error)?
+            .and_then(std::convert::identity)
+            .map_err(file_io)
+    }
+}
+
 struct FileWork<'a> {
-    store: &'a dyn RawReceiveStore,
+    storage: &'a Arc<ReceiveStorage>,
     manifest: &'a AnyManifest,
-    target: &'a File,
+    target: Arc<File>,
     state: Mutex<Allocation>,
+    publication: tokio::sync::Mutex<()>,
     wake: Notify,
     progress: &'a (dyn Fn() + Send + Sync),
 }
 
 impl FileWork<'_> {
-    async fn claim(&self, available: Option<&[u8]>) -> PageTurn {
+    async fn claim(
+        &self,
+        peer: &mut RangePeer<'_>,
+        current: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<PageTurn, SessionError> {
         loop {
             let notified = self.wake.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let turn = self
-                .state
-                .lock()
-                .expect("range allocation lock")
-                .claim(available);
+            let (turn, confirmed) = {
+                let mut state = self.state.lock().expect("range allocation lock");
+                (state.claim(peer.available.as_deref()), state.confirmed)
+            };
             match turn {
-                PageTurn::Waiting => notified.await,
-                other => return other,
+                PageTurn::Waiting => {
+                    if !current() || !(peer.authorized)() {
+                        return Err(SessionError::UnexpectedMessage);
+                    }
+                    advertise_checkpoint(peer, confirmed).await?;
+                    notified.await;
+                }
+                other => return Ok(other),
             }
         }
     }
@@ -126,7 +183,8 @@ impl FileWork<'_> {
         state.confirmed == state.total
     }
 
-    fn checkpoint(&self, verified: &[u32]) -> io::Result<u32> {
+    async fn checkpoint(&self, verified: &[u32]) -> io::Result<u32> {
+        let publication = self.publication.lock().await;
         let (mut bitmap, mut confirmed) = {
             let state = self.state.lock().expect("range allocation lock");
             (state.bitmap.clone(), state.confirmed)
@@ -137,15 +195,21 @@ impl FileWork<'_> {
                 confirmed += 1;
             }
         }
-        // All lanes are polled by the same receive task. There is no await
-        // between taking the snapshot and publishing it. Keep the disk wait
-        // outside the allocation lock and the actual write within this turn.
-        with_staged_file_io(|| self.store.save_bitmap(self.manifest.file_conv(), &bitmap))?;
+        let file = self.manifest.file_conv();
+        let bitmap = self
+            .storage
+            .run(move |store| {
+                store.save_bitmap(file, &bitmap)?;
+                Ok::<_, io::Error>(bitmap)
+            })
+            .await??;
         {
             let mut state = self.state.lock().expect("range allocation lock");
             state.bitmap = bitmap;
             state.confirmed = confirmed;
         }
+        drop(publication);
+        self.wake.notify_waiters();
         (self.progress)();
         Ok(confirmed)
     }
@@ -164,11 +228,19 @@ impl FileWork<'_> {
 
 pub(in crate::node) async fn receive_from_sources<'a>(
     sources: impl Stream<Item = RangePeer<'a>> + Send,
-    store: &dyn RawReceiveStore,
+    store: impl RawReceiveStore + 'static,
+    turn: RawReceiveTurn,
+    permit: WorkPermit,
     manifest: AnyManifest,
     current: impl Fn() -> bool + Send + Sync,
     progress: impl Fn() + Send + Sync,
 ) -> Result<bool, SessionError> {
+    let storage = Arc::new(ReceiveStorage {
+        store: Box::new(store),
+        _turn: turn,
+        _permit: permit,
+    });
+    let store = storage.store.as_ref();
     let file = manifest.file_conv();
     let total = manifest.chunk_count();
     let author = manifest
@@ -231,11 +303,15 @@ pub(in crate::node) async fn receive_from_sources<'a>(
         let _ = send_one(&mut first, Frame::AlreadyComplete).await;
         return Ok(true);
     }
-    let prepared = with_staged_file_io(|| {
-        let proof = ReceiveIndex::reserve(store, &manifest, author)?;
-        let (target, bitmap) = open_reserved_receive(store, file, manifest.size())?;
-        Ok::<_, io::Error>((proof, target, bitmap))
-    });
+    let offered = manifest.clone();
+    let prepared = storage
+        .run(move |store| {
+            let proof = ReceiveIndex::reserve(store, &offered, author)?;
+            let (target, bitmap) = open_reserved_receive(store, file, offered.size())?;
+            Ok::<_, io::Error>((proof, target, bitmap))
+        })
+        .await
+        .map_err(file_io)?;
     let (proof, target, bitmap) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -248,8 +324,8 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     let confirmed = (0..total).filter(|&i| bitmap_get(&bitmap, i)).count() as u32;
     let work = FileWork {
         manifest: &manifest,
-        store,
-        target: &target,
+        storage: &storage,
+        target: Arc::new(target),
         state: Mutex::new(Allocation {
             bitmap,
             confirmed,
@@ -257,6 +333,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
             active: 0,
             total,
         }),
+        publication: tokio::sync::Mutex::new(()),
         wake: Notify::new(),
         progress: &progress,
     };
@@ -287,11 +364,8 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     }
     // Drop unfinished admission and handshake work before the local scan.
     drop(sources);
-    let mut bitmap = work
-        .state
-        .into_inner()
-        .expect("range allocation lock")
-        .bitmap;
+    let FileWork { target, state, .. } = work;
+    let mut bitmap = state.into_inner().expect("range allocation lock").bitmap;
     if !current() || (0..total).any(|index| !bitmap_get(&bitmap, index)) {
         return Ok(false);
     }
@@ -317,7 +391,11 @@ pub(in crate::node) async fn receive_from_sources<'a>(
             .retain_verified(&mut inspector, &target, &manifest, chunk_size, &mut bitmap)
             .await
             .map_err(file_io)?;
-        with_staged_file_io(|| store.save_bitmap(file, &bitmap)).map_err(file_io)?;
+        storage
+            .run(move |store| store.save_bitmap(file, &bitmap))
+            .await
+            .map_err(file_io)?
+            .map_err(file_io)?;
         return Err(SessionError::UnexpectedMessage);
     }
     drop(inspector);
@@ -350,12 +428,17 @@ async fn run_lane<'a>(
 ) -> Option<RangePeer<'a>> {
     let manifest = work.manifest;
     let mut receiver = ReceiveFile::new(manifest.size()).ok()?;
-    let mut proof =
-        with_staged_file_io(|| ReceiveIndex::reserve(work.store, manifest, author)).ok()?;
+    let offered = manifest.clone();
+    let mut proof = work
+        .storage
+        .run(move |store| ReceiveIndex::reserve(store, &offered, author))
+        .await
+        .ok()?
+        .ok()?;
     let mut window = (INITIAL_REQUEST_CHUNKS * crate::file::CHUNK_SIZE)
         .div_ceil(manifest.chunk_size()? as usize);
     while current() && (peer.authorized)() {
-        let PageTurn::Work { first, missing } = work.claim(peer.available.as_deref()).await else {
+        let PageTurn::Work { first, missing } = work.claim(&mut peer, current).await.ok()? else {
             return Some(peer);
         };
         let mut offset = 0;
@@ -381,7 +464,14 @@ async fn run_lane<'a>(
                     }
                     let mut frame = unpack(&read_control(&mut peer.channel).await?)?;
                     if let Frame::SignedIndex(page) = frame {
-                        proof.accept(page, expected)?;
+                        proof = work
+                            .storage
+                            .run(move |_| {
+                                proof.accept(page, expected)?;
+                                Ok::<_, SessionError>(proof)
+                            })
+                            .await
+                            .map_err(file_io)??;
                         frame = unpack(&read_control(&mut peer.channel).await?)?;
                     }
                     let Frame::PlainChunk { index, hash } = frame else {
@@ -395,26 +485,39 @@ async fn run_lane<'a>(
                     receive_plain_payload(
                         &mut peer.channel,
                         &mut receiver,
-                        work.target,
+                        &work.target,
                         manifest,
                         index,
                         hash,
                     )
                     .await?;
                 }
-                receiver.flush().map_err(file_io)?;
-                sync_staged_data(work.target).await.map_err(file_io)?;
-                proof.checkpoint().await.map_err(file_io)?;
-                let confirmed = work.checkpoint(batch).map_err(file_io)?;
-                if peer.feedback && current() && (peer.authorized)() {
-                    send_one(
-                        &mut peer,
-                        Frame::Checkpoint {
-                            chunks: confirmed,
-                            verifying: false,
-                        },
-                    )
-                    .await?;
+                #[cfg(not(target_os = "linux"))]
+                {
+                    receiver = work
+                        .storage
+                        .run(move |_| {
+                            receiver.flush()?;
+                            Ok::<_, io::Error>(receiver)
+                        })
+                        .await
+                        .and_then(std::convert::identity)
+                        .map_err(file_io)?;
+                }
+                let target = work.target.clone();
+                work.storage.sync(move || target.sync_data()).await?;
+                if proof.dirty {
+                    proof = work
+                        .storage
+                        .sync(move || {
+                            proof.checkpoint_blocking()?;
+                            Ok(proof)
+                        })
+                        .await?;
+                }
+                let confirmed = work.checkpoint(batch).await.map_err(file_io)?;
+                if current() && (peer.authorized)() {
+                    advertise_checkpoint(&mut peer, confirmed).await?;
                 }
                 if batch.len() == window {
                     window =
@@ -422,13 +525,28 @@ async fn run_lane<'a>(
                 }
                 offset = end;
             }
-            Ok::<_, SessionError>(())
+            Ok::<_, SessionError>((receiver, proof))
         }
         .await;
         work.release(first);
-        result.ok()?;
+        (receiver, proof) = result.ok()?;
     }
     None
+}
+
+async fn advertise_checkpoint(peer: &mut RangePeer<'_>, chunks: u32) -> Result<(), SessionError> {
+    if peer.feedback && peer.requested && chunks > peer.advertised {
+        send_one(
+            peer,
+            Frame::Checkpoint {
+                chunks,
+                verifying: false,
+            },
+        )
+        .await?;
+        peer.advertised = chunks;
+    }
+    Ok(())
 }
 
 async fn send_one(peer: &mut RangePeer<'_>, frame: Frame) -> Result<(), SessionError> {
@@ -440,8 +558,10 @@ mod tests {
     use super::*;
     use crate::file::{FileKind, FileManifestV2, FileManifestV3, FileManifestV4, FileManifestV6};
     use crate::identity::device::DeviceIdentity;
-    use crate::node::raw_receive_store::{NodeRawReceiveStore, NodeRawReceiveStoreWithManifest};
-    use std::sync::Arc;
+    use crate::node::raw_receive_store::{
+        NodeRawReceiveStore, NodeRawReceiveStoreWithManifest, RawReceiveClaims,
+    };
+    use crate::node::runtime_work::RuntimeWork;
     use tokio::net::TcpListener;
 
     #[tokio::test]
@@ -669,13 +789,204 @@ mod tests {
         assert!(sender.await.unwrap().unwrap());
     }
 
-    #[tokio::test]
-    async fn surviving_native_sources_recover_another_lanes_page_and_publish_once() {
+    struct HeldBitmapStore {
+        inner: NodeRawReceiveStoreWithManifest<'static>,
+        first_checkpoint: Mutex<
+            Option<(
+                tokio::sync::oneshot::Sender<()>,
+                std::sync::mpsc::Receiver<()>,
+            )>,
+        >,
+    }
+
+    impl RawReceiveStore for HeldBitmapStore {
+        fn target_path(&self, file: ConversationId) -> io::Result<std::path::PathBuf> {
+            self.inner.target_path(file)
+        }
+
+        fn bitmap(&self, file: ConversationId) -> Option<Vec<u8>> {
+            self.inner.bitmap(file)
+        }
+
+        fn save_bitmap(&self, file: ConversationId, bitmap: &[u8]) -> io::Result<()> {
+            if !bitmap.is_empty()
+                && let Some((entered, release)) = self.first_checkpoint.lock().unwrap().take()
+            {
+                entered.send(()).unwrap();
+                release
+                    .recv_timeout(Duration::from_secs(3))
+                    .expect("second same-file source must start a range before bitmap I/O resumes");
+            }
+            for (position, byte) in self
+                .bitmap(file)
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(byte & bitmap.get(position).copied().unwrap_or(0), byte);
+            }
+            self.inner.save_bitmap(file, bitmap)
+        }
+
+        fn open_range_index(&self, file: ConversationId) -> io::Result<File> {
+            self.inner.open_range_index(file)
+        }
+
+        fn manifest(&self, file: ConversationId) -> Option<AnyManifest> {
+            self.inner.manifest(file)
+        }
+
+        fn is_complete(&self, file: ConversationId) -> bool {
+            self.inner.is_complete(file)
+        }
+
+        fn finalize(&self, file: ConversationId) -> io::Result<()> {
+            self.inner.finalize(file)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn slow_bitmap_io_does_not_stop_another_lane_of_the_same_file() {
         let staging = tempfile::tempdir().unwrap();
         let received = tempfile::tempdir().unwrap();
+        let (manifest, bytes) = parallel_source(staging.path(), PAGE_CHUNKS + 1);
+        let file = manifest.file_conv();
+        let recipient = DeviceIdentity::generate();
+        let mut lanes = VecDeque::new();
+        let mut servers = tokio::task::JoinSet::new();
+        let (entered, checkpoint_started) = tokio::sync::oneshot::channel();
+        let (release, wait_for_other_lane) = std::sync::mpsc::channel();
+        for range in [0..PAGE_CHUNKS, PAGE_CHUNKS..PAGE_CHUNKS + 1] {
+            let first = range.start;
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let source = DeviceIdentity::generate();
+            let public = source.public();
+            let body = File::open(staging.path().join("source.bin")).unwrap();
+            let index = File::open(staging.path().join("source.index")).unwrap();
+            let offered = manifest.clone();
+            let release = release.clone();
+            servers.spawn(async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut channel = SecureChannel::accept(stream, &source).await.unwrap();
+                let mut available = Vec::new();
+                for chunk in range {
+                    bitmap_set(&mut available, chunk);
+                }
+                if first == PAGE_CHUNKS {
+                    channel.set_test_frame_observer(Arc::new(move |sent, frame| {
+                        if !sent
+                            && matches!(unpack(frame), Ok(Frame::RequestRanges { missing }) if missing == [PAGE_CHUNKS])
+                        {
+                            let _ = release.send(());
+                        }
+                    }));
+                }
+                assert!(
+                    send_partial_replica(&mut channel, &offered, &body, &index, &available, || true)
+                        .await
+                        .unwrap()
+                );
+            });
+            let stream = TcpStream::connect(address).await.unwrap();
+            let mut channel = SecureChannel::connect(stream, &recipient, Some(&public))
+                .await
+                .unwrap();
+            let offer = read_fetch_offer(&mut channel, file).await.unwrap();
+            lanes.push_back(RangePeer::new(channel, offer, || true));
+        }
+        let first = lanes.pop_front().unwrap();
+        let second = lanes.pop_front().unwrap();
+        let sources = futures_util::stream::once(std::future::ready(first)).chain(
+            futures_util::stream::once(async move {
+                checkpoint_started.await.unwrap();
+                second
+            }),
+        );
+        let store = HeldBitmapStore {
+            inner: NodeRawReceiveStoreWithManifest::in_directory(received.path(), manifest.clone()),
+            first_checkpoint: Mutex::new(Some((entered, wait_for_other_lane))),
+        };
+        let claims = RawReceiveClaims::default();
+        let claim = store.inner.claim(&claims).unwrap();
+        let permit = Arc::new(RuntimeWork::default()).admit().unwrap();
+        assert!(
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                receive_from_sources(
+                    sources,
+                    store,
+                    claim,
+                    permit,
+                    manifest.clone(),
+                    || true,
+                    || {}
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        );
+        while let Some(result) = servers.join_next().await {
+            result.unwrap();
+        }
+        let (body, _) = NodeRawReceiveStore::open_replica_in(received.path(), &manifest).unwrap();
+        let mut published = Vec::new();
+        std::io::Read::read_to_end(&mut &body, &mut published).unwrap();
+        assert_eq!(published, bytes);
+    }
+
+    #[tokio::test]
+    async fn cancelled_disk_job_holds_receive_claim_and_runtime_until_it_retires() {
+        let staging = tempfile::tempdir().unwrap();
+        let received = tempfile::tempdir().unwrap();
+        let (manifest, _) = parallel_source(staging.path(), 1);
+        let file = manifest.file_conv();
+        let store =
+            NodeRawReceiveStoreWithManifest::in_directory(received.path(), manifest.clone());
+        let probe = NodeRawReceiveStoreWithManifest::in_directory(received.path(), manifest);
+        let claims = RawReceiveClaims::default();
+        let runtime = Arc::new(RuntimeWork::default());
+        let storage = Arc::new(ReceiveStorage {
+            _turn: store.claim(&claims).unwrap(),
+            _permit: runtime.admit().unwrap(),
+            store: Box::new(store),
+        });
+        let (entered, checkpoint_started) = tokio::sync::oneshot::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let caller = tokio::spawn(async move {
+            storage
+                .run(move |store| {
+                    entered.send(()).unwrap();
+                    held.recv_timeout(Duration::from_secs(3)).unwrap();
+                    store.save_bitmap(file, &[1]).unwrap();
+                })
+                .await
+        });
+        checkpoint_started.await.unwrap();
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+        assert!(probe.claim(&claims).is_none());
+        assert_eq!(probe.bitmap(file), None);
+        runtime.close();
+        let retired = claims.wait_until_released(file);
+        let drained = runtime.drain();
+        tokio::pin!(retired, drained);
+        assert!(futures_util::poll!(&mut retired).is_pending());
+        assert!(futures_util::poll!(&mut drained).is_pending());
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(retired, drained);
+        })
+        .await
+        .unwrap();
+        assert_eq!(probe.bitmap(file), Some(vec![1]));
+        assert!(probe.claim(&claims).is_some());
+    }
+
+    fn parallel_source(staging: &std::path::Path, chunk_count: u32) -> (AnyManifest, Vec<u8>) {
         let file = ConversationId::new([7; 32]);
         let chunk_size = 4096;
-        let chunk_count = PAGE_CHUNKS * 5 + 1;
         let bytes: Vec<u8> = (0..chunk_count * chunk_size - 17)
             .map(|offset| (offset.wrapping_mul(67) ^ offset.rotate_left(13)) as u8)
             .collect();
@@ -692,8 +1003,8 @@ mod tests {
             chunk_count,
             chunk_hashes: Vec::new(),
         };
-        let body = staging.path().join("source.bin");
-        let index = staging.path().join("source.index");
+        let body = staging.join("source.bin");
+        let index = staging.join("source.index");
         std::fs::write(&body, &bytes).unwrap();
         Binding::from_staged(&v2)
             .append_index(
@@ -720,6 +1031,19 @@ mod tests {
             .encode_verified_ranges(&author.public().ed25519_pub),
         )
         .unwrap();
+        (manifest, bytes)
+    }
+
+    #[tokio::test]
+    async fn surviving_native_sources_recover_another_lanes_page_and_publish_once() {
+        let staging = tempfile::tempdir().unwrap();
+        let received = tempfile::tempdir().unwrap();
+        let chunk_count = PAGE_CHUNKS * 5 + 1;
+        let (manifest, bytes) = parallel_source(staging.path(), chunk_count);
+        let file = manifest.file_conv();
+        let chunk_size = manifest.chunk_size().unwrap();
+        let body = staging.path().join("source.bin");
+        let index = staging.path().join("source.index");
         let recipient = Arc::new(DeviceIdentity::generate());
         let mut lanes = Vec::new();
         let mut servers = tokio::task::JoinSet::new();
@@ -774,10 +1098,21 @@ mod tests {
             })
             .flatten(),
         );
+        let claims = RawReceiveClaims::default();
+        let claim = store.claim(&claims).unwrap();
+        let permit = Arc::new(RuntimeWork::default()).admit().unwrap();
         assert!(
             tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                receive_from_sources(sources, &store, manifest.clone(), || true, || {}),
+                receive_from_sources(
+                    sources,
+                    store,
+                    claim,
+                    permit,
+                    manifest.clone(),
+                    || true,
+                    || {}
+                ),
             )
             .await
             .unwrap()

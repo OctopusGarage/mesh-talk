@@ -37,9 +37,15 @@ pub(crate) fn legacy_exchange_timeout(chunks: u32) -> Duration {
 }
 
 fn verification_timeout(size: u64) -> Duration {
-    // A full SHA-256 scan has a separate allowance based on bytes. Legacy
-    // peers cannot announce when it begins.
+    // A full SHA-256 scan has a separate allowance based on bytes.
     Duration::from_secs(30 + size.div_ceil(200 * crate::file::CHUNK_SIZE as u64))
+}
+
+fn final_reply_timeout(size: u64) -> Duration {
+    // A receiver may still be broadcasting the verification checkpoint to
+    // other lanes when this one sees it. Allow that control turn, local
+    // publication after the checksum, and the final control write.
+    verification_timeout(size) + CHUNK_IDLE * 3
 }
 
 pub(in crate::node) struct Source {
@@ -368,6 +374,14 @@ impl ReceiveIndex {
         Ok(())
     }
 
+    fn checkpoint_blocking(&mut self) -> io::Result<()> {
+        if self.dirty {
+            self.file.sync_data()?;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+
     async fn retain_verified(
         &self,
         receiver: &mut crate::transport::plain_file::ReceiveFile,
@@ -679,18 +693,21 @@ async fn send_ranges(
     let mut durable = 0;
     let plain = mode == TransferMode::PlainTcp;
     let mut sent = Vec::new();
+    let mut sent_count = 0;
     let mut control_deadline = Instant::now() + CHUNK_IDLE;
-    let mut verification_deadline = None;
+    let mut receipt_deadline = None;
     loop {
-        let deadline = verification_deadline.unwrap_or(control_deadline);
+        let deadline = receipt_deadline.unwrap_or(control_deadline);
         if Instant::now() >= deadline {
             return Err(file_io(io::ErrorKind::TimedOut.into()));
         }
-        let frame = unpack(
-            &tokio::time::timeout_at(deadline, channel.recv())
-                .await
-                .map_err(timeout_error)??,
-        )?;
+        let bytes = tokio::time::timeout_at(deadline, channel.recv())
+            .await
+            .map_err(timeout_error)??;
+        if Instant::now() >= deadline {
+            return Err(file_io(io::ErrorKind::TimedOut.into()));
+        }
+        let frame = unpack(&bytes)?;
         if !authorized() || !live() {
             return Err(SessionError::UnexpectedMessage);
         }
@@ -700,7 +717,7 @@ async fn send_ranges(
                     && proof_binding.is_some()
                     && requested
                     && independent
-                    && verification_deadline.is_none()
+                    && receipt_deadline.is_none()
                     && (durable..=total).contains(&chunks)
                     && if verifying {
                         chunks == total
@@ -712,10 +729,9 @@ async fn send_ranges(
                 // A byte-complete checkpoint is still waiting for final proof.
                 confirm_prefix(durable.min(total.saturating_sub(1)));
                 if verifying {
-                    verification_deadline =
-                        Some(Instant::now() + verification_timeout(manifest.size()));
+                    receipt_deadline = Some(Instant::now() + final_reply_timeout(manifest.size()));
                 } else {
-                    control_deadline = Instant::now() + verification_timeout(manifest.size());
+                    control_deadline = Instant::now() + CROSS_SOURCE_IDLE;
                 }
                 continue;
             }
@@ -746,7 +762,7 @@ async fn send_ranges(
             Frame::Fallback => return Ok(false),
             _ => return Err(SessionError::UnexpectedMessage),
         };
-        if verification_deadline.is_some() {
+        if receipt_deadline.is_some() {
             return Err(SessionError::UnexpectedMessage);
         }
         requested = true;
@@ -842,9 +858,19 @@ async fn send_ranges(
                 } else {
                     send_range.await?;
                     bitmap_set(&mut sent, index);
-                    // A lane can wait on another lane or on verification
-                    // before it can request further work or send its receipt.
-                    control_deadline = Instant::now() + verification_timeout(manifest.size());
+                    sent_count += 1;
+                    let idle = if feedback && independent {
+                        CHUNK_IDLE
+                    } else if (!independent && next_index == total) || sent_count == total {
+                        // An ordered request reaching EOF, or a complete set
+                        // of served ranges, can be followed by a legacy scan.
+                        final_reply_timeout(manifest.size())
+                    } else {
+                        // The legacy peer may be verifying a resumed file
+                        // after receiving its last hole at an arbitrary index.
+                        LEGACY_REPLY_IDLE
+                    };
+                    control_deadline = Instant::now() + idle;
                 }
             } else {
                 buffer.resize(len, 0);
@@ -865,6 +891,8 @@ fn chunk_range(manifest: &AnyManifest, index: u32, chunk_size: u32) -> (u64, usi
 }
 
 const CHUNK_IDLE: Duration = Duration::from_secs(15);
+const CROSS_SOURCE_IDLE: Duration = CHUNK_IDLE.saturating_mul(2);
+const LEGACY_REPLY_IDLE: Duration = CHUNK_IDLE.saturating_mul(2);
 
 fn timeout_error(_: tokio::time::error::Elapsed) -> SessionError {
     file_io(std::io::ErrorKind::TimedOut.into())
@@ -1160,6 +1188,9 @@ pub(crate) async fn receive_preluded(
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod deadline_tests;
 
 #[cfg(test)]
 mod tests {

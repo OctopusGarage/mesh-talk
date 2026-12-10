@@ -27,56 +27,76 @@ pub(in crate::node) enum RawReceiveClaim {
     Cancelled,
 }
 
-pub(in crate::node) type RawReceiveClaims = Mutex<HashMap<ConversationId, RawReceiveClaim>>;
+#[derive(Clone, Default)]
+pub(in crate::node) struct RawReceiveClaims(Arc<ClaimState>);
 
-pub(in crate::node) struct RawReceiveTurn<'a> {
-    claims: &'a RawReceiveClaims,
-    store: &'a NodeRawReceiveStore,
+#[derive(Default)]
+struct ClaimState {
+    active: Mutex<HashMap<ConversationId, RawReceiveClaim>>,
+    released: tokio::sync::Notify,
+}
+
+impl RawReceiveClaims {
+    fn active(&self) -> std::sync::MutexGuard<'_, HashMap<ConversationId, RawReceiveClaim>> {
+        self.0.active.lock().expect("direct receive claims lock")
+    }
+
+    pub(in crate::node) async fn wait_until_released(&self, file: ConversationId) {
+        loop {
+            let released = self.0.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            if !self.active().contains_key(&file) {
+                return;
+            }
+            released.await;
+        }
+    }
+}
+
+pub(in crate::node) struct RawReceiveTurn {
+    claims: RawReceiveClaims,
+    store: NodeRawReceiveStore,
     file: ConversationId,
 }
 
-impl<'a> RawReceiveTurn<'a> {
+impl RawReceiveTurn {
     pub(in crate::node) fn try_acquire(
-        claims: &'a RawReceiveClaims,
-        store: &'a NodeRawReceiveStore,
+        claims: &RawReceiveClaims,
+        store: &NodeRawReceiveStore,
         file: ConversationId,
     ) -> Option<Self> {
         Self::try_claim(claims, store, file, RawReceiveClaim::Receiving)
     }
 
     pub(in crate::node) fn try_acquire_repair(
-        claims: &'a RawReceiveClaims,
-        store: &'a NodeRawReceiveStore,
+        claims: &RawReceiveClaims,
+        store: &NodeRawReceiveStore,
         file: ConversationId,
     ) -> Option<Self> {
         Self::try_claim(claims, store, file, RawReceiveClaim::Repairing)
     }
 
     fn try_claim(
-        claims: &'a RawReceiveClaims,
-        store: &'a NodeRawReceiveStore,
+        claims: &RawReceiveClaims,
+        store: &NodeRawReceiveStore,
         file: ConversationId,
         claim: RawReceiveClaim,
     ) -> Option<Self> {
-        let mut active = claims.lock().expect("direct receive claims lock");
+        let mut active = claims.active();
         if active.len() >= MAX_ACTIVE_RECEIVES || active.contains_key(&file) {
             return None;
         }
         active.insert(file, claim);
         Some(Self {
-            claims,
-            store,
+            claims: claims.clone(),
+            store: store.clone(),
             file,
         })
     }
 
     pub(in crate::node) fn invalidate_damaged_cache(&self) -> io::Result<()> {
-        let repairing = self
-            .claims
-            .lock()
-            .expect("direct receive claims lock")
-            .get(&self.file)
-            == Some(&RawReceiveClaim::Repairing);
+        let repairing = self.claims.active().get(&self.file) == Some(&RawReceiveClaim::Repairing);
         if repairing {
             // The turn owns this file until drop. Unrelated transfers must
             // still be able to acquire their claims during filesystem work.
@@ -87,20 +107,23 @@ impl<'a> RawReceiveTurn<'a> {
     }
 }
 
-impl Drop for RawReceiveTurn<'_> {
+impl Drop for RawReceiveTurn {
     fn drop(&mut self) {
-        let mut active = self.claims.lock().expect("direct receive claims lock");
+        let mut active = self.claims.active();
         if active.remove(&self.file) == Some(RawReceiveClaim::Cancelled)
             && self.store.remove(self.file).is_err()
         {
             log::warn!("local direct attachment cleanup failed");
         }
+        drop(active);
+        self.claims.0.released.notify_waiters();
     }
 }
 
 /// Node-layer implementation of [`RawReceiveStore`].
 ///
 /// Uses the directory selected by the owning participant or relay profile.
+#[derive(Clone)]
 pub(crate) struct NodeRawReceiveStore {
     anchor: Option<PathBuf>,
 }
@@ -154,7 +177,7 @@ impl NodeRawReceiveStore {
         claims: &RawReceiveClaims,
         file: ConversationId,
     ) -> io::Result<()> {
-        let mut active = claims.lock().expect("direct receive claims lock");
+        let mut active = claims.active();
         if let Some(claim) = active.get_mut(&file) {
             *claim = RawReceiveClaim::Cancelled;
             return Ok(());
@@ -224,7 +247,7 @@ impl NodeRawReceiveStore {
         claims: &RawReceiveClaims,
         conv: ConversationId,
     ) -> bool {
-        let active = claims.lock().expect("direct receive claims lock");
+        let active = claims.active();
         matches!(active.get(&conv), None | Some(RawReceiveClaim::Receiving))
             && self.completed_path(conv).is_some()
     }
@@ -476,7 +499,7 @@ pub(crate) struct NodeRawReceiveStoreWithManifest<'a> {
     manifest: AnyManifest,
     conv: ConversationId,
     commit: Option<&'a Commit<'a>>,
-    publication: Option<&'a RawReceiveClaims>,
+    publication: Option<RawReceiveClaims>,
 }
 
 impl<'a> NodeRawReceiveStoreWithManifest<'a> {
@@ -508,15 +531,12 @@ impl<'a> NodeRawReceiveStoreWithManifest<'a> {
         self
     }
 
-    pub(in crate::node) fn with_publication_guard(mut self, claims: &'a RawReceiveClaims) -> Self {
-        self.publication = Some(claims);
+    pub(in crate::node) fn with_publication_guard(mut self, claims: &RawReceiveClaims) -> Self {
+        self.publication = Some(claims.clone());
         self
     }
 
-    pub(in crate::node) fn claim<'store>(
-        &'store self,
-        claims: &'store RawReceiveClaims,
-    ) -> Option<RawReceiveTurn<'store>> {
+    pub(in crate::node) fn claim(&self, claims: &RawReceiveClaims) -> Option<RawReceiveTurn> {
         RawReceiveTurn::try_acquire(claims, &self.inner, self.conv)
     }
 }
@@ -554,9 +574,7 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest<'_> {
         match self.commit {
             Some(commit) => commit(&self.inner, conv),
             None => {
-                let active = self
-                    .publication
-                    .map(|claims| claims.lock().expect("direct receive claims lock"));
+                let active = self.publication.as_ref().map(RawReceiveClaims::active);
                 if active
                     .as_ref()
                     .is_some_and(|claims| claims.get(&conv) != Some(&RawReceiveClaim::Receiving))

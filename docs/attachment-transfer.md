@@ -83,9 +83,10 @@ concurrently. Once per active pass, a newly queued, authorized small file can
 take a slot from one bulk job. A coalesced demand wake captures an upper ticket
 bound and inspects that snapshot in ascending, bounded pages. The scheduler
 yields between pages and advances the cursor only past work it has inspected.
-The displaced job retains its durable ticket and resume state. The desktop
-runtime drives file jobs independently so a native storage wait stays with its
-file.
+The displaced job retains its durable ticket and resume state. Once its worker
+has retired, the same pass can admit it again behind the promoted file without
+waiting for the other bulk job to finish. The desktop runtime drives file jobs
+independently so a native storage wait stays with its file.
 
 | Source | Encrypted | PlainTcp |
 | --- | --- | --- |
@@ -128,17 +129,25 @@ digest and syncs the data and proof before advancing the shared bitmap. A failed
 lane releases unfinished work for another eligible source. One owner checks the
 whole-file SHA-256 and publishes the result before acknowledging completion. If final
 verification finds checkpoint damage, intact signed ranges can retain their progress.
+Parallel receivers dispatch proof writes, file sync and bitmap persistence
+to blocking workers. While one lane waits on a checkpoint, another can read and
+verify disjoint ranges. Bitmap publication stays serialized. A cancelled receiver
+retains its local claim and runtime access until outstanding writes retire.
 If export later detects corruption in a published cache, revalidate the cache,
 persist download demand and discard the damaged copy. A destination write
 failure preserves valid retained bytes. Compatible participant links also
 report durable checkpoints and a bounded final verification phase. Older
 peers use the original request and completion frames.
 Active PlainTcp transfers use bounded control writes and reads, native payload
-operations and checkpoint waits. New ranges and advancing checkpoints keep a
-source eligible to continue through a slow link. Repeating an already served range does not renew
-the wait. The whole-file scan and final receipt have their own deadline. Legacy
-peers can begin verification without a distinct signal, so the source allows
-a possible final reply after serving new data. Initial best-effort delivery and
+operations and checkpoint waits. A source waiting for more work uses the
+control idle budget. While the receiver waits for ranges owned by other
+sources, advancing durable checkpoints can renew a bounded wait. Repeated
+ranges and checkpoints leave the current deadline in place. The final phase
+allows time for the whole-file scan, publication and delivery of the receipt.
+For older peers, an ordered request reaching EOF or a complete set of ranges
+sent on one connection is a verification hint. If
+the source closes while the receiver finishes a resumed file, the next
+exchange can confirm the published result. Initial best-effort delivery and
 group relay work retain explicit scheduler turns and can resume from durable
 ranges. Native range operations keep their per-operation ceilings to bound
 policy admission and cancellation. A synchronous filesystem call may delay
