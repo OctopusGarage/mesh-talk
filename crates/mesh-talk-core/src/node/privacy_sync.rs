@@ -71,6 +71,83 @@ struct PreparedViewsRetirement {
 }
 
 impl GuardedSyncStore<'_> {
+    /// Commit one ordered window from an authenticated attachment exchange.
+    /// Special admission paths retain their per-event checks and side effects.
+    pub(in crate::node) fn try_ingest_file_window(
+        &mut self,
+        events: &[Event],
+    ) -> Result<bool, LogError> {
+        use super::attachment_consent::ReceiveDecision;
+        use crate::eventlog::repository::STAGING_BATCH;
+
+        let Some(first) = events.first() else {
+            return Ok(false);
+        };
+        let file = first.conversation_id;
+        let author = first.author;
+        if !(2..=STAGING_BATCH).contains(&events.len())
+            || self.denied
+            || self.track_reception
+                && !self.received_work.contains(&file)
+                && self.received_work.len() >= 2
+            || *author.ed25519_pub() == self.node.identity.public().ed25519_pub
+            || events.iter().any(|event| {
+                event.kind != EventKind::Message
+                    || event.conversation_id != file
+                    || event.author != author
+            })
+            || events.windows(2).any(|pair| {
+                pair[0].seq.checked_add(1) != Some(pair[1].seq)
+                    || pair[1].parents.as_slice() != [pair[0].id]
+            })
+        {
+            return Ok(false);
+        }
+
+        let node = self.node;
+        let manifest = node.files.lock().expect("files lock").manifest(file)?;
+        if !manifest.is_some_and(|manifest| {
+            manifest.transfer_mode().is_encrypted()
+                && manifest.protection().is_none()
+                && manifest.kind() == Some(crate::file::FileKind::File)
+        }) {
+            return Ok(false);
+        }
+        if node.attachment_consent_status(file)? != Some(ReceiveDecision::Accepted)
+            || !node.attachment_chunk_author_allowed(file, author.ed25519_pub())?
+        {
+            return Err(LogError::AdmissionRejected(
+                "attachment awaiting recipient approval".into(),
+            ));
+        }
+
+        let privacy = node.privacy.state.read().expect("privacy lock");
+        if privacy
+            .as_ref()
+            .is_some_and(|state| state.policy.snapshot().invisible)
+        {
+            return Ok(false);
+        }
+        let log = node.log.lock().expect("log lock");
+        if log
+            .version_vector(&file)?
+            .keys()
+            .any(|current| *current != author)
+        {
+            return Err(LogError::AdmissionRejected(
+                "attachment chunk stream already belongs to another sender".into(),
+            ));
+        }
+        // The repository checks every signature and parent in the same SQL
+        // transaction and syncs the pack before publishing its indexed frontier.
+        log.repository()?.append_file_chunks(events)?;
+        if self.track_reception {
+            self.received_work.insert(file);
+            self.received_notify.notify_one();
+        }
+        Ok(true)
+    }
+
     /// Reception work is published by accepted payload owners, not by queries.
     pub(in crate::node) fn track_reception(&mut self) {
         self.track_reception = true;

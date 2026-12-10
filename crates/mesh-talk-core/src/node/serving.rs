@@ -3,7 +3,7 @@
 use super::*;
 use crate::discovery::roster::PeerRecord;
 use crate::eventlog::LogError;
-use crate::eventlog::event::{Author, ConversationId, EventId, EventKind};
+use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::node::conversation::account_conversation_id;
 use crate::node::session::{
     Served, SessionError, request_legacy_turn_paged, request_range_round_paged,
@@ -33,6 +33,10 @@ struct ChunkRound {
     claims: ChunkClaims,
     pending: PendingChunks,
 }
+
+const SIGNED_PULL_SINGLE_SOURCE_WINDOW: u32 = 32;
+const SIGNED_PULL_MULTI_SOURCE_WINDOW: u32 = 4;
+const SIGNED_PULL_FLUSH_AFTER: Duration = Duration::from_millis(200);
 
 struct ChunkClaim<'a> {
     claims: &'a ChunkClaims,
@@ -2105,7 +2109,7 @@ impl Node {
     >(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
-        store: &std::sync::Mutex<impl crate::eventlog::sync::network::NetworkSyncStore>,
+        store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
         file: ConversationId,
         author: Option<Author>,
         lane: (u32, u32, u32, &ChunkRound),
@@ -2124,7 +2128,15 @@ impl Node {
         }
         let (base, source, source_count, round) = lane;
         let claims = &round.claims;
-        let count = progress.total.saturating_sub(base).min(source_count * 4);
+        let window = if source_count == 1 {
+            SIGNED_PULL_SINGLE_SOURCE_WINDOW
+        } else {
+            SIGNED_PULL_MULTI_SOURCE_WINDOW
+        };
+        let count = progress
+            .total
+            .saturating_sub(base)
+            .min((source_count * window).min(32));
         if count == 0 {
             return Ok(false);
         }
@@ -2136,9 +2148,9 @@ impl Node {
         };
         let preferred = (source..count).step_by(source_count as usize);
         let alternatives = (0..count).filter(|offset| offset % source_count != source);
-        let mut requested = Vec::with_capacity(4);
+        let mut requested = Vec::with_capacity(window as usize);
         for offset in preferred.chain(alternatives) {
-            if requested.len() == 4 {
+            if requested.len() == window as usize {
                 break;
             }
             if !availability[offset as usize] {
@@ -2183,14 +2195,84 @@ impl Node {
         for claim in &requested {
             super::session::send_signed_chunk_request(channel, file, author, claim.key.1).await?;
         }
-        for claim in requested {
-            let index = claim.key.1;
-            let pending_key = (index, *author.ed25519_pub());
-            let Some(event) =
-                super::session::read_signed_chunk_response(channel, file, author, index).await?
-            else {
-                continue;
+        let peer = channel.peer_identity().clone();
+        let batch = crate::eventlog::repository::STAGING_BATCH;
+        let mut buffered = Vec::with_capacity(batch);
+        let mut flush_at = None;
+        for claim in &requested {
+            let mut read = std::pin::pin!(super::session::read_signed_chunk_response(
+                channel,
+                file,
+                author,
+                claim.key.1,
+            ));
+            let response = if let Some(deadline) = flush_at {
+                match tokio::time::timeout_at(deadline, read.as_mut()).await {
+                    Ok(response) => response,
+                    Err(_) => {
+                        // A slow or interrupted peer must leave a usable prefix.
+                        // Retain the partially read frame while syncing this window.
+                        self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+                        flush_at = None;
+                        read.await
+                    }
+                }
+            } else {
+                read.await
             };
+            let event = match response {
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+                    return Err(error);
+                }
+            };
+            buffered.push(event);
+            if buffered.len() == batch {
+                self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+                flush_at = None;
+            } else if flush_at.is_none() {
+                flush_at = Some(tokio::time::Instant::now() + SIGNED_PULL_FLUSH_AFTER);
+            }
+        }
+        self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+        self.retry_round_file_chunks(file, round)?;
+        self.file_progress(file)
+            .map(|current| current.is_some_and(|current| current.done > progress.done))
+            .map_err(|_| SessionError::UnexpectedMessage)
+    }
+
+    fn commit_signed_file_window(
+        &self,
+        store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
+        file: ConversationId,
+        round: &ChunkRound,
+        peer: &crate::identity::device::PublicIdentity,
+        events: &mut Vec<Event>,
+    ) -> Result<(), SessionError> {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        if events.is_empty() {
+            return Ok(());
+        }
+        let batched = store
+            .lock()
+            .expect("sync store lock")
+            .try_ingest_file_window(events);
+        match batched {
+            Ok(true) => {
+                events.clear();
+                return self.retry_round_file_chunks(file, round);
+            }
+            Ok(false) => {}
+            // A bad or out-of-order record must not discard its valid neighbors.
+            Err(error) if error.is_peer_rejection() => {}
+            Err(error) => return Err(error.into()),
+        }
+        for event in events.drain(..) {
+            let author = event.author;
+            let index = (event.seq - 1) as u32;
+            let pending_key = (index, *author.ed25519_pub());
             if !matches!(
                 self.attachment_consent_status(file)?,
                 Some(super::attachment_consent::ReceiveDecision::Accepted)
@@ -2211,7 +2293,7 @@ impl Node {
                     .pending
                     .lock()
                     .expect("pending chunk lock")
-                    .insert(pending_key, (channel.peer_identity().clone(), event));
+                    .insert(pending_key, (peer.clone(), event));
                 continue;
             }
             let admission = store.lock().expect("sync store lock").ingest(event.clone());
@@ -2226,16 +2308,13 @@ impl Node {
                         .pending
                         .lock()
                         .expect("pending chunk lock")
-                        .insert(pending_key, (channel.peer_identity().clone(), event));
+                        .insert(pending_key, (peer.clone(), event));
                 }
                 Err(error) if error.is_peer_rejection() => {}
                 Err(error) => return Err(error.into()),
             }
         }
-        self.retry_round_file_chunks(file, round)?;
-        self.file_progress(file)
-            .map(|current| current.is_some_and(|current| current.done > progress.done))
-            .map_err(|_| SessionError::UnexpectedMessage)
+        Ok(())
     }
 
     fn retry_round_file_chunks(
@@ -4089,6 +4168,105 @@ mod post_office_drain_schedule_tests {
 mod file_recovery_tests {
     use crate::discovery::Announce;
     use crate::identity::{account::Account, device::DeviceIdentity};
+
+    #[tokio::test]
+    async fn encrypted_signed_pull_commits_a_window_in_one_transaction() {
+        use super::{ChunkRound, TcpListener};
+        use crate::eventlog::{Author, sync::network::NetworkSyncStore};
+        use crate::file::{CHUNK_SIZE, FileKind};
+        use crate::node::{session, test_support::node_with_files};
+
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let ap = Announce::new_with_account(&alice, &alice_account, "Alice", address.port());
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
+        let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        b.set_attachment_global_auto(true).unwrap();
+        let path = source.path().join("source.bin");
+        let payload = vec![0x53; 9 * CHUNK_SIZE];
+        std::fs::write(&path, &payload).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        let author = Author::from_ed25519(ap.public().ed25519_pub);
+        let server = tokio::spawn(a.run_accept_loop(listener));
+        let mut channel = b.privacy_sync_dial(address, &ap.public()).await.unwrap();
+        let store = b.sync_store(channel.peer_identity());
+        let first = session::request_signed_chunk(&mut channel, file, author, 0)
+            .await
+            .unwrap()
+            .unwrap();
+        store.lock().unwrap().ingest(first).unwrap();
+        let database = b.storage.database();
+        database
+            .transaction(|connection| {
+                connection.execute_batch(
+                    "CREATE TEMP TRIGGER reject_third_chunk BEFORE INSERT ON retained_events
+                 WHEN NEW.seq=x'0000000000000003'
+                 BEGIN SELECT RAISE(ABORT,'injected chunk index failure'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let failed = b
+            .try_pull_signed_file_chunk(
+                &mut channel,
+                &store,
+                file,
+                Some(author),
+                (1, 0, 1, &ChunkRound::default()),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &failed,
+                session::SessionError::Store(crate::eventlog::LogError::Database(error))
+                    if matches!(error.downcast_ref::<rusqlite::Error>(),
+                        Some(rusqlite::Error::SqliteFailure(error, _))
+                            if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER)
+            ),
+            "expected the injected SQL trigger failure: {failed:?}"
+        );
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+        database
+            .transaction(|connection| {
+                connection.execute_batch("DROP TRIGGER reject_third_chunk")?;
+                Ok(())
+            })
+            .unwrap();
+        let commits = b.storage.database().successful_write_commits();
+        assert!(
+            b.try_pull_signed_file_chunk(
+                &mut channel,
+                &store,
+                file,
+                Some(author),
+                (1, 0, 1, &ChunkRound::default()),
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 9);
+        assert_eq!(b.storage.database().successful_write_commits() - commits, 1);
+        let export = target.path().join("export.bin");
+        b.save_file(file, &export).unwrap();
+        assert_eq!(std::fs::read(export).unwrap(), payload);
+        server.abort();
+    }
 
     #[tokio::test]
     async fn attachment_recovery_scans_file_scopes_once_for_multiple_peers() {

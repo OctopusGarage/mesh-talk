@@ -658,6 +658,21 @@ preallocated part file. Those views remove the application staging buffer and
 separate file write, while the socket receive still copies into the mapped
 pages. Native kernel and filesystem behavior can also copy internally.
 
+For ordinary TCP, Linux `splice` keeps the payload in kernel space, and its
+[pipe-to-file implementation](https://docs.kernel.org/filesystems/splice.html#c.iter_file_splice_write)
+can move or copy pages. The macOS [XNU receive path](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_socket.c#L3456-L3458)
+copies socket data into the supplied view. Windows overlapped receive can
+[avoid an intermediate copy when buffers are posted before data arrives](https://learn.microsoft.com/en-us/windows/win32/winsock/overlapped-i-o-and-event-objects-2).
+Bytes already buffered by the transport still require a copy.
+[Winsock Registered I/O](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_rioreceive)
+receives into registered memory and gives no TCP-to-file zero-copy guarantee.
+Retain bounded file mappings for the Windows and macOS TCP receive path.
+
+For ordinary encrypted attachment pulls, amortize storage sync and round trips
+within the existing signed-chunk format. Keep the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
+with the native attachment repository and retain per-event admission for
+transfers that need special visibility or media checks.
+
 The receiver keeps one mapping per active lane, covering at most 4 MiB
 plus one chunk at a window boundary. Linux also holds one pipe per lane.
 Each receive verifies authenticated chunk digests from the file-backed pages,

@@ -69,6 +69,15 @@ can retain at most seven later frames until disconnect. Large sender staging
 Sender staging commits the first chunk immediately and batches up to eight
 subsequent chunks per data sync and index commit. Verify a failed batch
 leaves the prior committed prefix readable and retries without duplicating bytes.
+The signed-chunk pull can request up to 32 frames from one source in a turn.
+For ordinary encrypted attachments, admit contiguous original-author records
+in native pack transactions of up to eight events. Check each event's signature
+and lineage and sync the pack before committing the corresponding index rows.
+Flush received records if the peer stalls past the active window's 200 ms
+deadline or closes mid-window. The deadline exists only with buffered records.
+Restricted and out-of-order recovery retains per-event admission. The loopback
+test `encrypted_signed_pull_commits_a_window_in_one_transaction` exercises
+single-transaction reception, SQL rollback and retry with the same file.
 The profile database stores the signed event metadata and extent offset. Check
 both send and receive with `measure_direct_file_transfer_phases`. In the
 repository regression, 24 MiB of ciphertext must use less than 1% of its size
