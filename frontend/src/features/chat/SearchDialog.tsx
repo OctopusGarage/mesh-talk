@@ -260,7 +260,7 @@ export function SearchDialog() {
         </Button>
       </DialogTrigger>
       <DialogContent
-        className="flex max-w-lg flex-col overflow-hidden"
+        className="flex max-w-lg flex-col overflow-clip"
         data-testid="search-dialog"
       >
         <DialogHeader>

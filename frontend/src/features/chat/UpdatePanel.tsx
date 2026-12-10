@@ -1,3 +1,4 @@
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { useEffect } from "react";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
@@ -18,6 +19,7 @@ function readableSize(bytes: number): string {
 }
 
 export function UpdatePanel() {
+  const appName = useAppDisplayName();
   const { t } = useTranslation();
   const {
     phase,
@@ -189,6 +191,7 @@ export function UpdatePanel() {
                           installKey === "windows"
                             ? "about.updates.automaticWindowsHelp"
                             : "about.updates.automaticHelp",
+                          { appName },
                         )
                       : release.package_name}
                     {release.package_size
@@ -243,6 +246,7 @@ export function UpdatePanel() {
                         phase === "restarting"
                           ? "about.updates.restarting"
                           : "about.updates.installing",
+                        { appName },
                       )}
                     </p>
                   ) : download ? (

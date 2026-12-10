@@ -195,6 +195,17 @@ test("layout changes preserve the latest edge and the mid-history reading positi
   await log.hover();
   await page.mouse.wheel(0, -2200);
   await expect(page.getByTestId("jump-to-latest")).toBeVisible();
+  const hasVisibleHistoryRow = () =>
+    log.evaluate((el) => {
+      const bounds = el.getBoundingClientRect();
+      return [...el.querySelectorAll<HTMLElement>("[data-message-id]")].some(
+        (row) => {
+          const rect = row.getBoundingClientRect();
+          return rect.bottom > bounds.top && rect.top < bounds.bottom;
+        },
+      );
+    });
+  await expect.poll(hasVisibleHistoryRow).toBe(true);
   const anchor = await log.evaluate((el) => {
     const bounds = el.getBoundingClientRect();
     const row = [...el.querySelectorAll<HTMLElement>("[data-message-id]")].find(

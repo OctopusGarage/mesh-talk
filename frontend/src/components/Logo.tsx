@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { useAppBrand } from "@/lib/appIconTheme";
+import { useAppBrand, useAppDisplayName } from "@/lib/appIconTheme";
 import { cn } from "@/lib/utils";
 
 /**
@@ -20,15 +20,12 @@ export interface LogoProps {
   title?: string;
 }
 
-export function Logo({
-  size = 40,
-  tile = false,
-  className,
-  title = "Mesh-Talk",
-}: LogoProps) {
+export function Logo({ size = 40, tile = false, className, title }: LogoProps) {
   // Unique gradient ids so multiple <Logo>s on a page don't collide.
   const uid = useId().replace(/:/g, "");
   const brand = useAppBrand((state) => state.png);
+  const displayName = useAppDisplayName();
+  const label = title ?? displayName;
   const trace = `mt-trace-${uid}`;
   const glow = `mt-glow-${uid}`;
 
@@ -36,7 +33,7 @@ export function Logo({
     return (
       <img
         src={`data:image/png;base64,${brand}`}
-        alt={title}
+        alt={label}
         width={size}
         height={size}
         className={cn("shrink-0 object-contain", className)}
@@ -50,10 +47,10 @@ export function Logo({
       width={size}
       height={size}
       role="img"
-      aria-label={title}
+      aria-label={label}
       className={cn("shrink-0", className)}
     >
-      <title>{title}</title>
+      <title>{label}</title>
       <defs>
         <linearGradient id={trace} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#34D399" />

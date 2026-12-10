@@ -77,8 +77,9 @@ impl DiscoveryVisibility {
     }
 
     /// Own the visibility lease and its I/O together so a stalled UDP socket
-    /// cannot postpone a privacy change indefinitely. The future is only polled
-    /// after admission, and cancellation drops it before releasing the lease.
+    /// cannot postpone a privacy change indefinitely. Lock wait belongs to the
+    /// caller's lifecycle, while the future is polled only after admission under
+    /// the bounded deadline, and cancellation drops it before releasing the lease.
     pub(crate) async fn with_routed_send<T>(
         &self,
         send: impl Future<Output = io::Result<T>>,
@@ -91,17 +92,14 @@ impl DiscoveryVisibility {
         routed: bool,
         send: impl Future<Output = io::Result<T>>,
     ) -> io::Result<Option<T>> {
-        tokio::time::timeout(SEND_TIMEOUT, async {
-            let public = self.public.read().await;
-            if !*public || (routed && self.physical_lan_only()) {
-                return Ok(None);
-            }
-            let result = send.await;
-            drop(public);
-            result.map(Some)
-        })
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "discovery send timed out"))?
+        let public = self.public.read().await;
+        if !*public || (routed && self.physical_lan_only()) {
+            return Ok(None);
+        }
+        tokio::time::timeout(SEND_TIMEOUT, send)
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "discovery send timed out"))?
+            .map(Some)
     }
 
     pub async fn routed_allowed(&self) -> bool {
@@ -211,25 +209,26 @@ mod tests {
     use super::*;
 
     #[tokio::test(start_paused = true)]
-    async fn liveness_announce_wait_is_bounded_and_cannot_publish_after_cancellation() {
-        let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let visibility = DiscoveryVisibility::default();
+    async fn visibility_lock_wait_does_not_consume_the_send_deadline() {
+        let visibility = Arc::new(DiscoveryVisibility::default());
+        // The writer holds the visibility guard while the send queues. Lock
+        // wait belongs to the caller, so it must not spend the send deadline.
         let policy = visibility.public.write().await;
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            visibility.send_announce(&sender, b"identity", receiver.local_addr().unwrap()),
-        )
-        .await;
+        let sender_visibility = Arc::clone(&visibility);
+        let send = tokio::spawn(async move {
+            sender_visibility
+                .with_routed_send(std::future::pending::<io::Result<()>>())
+                .await
+        });
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         assert!(
-            matches!(result, Ok(Err(ref error)) if error.kind() == io::ErrorKind::TimedOut),
-            "announcement did not own a bounded send deadline: {result:?}"
+            !send.is_finished(),
+            "the send must wait for the existing policy writer"
         );
         drop(policy);
-        tokio::task::yield_now().await;
-        let mut bytes = [0; 64];
         assert!(
-            matches!(receiver.try_recv(&mut bytes), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+            matches!(send.await.unwrap(), Err(error) if error.kind() == io::ErrorKind::TimedOut),
+            "the send deadline must begin only after admission"
         );
     }
 
@@ -352,18 +351,25 @@ mod tests {
     async fn disabling_waits_for_active_send_guards_then_blocks_future_sends() {
         let visibility = DiscoveryVisibility::default();
         let in_flight_send = visibility.public.read().await;
+        let stalled = visibility.with_routed_send(std::future::pending::<io::Result<()>>());
+        tokio::pin!(stalled);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), &mut stalled)
+                .await
+                .is_err()
+        );
+        drop(in_flight_send);
         let disable = visibility.set_public(false);
         tokio::pin!(disable);
         assert!(
             tokio::time::timeout(std::time::Duration::from_millis(50), &mut disable)
                 .await
                 .is_err(),
-            "disable must wait for the active send guard"
+            "disable must wait for the active send and its I/O guard"
         );
-        drop(in_flight_send);
-        tokio::time::timeout(std::time::Duration::from_secs(2), &mut disable)
-            .await
-            .unwrap();
+        let (sent, ()) = tokio::join!(&mut stalled, &mut disable);
+        assert!(matches!(sent, Err(error) if error.kind() == io::ErrorKind::TimedOut));
+        assert!(!visibility.is_public().await);
         let receiver = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let sender = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         assert!(

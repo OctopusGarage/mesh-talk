@@ -52,6 +52,25 @@ pub fn set_unread_count<R: tauri::Runtime>(app: &AppHandle<R>, count: u32) {
     }
 }
 
+/// Tauri's native app submenu starts with the standard About panel. Keep its
+/// label and siblings, but dispatch the same action as the tray's About item.
+#[cfg(target_os = "macos")]
+pub(crate) fn application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    if let Some(submenu) = menu.items()?.first().and_then(|item| item.as_submenu())
+        && let Some(about) = submenu
+            .items()?
+            .first()
+            .and_then(|item| item.as_predefined_menuitem())
+    {
+        let label = about.text()?;
+        let action = MenuItem::with_id(app, MENU_ABOUT, label, true, None::<&str>)?;
+        submenu.remove(about)?;
+        submenu.prepend(&action)?;
+    }
+    Ok(menu)
+}
+
 /// Create the main tray icon and its native, keyboard-accessible menu.
 pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, MENU_SHOW, "Open Mesh-Talk", true, None::<&str>)?;

@@ -98,6 +98,7 @@ export function useConversationViewport(
       string,
       {
         id: string;
+        index: number | null;
         offset: number;
         viewportTop: number;
         viewportHeight: number;
@@ -190,8 +191,14 @@ export function useConversationViewport(
       });
       if (captureAnchor && visible[0] && !isAtBottom(scroller)) {
         pendingUserAnchor.current = false;
+        const itemIndex =
+          visible[0].closest<HTMLElement>("[data-index]")?.dataset.index;
         anchors.current.set(key, {
           id: visible[0].dataset.messageId!,
+          index:
+            itemIndex !== undefined && Number.isInteger(Number(itemIndex))
+              ? Number(itemIndex)
+              : null,
           offset: visible[0].getBoundingClientRect().top - bounds.top,
           viewportTop: bounds.top,
           viewportHeight: bounds.bottom - bounds.top,
@@ -517,16 +524,38 @@ export function useConversationViewport(
   return {
     isScrolling: isScrolling || userGestureActive,
     onScrollingChange(scrolling: boolean) {
+      const scroller = scrollerRef.current;
       // A delayed stop notification may follow a virtualizer correction.
       // Preserve the reader's anchor instead of adopting the shifted layout.
       if (
         !scrolling &&
+        scroller &&
         anchors.current.has(key) &&
         !pendingScrollIntent.current
       ) {
+        const preserveWheelDirection =
+          performance.now() < userInteractionUntil.current;
         userInteractionUntil.current = 0;
         stationaryMediaAnchor.current = true;
-        restoreVisibleAnchor();
+        const anchor = anchors.current.get(key);
+        const row =
+          anchor &&
+          [...scroller.querySelectorAll<HTMLElement>("[data-message-id]")].find(
+            (candidate) => candidate.dataset.messageId === anchor.id,
+          );
+        const itemIndex =
+          row?.closest<HTMLElement>("[data-index]")?.dataset.index;
+        const anchorIndexChanged =
+          anchor?.index !== null &&
+          anchor?.index !== undefined &&
+          itemIndex !== undefined &&
+          Number.isInteger(Number(itemIndex)) &&
+          Number(itemIndex) !== anchor?.index;
+        restoreVisibleAnchor(
+          anchorIndexChanged || !preserveWheelDirection
+            ? 0
+            : wheelDirection.current,
+        );
         measureRows();
       }
       setIsScrolling(scrolling);

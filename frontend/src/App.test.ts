@@ -20,15 +20,42 @@ const probes = vi.hoisted(() => ({
     wallpaper: string | null;
   }>,
   invoke: vi.fn(),
+  listenHandlers: [] as Array<(event: { payload: string }) => void>,
+  listenResult: null as Promise<() => void> | null,
+  listenUnlisten: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: probes.invoke,
   isTauri: () => false,
 }));
 vi.mock("@tauri-apps/api/event", () => ({
-  listen: vi.fn(async () => () => {}),
+  listen: vi.fn(
+    (event: string, handler: (event: { payload: string }) => void) => {
+      if (event === "tray-navigate") probes.listenHandlers.push(handler);
+      return probes.listenResult ?? Promise.resolve(probes.listenUnlisten);
+    },
+  ),
 }));
 vi.mock("@/features/chat/ChatApp", () => ({ ChatApp: () => null }));
+vi.mock("@/features/chat/AboutDialog", () => ({
+  AboutDialog: ({
+    open,
+    onOpenChange,
+  }: {
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+  }) =>
+    open
+      ? createElement(
+          "button",
+          {
+            "data-testid": "entry-about-dialog",
+            onClick: () => onOpenChange?.(false),
+          },
+          "About",
+        )
+      : null,
+}));
 vi.mock("@/features/auth/LoginScreen", () => ({ LoginScreen: () => null }));
 vi.mock("@/features/auth/SensitiveVerificationDialog", () => ({
   SensitiveVerificationDialog: () => null,
@@ -72,6 +99,7 @@ vi.mock("@/lib/initialPresentation", async (original) => {
   };
 });
 import App from "./App";
+import { useAppBrand } from "@/lib/appIconTheme";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { usePacks } from "@/store/packs";
@@ -87,8 +115,12 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
   probes.tasks = [];
+  probes.listenHandlers = [];
+  probes.listenResult = null;
+  probes.listenUnlisten.mockClear();
   probes.invoke.mockReset();
   probes.invoke.mockResolvedValue(null);
+  useAppBrand.setState({ text: null, png: null, imageWait: null });
   useAuth.setState({
     user: { id: "alice", username: "alice", display_name: "Alice" },
     generation: 7,
@@ -173,6 +205,7 @@ afterEach(async () => {
     await Promise.all(probes.tasks.map((task) => task.pending));
   });
   host.remove();
+  useAppBrand.setState({ text: null, png: null, imageWait: null });
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -248,6 +281,48 @@ it("App acknowledges the current presentation only after both real task phases s
     await task.pending;
   });
   expect(acknowledgements()).toHaveLength(1);
+});
+
+it("updates the window title, handles entry-screen About navigation, and reflects brand text when locked", async () => {
+  await act(async () => {
+    useAuth.setState({ user: null });
+    useAppBrand.setState({ text: "Ball Talk" });
+  });
+  expect(document.title).toBe("Ball Talk");
+  expect(probes.listenHandlers.length).toBeGreaterThan(0);
+  const emitTray = (payload: string) =>
+    act(async () => {
+      for (const handler of probes.listenHandlers) handler({ payload });
+    });
+  await emitTray("other");
+  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
+  await emitTray("about");
+  expect(
+    host.querySelector('[data-testid="entry-about-dialog"]'),
+  ).not.toBeNull();
+  await emitTray("help");
+  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
+
+  await act(async () => {
+    useAuth.setState({
+      user: { id: "alice", username: "alice", display_name: "Alice" },
+    });
+    useAppLock.setState({ locked: true });
+  });
+  expect(
+    host.querySelector('[data-testid="lock-screen"]')?.textContent,
+  ).toContain("Ball Talk is locked");
+  await emitTray("about");
+  expect(
+    host.querySelector('[data-testid="entry-about-dialog"]'),
+  ).not.toBeNull();
+
+  await act(async () => useAppBrand.setState({ text: null }));
+  expect(document.title).toBe("Mesh-Talk");
+  await act(async () => root.unmount());
+  mounted = false;
+  await emitTray("about");
+  expect(probes.listenUnlisten).toHaveBeenCalled();
 });
 
 it("App retires the actual effect on unmount before the held task completes", async () => {
@@ -339,4 +414,46 @@ it("holds native presentation until the matching device profile restores its sel
     await current.pending;
   });
   expect(acknowledgements()).toHaveLength(1);
+});
+
+it("updates the window title, handles entry-screen About navigation, and reflects brand text when locked", async () => {
+  await act(async () => {
+    useAuth.setState({ user: null });
+    useAppBrand.setState({ text: "Ball Talk" });
+  });
+  expect(document.title).toBe("Ball Talk");
+  expect(probes.listenHandlers.length).toBeGreaterThan(0);
+  const emitTray = (payload: string) =>
+    act(async () => {
+      for (const handler of probes.listenHandlers) handler({ payload });
+    });
+  await emitTray("other");
+  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
+  await emitTray("about");
+  expect(
+    host.querySelector('[data-testid="entry-about-dialog"]'),
+  ).not.toBeNull();
+  await emitTray("help");
+  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
+
+  await act(async () => {
+    useAuth.setState({
+      user: { id: "alice", username: "alice", display_name: "Alice" },
+    });
+    useAppLock.setState({ locked: true });
+  });
+  expect(
+    host.querySelector('[data-testid="lock-screen"]')?.textContent,
+  ).toContain("Ball Talk is locked");
+  await emitTray("about");
+  expect(
+    host.querySelector('[data-testid="entry-about-dialog"]'),
+  ).not.toBeNull();
+
+  await act(async () => useAppBrand.setState({ text: null }));
+  expect(document.title).toBe("Mesh-Talk");
+  await act(async () => root.unmount());
+  mounted = false;
+  await emitTray("about");
+  expect(probes.listenUnlisten).toHaveBeenCalled();
 });

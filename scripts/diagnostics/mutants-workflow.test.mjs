@@ -25,6 +25,7 @@ test("deep selection precedes native work and dynamically admits every bounded c
   assert.match(workflow, /needs.plan.outputs.selected != '0'/u);
   assert.match(workflow, /needs: \[plan, baseline\]/u);
   assert.match(workflow, /if: github.event_name == 'schedule' \|\| github.event_name == 'workflow_dispatch'/u);
+  assert.match(workflow, /cron: ['"]17 4 \* \* \*['"]/u, "daily mutation assurance should avoid GitHub's busy start-of-hour scheduling window");
   assert.doesNotMatch(workflow, /MUTATION_WORKERS: ['"]4['"]|worker: \[0, 1, 2, 3\]/u);
 });
 

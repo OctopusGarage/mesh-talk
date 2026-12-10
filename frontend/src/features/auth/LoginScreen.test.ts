@@ -4,9 +4,10 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import i18n, { SUPPORTED_LANGUAGES } from "@/lib/i18n";
+import { useAppBrand } from "@/lib/appIconTheme";
 import { LoginScreen } from "./LoginScreen";
 
-const { authState } = vi.hoisted(() => ({
+const { authState, trayListen } = vi.hoisted(() => ({
   authState: {
     savedLoginPrompt: null as null | "retry" | "code",
     tryAutoLogin: vi.fn(),
@@ -16,9 +17,22 @@ const { authState } = vi.hoisted(() => ({
     loading: false,
     error: null as string | null,
   },
+  trayListen: {
+    handlers: [] as Array<(event: { payload: string }) => void>,
+    unlisten: vi.fn(),
+    pending: null as Promise<() => void> | null,
+  },
 }));
 
 vi.mock("@/store/auth", () => ({ useAuth: () => authState }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(
+    (event: string, handler: (event: { payload: string }) => void) => {
+      if (event === "tray-navigate") trayListen.handlers.push(handler);
+      return trayListen.pending ?? Promise.resolve(trayListen.unlisten);
+    },
+  ),
+}));
 vi.mock("@/lib/api", () => ({
   settings: {
     get: vi.fn().mockResolvedValue({ stay_signed_in: true }),
@@ -26,7 +40,10 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("./RestoreBackup", () => ({ RestoreBackup: () => null }));
-vi.mock("@/features/help/HelpDialog", () => ({ HelpDialog: () => null }));
+vi.mock("@/features/help/HelpDialog", () => ({
+  HelpDialog: ({ open }: { open?: boolean }) =>
+    open ? createElement("div", { "data-testid": "login-help-dialog" }) : null,
+}));
 
 function alertText() {
   const html = renderToStaticMarkup(createElement(LoginScreen));
@@ -36,6 +53,10 @@ function alertText() {
 afterEach(async () => {
   authState.error = null;
   authState.savedLoginPrompt = null;
+  trayListen.handlers = [];
+  trayListen.pending = null;
+  trayListen.unlisten.mockClear();
+  useAppBrand.setState({ text: null, png: null, imageWait: null });
   vi.clearAllMocks();
   await i18n.changeLanguage("en");
 });
@@ -178,3 +199,54 @@ it.each(["code", "retry"] as const)(
     }
   },
 );
+
+it("responds to tray help/about navigation, reflects brand text, and retires late listeners", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      useAppBrand.setState({ text: "Ball Talk" });
+      root.render(createElement(LoginScreen));
+    });
+    expect(host.querySelector("h1")?.textContent).toBe("Ball Talk");
+    const emitTray = (payload: string) =>
+      act(async () => {
+        for (const handler of trayListen.handlers) handler({ payload });
+      });
+    await emitTray("other");
+    expect(host.querySelector('[data-testid="login-help-dialog"]')).toBeNull();
+    await emitTray("help");
+    expect(
+      host.querySelector('[data-testid="login-help-dialog"]'),
+    ).not.toBeNull();
+    await emitTray("about");
+    expect(host.querySelector('[data-testid="login-help-dialog"]')).toBeNull();
+    await act(async () => root.unmount());
+    expect(trayListen.unlisten).toHaveBeenCalledTimes(1);
+
+    let resolveLate!: (stop: () => void) => void;
+    trayListen.handlers = [];
+    trayListen.pending = new Promise((resolve) => {
+      resolveLate = resolve;
+    });
+    const lateStop = vi.fn();
+    const lateRoot = createRoot(host);
+    await act(async () => lateRoot.render(createElement(LoginScreen)));
+    await act(async () => lateRoot.unmount());
+    await act(async () => resolveLate(lateStop));
+    expect(lateStop).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

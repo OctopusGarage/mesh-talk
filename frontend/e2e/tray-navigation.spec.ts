@@ -26,6 +26,27 @@ for (const [action, dialog] of [
   });
 }
 
+test("About opens before sign-in and returns to the login screen", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await expect(page.getByTestId("login-help")).toBeVisible();
+  await page.evaluate(() => {
+    (
+      window as unknown as {
+        __mockEmit: (event: string, payload: unknown) => void;
+      }
+    ).__mockEmit("tray-navigate", "about");
+  });
+  const about = page.getByTestId("about-dialog");
+  await expect(
+    about.getByRole("button", { name: "Licenses and notices" }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(about).toBeHidden();
+  await expect(page.getByTestId("login-help")).toBeVisible();
+});
+
 test("an unknown tray destination does not open a dialog", async ({ page }) => {
   await enterChat(page);
   await page.evaluate(() => {

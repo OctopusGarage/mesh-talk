@@ -1190,6 +1190,7 @@
         "src/store/packs.test.ts"
       ],
       "escalation": [
+        "Exercise both marketplace shortcuts in WebKit and Chromium at desktop and narrow widths. Check the dialog header, close action, keyboard focus and visible catalog controls.",
         "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
       ]
     },
@@ -2280,6 +2281,7 @@
     {
       "id": "frontend-app-icon",
       "paths": [
+        "frontend/src/components/Logo.tsx",
         "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/useAppIconSettings.ts",
@@ -2289,6 +2291,8 @@
       ],
       "frontend": [
         "src/features/chat/settings/AppIconSettings.test.ts",
+        "src/features/chat/AboutDialog.test.ts",
+        "src/features/auth/LoginScreen.test.ts",
         "src/lib/marketplace.test.ts",
         "src/lib/pack.test.ts"
       ],
@@ -2305,6 +2309,7 @@
         "frontend/e2e/window-controls.spec.ts",
         "frontend/src/features/chat/SettingsDialog.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
+        "frontend/src/features/chat/settings/GeneralSettings.test.ts",
         "frontend/src/features/chat/settings/model.ts",
         "frontend/src/features/chat/settings/model.test.ts",
         "frontend/src/lib/settingsTranslations.test.ts",
@@ -2325,6 +2330,7 @@
         "src/features/chat/settingsDialogSession.test.ts",
         "src/lib/settingsTranslations.test.ts",
         "src/features/chat/SettingsDialog.test.ts",
+        "src/features/chat/settings/GeneralSettings.test.ts",
         "src/features/chat/settings/SettingsPage.test.ts"
       ],
       "capability": {

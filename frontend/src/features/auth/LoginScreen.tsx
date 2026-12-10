@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { Logo } from "@/components/Logo";
 import { fadeSlideUp, useMotionOK } from "@/lib/motion";
 import { settings as settingsApi } from "@/lib/api";
@@ -23,6 +24,7 @@ import { HelpDialog } from "@/features/help/HelpDialog";
  * clear sign-in form keep first run focused on the account the user is unlocking.
  */
 export function LoginScreen() {
+  const displayName = useAppDisplayName();
   const { t } = useTranslation();
   const ok = useMotionOK();
   const {
@@ -48,7 +50,8 @@ export function LoginScreen() {
     let active = true;
     let unlisten: (() => void) | undefined;
     void listen<string>("tray-navigate", ({ payload }) => {
-      if (active && payload === "help") setHelpOpen(true);
+      if (active && (payload === "help" || payload === "about"))
+        setHelpOpen(payload === "help");
     })
       .then((stop) => {
         if (active) unlisten = stop;
@@ -155,12 +158,12 @@ export function LoginScreen() {
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
             >
-              <Logo size={64} title="Mesh-Talk" />
+              <Logo size={64} />
             </motion.div>
           </div>
 
           <h1 className="font-display text-2xl font-semibold tracking-tight">
-            Mesh-Talk
+            {displayName}
           </h1>
           <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
             <ShieldCheck className="h-3.5 w-3.5 text-verified" />
