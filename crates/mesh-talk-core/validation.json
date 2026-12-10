@@ -3117,7 +3117,7 @@
             "cancelled_native_send_retires_the_channel_and_returns_capacity",
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
             "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
-            "new_small_attachment_advances_before_a_burst_and_resumes_yielded_bulk",
+            "successive_small_attachments_advance_and_resume_yielded_bulk",
             "node::raw_receive_store::tests::",
             "node::files::export_publication_tests::",
             "corrupt_plain_export_requeues_download_without_overwriting_destination",

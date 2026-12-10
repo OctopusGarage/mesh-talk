@@ -441,15 +441,17 @@ impl SecureChannel<tokio::net::TcpStream> {
         file: &std::fs::File,
         offset: u64,
         len: usize,
-    ) -> Result<&'a [u8], TransportError> {
+    ) -> Result<&'a [u8], super::plain_file::ReceiveError> {
+        use super::plain_file::ReceiveError;
         if !self.io_admitted() {
-            return Err(TransportError::AdmissionDenied);
+            return Err(ReceiveError::Channel(TransportError::AdmissionDenied));
         }
-        let bytes = receiver
-            .receive(self.stream_mut()?, file, offset, len)
-            .await?;
+        let stream = self
+            .stream_mut()
+            .map_err(|error| ReceiveError::Channel(error.into()))?;
+        let bytes = receiver.receive(stream, file, offset, len).await?;
         if !self.io_admitted() {
-            return Err(TransportError::AdmissionDenied);
+            return Err(ReceiveError::Channel(TransportError::AdmissionDenied));
         }
         Ok(bytes)
     }

@@ -79,14 +79,15 @@ reachable, the transfer waits and can resume when one returns.
 
 The durable receive queue rotates pending pages and starts files that fit one
 ordinary storage batch first within the selected page. Two file jobs can run
-concurrently. Once per active pass, a newly queued, authorized small file can
-take a slot from one bulk job. A coalesced demand wake captures an upper ticket
-bound and inspects that snapshot in ascending, bounded pages. The scheduler
-yields between pages and advances the cursor only past work it has inspected.
-The displaced job retains its durable ticket and resume state. Once its worker
-has retired, the same pass can admit it again behind the promoted file without
-waiting for the other bulk job to finish. The desktop runtime drives file jobs
-independently so a native storage wait stays with its file.
+concurrently. When both slots are busy with bulk work, a newly queued,
+authorized small file can displace the newer bulk turn. The displaced job
+retains its durable ticket and resume state. Once its previous worker retires,
+the same pass can admit it again behind the small file. A resumed turn gets
+an uninterrupted grace period before another promotion may displace it, and
+the older bulk turn continues throughout. When a slot is free, small work can
+start immediately. A coalesced demand wake captures an upper ticket bound and
+retains the unexamined part of each bounded page between promotions. The
+desktop runtime drives file jobs independently.
 
 | Source | Encrypted | PlainTcp |
 | --- | --- | --- |
@@ -138,6 +139,15 @@ persist download demand and discard the damaged copy. A destination write
 failure preserves valid retained bytes. Compatible participant links also
 report durable checkpoints and a bounded final verification phase. Older
 peers use the original request and completion frames.
+Publication and recall cleanup retain only the exact file's claim during
+filesystem work. The receiver checks the claim again before acknowledging a
+finished publish. Other files can still report progress and admit work.
+
+When native reception stops before completion, the opt-in receive-work
+report distinguishes route interruption, changed authorization, and local
+storage failures. It aggregates counts without file, path or source identifiers.
+A surviving source can still finish the file without recording a failed download.
+
 Active PlainTcp transfers use bounded control writes and reads, native payload
 operations and checkpoint waits. A source waiting for more work uses the
 control idle budget. While the receiver waits for ranges owned by other

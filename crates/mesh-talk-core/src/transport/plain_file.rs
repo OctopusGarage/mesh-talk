@@ -6,6 +6,11 @@ use tokio::net::TcpStream;
 
 const WINDOW: u64 = 4 * 1024 * 1024;
 
+pub(crate) enum ReceiveError {
+    Storage(io::Error),
+    Channel(super::TransportError),
+}
+
 /// Transfer-scoped filesystem work cannot outlive the staging claim. Let the
 /// multithreaded runtime hand off its scheduler while the caller waits on a
 /// blocking syscall. Current-thread embedders retain synchronous ownership.
@@ -148,21 +153,29 @@ impl ReceiveFile {
         file: &File,
         offset: u64,
         len: usize,
-    ) -> io::Result<&[u8]> {
+    ) -> Result<&[u8], ReceiveError> {
         #[cfg(target_os = "linux")]
         {
             self.pipe.receive(stream, file, offset, len).await?;
-            Ok(self.range(file, offset, len)?)
+            Ok(self
+                .range(file, offset, len)
+                .map_err(ReceiveError::Storage)?)
         }
         #[cfg(not(target_os = "linux"))]
         {
             use tokio::io::AsyncReadExt as _;
             // Map first so a previous window is flushed before marking the new
             // window dirty, including when a short read or cancellation occurs.
-            self.range(file, offset, len)?;
+            self.range(file, offset, len)
+                .map_err(ReceiveError::Storage)?;
             self.dirty = true;
-            let bytes = self.range(file, offset, len)?;
-            stream.read_exact(bytes).await?;
+            let bytes = self
+                .range(file, offset, len)
+                .map_err(ReceiveError::Storage)?;
+            stream
+                .read_exact(bytes)
+                .await
+                .map_err(|error| ReceiveError::Channel(error.into()))?;
             Ok(bytes)
         }
     }
@@ -209,7 +222,7 @@ impl Pipe {
         file: &File,
         offset: u64,
         mut len: usize,
-    ) -> io::Result<()> {
+    ) -> Result<(), ReceiveError> {
         use std::os::fd::AsRawFd as _;
         let mut position = offset as libc::loff_t;
         while len != 0 {
@@ -222,9 +235,12 @@ impl Pipe {
                         len,
                     )
                 })
-                .await?;
+                .await
+                .map_err(|error| ReceiveError::Channel(error.into()))?;
             if filled == 0 {
-                return Err(io::ErrorKind::UnexpectedEof.into());
+                return Err(ReceiveError::Channel(
+                    io::Error::from(io::ErrorKind::UnexpectedEof).into(),
+                ));
             }
             with_staged_file_io(|| {
                 let mut pending = filled;
@@ -237,7 +253,8 @@ impl Pipe {
                     pending -= written;
                 }
                 Ok::<_, io::Error>(())
-            })?;
+            })
+            .map_err(ReceiveError::Storage)?;
             len -= filled;
         }
         Ok(())

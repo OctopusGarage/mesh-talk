@@ -303,8 +303,7 @@ impl Node {
                 .filter(|value| value.uses_verified_ranges())
                 .is_some_and(|value| {
                     super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
-                        .open_replica(&value)
-                        .is_ok()
+                        .completed_replica_available(&self.raw_receive_claims, &value)
                 });
             let delivery = self.delivery.lock().expect("delivery lock not poisoned");
             if self

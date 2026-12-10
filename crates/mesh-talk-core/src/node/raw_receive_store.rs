@@ -20,11 +20,31 @@ use std::sync::{Arc, Mutex};
 use windows_publication::{Publication, move_file, publish_temp};
 
 const MAX_ACTIVE_RECEIVES: usize = 4;
+
+#[derive(Debug)]
+pub(in crate::node) struct RawReceivePublicationRevoked;
+
+impl std::fmt::Display for RawReceivePublicationRevoked {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("direct attachment publication is no longer authorized")
+    }
+}
+
+impl std::error::Error for RawReceivePublicationRevoked {}
+
+impl From<RawReceivePublicationRevoked> for io::Error {
+    fn from(error: RawReceivePublicationRevoked) -> Self {
+        Self::new(io::ErrorKind::PermissionDenied, error)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::node) enum RawReceiveClaim {
+enum RawReceiveClaim {
     Receiving,
+    Publishing,
     Repairing,
     Cancelled,
+    Cleaning,
 }
 
 #[derive(Clone, Default)]
@@ -32,13 +52,89 @@ pub(in crate::node) struct RawReceiveClaims(Arc<ClaimState>);
 
 #[derive(Default)]
 struct ClaimState {
-    active: Mutex<HashMap<ConversationId, RawReceiveClaim>>,
+    active: Mutex<ReceiveClaims>,
     released: tokio::sync::Notify,
 }
 
+#[derive(Default)]
+struct ReceiveClaims {
+    files: HashMap<ConversationId, FileClaim>,
+    turns: usize,
+}
+
+#[derive(Default)]
+struct FileClaim {
+    phase: Option<RawReceiveClaim>,
+    cache_probes: usize,
+    revision: u64,
+}
+
+impl FileClaim {
+    fn set_phase(&mut self, phase: Option<RawReceiveClaim>) {
+        self.phase = phase;
+        if !self.allows_cache_read() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    fn allows_cache_read(&self) -> bool {
+        matches!(self.phase, None | Some(RawReceiveClaim::Receiving))
+    }
+}
+
+impl ReceiveClaims {
+    fn phase(&self, file: ConversationId) -> Option<RawReceiveClaim> {
+        self.files.get(&file).and_then(|claim| claim.phase)
+    }
+
+    fn discard_idle_entry(&mut self, file: ConversationId) {
+        if self
+            .files
+            .get(&file)
+            .is_some_and(|claim| claim.phase.is_none() && claim.cache_probes == 0)
+        {
+            self.files.remove(&file);
+        }
+    }
+
+    fn release(&mut self, file: ConversationId) {
+        self.files
+            .get_mut(&file)
+            .expect("file claim exists until released")
+            .set_phase(None);
+        self.discard_idle_entry(file);
+    }
+}
+
 impl RawReceiveClaims {
-    fn active(&self) -> std::sync::MutexGuard<'_, HashMap<ConversationId, RawReceiveClaim>> {
+    fn active(&self) -> std::sync::MutexGuard<'_, ReceiveClaims> {
         self.0.active.lock().expect("direct receive claims lock")
+    }
+
+    fn observe_completed_cache<T>(
+        &self,
+        file: ConversationId,
+        read: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let revision = {
+            let mut active = self.active();
+            let claim = active.files.entry(file).or_default();
+            if !claim.allows_cache_read() {
+                return None;
+            }
+            // Keep this entry through I/O so that a complete publish or
+            // removal between both checks cannot return a stale observation.
+            claim.cache_probes += 1;
+            claim.revision
+        };
+        let observed = read();
+        let mut active = self.active();
+        let claim = active.files.get_mut(&file).expect("cache probe owns entry");
+        let unchanged = claim.revision == revision;
+        claim.cache_probes -= 1;
+        active.discard_idle_entry(file);
+        drop(active);
+        unchanged.then_some(observed)
     }
 
     pub(in crate::node) async fn wait_until_released(&self, file: ConversationId) {
@@ -46,7 +142,7 @@ impl RawReceiveClaims {
             let released = self.0.released.notified();
             tokio::pin!(released);
             released.as_mut().enable();
-            if !self.active().contains_key(&file) {
+            if self.active().phase(file).is_none() {
                 return;
             }
             released.await;
@@ -84,10 +180,11 @@ impl RawReceiveTurn {
         claim: RawReceiveClaim,
     ) -> Option<Self> {
         let mut active = claims.active();
-        if active.len() >= MAX_ACTIVE_RECEIVES || active.contains_key(&file) {
+        if active.turns >= MAX_ACTIVE_RECEIVES || active.phase(file).is_some() {
             return None;
         }
-        active.insert(file, claim);
+        active.files.entry(file).or_default().set_phase(Some(claim));
+        active.turns += 1;
         Some(Self {
             claims: claims.clone(),
             store: store.clone(),
@@ -96,13 +193,13 @@ impl RawReceiveTurn {
     }
 
     pub(in crate::node) fn invalidate_damaged_cache(&self) -> io::Result<()> {
-        let repairing = self.claims.active().get(&self.file) == Some(&RawReceiveClaim::Repairing);
+        let repairing = self.claims.active().phase(self.file) == Some(RawReceiveClaim::Repairing);
         if repairing {
             // The turn owns this file until drop. Unrelated transfers must
             // still be able to acquire their claims during filesystem work.
             self.store.remove(self.file)?;
         }
-        // A concurrent recall marks this turn cancelled and owns its cleanup.
+        // A cancelled turn performs any recall cleanup on drop.
         Ok(())
     }
 }
@@ -110,11 +207,16 @@ impl RawReceiveTurn {
 impl Drop for RawReceiveTurn {
     fn drop(&mut self) {
         let mut active = self.claims.active();
-        if active.remove(&self.file) == Some(RawReceiveClaim::Cancelled)
-            && self.store.remove(self.file).is_err()
-        {
-            log::warn!("local direct attachment cleanup failed");
+        if active.phase(self.file) == Some(RawReceiveClaim::Cancelled) {
+            // Keep the cancelled turn registered until its cleanup finishes.
+            drop(active);
+            if self.store.remove(self.file).is_err() {
+                log::warn!("local direct attachment cleanup failed");
+            }
+            active = self.claims.active();
         }
+        active.release(self.file);
+        active.turns -= 1;
         drop(active);
         self.claims.0.released.notify_waiters();
     }
@@ -178,14 +280,25 @@ impl NodeRawReceiveStore {
         file: ConversationId,
     ) -> io::Result<()> {
         let mut active = claims.active();
-        if let Some(claim) = active.get_mut(&file) {
-            *claim = RawReceiveClaim::Cancelled;
-            return Ok(());
+        let claim = active.files.entry(file).or_default();
+        match claim.phase {
+            None => claim.set_phase(Some(RawReceiveClaim::Cleaning)),
+            Some(RawReceiveClaim::Cleaning | RawReceiveClaim::Cancelled) => return Ok(()),
+            Some(_) => {
+                claim.set_phase(Some(RawReceiveClaim::Cancelled));
+                return Ok(());
+            }
         }
-        self.remove(file)
+        drop(active);
+        let result = self.remove(file);
+        claims.active().release(file);
+        claims.0.released.notify_waiters();
+        result
     }
 
     fn remove(&self, file: ConversationId) -> io::Result<()> {
+        #[cfg(test)]
+        tests::stall(tests::FilesystemStep::Remove);
         let bitmap = self.bitmap_path(file);
         let paths = [
             self.final_path(file),
@@ -247,9 +360,32 @@ impl NodeRawReceiveStore {
         claims: &RawReceiveClaims,
         conv: ConversationId,
     ) -> bool {
-        let active = claims.active();
-        matches!(active.get(&conv), None | Some(RawReceiveClaim::Receiving))
-            && self.completed_path(conv).is_some()
+        self.completed_cache_path(claims, conv).is_some()
+    }
+
+    pub(in crate::node) fn completed_cache_path(
+        &self,
+        claims: &RawReceiveClaims,
+        conv: ConversationId,
+    ) -> Option<PathBuf> {
+        claims
+            .observe_completed_cache(conv, || {
+                let path = self.completed_path(conv);
+                #[cfg(test)]
+                tests::stall(tests::FilesystemStep::CacheMetadata);
+                path
+            })
+            .flatten()
+    }
+
+    pub(in crate::node) fn completed_replica_available(
+        &self,
+        claims: &RawReceiveClaims,
+        manifest: &AnyManifest,
+    ) -> bool {
+        claims
+            .observe_completed_cache(manifest.file_conv(), || self.open_replica(manifest).is_ok())
+            .unwrap_or(false)
     }
 
     pub(in crate::node) fn open_replica(
@@ -408,6 +544,8 @@ impl RawReceiveStore for NodeRawReceiveStore {
             #[cfg(not(windows))]
             std::fs::rename(part, &final_path)?;
         }
+        #[cfg(test)]
+        tests::stall(tests::FilesystemStep::SyncPublication);
         super::media_store::sync_parent(&final_path)?;
         if let Some(bitmap) = self.bitmap_path(conv) {
             let _ = std::fs::remove_file(bitmap);
@@ -573,23 +711,295 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest<'_> {
     fn finalize(&self, conv: ConversationId) -> io::Result<()> {
         match self.commit {
             Some(commit) => commit(&self.inner, conv),
-            None => {
-                let active = self.publication.as_ref().map(RawReceiveClaims::active);
-                if active
-                    .as_ref()
-                    .is_some_and(|claims| claims.get(&conv) != Some(&RawReceiveClaim::Receiving))
-                {
-                    return Err(io::ErrorKind::PermissionDenied.into());
-                }
-                self.inner.finalize(conv)
-            }
+            None => self.finalize_receive(conv),
         }
+    }
+}
+
+impl NodeRawReceiveStoreWithManifest<'_> {
+    fn finalize_receive(&self, conv: ConversationId) -> io::Result<()> {
+        let Some(claims) = &self.publication else {
+            return self.inner.finalize(conv);
+        };
+        {
+            let mut active = claims.active();
+            let claim = active
+                .files
+                .get_mut(&conv)
+                .filter(|claim| claim.phase == Some(RawReceiveClaim::Receiving))
+                .ok_or(RawReceivePublicationRevoked)?;
+            claim.set_phase(Some(RawReceiveClaim::Publishing));
+        }
+        let published = self.inner.finalize(conv);
+        let mut active = claims.active();
+        let claim = active
+            .files
+            .get_mut(&conv)
+            .filter(|claim| claim.phase == Some(RawReceiveClaim::Publishing))
+            .ok_or(RawReceivePublicationRevoked)?;
+        // A recall can cancel a publishing turn while filesystem work runs.
+        // That turn will reclaim its files on drop and may not report success.
+        claim.set_phase(Some(RawReceiveClaim::Receiving));
+        published
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(super) enum FilesystemStep {
+        CacheMetadata,
+        Remove,
+        SyncPublication,
+    }
+
+    struct FilesystemStall {
+        step: FilesystemStep,
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+
+    thread_local! {
+        static STALL: Cell<Option<FilesystemStall>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn stall(step: FilesystemStep) {
+        STALL.with(|slot| {
+            if let Some(stall) = slot.take() {
+                if stall.step == step {
+                    stall.entered.send(()).unwrap();
+                    stall.release.recv_timeout(Duration::from_secs(10)).unwrap();
+                } else {
+                    slot.set(Some(stall));
+                }
+            }
+        });
+    }
+
+    fn with_filesystem_stall<T: Send>(
+        step: FilesystemStep,
+        work: impl FnOnce() -> T + Send,
+        probe: impl FnOnce() + Send,
+    ) -> T {
+        std::thread::scope(|scope| {
+            let (entered, started) = mpsc::channel();
+            let (release, held) = mpsc::channel();
+            let worker = scope.spawn(move || {
+                STALL.set(Some(FilesystemStall {
+                    step,
+                    entered,
+                    release: held,
+                }));
+                work()
+            });
+            started.recv_timeout(Duration::from_secs(3)).unwrap();
+            let (done, observed) = mpsc::channel();
+            let observer = scope.spawn(move || {
+                probe();
+                done.send(()).unwrap();
+            });
+            let observation = observed.recv_timeout(Duration::from_secs(3));
+            // Always let the real filesystem operation finish before joining
+            // the observer, including when a regression blocked its progress.
+            release.send(()).unwrap();
+            let result = worker.join().unwrap();
+            observation
+                .expect("independent progress and recall should finish while file I/O is held");
+            observer.join().unwrap();
+            result
+        })
+    }
+
+    fn plain_store(
+        directory: &std::path::Path,
+        file: ConversationId,
+        claims: &RawReceiveClaims,
+    ) -> NodeRawReceiveStoreWithManifest<'static> {
+        let author = crate::identity::device::DeviceIdentity::generate();
+        let checksum = crate::file::chunk_hash(b"body");
+        let manifest = AnyManifest::V6 {
+            inner: Box::new(AnyManifest::V2(crate::file::FileManifestV2 {
+                name: "test.bin".into(),
+                size: 4,
+                mime: "application/octet-stream".into(),
+                checksum,
+                file_key: [0; 32],
+                file_nonce: [0; 8],
+                file_conv: file,
+                chunk_size: 4,
+                chunk_count: 1,
+                chunk_hashes: Vec::new(),
+            })),
+            mode: crate::file::TransferMode::PlainTcp,
+            range_author: Some(author.public().ed25519_pub),
+        };
+        let binding = crate::file::verified_ranges::Binding::from_manifest(&manifest).unwrap();
+        let store = NodeRawReceiveStoreWithManifest::in_directory(directory, manifest)
+            .with_publication_guard(claims);
+        binding
+            .append_index(store.open_range_index(file).unwrap(), &[checksum], &author)
+            .unwrap();
+        store
+    }
+
+    fn assert_independent_progress(
+        claims: &RawReceiveClaims,
+        store: &NodeRawReceiveStore,
+        other: ConversationId,
+        probe: impl FnOnce(),
+    ) {
+        let _turn = RawReceiveTurn::try_acquire(claims, store, other).unwrap();
+        assert!(store.completed_cache_available(claims, other));
+        probe();
+    }
+
+    #[test]
+    fn recall_during_plain_publication_rejects_completion_and_cleans_exact_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = ConversationId::new([1; 32]);
+        let other = ConversationId::new([2; 32]);
+        let claims = RawReceiveClaims::default();
+        let store = plain_store(dir.path(), file, &claims);
+        let inner = &store.inner;
+        std::fs::write(inner.target_path(file).unwrap(), b"body").unwrap();
+        inner.save_bitmap(file, &[1]).unwrap();
+        std::fs::write(inner.final_path(other).unwrap(), b"other").unwrap();
+
+        let turn = store.claim(&claims).unwrap();
+        let result = with_filesystem_stall(
+            FilesystemStep::SyncPublication,
+            || store.finalize(file),
+            || {
+                assert!(inner.open_replica(&store.manifest).is_ok());
+                assert_independent_progress(&claims, inner, other, || {
+                    assert!(!inner.completed_cache_available(&claims, file));
+                    assert!(!inner.completed_replica_available(&claims, &store.manifest));
+                    inner.remove_unreferenced(&claims, file).unwrap();
+                    assert!(store.claim(&claims).is_none());
+                    assert!(!inner.completed_cache_available(&claims, file));
+                    assert!(!inner.completed_replica_available(&claims, &store.manifest));
+                });
+            },
+        );
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(
+            error
+                .get_ref()
+                .is_some_and(|source| source.is::<RawReceivePublicationRevoked>())
+        );
+        assert!(!inner.completed_cache_available(&claims, file));
+        drop(turn);
+        assert!(store.claim(&claims).is_some());
+        assert!(!inner.final_path(file).unwrap().exists());
+        assert!(!inner.index_path(file).unwrap().exists());
+        assert_eq!(inner.bitmap(file), None);
+        assert_eq!(
+            std::fs::read(inner.final_path(other).unwrap()).unwrap(),
+            b"other"
+        );
+    }
+
+    fn assert_recall_cleanup_is_file_scoped(cancel_turn: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NodeRawReceiveStore {
+            anchor: Some(dir.path().join("profile.db")),
+        };
+        let file = ConversationId::new([3; 32]);
+        let other = ConversationId::new([4; 32]);
+        let claims = RawReceiveClaims::default();
+        let final_path = store.final_path(file).unwrap();
+        std::fs::write(&final_path, b"recalled").unwrap();
+        std::fs::write(store.final_path(other).unwrap(), b"other").unwrap();
+        let turn = cancel_turn.then(|| {
+            let turn = RawReceiveTurn::try_acquire(&claims, &store, file).unwrap();
+            store.remove_unreferenced(&claims, file).unwrap();
+            turn
+        });
+
+        with_filesystem_stall(
+            FilesystemStep::Remove,
+            || match turn {
+                Some(turn) => drop(turn),
+                None => store.remove_unreferenced(&claims, file).unwrap(),
+            },
+            || {
+                assert!(final_path.is_file());
+                assert_independent_progress(&claims, &store, other, || {
+                    assert!(RawReceiveTurn::try_acquire(&claims, &store, file).is_none());
+                    assert!(!store.completed_cache_available(&claims, file));
+                    store.remove_unreferenced(&claims, file).unwrap();
+                });
+            },
+        );
+        assert!(!final_path.exists());
+        assert!(RawReceiveTurn::try_acquire(&claims, &store, file).is_some());
+        assert_eq!(
+            std::fs::read(store.final_path(other).unwrap()).unwrap(),
+            b"other"
+        );
+    }
+
+    #[test]
+    fn idle_plain_recall_allows_unrelated_file_progress_during_cleanup() {
+        assert_recall_cleanup_is_file_scoped(false);
+    }
+
+    #[test]
+    fn cancelled_plain_receive_allows_unrelated_file_progress_during_cleanup() {
+        assert_recall_cleanup_is_file_scoped(true);
+    }
+
+    #[test]
+    fn completed_plain_cache_probe_rejects_path_when_recall_finishes_during_stat() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = ConversationId::new([5; 32]);
+        let claims = RawReceiveClaims::default();
+        let store = plain_store(dir.path(), file, &claims);
+        let inner = &store.inner;
+        let path = inner.final_path(file).unwrap();
+        std::fs::write(&path, b"body").unwrap();
+
+        let observed = with_filesystem_stall(
+            FilesystemStep::CacheMetadata,
+            || inner.completed_cache_path(&claims, file),
+            || {
+                inner.remove_unreferenced(&claims, file).unwrap();
+                assert!(!path.exists());
+                assert!(store.claim(&claims).is_some());
+            },
+        );
+
+        assert_eq!(observed, None);
+        assert!(claims.active().files.is_empty());
+    }
+
+    #[test]
+    fn failed_idle_plain_recall_releases_claim_for_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NodeRawReceiveStore {
+            anchor: Some(dir.path().join("profile.db")),
+        };
+        let file = ConversationId::new([6; 32]);
+        let claims = RawReceiveClaims::default();
+        let part = store.target_path(file).unwrap();
+        let obstruction = store.final_path(file).unwrap();
+        std::fs::write(&part, b"body").unwrap();
+        std::fs::create_dir(&obstruction).unwrap();
+
+        assert!(store.remove_unreferenced(&claims, file).is_err());
+        assert!(part.is_file());
+        assert!(RawReceiveTurn::try_acquire(&claims, &store, file).is_some());
+        std::fs::remove_dir(&obstruction).unwrap();
+        store.remove_unreferenced(&claims, file).unwrap();
+        assert!(!part.exists());
+        assert!(claims.active().files.is_empty());
+    }
 
     #[cfg(windows)]
     #[test]
@@ -621,12 +1031,12 @@ mod tests {
     #[test]
     fn checkpoint_replacement_and_final_publication_recover_from_failure() {
         let dir = tempfile::tempdir().unwrap();
-        let store = NodeRawReceiveStore {
-            anchor: Some(dir.path().join("profile.db")),
-        };
         let file = ConversationId::new([17; 32]);
+        let claims = RawReceiveClaims::default();
+        let store = plain_store(dir.path(), file, &claims);
+        let _turn = store.claim(&claims).unwrap();
         let part = store.target_path(file).unwrap();
-        let final_path = store.final_path(file).unwrap();
+        let final_path = store.inner.final_path(file).unwrap();
         std::fs::write(&part, b"verified attachment").unwrap();
         store.save_bitmap(file, &[1]).unwrap();
         store.save_bitmap(file, &[3]).unwrap();

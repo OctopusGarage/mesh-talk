@@ -2579,7 +2579,7 @@ impl Node {
         let raw_store = (!manifest.transfer_mode().is_encrypted())
             .then(|| super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone()));
         if let Some(store) = raw_store
-            && let Some(source) = store.completed_path(file_conv)
+            && let Some(source) = store.completed_cache_path(&self.raw_receive_claims, file_conv)
         {
             let mut checksum_mismatch = false;
             let published = publish_attachment_export(dest, manifest.size(), |part| {

@@ -9,7 +9,7 @@ use crate::file::AnyManifest;
 use crate::file::crypto::{FileKey, chunk_hash, open_chunk_indexed};
 use crate::file::manifest::TransferMode;
 use crate::file::verified_ranges::{Binding, DigestPage, PAGE_CHUNKS};
-use crate::transport::plain_file::with_staged_file_io;
+use crate::transport::plain_file::{ReceiveError as PayloadReceiveError, with_staged_file_io};
 use sha2::Digest;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -19,6 +19,89 @@ use tokio::time::Instant;
 
 mod parallel;
 pub(in crate::node) use parallel::{RangePeer, receive_from_sources};
+
+/// Coarse outcome of one download job. Multiple failures retain the most
+/// actionable cause, and successful local publication supersedes all of them.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(in crate::node) enum NativePullFailure {
+    RouteInterrupted,
+    AuthorizationChanged,
+    LocalStorage,
+}
+
+impl From<SessionError> for NativePullFailure {
+    fn from(error: SessionError) -> Self {
+        match error {
+            SessionError::Store(_) => Self::LocalStorage,
+            SessionError::Transport(crate::transport::TransportError::AdmissionDenied) => {
+                Self::AuthorizationChanged
+            }
+            _ => Self::RouteInterrupted,
+        }
+    }
+}
+
+impl From<io::Error> for NativePullFailure {
+    fn from(error: io::Error) -> Self {
+        use crate::node::raw_receive_store::RawReceivePublicationRevoked;
+        if error
+            .get_ref()
+            .is_some_and(|source| source.is::<RawReceivePublicationRevoked>())
+        {
+            Self::AuthorizationChanged
+        } else {
+            Self::LocalStorage
+        }
+    }
+}
+
+#[derive(Debug)]
+enum ReceiveFailure {
+    Session(SessionError),
+    Storage(io::Error),
+    AuthorizationChanged,
+}
+
+impl From<SessionError> for ReceiveFailure {
+    fn from(error: SessionError) -> Self {
+        Self::Session(error)
+    }
+}
+
+impl From<io::Error> for ReceiveFailure {
+    fn from(error: io::Error) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<PayloadReceiveError> for ReceiveFailure {
+    fn from(error: PayloadReceiveError) -> Self {
+        match error {
+            PayloadReceiveError::Storage(error) => Self::Storage(error),
+            PayloadReceiveError::Channel(error) => Self::Session(error.into()),
+        }
+    }
+}
+
+impl From<ReceiveFailure> for SessionError {
+    fn from(error: ReceiveFailure) -> Self {
+        match error {
+            ReceiveFailure::Session(error) => error,
+            ReceiveFailure::Storage(error) => file_io(error),
+            ReceiveFailure::AuthorizationChanged => Self::UnexpectedMessage,
+        }
+    }
+}
+
+impl From<ReceiveFailure> for NativePullFailure {
+    fn from(error: ReceiveFailure) -> Self {
+        match error {
+            ReceiveFailure::Session(error) => error.into(),
+            ReceiveFailure::Storage(error) => error.into(),
+            ReceiveFailure::AuthorizationChanged => Self::AuthorizationChanged,
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Frame framing
@@ -354,13 +437,13 @@ impl ReceiveIndex {
         })
     }
 
-    fn accept(&mut self, page: DigestPage, expected_index: u32) -> Result<(), SessionError> {
+    fn accept(&mut self, page: DigestPage, expected_index: u32) -> Result<(), ReceiveFailure> {
         if page.page != expected_index / PAGE_CHUNKS
             || !page.is_authentic(self.binding, &self.author)
         {
-            return Err(SessionError::UnexpectedMessage);
+            return Err(SessionError::UnexpectedMessage.into());
         }
-        with_staged_file_io(|| self.binding.write_page(&mut self.file, &page)).map_err(file_io)?;
+        with_staged_file_io(|| self.binding.write_page(&mut self.file, &page))?;
         self.current = Some(page);
         self.dirty = true;
         Ok(())
@@ -920,14 +1003,13 @@ async fn verify_plain_file(
     receiver: &mut crate::transport::plain_file::ReceiveFile,
     target: &std::fs::File,
     manifest: &AnyManifest,
-) -> Result<[u8; 32], SessionError> {
+) -> io::Result<[u8; 32]> {
     tokio::time::timeout(
         verification_timeout(manifest.size()),
         receiver.checksum(target),
     )
     .await
-    .map_err(timeout_error)?
-    .map_err(file_io)
+    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
 }
 
 fn file_io(error: io::Error) -> SessionError {
@@ -941,7 +1023,7 @@ async fn receive_plain_payload(
     manifest: &AnyManifest,
     index: u32,
     hash: [u8; 32],
-) -> Result<(), SessionError> {
+) -> Result<(), ReceiveFailure> {
     let chunk_size = manifest
         .chunk_size()
         .ok_or(SessionError::UnexpectedMessage)?;
@@ -954,7 +1036,7 @@ async fn receive_plain_payload(
     .await
     .map_err(timeout_error)??;
     if chunk_hash(bytes) != hash {
-        return Err(SessionError::UnexpectedMessage);
+        return Err(SessionError::UnexpectedMessage.into());
     }
     Ok(())
 }
@@ -971,9 +1053,22 @@ pub(crate) async fn receive_preluded(
     store: &dyn RawReceiveStore,
     expected_conv: ConversationId,
     offer: &[u8],
+    authorized: impl FnMut() -> bool + Send,
+    progress: impl FnMut() + Send,
+) -> Result<ReceiveOutcome, SessionError> {
+    receive_preluded_classified(channel, store, expected_conv, offer, authorized, progress)
+        .await
+        .map_err(SessionError::from)
+}
+
+async fn receive_preluded_classified(
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
+    store: &dyn RawReceiveStore,
+    expected_conv: ConversationId,
+    offer: &[u8],
     mut authorized: impl FnMut() -> bool + Send,
     mut progress: impl FnMut() + Send,
-) -> Result<ReceiveOutcome, SessionError> {
+) -> Result<ReceiveOutcome, ReceiveFailure> {
     let Frame::Offer {
         file_conv,
         total,
@@ -981,7 +1076,7 @@ pub(crate) async fn receive_preluded(
         mode,
     } = unpack(offer)?
     else {
-        return Err(SessionError::UnexpectedMessage);
+        return Err(SessionError::UnexpectedMessage.into());
     };
     let manifest = store
         .manifest(expected_conv)
@@ -998,12 +1093,14 @@ pub(crate) async fn receive_preluded(
         || chunk_size == 0
         || chunk_size as usize > manifest.chunk_size_limit()
         || mode != manifest.transfer_mode()
-        || !authorized()
     {
-        return Err(SessionError::UnexpectedMessage);
+        return Err(SessionError::UnexpectedMessage.into());
+    }
+    if !authorized() {
+        return Err(ReceiveFailure::AuthorizationChanged);
     }
     if store.is_complete(expected_conv) {
-        with_staged_file_io(|| store.finalize(expected_conv)).map_err(file_io)?;
+        with_staged_file_io(|| store.finalize(expected_conv))?;
         write_control(channel, &packet(&Frame::AlreadyComplete)?).await?;
         return Ok(ReceiveOutcome::AlreadyComplete);
     }
@@ -1020,16 +1117,15 @@ pub(crate) async fn receive_preluded(
         Ok(prepared) => prepared,
         Err(error) => {
             if error.kind() == io::ErrorKind::StorageFull {
-                write_control(channel, &packet(&Frame::CapacityUnavailable)?).await?;
+                let _ = write_control(channel, &packet(&Frame::CapacityUnavailable)?).await;
             }
-            return Err(file_io(error));
+            return Err(error.into());
         }
     };
 
     let mut direct = (mode == TransferMode::PlainTcp)
         .then(|| crate::transport::plain_file::ReceiveFile::new(manifest.size()))
-        .transpose()
-        .map_err(file_io)?;
+        .transpose()?;
     let mut received = 0;
     let mut next_index = 0;
     // The receiver has no link estimate on a new connection. Commit a short
@@ -1066,7 +1162,7 @@ pub(crate) async fn receive_preluded(
         .await?;
 
         if !authorized() {
-            return Err(SessionError::UnexpectedMessage);
+            return Err(ReceiveFailure::AuthorizationChanged);
         }
         for expected_index in indices.chain(missing.into_iter().filter(|_| !legacy_all)) {
             let (offset, len) = chunk_range(&manifest, expected_index, chunk_size);
@@ -1085,7 +1181,7 @@ pub(crate) async fn receive_preluded(
                     if let Some(proof) = proof.as_ref()
                         && proof.current.as_ref().and_then(|page| page.hash(index)) != Some(hash)
                     {
-                        return Err(SessionError::UnexpectedMessage);
+                        return Err(SessionError::UnexpectedMessage.into());
                     }
                     let receiver = direct.as_mut().ok_or(SessionError::UnexpectedMessage)?;
                     receive_plain_payload(channel, receiver, &target, &manifest, index, hash)
@@ -1102,31 +1198,30 @@ pub(crate) async fn receive_preluded(
                         bytes
                     };
                     if plaintext.len() != len || !channel.io_admitted() {
-                        return Err(SessionError::UnexpectedMessage);
+                        return Err(SessionError::UnexpectedMessage.into());
                     }
-                    pwrite_at(&mut target, offset, &plaintext).map_err(file_io)?;
+                    pwrite_at(&mut target, offset, &plaintext)?;
                 }
                 Frame::Fallback => return Ok(ReceiveOutcome::Partial { received }),
-                _ => return Err(SessionError::UnexpectedMessage),
+                _ => return Err(SessionError::UnexpectedMessage.into()),
             }
             bitmap_set(&mut bitmap, expected_index);
             next_index = expected_index + 1;
             received += 1;
             if mode != TransferMode::PlainTcp && received % REQUEST_CHUNKS as u32 == 0 {
-                sync_staged_data(&target).await.map_err(file_io)?;
-                with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap))
-                    .map_err(file_io)?;
+                sync_staged_data(&target).await?;
+                with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap))?;
                 progress();
             }
         }
         if let Some(receiver) = &mut direct {
-            receiver.flush().map_err(file_io)?;
+            receiver.flush()?;
         }
-        sync_staged_data(&target).await.map_err(file_io)?;
+        sync_staged_data(&target).await?;
         if let Some(proof) = proof.as_mut() {
-            proof.checkpoint().await.map_err(file_io)?;
+            proof.checkpoint().await?;
         }
-        with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap)).map_err(file_io)?;
+        with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap))?;
         progress();
         if mode == TransferMode::PlainTcp && requested == request_window {
             request_window =
@@ -1139,12 +1234,12 @@ pub(crate) async fn receive_preluded(
     } else {
         // Legacy Raw retains the bounded read-based verification path.
         use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
-        let mut reader = tokio::fs::File::from_std(target.try_clone().map_err(file_io)?);
-        reader.seek(SeekFrom::Start(0)).await.map_err(file_io)?;
+        let mut reader = tokio::fs::File::from_std(target.try_clone()?);
+        reader.seek(SeekFrom::Start(0)).await?;
         let mut hasher = sha2::Sha256::new();
         let mut buffer = vec![0; chunk_size as usize];
         loop {
-            let count = reader.read(&mut buffer).await.map_err(file_io)?;
+            let count = reader.read(&mut buffer).await?;
             if count == 0 {
                 break;
             }
@@ -1156,25 +1251,24 @@ pub(crate) async fn receive_preluded(
         if let (Some(proof), Some(receiver)) = (proof.as_ref(), direct.as_mut()) {
             proof
                 .retain_verified(receiver, &target, &manifest, chunk_size, &mut bitmap)
-                .await
-                .map_err(file_io)?;
+                .await?;
         } else {
             bitmap.clear();
         }
-        with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap)).map_err(file_io)?;
-        return Err(SessionError::UnexpectedMessage);
+        with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap))?;
+        return Err(SessionError::UnexpectedMessage.into());
     }
     drop(direct);
     drop(proof);
     if !authorized() || !channel.io_admitted() {
-        return Err(SessionError::UnexpectedMessage);
+        return Err(ReceiveFailure::AuthorizationChanged);
     }
-    sync_staged_data(&target).await.map_err(file_io)?;
+    sync_staged_data(&target).await?;
     drop(target);
     if !authorized() || !channel.io_admitted() {
-        return Err(SessionError::UnexpectedMessage);
+        return Err(ReceiveFailure::AuthorizationChanged);
     }
-    with_staged_file_io(|| store.finalize(expected_conv)).map_err(file_io)?;
+    with_staged_file_io(|| store.finalize(expected_conv))?;
     progress();
     let reply = if received == 0 {
         Frame::AlreadyComplete

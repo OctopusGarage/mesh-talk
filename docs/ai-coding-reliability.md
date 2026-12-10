@@ -209,6 +209,15 @@ guards and revalidate before atomic publication. Keep critical sections small
 without splitting a transaction or permitting stale side effects. Replacing a
 mutex with an async mutex alone does not repair ownership or lock order.
 
+For file-keyed publication and cleanup, retain the exact file claim across
+filesystem work and release the shared claim-map lock before stat, rename,
+sync or unlink. Revalidate the claim before reporting readiness. Recall
+invalidates a pending publication and keeps the file reserved until cleanup
+finishes. The [direct receive regressions](../crates/mesh-talk-core/src/node/raw_receive_store.rs)
+hold publication and both recall cleanup paths while checking unrelated
+admission and progress. They also let recall finish during a cache read and
+require the earlier observation to be discarded.
+
 Evaluate authoritative cheap decisions before expensive fallback work. An exact
 accepted identity binding or direct current policy grant must not first scan
 unrelated history to establish an alternative grant. If policy can change,

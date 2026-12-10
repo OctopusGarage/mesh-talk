@@ -35,6 +35,7 @@ struct ChunkRound {
 }
 
 pub(super) const DOWNLOAD_SLOTS: usize = 2;
+const DOWNLOAD_BULK_RESUME_GRACE: Duration = Duration::from_secs(3);
 
 struct DownloadJob {
     work: super::filebook::FileDownload,
@@ -1736,34 +1737,44 @@ impl Node {
         &self,
         manifest: &crate::file::AnyManifest,
         cursor: usize,
-    ) -> Result<bool, super::session::SessionError> {
-        use super::session::raw_file;
+    ) -> Result<bool, super::session::raw_file::NativePullFailure> {
+        use super::session::raw_file::{self, NativePullFailure};
         use futures_util::stream::{FuturesUnordered, StreamExt};
         let file = manifest.file_conv();
-        let Some((_, _, offer, source)) = self.incoming_offer(file, None, None)? else {
+        let Some((_, _, offer, source)) = self
+            .incoming_offer(file, None, None)
+            .map_err(|_| NativePullFailure::LocalStorage)?
+        else {
             return Ok(false);
         };
-        if self.attachment_consent_for_peer(file, offer, &source)?
+        if self
+            .attachment_consent_for_peer(file, offer, &source)
+            .map_err(|_| NativePullFailure::LocalStorage)?
             != super::attachment_consent::ReceiveDecision::Accepted
         {
-            return Ok(false);
+            return Err(NativePullFailure::AuthorizationChanged);
         }
         let parent = self
             .log
             .lock()
             .expect("log lock")
-            .event_conversation(&offer)?;
+            .event_conversation(&offer)
+            .map_err(|_| NativePullFailure::LocalStorage)?;
         use mesh_talk_protocol::plain_custody::Frame;
         let original = self
             .routing_peer(&source.user_id())
             .filter(|peer| peer.public == source);
-        let replicas = self.file_recovery_sources(file, cursor).unwrap_or_default();
+        let (replicas, failure) = match self.file_recovery_sources(file, cursor) {
+            Ok(replicas) => (replicas, None),
+            Err(_) => (Vec::new(), Some(NativePullFailure::LocalStorage)),
+        };
         let manifest_digest: Option<[u8; 32]> = {
             use sha2::Digest;
             self.received_files
                 .lock()
                 .expect("received files lock")
-                .entry(offer)?
+                .entry(offer)
+                .map_err(|_| NativePullFailure::LocalStorage)?
                 .map(|row| sha2::Sha256::digest(row.plaintext).into())
         };
         let direct = original
@@ -1799,28 +1810,32 @@ impl Node {
                         }
                 };
                 if !authorized() {
-                    return None;
+                    return Err(NativePullFailure::AuthorizationChanged);
                 }
-                let mut channel = self.privacy_dial(peer.addr, &peer.public).await.ok()?;
+                let dial = || async {
+                    self.privacy_dial(peer.addr, &peer.public)
+                        .await
+                        .map_err(|error| NativePullFailure::from(SessionError::from(error)))
+                };
+                let mut channel = dial().await?;
                 let (preface, feedback) = if relay {
-                    let digest = manifest_digest?;
-                    if !matches!(
-                        raw_file::request_custody(
-                            &mut channel,
-                            &Frame::Fetch {
-                                file: *file.as_bytes(),
-                                manifest_digest: digest,
-                            }
-                        )
-                        .await,
-                        Ok(Frame::Admitted)
-                    ) {
-                        return None;
-                    }
-                    (
-                        raw_file::read_fetch_offer(&mut channel, file).await.ok()?,
-                        false,
+                    let Some(digest) = manifest_digest else {
+                        return Ok(None);
+                    };
+                    match raw_file::request_custody(
+                        &mut channel,
+                        &Frame::Fetch {
+                            file: *file.as_bytes(),
+                            manifest_digest: digest,
+                        },
                     )
+                    .await?
+                    {
+                        Frame::Admitted => {}
+                        Frame::Unavailable => return Ok(None),
+                        _ => return Err(NativePullFailure::RouteInterrupted),
+                    }
+                    (raw_file::read_fetch_offer(&mut channel, file).await?, false)
                 } else {
                     match raw_file::request_fetch(&mut channel, file, true).await {
                         Ok(offer) => (offer, true),
@@ -1828,32 +1843,37 @@ impl Node {
                             // An older responder closes on the optional fetch.
                             // Reconcile on a fresh channel to the same authenticated peer.
                             drop(channel);
-                            channel = self.privacy_dial(peer.addr, &peer.public).await.ok()?;
+                            channel = dial().await?;
                             (
-                                raw_file::request_fetch(&mut channel, file, false)
-                                    .await
-                                    .ok()?,
+                                raw_file::request_fetch(&mut channel, file, false).await?,
                                 false,
                             )
                         }
-                        Err(_) => return None,
+                        Err(_) => return Err(NativePullFailure::AuthorizationChanged),
                     }
                 };
-                Some(raw_file::RangePeer::new(channel, preface, authorized).with_feedback(feedback))
+                Ok(Some(
+                    raw_file::RangePeer::new(channel, preface, authorized).with_feedback(feedback),
+                ))
             }
         };
         let mut attempts: FuturesUnordered<_> = direct.chain(relays).map(connect_source).collect();
+        let mut failure = failure;
         let first = loop {
             match attempts.next().await {
-                Some(Some(peer)) => break peer,
-                Some(None) => continue,
-                None => return Ok(false),
+                Some(Ok(Some(peer))) => break peer,
+                Some(Ok(None)) => continue,
+                Some(Err(error)) => failure = failure.max(Some(error)),
+                None => return failure.map_or(Ok(false), Err),
             }
         };
         // The bounded dial and control futures stay owned by this receive.
         // Poll them beside the first lane until they settle or the file is complete.
-        let others = attempts.filter_map(std::future::ready);
-        let sources = futures_util::stream::once(std::future::ready(first)).chain(others);
+        let others = attempts.filter_map(|attempt| std::future::ready(attempt.transpose()));
+        let prior_failures = futures_util::stream::iter(failure.map(Err));
+        let sources = prior_failures
+            .chain(futures_util::stream::once(std::future::ready(Ok(first))))
+            .chain(others);
         let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
             self.storage.clone(),
             manifest.clone(),
@@ -1963,12 +1983,18 @@ impl Node {
         let mut pending = std::collections::VecDeque::from(pending);
         let mut turns = FuturesUnordered::new();
         let mut active = Vec::with_capacity(DOWNLOAD_SLOTS);
-        let mut promoted = false;
+        let mut observed = std::collections::VecDeque::new();
+        let mut demand_available = true;
+        let mut preempting = None;
+        let mut next_preemption = tokio::time::Instant::now();
         loop {
             while active.len() < DOWNLOAD_SLOTS {
                 let Some(job) = pending.pop_front() else {
                     break;
                 };
+                if job.wait_for_previous_receive {
+                    next_preemption = tokio::time::Instant::now() + DOWNLOAD_BULK_RESUME_GRACE;
+                }
                 let file = job.work.file;
                 let (abort, registration) = futures_util::future::AbortHandle::new_pair();
                 active.push(ActiveDownload {
@@ -2013,6 +2039,9 @@ impl Node {
             }
             tokio::select! {
                 Some((file, result)) = turns.next() => {
+                    if preempting == Some(file) {
+                        preempting = None;
+                    }
                     let index = active
                         .iter()
                         .position(|turn| turn.work.file == file)
@@ -2032,33 +2061,50 @@ impl Node {
                         Ok(Ok(())) => {}
                     }
                 }
+                _ = tokio::time::sleep_until(next_preemption),
+                    if preempting.is_none()
+                        && active.len() == DOWNLOAD_SLOTS
+                        && active.iter().all(|turn| !turn.short)
+                        && pending.front().is_some_and(|job| job.short) =>
+                {
+                    // Keep the older bulk turn running. The displaced turn
+                    // receives an uninterrupted grace period after it returns.
+                    let turn = active.last().expect("occupied download slot");
+                    preempting = Some(turn.work.file);
+                    turn.abort.abort();
+                }
                 observe = async {
-                    if frontier < observed_end {
+                    if !observed.is_empty() || frontier < observed_end {
                         tokio::task::yield_now().await;
                         false
                     } else {
                         let _ = changes.changed().await;
                         true
                     }
-                }, if !promoted && active.iter().all(|turn| !turn.short) => {
+                }, if demand_available && !pending.front().is_some_and(|job| job.short) => {
                     // One watch notification may represent many commits. Page
-                    // through its finite snapshot without requiring another wake.
-                    let page = (|| -> Result<_, crate::eventlog::LogError> {
-                        if observe {
-                            observed_end = book.download_ticket_frontier()?;
+                    // through its finite snapshot without losing the rest of
+                    // a page when one small file becomes ready to schedule.
+                    if observed.is_empty() {
+                        let page = (|| -> Result<_, crate::eventlog::LogError> {
+                            if observe {
+                                observed_end = book.download_ticket_frontier()?;
+                            }
+                            book.download_ticket_page(frontier, observed_end)
+                        })();
+                        match page {
+                            Ok((recent, next)) => {
+                                observed.extend(recent);
+                                frontier = next;
+                            }
+                            Err(error) => {
+                                log::warn!("new download demand observation deferred: {error}");
+                                demand_available = false;
+                                continue;
+                            }
                         }
-                        book.download_ticket_page(frontier, observed_end)
-                    })();
-                    let (recent, next) = match page {
-                        Ok(page) => page,
-                        Err(error) => {
-                            log::warn!("new download demand observation deferred: {error}");
-                            promoted = true;
-                            continue;
-                        }
-                    };
-                    frontier = next;
-                    for work in recent {
+                    }
+                    while let Some(work) = observed.pop_front() {
                         if seen.get(&work.file).is_some_and(|&revision| revision >= work.revision)
                             || active.iter().any(|turn| turn.work.file == work.file)
                             || pending.iter().any(|job| job.work.file == work.file)
@@ -2072,11 +2118,7 @@ impl Node {
                         ) {
                             continue;
                         }
-                        if active.len() == DOWNLOAD_SLOTS {
-                            active.last().expect("occupied download slot").abort.abort();
-                        }
                         pending.push_front(job);
-                        promoted = true;
                         break;
                     }
                 }
@@ -2138,11 +2180,17 @@ impl Node {
                 notify: false,
             });
         }
-        let complete = manifest.uses_verified_ranges()
-            && self
-                .pull_direct_file(manifest, cursor)
-                .await
-                .unwrap_or(false);
+        let complete = if manifest.uses_verified_ranges() {
+            match self.pull_direct_file(manifest, cursor).await {
+                Ok(complete) => complete,
+                Err(failure) => {
+                    self.observe_native_pull_failure(failure);
+                    false
+                }
+            }
+        } else {
+            false
+        };
         Ok(AttachmentPullStatus {
             complete,
             notify: complete,
@@ -4543,7 +4591,7 @@ mod file_recovery_tests {
     use crate::identity::{account::Account, device::DeviceIdentity};
 
     #[tokio::test]
-    async fn new_small_attachment_advances_before_a_burst_and_resumes_yielded_bulk() {
+    async fn successive_small_attachments_advance_and_resume_yielded_bulk() {
         use super::TcpListener;
         use crate::file::{CHUNK_SIZE, FileKind};
         use crate::node::{Node, test_support::node_with_files};
@@ -4686,6 +4734,14 @@ mod file_recovery_tests {
             wanted,
         )
         .await;
+        let second_small_bytes = b"second latency-sensitive attachment";
+        let second_small_offer = prepare_offer(
+            &small,
+            &receiver,
+            &profiles.path().join("small-second"),
+            second_small_bytes,
+        )
+        .await;
         let mut burst = Vec::new();
         for index in 0..8 {
             burst.push(
@@ -4702,15 +4758,16 @@ mod file_recovery_tests {
         let small_server = tokio::spawn(remote.run_accept_loop(small_listener));
         let running = receiver.clone();
         let pull = tokio::spawn(async move { running.pull_pending_files_in_runtime().await });
-        let result = tokio::time::timeout(Duration::from_secs(8), async {
+        let result = tokio::time::timeout(Duration::from_secs(12), async {
             // Both bulk turns must reach their source before the small offer
             // arrives. Keep the surviving turn blocked until the other resumes.
             let (stalled_first, _) = bulk_listener.accept().await.unwrap();
             let (stalled_second, _) = other_listener.accept().await.unwrap();
             let mut changes = receiver.subscribe_file_changes();
             // Install the entire burst without yielding to the scheduler so
-            // the demand watch can coalesce these nine durable tickets.
+            // the demand watch can coalesce both small offers into one page.
             let file = admit_offer(&receiver, small_offer);
+            let second_small = admit_offer(&receiver, second_small_offer);
             for offer in burst {
                 admit_offer(&receiver, offer);
             }
@@ -4732,6 +4789,16 @@ mod file_recovery_tests {
             .await
             .expect("the yielded bulk job must reuse the free slot in this pass")
             .unwrap();
+            tokio::time::timeout(Duration::from_secs(6), async {
+                while !receiver.file_ready_to_save(second_small).unwrap() {
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("the next small file must advance during the same bulk pass");
+            let exported = profiles.path().join("saved-second");
+            receiver.save_file(second_small, &exported).unwrap();
+            assert_eq!(std::fs::read(exported).unwrap(), second_small_bytes);
             assert!(!pull.is_finished());
             drop((stalled_first, stalled_second, resumed));
         })
