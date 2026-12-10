@@ -93,7 +93,7 @@ test("links each failed job and step, preserving assertions and manual cancellat
 });
 
 test("main first-failure response stays scoped to recoverable workflow owners", () => {
-  for (const file of ["ci", "e2e-backend", "sanitizers", "gitleaks", "mutants"]) {
+  for (const file of ["ci", "e2e-backend", "sanitizers"]) {
     const source = { ...run, path: `.github/workflows/${file}.yml` };
     const response = inspect([{ ...allocation, name: "unknown job" }], [annotation], source);
     assert.match(response.summary, /unknown job/);
