@@ -1167,6 +1167,53 @@ impl Node {
         let mut range_state = super::session::range_sync::Service::default();
         let mut recent_state = super::session::recent_history::Service::default();
         let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+            // MRF1 Raw/Encrypted direct file transfer: the first frame is an Offer.
+            if first.starts_with(b"MRF1") {
+                // Parse only the conversation ID from the pre-read Offer.
+                // We use the magic + bincode payload; the full parse is done
+                // by receive_preluded after we resolve the manifest.
+                let conv = super::session::raw_file::offer_conversation(&first);
+                if let Some(conv) = conv {
+                    let manifest = self
+                        .files
+                        .lock()
+                        .expect("files lock")
+                        .manifest(conv)
+                        .ok()
+                        .flatten();
+                    if let Some(manifest) = manifest {
+                        let raw_store =
+                            super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
+                                self.storage.clone(),
+                                manifest.clone(),
+                            );
+                        match super::session::raw_file::receive_preluded(
+                            &mut channel,
+                            &raw_store,
+                            conv,
+                            &first,
+                        )
+                        .await
+                        {
+                            Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
+                                let _ = raw_store.finalize();
+                                return Ok(super::session::Served::Handled(conv));
+                            }
+                            Ok(super::session::raw_file::ReceiveOutcome::AlreadyComplete) => {
+                                return Ok(super::session::Served::Handled(conv));
+                            }
+                            Ok(super::session::raw_file::ReceiveOutcome::Partial { .. })
+                            | Ok(super::session::raw_file::ReceiveOutcome::Fallback) => {
+                                return Ok(super::session::Served::Closed);
+                            }
+                            Err(_) => {
+                                raw_store.cleanup();
+                                return Ok(super::session::Served::Closed);
+                            }
+                        }
+                    }
+                }
+            }
             if let Some(result) = Box::pin(super::session::linear_file::serve(
                 &mut channel,
                 &store,
@@ -1229,6 +1276,49 @@ impl Node {
                 #[cfg(test)]
                 if let Some(tag) = bytes.get(..4) {
                     frame_tag.copy_from_slice(tag);
+                }
+                // MRF1 direct file transfer on a subsequent frame.
+                if bytes.starts_with(b"MRF1")
+                    && let Some(conv) = super::session::raw_file::offer_conversation(&bytes)
+                {
+                    let manifest = self
+                        .files
+                        .lock()
+                        .expect("files lock")
+                        .manifest(conv)
+                        .ok()
+                        .flatten();
+                    if let Some(manifest) = manifest {
+                        let raw_store =
+                            super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
+                                self.storage.clone(),
+                                manifest,
+                            );
+                        match super::session::raw_file::receive_preluded(
+                            &mut channel,
+                            &raw_store,
+                            conv,
+                            &bytes,
+                        )
+                        .await
+                        {
+                            Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
+                                let _ = raw_store.finalize();
+                                return Ok(super::session::Served::Handled(conv));
+                            }
+                            Ok(super::session::raw_file::ReceiveOutcome::AlreadyComplete) => {
+                                return Ok(super::session::Served::Handled(conv));
+                            }
+                            Ok(super::session::raw_file::ReceiveOutcome::Partial { .. })
+                            | Ok(super::session::raw_file::ReceiveOutcome::Fallback) => {
+                                return Ok(super::session::Served::Closed);
+                            }
+                            Err(_) => {
+                                raw_store.cleanup();
+                                return Ok(super::session::Served::Closed);
+                            }
+                        }
+                    }
                 }
                 if let Some(result) = Box::pin(super::session::linear_file::serve(
                     &mut channel,
@@ -1535,6 +1625,51 @@ impl Node {
     /// from the pending set; an unreachable peer is just skipped and retried next tick.
     /// Fetch only from the signed sender or accepted sharing members. Work is
     /// bounded across files and sources; an unresponsive holder cannot pin the queue.
+    /// Test-only DM-manifest sync. Pulls the DM conversation directly and
+    /// processes file manifests, bypassing background discovery timing.
+    #[doc(hidden)]
+    /// Test-only: flush one outgoing file card by its file conversation.
+    pub async fn test_flush_file_by_conv(
+        self: &std::sync::Arc<Self>,
+        conv: crate::eventlog::ConversationId,
+    ) {
+        let cards = {
+            let delivery = self.delivery.lock().expect("delivery lock");
+            delivery.cards_for_file(conv);
+            let scanned: Vec<_> = delivery
+                .file_cards()
+                .filter(|card| card.file_conversation == conv)
+                .cloned()
+                .collect();
+            scanned
+        };
+        for card in cards {
+            self.flush_file_delivery(card.id).await;
+        }
+    }
+
+    pub async fn test_sync_dm_manifest(
+        self: &std::sync::Arc<Self>,
+        peer: &crate::discovery::PeerRecord,
+    ) -> Result<(), super::session::SessionError> {
+        let conv = super::conversation::dm_conversation_id(&self.identity.public(), &peer.public);
+        self.deliver_direct(peer, conv).await?;
+        self.process_file_events(conv);
+        Ok(())
+    }
+
+    /// Test-only convenience: resolve a peer by user ID and sync the DM manifest.
+    #[doc(hidden)]
+    pub async fn test_sync_dm_manifest_by_user_id(
+        self: &std::sync::Arc<Self>,
+        user_id: &str,
+    ) -> Result<(), super::session::SessionError> {
+        let peer = self
+            .routing_peer(user_id)
+            .ok_or(super::session::SessionError::ResourceUnavailable)?;
+        self.test_sync_dm_manifest(&peer).await
+    }
+
     pub async fn pull_pending_files(&self) {
         tokio::join!(
             self.pull_pending_files_direct(),

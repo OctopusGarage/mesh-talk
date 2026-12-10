@@ -4789,7 +4789,14 @@ impl Node {
             return Err(SessionError::UnexpectedMessage);
         }
         let store = self.sync_store(&binding.device);
-        let final_chunk = file.final_chunk.ok_or(SessionError::UnexpectedMessage)?;
+        // Raw mode has no chunk events in the event log, so `final_chunk` is
+        // absent. It is only used by event-log chunk phases, which Raw skips
+        // (it goes straight to RawChunks). Fall back to the manifest event id.
+        let final_chunk = match file.final_chunk {
+            Some(id) => id,
+            None if file.transfer_mode == crate::file::TransferMode::Raw => binding.event_id,
+            None => return Err(SessionError::UnexpectedMessage),
+        };
         match transfer.phase {
             FilePhase::Manifest => {
                 let conversation = super::conversation::dm_conversation_id(
@@ -5024,7 +5031,7 @@ impl Node {
                     self.files
                         .lock()
                         .expect("files lock")
-                        .manifest(&file.file_conversation)
+                        .manifest(file.file_conversation)
                         .ok()
                         .flatten()
                 };
@@ -5040,7 +5047,7 @@ impl Node {
                     super::session::raw_file::receive(channel, &store, file.file_conversation)
                         .await;
                 match outcome {
-                    Ok(super::session::raw_file::ReceiveOutcome::Complete { file_hash }) => {
+                    Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
                         // Rename .part → .raw-{conv}.bin and remove bitmap.
                         match store.finalize() {
                             Ok(final_path) => {
@@ -5143,21 +5150,52 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         file: &super::delivery_store::FileCard,
     ) -> Result<bool, super::session::SessionError> {
-        use crate::file::open_chunk_for;
-
         // Recover manifest from filebook
         let manifest = self
             .files
             .lock()
             .expect("files lock")
-            .manifest(&file.file_conversation)
+            .manifest(file.file_conversation)
             .ok()
             .flatten();
         let Some(manifest) = manifest else {
             return Ok(false);
         };
 
-        // Collect staged ciphertext chunks from the event log in order
+        // Raw mode fast path: if we still hold the original source file path,
+        // read chunks directly from it — no event-log staging, no decryption.
+        let source_path = self
+            .raw_source_paths
+            .lock()
+            .expect("raw_source_paths lock")
+            .get(&file.file_conversation)
+            .cloned();
+
+        if let Some(source_path) = source_path {
+            let mut sent = 0u32;
+            let result = super::session::raw_file::send_from_file(
+                channel,
+                &manifest,
+                &source_path,
+                &mut |s, _t| {
+                    sent = s;
+                },
+            )
+            .await?;
+            if result {
+                // Transfer complete — drop the retained path.
+                self.raw_source_paths
+                    .lock()
+                    .expect("raw_source_paths lock")
+                    .remove(&file.file_conversation);
+            }
+            return Ok(result);
+        }
+
+        // Fallback: no retained source path (e.g. resumed after restart). Recover
+        // plaintext from the event-log staging path via send_preloaded.
+        use crate::file::open_chunk_for;
+
         let ciphertexts: Result<Vec<Vec<u8>>, _> = {
             let log = self.log.lock().expect("log lock not poisoned");
             log.project_events(&file.file_conversation, |event| event.ciphertext.clone())
@@ -5171,8 +5209,6 @@ impl Node {
             return Ok(false);
         }
 
-        // Decrypt staged ciphertexts to get plaintext chunks
-        // For Raw mode the receiver expects plaintext; we decrypt locally then send.
         let mut plaintext_chunks: Vec<Vec<u8>> = Vec::with_capacity(ciphertexts.len());
         for (index, ct) in ciphertexts.iter().enumerate() {
             let pt = open_chunk_for(&manifest, index as u32, ct).map_err(|e| {
@@ -5183,9 +5219,8 @@ impl Node {
             plaintext_chunks.push(pt);
         }
 
-        // Delegate to raw_file::send_preloaded which accepts pre-decrypted chunks
         let mut sent = 0u32;
-        let total = file.chunk_count;
+        let _total = file.chunk_count;
         super::session::raw_file::send_preloaded(
             channel,
             &manifest,
@@ -5525,6 +5560,47 @@ impl Node {
                             }
                         }
                     }
+                }
+                // Raw mode: no chunk events exist in the event log, so the
+                // chunk-scope probes and `final_chunk` below do not apply. Drive
+                // the MRF1 direct-from-file transfer over this channel instead.
+                if file.transfer_mode == crate::file::TransferMode::Raw {
+                    let source_path = self
+                        .raw_source_paths
+                        .lock()
+                        .expect("raw_source_paths lock")
+                        .get(&file.file_conversation)
+                        .cloned();
+                    let Some(source_path) = source_path else {
+                        // Source path lost (e.g. resumed after restart). Cannot
+                        // send Raw chunks; leave for retry / manual intervention.
+                        return false;
+                    };
+                    let manifest = self
+                        .files
+                        .lock()
+                        .expect("files lock")
+                        .manifest(file.file_conversation)
+                        .ok()
+                        .flatten();
+                    let Some(manifest) = manifest else {
+                        return false;
+                    };
+                    let sent = super::session::raw_file::send_from_file(
+                        &mut channel,
+                        &manifest,
+                        &source_path,
+                        &mut |_, _| {},
+                    )
+                    .await
+                    .unwrap_or(false);
+                    if sent {
+                        self.raw_source_paths
+                            .lock()
+                            .expect("raw_source_paths lock")
+                            .remove(&file.file_conversation);
+                    }
+                    return sent && current();
                 }
                 let Some(final_chunk) = file.final_chunk else {
                     return false;

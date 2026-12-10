@@ -488,6 +488,10 @@ pub struct Node {
     pub(in crate::node) dm_ratchet: Mutex<DmRatchet>,
     /// Serializes every DM ratchet consumer and ordered recovery.
     pub(in crate::node) delivery: Mutex<super::delivery_store::DeliveryStore>,
+    /// Source file paths for in-flight Raw mode outgoing transfers.
+    /// Keyed by file_conversation; populated at staging, removed at completion/failure.
+    /// Not persisted: raw transfers that survive restart fall back to the event-log path.
+    pub(in crate::node) raw_source_paths: Mutex<HashMap<ConversationId, std::path::PathBuf>>,
     pub(in crate::node) delivery_observations:
         Mutex<super::delivery_observation::DeliveryObservations>,
     /// Transient recipient Have counts for active outgoing file destinations.
@@ -1485,6 +1489,7 @@ impl Node {
             sticker_sources: Mutex::new(Default::default()),
             dm_ratchet: Mutex::new(dm_ratchet),
             delivery: Mutex::new(delivery),
+            raw_source_paths: Mutex::new(HashMap::new()),
             delivery_observations: Mutex::new(Default::default()),
             outgoing_file_acks: Mutex::new(HashMap::new()),
             outgoing_file_consents: Mutex::new(HashMap::new()),

@@ -133,11 +133,13 @@ impl NodeRawReceiveStoreWithManifest {
     }
 
     /// Return the `.part` path so the caller can rename it on completion.
+    #[allow(dead_code)]
     pub(in crate::node) fn part_path(&self) -> PathBuf {
         self.inner.target_path(self.conv)
     }
 
     /// Return the finalized `.bin` path (may not exist yet).
+    #[allow(dead_code)]
     pub(in crate::node) fn final_path(&self) -> Option<PathBuf> {
         Some(
             self.inner

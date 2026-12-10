@@ -126,6 +126,9 @@ pub(in crate::node) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     let (dimensions, bytes) = crate::file::manifest::split_image_frame(bytes)?;
     let mut manifest = if bytes.starts_with(b"MFP") {
         crate::file::decode_manifest(bytes)?
+    } else if bytes.starts_with(b"MFM6") {
+        // V6 TransferMode wrapper: decode_manifest unwraps to AnyManifest::V6.
+        crate::file::decode_manifest(bytes)?
     } else if let Some(body) = bytes.strip_prefix(b"MFM4") {
         AnyManifest::V4(decode.deserialize::<FileManifestV4>(body).ok()?)
     } else if let Some(body) = bytes.strip_prefix(b"MFM3") {
@@ -515,6 +518,8 @@ impl Node {
         transfer_mode: crate::file::TransferMode,
         on_progress: impl FnMut(FileProgress) + Send + 'static,
     ) -> Result<(crate::eventlog::EventId, ConversationId), NodeError> {
+        use crate::file::TransferMode;
+
         let peer = self
             .routing_peer(recipient)
             .ok_or_else(|| NodeError::UnknownPeer(recipient.to_string()))?;
@@ -522,34 +527,68 @@ impl Node {
         self.initiate_device_locally_if(&peer.public, &mut |commit| commit())
             .await?;
 
-        let (mut manifest, file_conv) = self.stage_file_blocking(path, kind, on_progress).await?;
-        self.select_image_manifest(&mut manifest, std::slice::from_ref(&peer), None)
-            .await;
-
         let dm_conv = dm_conversation_id(&self.identity.public(), &peer.public);
 
-        // Wrap the manifest in V6 with the requested TransferMode
-        let v6_manifest_bytes = {
-            use crate::file::FileManifestV6;
-            let inner_bytes = outgoing_manifest_bytes(&manifest);
-            let v6 = FileManifestV6 {
-                inner: inner_bytes,
-                mode: transfer_mode,
-            };
-            v6.encode()
-        };
+        match transfer_mode {
+            TransferMode::Encrypted => {
+                // Standard encrypted path: stage file (encrypt + write to event log),
+                // then post a V3 manifest. No V6 wrapping needed.
+                let (mut manifest, file_conv) =
+                    self.stage_file_blocking(path, kind, on_progress).await?;
+                self.select_image_manifest(&mut manifest, std::slice::from_ref(&peer), None)
+                    .await;
 
-        // Post the V6 manifest using adapted infrastructure
-        let id = self.accept_staged_v6_manifest(
-            std::slice::from_ref(&peer),
-            dm_conv,
-            peer.account_id.clone(),
-            &v6_manifest_bytes,
-            &manifest,
-            &mut |commit| commit(),
-        )?;
+                let id = self.accept_staged_manifest_if(
+                    std::slice::from_ref(&peer),
+                    dm_conv,
+                    peer.account_id.clone(),
+                    &manifest,
+                    None,
+                    &mut |commit| commit(),
+                )?;
 
-        Ok((id, file_conv))
+                Ok((id, file_conv))
+            }
+
+            TransferMode::Raw => {
+                // Raw path: stage file without encryption (hash-only), wrap in V6,
+                // then save the original file path so the sender can read directly.
+                let (mut manifest, file_conv) = self
+                    .stage_file_raw_blocking(path, kind, on_progress)
+                    .await?;
+                self.select_image_manifest(&mut manifest, std::slice::from_ref(&peer), None)
+                    .await;
+
+                let v6_manifest_bytes = {
+                    use crate::file::FileManifestV6;
+                    let inner_bytes = outgoing_manifest_bytes(&manifest);
+                    let v6 = FileManifestV6 {
+                        inner: inner_bytes,
+                        mode: TransferMode::Raw,
+                    };
+                    v6.encode()
+                };
+
+                let id = self.accept_staged_v6_manifest(
+                    std::slice::from_ref(&peer),
+                    dm_conv,
+                    peer.account_id.clone(),
+                    &v6_manifest_bytes,
+                    &manifest,
+                    &mut |commit| commit(),
+                )?;
+
+                // Store the original file path so send_raw_file_turn can read directly
+                // without touching the event log.
+                let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+                self.raw_source_paths
+                    .lock()
+                    .expect("raw_source_paths lock")
+                    .insert(file_conv, canonical);
+
+                Ok((id, file_conv))
+            }
+        }
     }
 
     /// Accept and post a V6-wrapped manifest. Used by send_file_dm_with_mode.
@@ -1403,6 +1442,119 @@ impl Node {
             .into_inner()
     }
 
+    /// Raw mode staging: hash-only, no encryption, no event-log writes.
+    ///
+    /// Used by `enqueue_file_dm_with_mode` for `TransferMode::Raw`. Produces a
+    /// `FileManifestV3` whose per-chunk and whole-file hashes match the plaintext,
+    /// but which never stores ciphertext. The sender reads the original file
+    /// directly at delivery time (`send_from_file`).
+    pub(in crate::node) async fn stage_file_raw_blocking(
+        self: &Arc<Self>,
+        path: &Path,
+        kind: FileKind,
+        on_progress: impl FnMut(FileProgress) + Send + 'static,
+    ) -> Result<(FileManifestV3, ConversationId), NodeError> {
+        let permit = self
+            .runtime_work
+            .admit()
+            .ok_or_else(|| NodeError::File("participant runtime is stopping".into()))?;
+        let node = Arc::clone(self);
+        let path = path.to_path_buf();
+        permit
+            .spawn_blocking(move || node.stage_file_raw(&path, kind, on_progress))
+            .await
+            .map_err(|e| NodeError::File(format!("stage raw join error: {e}")))?
+            .into_inner()
+    }
+
+    /// Hash-only staging for Raw mode. Never encrypts or persists chunk data.
+    fn stage_file_raw(
+        &self,
+        path: &Path,
+        kind: FileKind,
+        mut on_progress: impl FnMut(FileProgress),
+    ) -> Result<(FileManifestV3, ConversationId), NodeError> {
+        let file = std::fs::File::open(path).map_err(|e| NodeError::File(format!("open: {e}")))?;
+        let size = file
+            .metadata()
+            .map_err(|e| NodeError::File(format!("stat file: {e}")))?
+            .len();
+        check_file_size(size, kind)?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string());
+        let mime = mime_from_name(&name);
+
+        // Raw mode still carries a key/nonce in the manifest for wire compatibility,
+        // but they are never used to encrypt chunk data.
+        let key = FileKey::generate();
+        let file_nonce = generate_file_nonce();
+        let file_conv = crate::channel::new_channel_id();
+        let chunk_count = chunk_count_for(size);
+
+        let mut reader = BufReader::new(file);
+        let mut whole = Sha256::new();
+        let mut chunk_hashes: Vec<[u8; 32]> = Vec::with_capacity(chunk_count as usize);
+        let mut image_dimensions = None;
+        let mut buf = vec![0u8; CHUNK_SIZE];
+
+        for index in 0..chunk_count {
+            if self.runtime_work.is_closed() {
+                return Err(NodeError::File("participant runtime is stopping".into()));
+            }
+            let n = read_full(&mut reader, &mut buf)
+                .map_err(|e| NodeError::File(format!("read: {e}")))?;
+            let expected = (size - u64::from(index) * CHUNK_SIZE as u64).min(CHUNK_SIZE as u64);
+            if n as u64 != expected {
+                return Err(NodeError::File("file size changed while preparing".into()));
+            }
+            let plain = &buf[..n];
+            if index == 0
+                && kind == FileKind::Media
+                && size <= 16 * 1024 * 1024
+                && !crate::file::sticker::is_sticker_name(&name)
+            {
+                image_dimensions = image_frame::display_dimensions(plain, &mime);
+            }
+            whole.update(plain);
+            chunk_hashes.push(chunk_hash(plain));
+            on_progress(FileProgress {
+                done: index + 1,
+                total: chunk_count,
+            });
+        }
+
+        // Verify the file did not grow/shrink during hashing.
+        if reader
+            .get_ref()
+            .metadata()
+            .map_err(|e| NodeError::File(format!("stat source: {e}")))?
+            .len()
+            != size
+        {
+            return Err(NodeError::File("file size changed while preparing".into()));
+        }
+
+        let manifest = FileManifestV3 {
+            image_dimensions,
+            v2: FileManifestV2 {
+                name,
+                size,
+                mime,
+                checksum: whole.finalize().into(),
+                file_key: *key.as_bytes(),
+                file_nonce,
+                file_conv,
+                chunk_size: CHUNK_SIZE as u32,
+                chunk_count,
+                chunk_hashes,
+            },
+            kind,
+        };
+        Ok((manifest, file_conv))
+    }
+
     pub(in crate::node) async fn stage_file_for_host_blocking(
         self: &Arc<Self>,
         path: &Path,
@@ -2129,10 +2281,10 @@ impl Node {
             let storage_path = self
                 .storage
                 .participant_database()
-                .and_then(|db| Some(db.storage_path().to_path_buf()));
+                .map(|db| db.storage_path().to_path_buf());
 
             if let Some(storage_dir) = storage_path {
-                let raw_filename = format!("raw-{}.bin", hex::encode(file_conv.as_bytes()));
+                let raw_filename = format!(".raw-{}.bin", hex::encode(file_conv.as_bytes()));
                 let raw_path = storage_dir.with_file_name(&raw_filename);
 
                 if raw_path.exists() {

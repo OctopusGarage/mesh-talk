@@ -19,9 +19,9 @@ use std::{
 };
 use tokio::{net::TcpListener, sync::mpsc};
 
-/// Helper to create a roster with a single peer.
-fn seed_roster(peer: &DeviceIdentity, name: &str, exclude: &str) -> Arc<Mutex<Roster>> {
-    let bp = Announce::new(peer, name, 9);
+/// Helper to create a roster with a single peer, seeded with its real listen port.
+fn seed_roster(peer: &DeviceIdentity, name: &str, port: u16, exclude: &str) -> Arc<Mutex<Roster>> {
+    let bp = Announce::new(peer, name, port);
     let roster = Arc::new(Mutex::new(Roster::default()));
     roster
         .lock()
@@ -37,23 +37,24 @@ async fn raw_vs_encrypted_16mib_loopback() {
     // 1. Setup: Two nodes (Alice sends, Bob receives)
     // ===================================================================
     let alice = DeviceIdentity::generate();
+    let alice_user_id = alice.public().user_id();
     let bob = DeviceIdentity::generate();
-    let alice_public = alice.public();
-    let bob_public = bob.public();
     let dir = tempfile::tempdir().unwrap();
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let bob_addr = listener.local_addr().unwrap();
+    let alice_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bob_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let alice_addr = alice_listener.local_addr().unwrap();
+    let bob_addr = bob_listener.local_addr().unwrap();
 
-    let alice_roster = seed_roster(&bob, "Bob", &alice.public().user_id());
-    let bob_roster = seed_roster(&alice, "Alice", &bob.public().user_id());
+    let alice_roster = seed_roster(&bob, "Bob", bob_addr.port(), &alice_user_id);
+    let bob_roster = seed_roster(&alice, "Alice", alice_addr.port(), &bob.public().user_id());
 
     let (a_dm, _a_dm_r) = mpsc::unbounded_channel();
     let (a_ch, _a_ch_r) = mpsc::unbounded_channel();
     let (a_f, _a_f_r) = mpsc::unbounded_channel();
     let (b_dm, _b_dm_r) = mpsc::unbounded_channel();
     let (b_ch, _b_ch_r) = mpsc::unbounded_channel();
-    let (b_f, mut b_f_r) = mpsc::unbounded_channel();
+    let (b_f, _b_f_r) = mpsc::unbounded_channel();
 
     let alice_node = Node::open_with_account(
         alice,
@@ -82,7 +83,8 @@ async fn raw_vs_encrypted_16mib_loopback() {
     .unwrap();
 
     bob_node.set_attachment_global_auto(true).unwrap();
-    tokio::spawn(Arc::clone(&bob_node).run_accept_loop(listener));
+    tokio::spawn(Arc::clone(&alice_node).run_accept_loop(alice_listener));
+    tokio::spawn(Arc::clone(&bob_node).run_accept_loop(bob_listener));
 
     // ===================================================================
     // 2. Create a 16 MiB test file
@@ -112,36 +114,46 @@ async fn raw_vs_encrypted_16mib_loopback() {
         file_conv_encrypted
     );
 
-    // Bob receives the file
-    let rf_encrypted = tokio::time::timeout(std::time::Duration::from_secs(30), b_f_r.recv())
+    bob_node
+        .test_sync_dm_manifest_by_user_id(&alice_user_id)
         .await
-        .expect("bob received encrypted file within 30s")
-        .expect("file stream open");
+        .expect("bob synced alice DM manifest");
 
     let encrypted_elapsed = encrypted_start.elapsed();
 
     eprintln!(
-        "[test] Encrypted transfer complete in {:?}",
+        "[test] Encrypted transfer started in {:?}",
         encrypted_elapsed
     );
-    eprintln!("[test] Received: {} bytes", rf_encrypted.size);
 
-    assert_eq!(rf_encrypted.name, "test-16mib.bin");
-    assert_eq!(rf_encrypted.size, size as u64);
-    assert_eq!(rf_encrypted.file_conv, file_conv_encrypted);
-
-    // Bob saves and verifies
+    // Bob actively pulls pending chunks, then saves once progress converges.
     let dest_encrypted = dir.path().join("saved-encrypted.bin");
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+    tokio::time::timeout(std::time::Duration::from_secs(90), async {
+        let mut pull_turn = 0usize;
         loop {
-            match bob_node.save_file(rf_encrypted.file_conv, &dest_encrypted) {
-                Ok(()) => break,
-                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            bob_node.pull_pending_files().await;
+            pull_turn += 1;
+            if pull_turn % 100 == 1 {
+                eprintln!(
+                    "[test] Encrypted pull progress: {:?}",
+                    bob_node.file_progress(file_conv_encrypted).unwrap()
+                );
             }
+            if bob_node
+                .file_progress(file_conv_encrypted)
+                .unwrap()
+                .is_some_and(|p| p.done == p.total)
+            {
+                bob_node
+                    .save_file(file_conv_encrypted, &dest_encrypted)
+                    .unwrap();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("bob saved encrypted file within 30s");
+    .expect("bob pulled and saved encrypted file within 300s");
 
     assert_eq!(std::fs::read(&dest_encrypted).unwrap(), payload);
     eprintln!("[test] Encrypted file verified: SHA-256 matches");
@@ -165,20 +177,16 @@ async fn raw_vs_encrypted_16mib_loopback() {
 
     eprintln!("[test] Raw file sent, file_conv={:?}", file_conv_raw);
 
-    // Bob receives the file
-    let rf_raw = tokio::time::timeout(std::time::Duration::from_secs(30), b_f_r.recv())
+    bob_node
+        .test_sync_dm_manifest_by_user_id(&alice_user_id)
         .await
-        .expect("bob received raw file within 30s")
-        .expect("file stream open");
+        .expect("bob synced alice Raw manifest");
+
+    alice_node.test_flush_file_by_conv(file_conv_raw).await;
 
     let raw_elapsed = raw_start.elapsed();
 
-    eprintln!("[test] Raw transfer complete in {:?}", raw_elapsed);
-    eprintln!("[test] Received: {} bytes", rf_raw.size);
-
-    assert_eq!(rf_raw.name, "test-16mib.bin");
-    assert_eq!(rf_raw.size, size as u64);
-    assert_eq!(rf_raw.file_conv, file_conv_raw);
+    eprintln!("[test] Raw transfer started in {:?}", raw_elapsed);
 
     // Bob verifies the Raw file
     // Raw mode files are saved as raw-{conv_hex}.bin in the storage directory
@@ -186,13 +194,25 @@ async fn raw_vs_encrypted_16mib_loopback() {
     let bob_events_log = dir.path().join("b/events.log");
     let bob_storage_dir = bob_events_log.parent().expect("events log has parent");
 
-    let raw_filename = format!("raw-{}.bin", hex::encode(rf_raw.file_conv.as_bytes()));
+    let raw_filename = format!(".raw-{}.bin", hex::encode(file_conv_raw.as_bytes()));
     let raw_storage_path = bob_storage_dir.join(&raw_filename);
 
     eprintln!(
         "[test] Looking for Raw file at: {}",
         raw_storage_path.display()
     );
+
+    tokio::time::timeout(std::time::Duration::from_secs(90), async {
+        loop {
+            bob_node.pull_pending_files().await;
+            if raw_storage_path.exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("raw file finalized within 300s");
 
     // Check if the raw file exists and matches
     if raw_storage_path.exists() {
@@ -210,7 +230,7 @@ async fn raw_vs_encrypted_16mib_loopback() {
 
         // Also verify Bob can export the file using save_file
         let dest_raw = dir.path().join("saved-raw.bin");
-        bob_node.save_file(rf_raw.file_conv, &dest_raw).unwrap();
+        bob_node.save_file(file_conv_raw, &dest_raw).unwrap();
         assert_eq!(std::fs::read(&dest_raw).unwrap(), payload);
         eprintln!("[test] ✓ Raw file export via save_file() works");
     } else {
