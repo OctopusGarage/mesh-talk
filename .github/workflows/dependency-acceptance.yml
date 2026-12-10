@@ -36,7 +36,7 @@ jobs:
       - name: Help MCP acceptance
         if: steps.scope.outputs.profile == 'help'
         run: |
-          npm ci --prefix tools/help --ignore-scripts
+          npm ci --prefix tools/help --ignore-scripts --no-audit --no-fund --prefer-offline
           node --test tools/help/*.test.mjs
           npm run build --prefix tools/help -- --out "$RUNNER_TEMP/help-site"
           npm audit --prefix tools/help --audit-level=high
@@ -44,7 +44,7 @@ jobs:
         if: steps.scope.outputs.profile == 'frontend'
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --no-audit --no-fund --prefer-offline
           npm run lint
           npm run typecheck
           npm run test:coverage

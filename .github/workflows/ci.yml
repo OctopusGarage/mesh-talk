@@ -219,7 +219,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt, llvm-tools-preview
+          components: clippy, llvm-tools-preview
 
       - name: Cache Rust build
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -234,7 +234,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: |
-          npm ci --prefix frontend
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
 
       - name: Install cargo-llvm-cov and cargo-nextest
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
@@ -628,7 +628,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         shell: bash
         run: |
-          npm ci --prefix frontend
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
 
       - name: Install cargo-llvm-cov and cargo-nextest
         if: ${{ steps.scope.outputs.full == 'true' }}
