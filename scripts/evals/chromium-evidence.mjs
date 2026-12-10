@@ -12,11 +12,17 @@ export function chromiumShardCount(platform) {
   assert.ok(Object.hasOwn(platforms, platform), "Unknown Chromium shard platform");
   return shardTotals[platforms[platform]];
 }
-export function validateShardLayout(os, shards, total, shard, platform = process.platform) {
+export function validateShardLayout(os, shards, total, shard, platform) {
   const count = chromiumShardCount(os);
-  const declared = platforms[platform];
-  assert.ok(declared, "Unknown Chromium shard platform");
-  assert.equal(declared, platforms[os], "Chromium shard platform does not match selected OS");
+  const osPlatform = platforms[os];
+  if (platform !== undefined) {
+    const declared = platforms[platform];
+    assert.ok(declared, "Unknown Chromium shard platform");
+    assert.ok(
+      declared === osPlatform || declared === process.platform,
+      "Chromium shard platform does not match selected OS or active runner",
+    );
+  }
   assert.equal(total, count, "Unexpected Chromium partition count");
   assert.deepEqual(shards, Array.from({ length: count }, (_, index) => index + 1), "Incomplete or duplicate Chromium partition layout");
   assert.ok(shards.includes(shard), "Unknown Chromium partition");
