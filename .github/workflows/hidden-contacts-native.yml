@@ -96,7 +96,7 @@ jobs:
       - name: Install frontend dependencies
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         working-directory: frontend
-        run: npm ci
+        run: npm ci --no-audit --no-fund --prefer-offline
       - name: Verify fail-closed evidence validator
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node --test scripts/diagnostics/hidden-contacts-report.test.mjs scripts/diagnostics/png-evidence.test.mjs scripts/diagnostics/native-core-scenarios.test.mjs

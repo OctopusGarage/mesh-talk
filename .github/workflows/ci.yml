@@ -219,7 +219,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt, llvm-tools-preview
+          components: clippy, llvm-tools-preview
 
       - name: Cache Rust build
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -234,7 +234,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: |
-          npm ci --prefix frontend
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
 
       - name: Install cargo-llvm-cov and cargo-nextest
         if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
@@ -613,7 +613,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt, llvm-tools-preview
+          components: llvm-tools-preview
 
       - name: Cache Rust build
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -628,7 +628,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         shell: bash
         run: |
-          npm ci --prefix frontend
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
 
       - name: Install cargo-llvm-cov and cargo-nextest
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -648,17 +648,8 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - name: Check built JavaScript for macOS 12 WKWebView
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: frontend
-        run: npm run check:build-syntax
-
-      # Keep native lint, production builds and complete tests on every OS.
-      - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
+      # Keep macOS-native production builds and complete tests in this lane.
+      # Static lint/format and dependency-policy gates run on Ubuntu jobs.
       - name: Build workspace
         if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: src-tauri

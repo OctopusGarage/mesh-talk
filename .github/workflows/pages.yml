@@ -20,7 +20,8 @@ permissions:
 # One deploy at a time; let a newer push supersede an in-flight run.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # Keep every main-branch commit fully published once it starts.
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -35,7 +36,7 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: tools/help/package-lock.json
-      - run: npm ci --prefix tools/help --ignore-scripts
+      - run: npm ci --prefix tools/help --ignore-scripts --no-audit --no-fund --prefer-offline
       - run: node --test tools/help/*.test.mjs
       - run: node tools/help/build-site.mjs --out public-site
       - id: identity

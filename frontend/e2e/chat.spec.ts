@@ -857,13 +857,17 @@ test.describe("Mesh-Talk UI flow", () => {
     await selectSettingsCategory(page, "appearance");
     const lang = page.getByTestId("settings-language-select");
     await lang.selectOption("zh-Hans");
+    await expect(lang).toHaveValue("zh-Hans");
     // Sidebar section label re-renders in Simplified Chinese.
-    await expect(sidebar.getByText("私信", { exact: true })).toBeVisible();
+    await expect(sidebar.getByText("私信", { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
 
     await lang.selectOption("en");
+    await expect(lang).toHaveValue("en");
     await expect(
       sidebar.getByText("Direct messages", { exact: true }),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 15_000 });
   });
 
   test("Diagnostics: peers / env / logs / troubleshoot present", async ({

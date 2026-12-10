@@ -150,7 +150,7 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --no-audit --no-fund --prefer-offline
           npm run build
       - name: Execute and seal complete baseline
         id: baseline
@@ -237,7 +237,7 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: |
-          npm ci
+          npm ci --no-audit --no-fund --prefer-offline
           npm run build
       - name: Download exact successful baseline producer artifact
         uses: actions/download-artifact@v8

@@ -40,7 +40,7 @@ test("portable acceptance and final UI gate reject every unsuccessful Linux or d
 test("full desktop matrices admit successful direct prerequisites after the push-only lookup skips", () => {
   for (const name of ["desktop", "desktop-windows"]) {
     const condition = job(name).split("    if: >-\n")[1].split(/\n    (?! )/u)[0];
-    assert.ok(condition.includes("!cancelled() && needs.scope.result == 'success' && needs.health.result == 'success'"));
+    assert.ok(condition.includes("!cancelled() && needs.scope.result == 'success'"));
     assert.ok(condition.includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''"));
     assert.equal(condition.includes("needs.portable-shards.result == 'success'"), name === "desktop");
   }
@@ -52,7 +52,7 @@ test("one reusable shard implementation retains platform-sized runners and all e
   assert.match(reusable, /os: \$\{\{ fromJSON\(inputs.operating_systems\) \}\}/);
   assert.match(reusable, /shard: \$\{\{ fromJSON\(inputs.shards\) \}\}/);
   assert.match(job("linux"), /operating_systems: '\["ubuntu-24.04"\]'/);
-  assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16\]'\n      shard_total: 16/);
+  assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8\]'\n      shard_total: 8/);
   assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
   assert.equal((root().match(/uses: \.\/\.github\/workflows\/ui-shards.yml/g) ?? []).length, 3);
   assert.ok(!root().includes("name: Run UI E2E"));
@@ -94,10 +94,11 @@ test("browser job budget reserves cleanup before dependency work and persists in
 
 test("desktop browser burst waits for Health and WebKit with bounded admission while Linux starts independently", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
-  assert.match(job("desktop"), /needs: \[health, portable-shards, scope\]/);
-  assert.match(job("desktop-windows"), /needs: \[health, scope\]/);
-  assert.doesNotMatch(job("desktop-windows"), /portable|max_parallel:/);
-  assert.doesNotMatch(job("desktop"), /max_parallel:/, "desktop inherits the same four-slot owner without a Mac-specific Windows restriction");
+  assert.match(job("desktop"), /needs: \[portable-shards, scope\]/);
+  assert.match(job("desktop-windows"), /needs: \[scope\]/);
+  assert.doesNotMatch(job("desktop-windows"), /portable/);
+  assert.match(job("desktop"), /max_parallel: 2/, "desktop admission is intentionally capped to protect the shared hosted macOS pool");
+  assert.match(job("desktop-windows"), /max_parallel: 3/, "desktop-windows admission is intentionally capped to preserve a lane for companion Windows checks");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
   assert.doesNotMatch(job("linux"), /max_parallel:/);
@@ -113,7 +114,7 @@ test("HTML reports require all platform-specific same-run shards", () => {
     const partial = renderReports({ ...complete, missing: [`${os}-2`, `${os}-3`, `${os}-4`] });
     assert.notEqual(partial.status, 0, `${os} accepted only one shard`);
   }
-  assert.notEqual(renderReports({ ...complete, missing: ["macos-26-intel-16"] }).status, 0, "macOS sixteenth shard is mandatory");
+  assert.notEqual(renderReports({ ...complete, missing: ["macos-26-intel-8"] }).status, 0, "macOS eighth shard is mandatory");
   const discovery = renderReports({ ...complete, discoveryFailure: true });
   assert.notEqual(discovery.status, 0);
   assert.deepEqual(discovery.rendered, [], "failed layout discovery cannot silently render an incomplete report");
@@ -205,7 +206,7 @@ function renderReports({ linux = "success", desktop = "skipped", windows = deskt
     mkdirSync(path.join(directory, "scripts/evals"), { recursive: true });
     for (const file of ["chromium-evidence.mjs", "browser-report.mjs", "png-evidence.mjs", "trace-evidence.mjs"]) copyFileSync(new URL(`../evals/${file}`, import.meta.url), path.join(directory, "scripts/evals", file));
     if (discoveryFailure) writeFileSync(path.join(directory, "scripts/evals/chromium-evidence.mjs"), "process.exit(37);\n");
-    for (const os of platforms) for (const shard of os === "macos-26-intel" ? Array.from({ length: 16 }, (_, index) => index + 1) : [1, 2, 3, 4]) {
+    for (const os of platforms) for (const shard of os === "macos-26-intel" ? Array.from({ length: 8 }, (_, index) => index + 1) : [1, 2, 3, 4]) {
       if (`${os}-${shard}` === omit || missing.includes(`${os}-${shard}`)) continue;
       const blob = path.join(directory, "target", "ui-reports", `playwright-ui-${os}-${shard}-${attempt}`, "blob-report");
       mkdirSync(blob, { recursive: true });

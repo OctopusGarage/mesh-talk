@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { candidateEvidence, githubReader, requireJob } from "./verified-main-results.mjs";
 
+export const desktopReuseMode = mode => mode || "enabled";
+
 async function desktopEvidence(options) {
   const { read } = options;
   const evidence = await candidateEvidence(options, { file: "e2e-ui.yml", gate: "Playwright UI E2E", label: "desktop UI" });
@@ -126,11 +128,12 @@ export function verifiedBrowserCoverage(artifact, zip) {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { GITHUB_REPOSITORY: repo, PUSH_BEFORE: before, GITHUB_SHA: after, GH_TOKEN, REUSE_MODE, MAIN_CI_REUSE } = process.env;
   const read = githubReader(repo, GH_TOKEN);
+  const mode = desktopReuseMode(REUSE_MODE);
   let linux = "", reportUrl = "", firefox = "", desktop = "", core = "", observedDesktop = "", observedCore = "";
   try {
     const evidence = await desktopEvidence({ repo, before, after, read });
     observedDesktop = evidence.url;
-    if (REUSE_MODE === "enabled") desktop = evidence.url;
+    if (mode === "enabled") desktop = evidence.url;
     if (["", "enabled", "observe"].includes(MAIN_CI_REUSE ?? "")) {
       try {
         const source = await firefoxEvidence(evidence, read);

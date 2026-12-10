@@ -73,7 +73,9 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            tools/help/package-lock.json
       - uses: actions/setup-python@v7
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         with:
@@ -84,7 +86,7 @@ jobs:
       - name: Install frontend dependencies
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         working-directory: frontend
-        run: npm ci
+        run: npm ci --no-audit --no-fund --prefer-offline
       - name: Check full-source standards and hygiene
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
@@ -103,9 +105,9 @@ jobs:
         run: npm run audit:ci
 
       - name: Validate public help and MCP
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
-          npm ci --prefix tools/help --ignore-scripts
+          npm ci --prefix tools/help --ignore-scripts --no-audit --no-fund --prefer-offline
           node --test tools/help/*.test.mjs
 
       - name: Audit help dependencies
@@ -227,7 +229,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - name: Install documentation validator dependencies
         if: steps.scope.outputs.full == 'false'
-        run: npm ci --prefix frontend --ignore-scripts
+        run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund --prefer-offline
       - name: Check documentation ownership, whitespace and hygiene
         if: steps.scope.outputs.full == 'false'
         run: |

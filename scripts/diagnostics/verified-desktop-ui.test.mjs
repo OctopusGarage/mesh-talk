@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { coreEvidence, firefoxEvidence, findEvidence, linuxEvidence, verifiedBrowserCoverage } from "../ci/verified-desktop-ui.mjs";
+import { coreEvidence, desktopReuseMode, firefoxEvidence, findEvidence, linuxEvidence, verifiedBrowserCoverage } from "../ci/verified-desktop-ui.mjs";
 
 const repo = "OctopusGarage/mesh-talk";
 const [before, after, head, candidate, tree] = "abcde".split("").map(key => key.repeat(40));
@@ -34,6 +34,14 @@ function fixture() {
 }
 test("same-tree squash retains the PR run and the actual collector attempt", async () => {
   assert.equal(await fixture().resolve(), `https://github.com/${repo}/actions/runs/42/attempts/2`);
+});
+
+test("desktop reuse defaults to enabled unless explicitly overridden", () => {
+  assert.equal(desktopReuseMode(undefined), "enabled");
+  assert.equal(desktopReuseMode(""), "enabled");
+  assert.equal(desktopReuseMode("enabled"), "enabled");
+  assert.equal(desktopReuseMode("observe"), "observe");
+  assert.equal(desktopReuseMode("off"), "off");
 });
 for (const [reason, invalidate] of Object.entries({
   "wrong base": f => { f.commit.parents[0].sha = after; },

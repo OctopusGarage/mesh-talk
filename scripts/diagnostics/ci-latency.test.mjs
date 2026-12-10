@@ -455,10 +455,11 @@ test("full browser coverage remains on every desktop OS with bounded shards", ()
   assert.match(ui, /operating_systems: '\["windows-latest"\]'/);
   const mac = ui.split("  desktop:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
   const windows = ui.split("  desktop-windows:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
-  assert.match(mac, /needs: \[health, portable-shards, scope\]/);
+  assert.match(mac, /needs: \[portable-shards, scope\]/);
   assert.doesNotMatch(mac, /windows-latest/);
-  assert.match(windows, /needs: \[health, scope\]/);
-  assert.doesNotMatch(windows, /portable|max_parallel:/);
+  assert.match(windows, /needs: \[scope\]/);
+  assert.doesNotMatch(windows, /portable/);
+  assert.match(windows, /max_parallel: 3/);
   assert.match(windows, /shards: '\[1,2,3,4\]'\n      shard_total: 4/);
   assert.match(baseline, /os: \$\{\{ fromJSON\(inputs.operating_systems\) \}\}/);
   assert.match(baseline, /shard: \$\{\{ fromJSON\(inputs.shards\) \}\}/);
@@ -749,7 +750,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.doesNotMatch(linux, /matrix:|needs:.*macos/u);
   assert.match(native, /runs-on: macos-latest/u);
   assert.match(native, /needs\.scope\.outputs\.full == 'true'/u);
-  for (const command of ["cargo clippy --workspace --all-targets -- -D warnings", "cargo build --workspace --locked", "cargo test --workspace --doc", "npm ci --prefix frontend", "npm run build", "npm run check:build-syntax"]) assert.ok(native.includes(command), command);
+  for (const command of ["cargo build --workspace --locked", "cargo test --workspace --doc", "npm ci --prefix frontend", "npm run build"]) assert.ok(native.includes(command), command);
+  for (const excluded of ["cargo clippy --workspace --all-targets -- -D warnings", "npm run check:build-syntax"]) assert.ok(!native.includes(excluded), excluded);
   assert.match(native, /workspace-coverage\.sh macos-host\n/u);
   assert.doesNotMatch(native, /workspace-coverage\.sh macos\n/u);
   const fixture = step(native, "Verify coverage accumulation with the actual tool");
@@ -916,10 +918,19 @@ test("native workspace jobs retain their own builds, doctests and platform cover
     const install=step(block,"Install cargo-llvm-cov and cargo-nextest");
     assert.ok(install.includes(id === "checks" ? "steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == ''" : "steps.scope.outputs.full == 'true' }}"));
     assert.ok(install.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
-    for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"]]) {
-      const boundary=step(block,name);assert.ok(boundary.includes(command));
-      assert.match(boundary,/working-directory: src-tauri/u);assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
-      assert.ok(block.indexOf("name: Build frontend")<block.indexOf(`name: ${name}`));
+    if (id === "checks") {
+      for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"]]) {
+        const boundary=step(block,name);assert.ok(boundary.includes(command));
+        assert.match(boundary,/working-directory: src-tauri/u);assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
+        assert.ok(block.indexOf("name: Build frontend")<block.indexOf(`name: ${name}`));
+      }
+    } else {
+      assert.equal(step(block, "Clippy"), undefined);
+      const build = step(block, "Build workspace");
+      assert.ok(build.includes("cargo build --workspace --locked"));
+      assert.match(build, /working-directory: src-tauri/u);
+      assert.match(build, /steps\.scope\.outputs\.full == 'true'/u);
+      assert.ok(block.indexOf("name: Build frontend") < block.indexOf("name: Build workspace"));
     }
     assert.deepEqual([...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map(match=>match[1].trim()),[id==="checks"?"--doc --locked":"--doc"],"native doctests must remain without a duplicate default execution");
   }
@@ -947,7 +958,7 @@ test("macOS browsers, backend and portable Health use their available Intel runn
   const health = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
   const rust = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const native = readFileSync(new URL("../../.github/workflows/hidden-contacts-native.yml", import.meta.url), "utf8");
-  assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16\]'\n      shard_total: 16/);
+  assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8\]'\n      shard_total: 8/);
   assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
   assert.match(job("portable-shards"), /runs-on: macos-26-intel/);
   assert.match(job("portable"), /name: Portable UI \(macos-26-intel, webkit\)/);

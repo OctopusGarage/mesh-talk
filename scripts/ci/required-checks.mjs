@@ -30,11 +30,18 @@ export const releaseSourceWorkflows = Object.freeze({
   ...Object.fromEntries(["rust", "actions", "javascript-typescript"].map(language => [`Analyze (${language})`, ".github/workflows/codeql.yml"])),
 });
 
-export function pendingSuccessfulChecks(checks, names, appSlug = "github-actions") {
+export function pendingSuccessfulChecks(
+  checks,
+  names,
+  appSlug = "github-actions",
+  { allowUnsuccessful = false } = {},
+) {
   assert.ok(Array.isArray(checks), "source checks must be an array");
   return names.filter(name => {
     const latest = checks.filter(check => check.name === name && check.app?.slug === appSlug).sort((a, b) => b.id - a.id)[0];
     if (!latest || latest.status !== "completed") return true;
+    if (latest.conclusion === "success") return false;
+    if (allowUnsuccessful) return true;
     assert.equal(latest.conclusion, "success", `required source check not successful: ${name}`);
     return false;
   });
