@@ -188,7 +188,7 @@ Set a goal to improve discovery of Mesh-Talk for open-source LAN messaging and f
 
 ## CI feedback time and reliability
 
-Use this goal periodically, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
+Use this goal weekly or bi-weekly, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
 
 ```text
 Set a goal to shorten the time to trustworthy PR feedback and improve first-attempt reliability. Keep local gates lightweight and cross-platform acceptance in CI. Start with the branch in scope and its comparison base. Follow docs/ci-maintenance.md and docs/testing-feedback-loop.md.
