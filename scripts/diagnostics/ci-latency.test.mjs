@@ -439,25 +439,20 @@ test("health owns fast checks without repeating Rust or browser suites", () => {
   const health = read("check-health.yml");
   assert.doesNotMatch(health, /bash scripts\/check-health\.sh|cargo (?:build|clippy|test)|npx playwright|src-tauri\/target/);
   for (const command of ["npm run format:check", "npm run lint", "npm run typecheck", "npm run audit:ci", "cargo fmt --all -- --check", "cargo deny check", "cargo machete", "shellcheck", "actionlint", "typos"]) assert.ok(health.includes(command), command);
-  assert.match(health, /matrix:\n        os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
+  assert.match(health, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
   const ci = read("ci.yml");
   assert.match(step(health, "Build retention safeguards (all platforms)"), /python3 -m unittest discover -s scripts -p test_build_retention.py -v/);
   for (const command of ["npm run lint", "cargo fmt", "cargo deny", "cargo machete", "shellcheck", "actionlint", "crate-ci/typos"]) assert.ok(!ci.includes(command), `duplicate ${command}`);
 });
 
-test("full browser coverage remains on every desktop OS with bounded shards", () => {
+test("full browser coverage keeps Linux shards bounded", () => {
   const ui = read("e2e-ui.yml");
   const shardWorkflow = read("ui-shards.yml");
   assert.match(step(shardWorkflow, "Install dependencies"), /timeout-minutes: 5\s+run: npm ci --no-audit --no-fund --prefer-offline/u);
   assert.match(read("check-health.yml"), /run: npm run audit:ci/u);
   const baseline = shardWorkflow.split("  e2e:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
   assert.match(ui, /operating_systems: '\["ubuntu-24.04"\]'/);
-  assert.match(ui, /operating_systems: '\["windows-latest"\]'/);
-  const windows = ui.split("  desktop-windows:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
-  assert.match(windows, /needs: \[scope\]/);
-  assert.doesNotMatch(windows, /portable/);
-  assert.match(windows, /max_parallel: \$\{\{ vars.UI_WINDOWS_MAX_PARALLEL != '' && fromJSON\(vars.UI_WINDOWS_MAX_PARALLEL\) \|\| 3 \}\}/);
-  assert.match(windows, /shards: '\[1,2,3,4\]'\n      shard_total: 4/);
+  assert.doesNotMatch(ui, /desktop-windows:/);
   assert.match(baseline, /os: \$\{\{ fromJSON\(inputs.operating_systems\) \}\}/);
   assert.match(baseline, /shard: \$\{\{ fromJSON\(inputs.shards\) \}\}/);
   assert.match(baseline, /fail-fast: false/);
@@ -475,7 +470,7 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
   assert.match(coverage, /actions\/download-artifact@/);
   assert.match(coverage, /collect-ui-coverage.mjs/);
   assert.match(coverage, /merge-e2e-coverage.mjs/);
-  assert.match(ui, /needs: \[linux, desktop-windows, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope\]/);
+  assert.match(ui, /needs: \[linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope\]/);
   assert.match(ui, /COVERAGE: \$\{\{ needs.coverage.result \}\}/);
   assert.match(ui, /test "\$COVERAGE" = success/);
 });
@@ -496,9 +491,9 @@ test("direct checks replace redundant runner-backed summary gates", () => {
 });
 
 test("the final UI gate rejects failed, cancelled or missing required jobs", () => {
-  const env = { LINUX: "success", WINDOWS: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
+  const env = { LINUX: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
   assert.equal(runGate("e2e-ui.yml", "Require complete selected UI matrices", env).status, 0);
-  for (const job of ["LINUX", "WINDOWS", "COVERAGE", "PACKS", "CHROMIUM", "PORTABLE", "FIREFOX"]) {
+  for (const job of ["LINUX", "COVERAGE", "PACKS", "CHROMIUM", "PORTABLE", "FIREFOX"]) {
     for (const result of ["failure", "cancelled", "skipped", "", "unknown"]) assert.notEqual(runGate("e2e-ui.yml", "Require complete selected UI matrices", { ...env, [job]: result }).status, 0, `${job}=${result}`);
   }
   assert.notEqual(runGate("e2e-ui.yml", "Require complete selected UI matrices", { ...env, EXTENDED: "true" }).status, 0);
@@ -878,13 +873,14 @@ test("macOS archives bind transient binaries and shard receipts to their produci
 });
 
 
-test("pure source gates are canonical while real checker portability stays on every OS", async () => {
+test("pure source gates are canonical while portable checks stay on Ubuntu", async () => {
   for (const file of ["ci.yml", "windows-workspace.yml"]) {
     assert.doesNotMatch(read(file), /node scripts\/(?:validation\/standards|check-repository-hygiene)\.mjs/u, file);
   }
   const health = read("check-health.yml");
   const platform = workflowJob(health, "platform"), source = workflowJob(health, "source");
-  assert.match(platform, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/u);
+  assert.match(platform, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/u);
+  assert.doesNotMatch(platform, /macos-26-intel|windows-latest/u);
   assert.equal((platform.match(/node scripts\/check-repository-hygiene\.mjs/gu) ?? []).length, 1);
   assert.match(platform, /scripts\/validation\/stage\.mjs diagnostics[^\n]*scripts\/diagnostics\/\*\.test\.mjs/u);
   for (const file of ["standards-wiring", "repository-hygiene", "validation-standards"]) assert.ok(readdirSync(new URL("./", import.meta.url)).includes(`${file}.test.mjs`));
@@ -956,17 +952,15 @@ test("portable labels stay stable while their execution shifts off scarce macOS 
   const rust = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const native = readFileSync(new URL("../../.github/workflows/hidden-contacts-native.yml", import.meta.url), "utf8");
   assert.equal(job("desktop"), undefined);
-  assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
+  assert.equal(job("desktop-windows"), undefined);
   assert.match(job("portable-shards"), /runs-on: ubuntu-24.04/);
   assert.match(job("portable"), /name: WebKit portable evidence/);
   assert.match(job("chromium-extended"), /name: Extended Chromium portable \(\$\{\{ matrix\.lane \}\}\)/);
   assert.match(job("chromium-extended"), /- lane: extended-a\n\s+os: ubuntu-24\.04/);
-  assert.match(job("chromium-extended"), /- lane: extended-b\n\s+os: macos-26-intel/);
-  assert.match(job("chromium-extended"), /- lane: extended-c\n\s+os: windows-latest/);
+  assert.doesNotMatch(job("chromium-extended"), /lane: extended-b|lane: extended-c/);
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
-  assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
-  assert.match(health, /- os: macos-26-intel\n\s+lane: portable-b\n\s+runner: ubuntu-latest/);
+  assert.match(health, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
   assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.runner \|\| matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])

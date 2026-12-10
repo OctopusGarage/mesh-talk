@@ -32,12 +32,13 @@ test("the shared Stable and Nightly workflow prepares the macOS image renderer",
   assert.match(workflow, /brew install[^\n]*librsvg/);
 });
 
-test("portable Health keeps macOS evidence labels while running that lane on Ubuntu", () => {
+test("portable Health runs a single Ubuntu lane without macOS duplication", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
   assert.match(workflow, /name: Portable checks \(\$\{\{ matrix\.lane \}\}\)/);
   assert.match(workflow, /runs-on: \$\{\{ .*matrix\.runner \|\| matrix\.os.*\}\}/);
   assert.match(workflow, /VERIFIED_SOURCE: .*\[matrix\.os\]/);
   assert.match(workflow, /name: health-diagnostics-\$\{\{ matrix\.os \}\}-\$\{\{ github\.run_attempt \}\}/);
-  assert.match(workflow, /- os: macos-26-intel\n\s+lane: portable-b\n\s+runner: ubuntu-latest/);
+  assert.match(workflow, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
+  assert.doesNotMatch(workflow, /macos-26-intel|windows-latest/);
   assert.doesNotMatch(workflow, /brew install librsvg/);
 });

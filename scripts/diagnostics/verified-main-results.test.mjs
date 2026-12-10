@@ -221,18 +221,9 @@ test("native reuse requires the OS-specific execution and a live report for each
 });
 
 test("portable health reuse leaves Linux coverage and current supply-chain checks with main", async () => {
-  const jobs = [
-    job("health / Portable checks (portable-c)",
-      "Diagnostic and release gate regressions (all platforms)",
-      "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)", upload),
-    job("health / Portable checks (portable-b)",
-      "Diagnostic and release gate regressions (all platforms)",
-      "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)", upload),
-  ];
+  const jobs = [];
   const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
   const read = path => ({ total_count: 1, artifacts: [platformReport(path.split("?name=")[1])] });
   const resolve = () => platformSources("health", evidence, read, () => {});
-  assert.deepEqual(await resolve(), { "windows-latest": url, "macos-26-intel": url });
-  jobs[1].run_attempt = 2;
-  assert.deepEqual(await resolve(), { "windows-latest": url });
+  assert.deepEqual(await resolve(), {});
 });

@@ -9,8 +9,6 @@ const windows = ["windows / Windows workspace build", ...windowsPartitions];
 const workspace = [...["ubuntu-latest", "macos-latest"].map(os => `checks (${os})`), ...windows];
 const HEALTH_LANES = Object.freeze({
   "ubuntu-latest": "portable-a",
-  "macos-26-intel": "portable-b",
-  "windows-latest": "portable-c",
 });
 const BACKEND_LANES = Object.freeze({
   "windows-2022": "backend-a",
@@ -76,10 +74,6 @@ const replacements = new Map([
   ...[1, 2].map(shard => [`windows / Windows workspace tests (${shard}/2)`, windowsPartitions]),
   ...[1, 2, 3, 4].map(shard => [`windows / Windows workspace tests (${shard}/4)`, windowsPartitions]),
   ["health / Portable checks (ubuntu-latest)", [portableHealthName(HEALTH_LANES["ubuntu-latest"])]],
-  ["health / Portable checks (macos-latest)", [portableHealthName(HEALTH_LANES["macos-26-intel"])]],
-  ["health / Portable checks (macos-26-intel)", [portableHealthName(HEALTH_LANES["macos-26-intel"])]],
-  ["health / Portable checks (macos-26-intel via ubuntu-latest)", [portableHealthName(HEALTH_LANES["macos-26-intel"])]],
-  ["health / Portable checks (windows-latest)", [portableHealthName(HEALTH_LANES["windows-latest"])]],
   ["Backend core (windows-2022)", [backendCoreName(BACKEND_LANES["windows-2022"])]],
   ["Backend core (macos-latest)", [backendCoreName(BACKEND_LANES["macos-26-intel"])]],
   ["Backend core (macos-26-intel)", [backendCoreName(BACKEND_LANES["macos-26-intel"])]],

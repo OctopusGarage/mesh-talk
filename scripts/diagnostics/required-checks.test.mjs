@@ -15,7 +15,7 @@ test("gate migration preserves strictness, app binding and unrelated protection"
   assert.equal(next.strict, true);
   assert.deepEqual(next.checks.find(x => x.context === "codecov/patch"), current.checks[2]);
   assert.deepEqual(next.checks.find(x => x.context === "review"), current.checks[3]);
-  for (const name of ["checks (ubuntu-latest)", "checks (macos-latest)", "windows / Windows workspace build", ...nativeWindowsChecks, "health / Source and supply-chain checks", "health / Portable checks (portable-c)"]) {
+  for (const name of ["checks (ubuntu-latest)", "checks (macos-latest)", "windows / Windows workspace build", ...nativeWindowsChecks, "health / Source and supply-chain checks", "health / Portable checks (portable-a)"]) {
     assert.deepEqual(next.checks.find(x => x.context === name), { context: name, app_id: 15368 });
   }
   assert.ok(!next.checks.some(x => x.context === "verify"));
@@ -58,10 +58,9 @@ test("the former Windows matrix check requires build and every executable archiv
 });
 
 test("Mac capacity allocation migrates Intel work while preserving ARM acceptance", () => {
-  const oldNames = ["health / Portable checks (macos-latest)", "Backend core (macos-latest)", "native-core / Real native UI (macos-latest)"];
+  const oldNames = ["Backend core (macos-latest)", "native-core / Real native UI (macos-latest)"];
   const armNames = ["checks (macos-latest)"];
   const migrated = new Map([
-    ["health / Portable checks (macos-latest)", "health / Portable checks (portable-b)"],
     ["Backend core (macos-latest)", "Backend core (backend-b)"],
     ["native-core / Real native UI (macos-latest)", "native-core / Native UI checks (native-c)"],
   ]);
@@ -73,7 +72,7 @@ test("Mac capacity allocation migrates Intel work while preserving ARM acceptanc
   }
   for (const name of armNames) assert.ok(names.includes(name));
   assert.ok(names.includes("WebKit portable evidence"));
-  for (const name of ["health / Portable checks (portable-b)", "Backend core (backend-b)", "native-core / Native UI checks (native-c)", ...armNames]) assert.ok(releaseSourceChecks.includes(name));
+  for (const name of ["health / Portable checks (portable-a)", "Backend core (backend-b)", "native-core / Native UI checks (native-c)", ...armNames]) assert.ok(releaseSourceChecks.includes(name));
   assert.deepEqual(migrateRequiredChecks(policy), policy);
 });
 
@@ -127,6 +126,6 @@ test("four oversized Windows checks migrate only to eight directly app-bound nat
 test("every unchanged release check has one authoritative top-level workflow owner", () => {
   assert.deepEqual(Object.keys(releaseSourceWorkflows).sort(), [...releaseSourceChecks].sort());
   assert.equal(releaseSourceWorkflows["windows / Windows workspace build"], ".github/workflows/ci.yml");
-  assert.equal(releaseSourceWorkflows["health / Portable checks (portable-c)"], ".github/workflows/e2e-ui.yml");
+  assert.equal(releaseSourceWorkflows["health / Portable checks (portable-a)"], ".github/workflows/e2e-ui.yml");
   assert.equal(releaseSourceWorkflows["native-core / Native UI checks (native-b)"], ".github/workflows/e2e-backend.yml");
 });

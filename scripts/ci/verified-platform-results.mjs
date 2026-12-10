@@ -8,7 +8,7 @@ const nativeJobName = os => {
   return `native-core / Native UI checks (${lanes[os]})`;
 };
 const healthJobName = os => {
-  const lanes = { "windows-latest": "portable-c", "macos-26-intel": "portable-b" };
+  const lanes = { "ubuntu-latest": "portable-a" };
   return `health / Portable checks (${lanes[os]})`;
 };
 
@@ -26,7 +26,7 @@ const native = {
 
 const health = {
   file: "e2e-ui.yml", gate: "Playwright UI E2E", label: "desktop UI",
-  platforms: ["windows-latest", "macos-26-intel"],
+  platforms: [],
   job: healthJobName,
   steps: () => [
     "Diagnostic and release gate regressions (all platforms)",
