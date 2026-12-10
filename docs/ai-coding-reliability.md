@@ -1532,6 +1532,14 @@ no overlapping mutation and correct late settlement. See
 
 ## R08: Durable state and failure semantics
 
+When a verified export rejects a derived transfer cache, confirm source
+corruption before invalidating it. Hold the same logical owner as receive
+publication, persist the replacement demand before removing the cached bytes,
+and prevent a stale completion from acknowledging that new demand. A failed
+destination write or an existing user export remains separate evidence.
+The [attachment export regression](../crates/mesh-talk-core/src/node/files.rs)
+checks the corrupt-cache recovery and the preserved destination.
+
 ### Choose the storage owner
 
 During design and review, trace one write from the user action to its

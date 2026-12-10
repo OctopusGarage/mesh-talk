@@ -90,6 +90,42 @@ WAL. Exercise interrupted writes, verified export, cleanup and restoration of
 old inline rows separately. Logical file bytes, WAL high-water marks and
 cumulative physical disk writes are different measurements.
 
+Keep synchronous plaintext storage operations inside the owning transfer turn
+and outside the range allocation lock. On the multi-thread runtime, isolate
+these waits from unrelated file jobs. Exercise a delayed storage operation
+alongside independent async work, an authorized small arrival during a bulk
+pass, and whole-file verification that outlasts the idle read deadline.
+Count progress only after its data, proofs and bitmap commit.
+
+#### Attachment performance baselines
+
+Compare sender staging, receiver readiness and verified export separately.
+Record first-byte time, retransmitted bytes and each source's useful contribution
+alongside elapsed time, CPU, heap, RSS and I/O. Record the revision, build, OS,
+file size, topology and sample count. Exercise a relay-free direct path before
+testing optional custody. Test fast and slow sources together, concurrent small
+and bulk downloads, and high group fanout separately.
+
+The batch-receive revision `de6fbf9e` was measured on Apple M2, macOS 15.4.1,
+with two optimized backend processes on loopback. These are medians of three
+single-source private runs per size and mode, measured from enqueue through
+verified export.
+
+| File size | PlainTcp throughput | Encrypted throughput |
+| --- | ---: | ---: |
+| 16 MiB | 29.75 MiB/s | 6.43 MiB/s |
+| 64 MiB | 40.34 MiB/s | 5.23 MiB/s |
+| 256 MiB | 39.98 MiB/s | 7.29 MiB/s |
+
+At 256 MiB, enqueue through verified export took 6.40 s for PlainTcp and
+35.13 s for encrypted transfer.
+Through readiness, combined process CPU was 4.17 and 27.73 CPU seconds.
+Receiver Rust heap peak growth above startup was 0.36 MiB and 1.15 MiB,
+with process peak RSS of 22.86 MiB and 37.80 MiB. Each saved copy was checked
+against the source SHA-256. Revision `a11a57ea` has functional regression
+evidence. A fresh matched benchmark is required for its throughput, and
+WAN, group, multiple-source and post-office paths need their own samples.
+
 A macOS release loopback run of the 20 GiB case staged in 955 s, received in
 3,110 s and exported with retirement in 449 s. Five-second samples observed
 at most 2.24 MiB of WAL per endpoint. After export, the receiver had zero

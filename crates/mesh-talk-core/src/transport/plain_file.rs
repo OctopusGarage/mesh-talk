@@ -6,6 +6,21 @@ use tokio::net::TcpStream;
 
 const WINDOW: u64 = 4 * 1024 * 1024;
 
+/// Transfer-scoped filesystem work cannot outlive the staging claim. Let the
+/// multithreaded runtime hand off its scheduler while the caller waits on a
+/// blocking syscall. Current-thread embedders retain synchronous ownership.
+pub(crate) fn with_staged_file_io<T>(operation: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+
+    if Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread)
+    {
+        tokio::task::block_in_place(operation)
+    } else {
+        operation()
+    }
+}
+
 pub(crate) struct ReceiveFile {
     #[cfg(target_os = "linux")]
     pipe: Pipe,
@@ -116,7 +131,7 @@ impl ReceiveFile {
         if self.dirty
             && let Some(view) = &self.view
         {
-            view.flush()?;
+            with_staged_file_io(|| view.flush())?;
             self.dirty = false;
         }
         Ok(())
@@ -153,7 +168,10 @@ impl ReceiveFile {
         let mut hash = sha2::Sha256::new();
         for offset in (0..self.size).step_by(WINDOW as usize) {
             let len = (self.size - offset).min(WINDOW) as usize;
-            hash.update(self.range(file, offset, len)?);
+            with_staged_file_io(|| {
+                hash.update(self.range(file, offset, len)?);
+                Ok::<_, io::Error>(())
+            })?;
             tokio::task::yield_now().await;
         }
         Ok(hash.finalize().into())
@@ -251,3 +269,27 @@ fn splice(
 mod windows;
 #[cfg(windows)]
 pub(super) use windows::send_range as transmit_file;
+
+#[cfg(test)]
+mod staged_io_tests {
+    use super::with_staged_file_io;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn slow_staged_io_yields_the_worker_to_independent_network_tasks() {
+        let (entered, wait_for_disk) = tokio::sync::oneshot::channel();
+        let (release_disk, stalled_disk) = std::sync::mpsc::channel();
+        let io = tokio::spawn(async move {
+            with_staged_file_io(|| {
+                entered.send(()).unwrap();
+                stalled_disk.recv_timeout(std::time::Duration::from_secs(2))
+            })
+        });
+        wait_for_disk.await.unwrap();
+        tokio::spawn(async move { release_disk.send(()).unwrap() })
+            .await
+            .unwrap();
+        io.await
+            .unwrap()
+            .expect("unrelated async work must run during native storage waits");
+    }
+}

@@ -26,14 +26,9 @@ own regression budgets and measurement requirements.
    Sender retries use the retained source and recipient state. Recipients retry work
    that their durably retained data still lacks. Reachability and authorization are
    checked again before further transfer.
-4. **Complete and save.** A post-office custody acknowledgment establishes relay
-   retention. Recipient completion requires the exact manifest-bound proof and can
-   travel independently of payload delivery. A file card, custody, recipient
-   completion and a saved copy are separate states. Both modes use the same export
-   publication flow. Each reader supplies verified bytes to a unique temporary
-   destination file, which is length-checked, synced and published. See
-   [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports)
-   for save intent, recovery and receipt ownership.
+4. **Complete and save.** The receiver records attachment completion and
+   publishes a verified copy when saving. The completion and export evidence
+   below describe what each stage confirms.
 
 The shared implementation includes [receive admission and completion](../crates/mesh-talk-core/src/node/serving.rs),
 [foreground and background private route selection](../crates/mesh-talk-core/src/node/delivery_runtime.rs),
@@ -47,13 +42,13 @@ storage follow their respective transport paths.
 
 Both modes are available for ordinary files in private and group conversations.
 The plaintext menu action selects a single file. Folder packaging uses the
-encrypted attachment path. Encryption is the default. Plaintext is an explicit choice for one send and is kept across its
-retries. The signed manifest determines the mode throughout transfer.
+encrypted attachment path. Encryption is the default. A plaintext selection
+applies to one send and its retries. The signed manifest fixes the transfer mode.
 
 | Aspect | Encrypted | Plaintext (`PlainTcp`) |
 | --- | --- | --- |
 | On the wire | Indexed AES-GCM payloads in signed events, carried over authenticated Noise TCP for direct transfers. | Noise establishes identity and frames requests, proofs and receipts. Exact-length file bytes travel outside Noise framing on that same attachment TCP connection. Each active source can have its own connection. |
-| Chunks | Fixed 48 KiB nominal payload chunks. Signed author and sequence bind each record to the file. | The sender fixes the chunk size when staging. It uses a 48 KiB floor, with the size above that floor rounded up to the next power of two from the file length divided into about 8,192 chunks, and capped at 256 KiB. MFM7 signed digest pages cover up to 256 chunks each. |
+| Chunks | Fixed 48 KiB nominal payload chunks. The signature binds each record to the author and sequence. | Staging fixes the size at 48 KiB for small files. Above that floor it rounds `ceil(file bytes / 8192)` up to a power of two and caps it at 256 KiB. Each MFM7 signed digest page covers up to 256 chunks. |
 | Sender and receiver storage | The participants keep ciphertext extents in native transfer packs and signed record metadata in the profile database. Existing inline records remain readable. | The sender retains a profile-owned snapshot and signed index. The receiver retains a preallocated part file, a digest index and a durable bitmap. |
 | Post-office storage | Recipient-encrypted mailbox records. The relay uses opaque mailbox identifiers. | The relay serves plaintext payload files under signed custody grants. The body is readable by the relay and on the payload route. Grants are stored in the relay's encrypted profile. |
 | Resume proof | Committed signed records and their indexed extents. Sequential recovery can use a durable contiguous prefix. | Synced file ranges and original-author digest pages recorded in the durable bitmap. |
@@ -65,15 +60,29 @@ manifest layout and page index, so a replica can serve the original proof.
 Unsupported peers cannot accept a mode they cannot decode. Encrypted and legacy
 Raw manifests never fall back to sending plaintext on the wire.
 
-## Concurrency, source selection and assembly
+## Push, pull and destination selection
 
-The bounded receive queue rotates pending pages and starts files that fit one
-ordinary storage batch first within the selected page.
+| Situation | Who initiates the work |
+| --- | --- |
+| File card | The sender publishes the offer and signed manifest. A group offer is synchronized to reachable members. |
+| Private attachment bytes | Each eligible destination device has an independent job. The immediate send tries devices in order and the background scheduler can advance several jobs. A job tries a permitted direct route first, then eligible post-office alternatives. The sender can open the direct connection. The receiver requests missing plaintext ranges, or encrypted sync exchanges missing records. The receiver can also initiate recovery. |
+| Ordinary group attachment bytes | Each accepting member pulls its own missing pieces from authorized sources. Several members can pull concurrently and request different parts. Eligible automatic inline images can also be actively distributed. |
+| Optional offline custody | The sender schedules custody for the destination. It synchronizes encrypted mailbox records or offers a plaintext grant so the post office can request missing ranges. The recipient retrieves the contents when ready. |
 
-Multiple destinations can have concurrent delivery work in either mode, within
-the sender's work and connection limits. Each destination has its own grant,
-progress and completion. Destinations can request different missing pieces at
-the same time, and each destination assembles its own complete file.
+Each destination assembles its own complete copy. An authorized group member
+can serve ranges it already holds while other members download. There is no
+group-wide fragment assignment or gossip scheduler for attachment payloads.
+Direct LAN delivery works without a post office. If no authorized source is
+reachable, the transfer waits and can resume when one returns.
+
+## Source selection and assembly
+
+The durable receive queue rotates pending pages and starts files that fit one
+ordinary storage batch first within the selected page. Two file jobs can run
+concurrently. Once per active pass, a newly queued, authorized small file can
+take a slot from one bulk job. That job retains its durable ticket and resume
+state. The desktop runtime drives file jobs independently so a native storage
+wait stays with its file.
 
 | Source | Encrypted | PlainTcp |
 | --- | --- | --- |
@@ -82,15 +91,15 @@ the same time, and each destination assembles its own complete file.
 | Authorized post office | Offline retrieval through the recipient's opaque mailbox. A committed record updates the same durable progress as a direct pull. | The post office can serve retained, verified ranges to the exact recipient under a current grant, including before it has the complete body. |
 | Certified same-account device | Uses the separate linked-device attachment exchange under current account policy. | Uses that exchange with the original signed range index. |
 
-**Encrypted.** Direct recovery tries up to three participant candidates and can
-run up to two participant sources at once for disjoint sequence requests. One
-ordinary signed source can pipeline up to 32 frames. Multiple candidates start
-with four requests per source, adjust from completed windows and share the
-32-index availability limit. Up to four windows reuse an active connection
-per turn. Signed sequence requests use a qualified original-author prefix.
-Irregular retained histories use the existing inventory or range reconciliation. The receiver verifies
-identity, signature and lineage, syncs the ciphertext pack and commits up to eight
-contiguous records in one index transaction. An active buffered batch flushes
+**Encrypted.** Direct recovery rotates up to three eligible candidates and runs
+at most two concurrently. With multiple sources, prefer interleaved sequence
+slots, then fill the window from other unclaimed indices the peer advertises.
+One source can pipeline 32 frames. Multiple sources start at four each and
+adapt within the 32-index availability ceiling. Each connection can advance four
+windows per turn. Resume uses a qualified original-author prefix or bounded
+inventory or range reconciliation when the retained history is irregular.
+The receiver verifies identity, signature and lineage, syncs the ciphertext pack
+and commits up to eight contiguous records in one index transaction. An active buffered batch flushes
 on the 200 ms deadline or interruption. Out-of-order and special admission paths
 retain their per-event checks. Mailbox retrieval is separately scheduled and
 wakes direct recovery when newly retained records change what is missing.
@@ -103,10 +112,10 @@ See [signed transfer serving](../crates/mesh-talk-core/src/node/serving.rs),
 and the [payload pack](../crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs).
 
 **PlainTcp.** A receive can admit up to two participant and two post-office
-connections. The first validated source starts immediately. Other successful
-handshakes can join while the initial range requests are in flight. The receiver
-leases disjoint digest pages to eligible sources and
-requests only missing ranges each source advertises. Requests adapt to the
+connections. The original author has first preference in the participant list.
+The first validated source starts immediately. Additional handshakes can join
+during the next 300 ms while requests are already in flight. The receiver leases
+disjoint digest pages and requests only missing ranges the source advertises. Requests adapt to the
 observed receive, verification and checkpoint time with an approximately one-second
 target. Each adjustment can halve or double the batch size, within the 256-chunk
 ceiling. The signed chunk layout stays fixed. Each lane
@@ -115,22 +124,36 @@ digest and syncs the data and proof before advancing the shared bitmap. A failed
 lane releases unfinished work for another eligible source. One owner checks the
 whole-file SHA-256 and publishes the result before acknowledging completion. If final
 verification finds checkpoint damage, intact signed ranges can retain their progress.
+If export later detects corruption in a published cache, revalidate the cache,
+persist download demand and discard the damaged copy. A destination write
+failure preserves valid retained bytes. Compatible participant links also
+report durable checkpoints and a bounded final verification phase. Older
+peers use the original request and completion frames.
 See the [signed range layout](../crates/mesh-talk-core/src/file/verified_ranges.rs),
 [parallel receiver](../crates/mesh-talk-core/src/node/session/raw_file/parallel.rs)
 and [receive store](../crates/mesh-talk-core/src/node/raw_receive_store.rs).
 
-Source selection depends on reachability, current entitlement and retained bytes.
-There is no global swarm scheduler coordinating every recipient's fragment
-placement or unrestricted gossip replication. A private recipient does not
-gain access to unrelated peers' copies. A group member's retained bytes only
-become a source through the current sharing policy.
+## Duplicate work and completion
+
+| Boundary | Evidence and deduplication |
+| --- | --- |
+| Sending to a device | Check its current manifest-bound completion before retrying. Encrypted direct sync can query durable possession of the final signed event. A plaintext receiver can report `AlreadyComplete` or request only its missing ranges. |
+| Receiving bytes | Plaintext leases each digest page once per active download and skips checkpointed ranges. Encrypted pulls claim each author and sequence within a round and skip locally retained events. |
+| Retrieving from post offices | Opaque mailbox fetches claim each mailbox and outer record ID in flight. For a bounded set of recent direct commits, the participant can match the exact mailbox wrapper to a still-retained inner record and skip its body. Simultaneous first requests and unknown wrapper IDs can still overlap. Durable admission retains one inner record. |
+| Reconnecting | An interruption can replay bytes received before the last durable checkpoint. Every retry rechecks the current manifest, authorization and retained progress. |
+
+An offer confirms that a file card can be synchronized. A custody receipt
+confirms that the post office holds data for the destination. Private delivery
+settles per device through a matching completion control or the direct payload
+protocol. PlainTcp returns `Done` after whole-file verification and local
+publication. Encrypted direct delivery uses durable confirmation of the final
+signed record. Group attachment outcomes are per recipient. Saving has its own
+device-local verified publication. Both payload readers write to a unique
+temporary destination file before length checking, syncing and publishing it.
+See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports)
+for save intent and receipt ownership.
 
 ## Offline custody, retention and recall
-
-Post offices are optional. Reachable private and group peers can exchange an
-ordinary attachment from offer to verified save on a LAN with no relay. If
-there is no authorized reachable source for a missing range, the transfer
-waits for one to return.
 
 An indexed post office serving PlainTcp records a signed grant that binds the
 publisher, exact manifest, recipient device, relay and expiry. One relay can
@@ -174,14 +197,10 @@ Both paths avoid a full-file heap allocation. Bitmap, retained proof, index
 and disk use still grow with the amount of data. See the
 [platform I/O rationale](decisions.md#chunk-addressed-file-transfer-protocol-v2).
 
-Throughput depends on file size, storage sync and cache behavior, CPU, route
-latency, source availability and contention. Compare sender staging, receiver
-readiness and verified export separately. Record total wall time, effective
-throughput, process CPU, application heap and peak RSS, with the source revision,
-build profile, route, OS, file size and sample count. Compare identical outputs
-with an independent digest. A loopback measurement is evidence for the tested
-path. WAN, group, multi-source and post-office throughput require separate runs.
-See the [maintained performance tests and baseline](performance-requirements.md#outgoing-file-preparation).
+Larger files amortize connection setup and expose sustained network, CPU and
+storage costs. Staging, checkpoints and whole-file verification grow with the
+bytes processed. Available sources and competing jobs can change the effective
+throughput. See the [measurement contract and historical baselines](performance-requirements.md#outgoing-file-preparation).
 
 ## Verification entry points
 

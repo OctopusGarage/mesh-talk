@@ -3,7 +3,7 @@
 //! after it fails. Payload writes and range verification run outside the lock.
 
 use super::*;
-use crate::transport::plain_file::ReceiveFile;
+use crate::transport::plain_file::{ReceiveFile, with_staged_file_io};
 use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use std::{collections::VecDeque, fs::File, sync::Mutex};
 use tokio::{net::TcpStream, sync::Notify};
@@ -13,6 +13,7 @@ pub(in crate::node) struct RangePeer<'a> {
     pub offer: Vec<u8>,
     pub authorized: Box<dyn Fn() -> bool + Send + Sync + 'a>,
     available: Option<Vec<u8>>,
+    feedback: bool,
     requested: bool,
 }
 
@@ -27,13 +28,20 @@ impl<'a> RangePeer<'a> {
             offer,
             authorized: Box::new(authorized),
             available: None,
+            feedback: false,
             requested: false,
         }
+    }
+
+    pub(in crate::node) fn with_feedback(mut self, feedback: bool) -> Self {
+        self.feedback = feedback;
+        self
     }
 }
 
 struct Allocation {
     bitmap: Vec<u8>,
+    confirmed: u32,
     pending: VecDeque<u32>,
     active: usize,
     total: u32,
@@ -115,26 +123,31 @@ impl FileWork<'_> {
 
     fn complete(&self) -> bool {
         let state = self.state.lock().expect("range allocation lock");
-        (0..state.total).all(|index| bitmap_get(&state.bitmap, index))
+        state.confirmed == state.total
     }
 
-    fn checkpoint(&self, verified: &[u32]) -> io::Result<()> {
-        let mut state = self.state.lock().expect("range allocation lock");
+    fn checkpoint(&self, verified: &[u32]) -> io::Result<u32> {
+        let (mut bitmap, mut confirmed) = {
+            let state = self.state.lock().expect("range allocation lock");
+            (state.bitmap.clone(), state.confirmed)
+        };
         for &index in verified {
-            bitmap_set(&mut state.bitmap, index);
-        }
-        if let Err(error) = self
-            .store
-            .save_bitmap(self.manifest.file_conv(), &state.bitmap)
-        {
-            for &index in verified {
-                bitmap_unset(&mut state.bitmap, index);
+            if !bitmap_get(&bitmap, index) {
+                bitmap_set(&mut bitmap, index);
+                confirmed += 1;
             }
-            return Err(error);
         }
-        drop(state);
+        // All lanes are polled by the same receive task. There is no await
+        // between taking the snapshot and publishing it. Keep the disk wait
+        // outside the allocation lock and the actual write within this turn.
+        with_staged_file_io(|| self.store.save_bitmap(self.manifest.file_conv(), &bitmap))?;
+        {
+            let mut state = self.state.lock().expect("range allocation lock");
+            state.bitmap = bitmap;
+            state.confirmed = confirmed;
+        }
         (self.progress)();
-        Ok(())
+        Ok(confirmed)
     }
 
     fn release(&self, first: u32) {
@@ -198,7 +211,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     if !current() {
         return Ok(false);
     }
-    if sources.size_hint().1 == Some(0) && first.available.is_none() {
+    if sources.size_hint().1 == Some(0) && first.available.is_none() && !first.feedback {
         let result = receive_preluded(
             &mut first.channel,
             store,
@@ -214,15 +227,15 @@ pub(in crate::node) async fn receive_from_sources<'a>(
         ));
     }
     if store.is_complete(file) {
-        store.finalize(file).map_err(file_io)?;
+        with_staged_file_io(|| store.finalize(file)).map_err(file_io)?;
         let _ = send_one(&mut first, Frame::AlreadyComplete).await;
         return Ok(true);
     }
-    let prepared = (|| {
+    let prepared = with_staged_file_io(|| {
         let proof = ReceiveIndex::reserve(store, &manifest, author)?;
         let (target, bitmap) = open_reserved_receive(store, file, manifest.size())?;
         Ok::<_, io::Error>((proof, target, bitmap))
-    })();
+    });
     let (proof, target, bitmap) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -232,12 +245,14 @@ pub(in crate::node) async fn receive_from_sources<'a>(
             return Err(file_io(error));
         }
     };
+    let confirmed = (0..total).filter(|&i| bitmap_get(&bitmap, i)).count() as u32;
     let work = FileWork {
         manifest: &manifest,
         store,
         target: &target,
         state: Mutex::new(Allocation {
             bitmap,
+            confirmed,
             pending: (0..total).step_by(PAGE_CHUNKS as usize).collect(),
             active: 0,
             total,
@@ -278,6 +293,21 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     if !current() || (0..total).any(|index| !bitmap_get(&bitmap, index)) {
         return Ok(false);
     }
+    // A negotiated source knows the network phase has ended. Keep the final
+    // receipt contingent on the whole-file hash and local publication.
+    let validating = connected
+        .iter_mut()
+        .filter(|peer| peer.feedback && peer.requested && (peer.authorized)())
+        .map(|peer| {
+            send_one(
+                peer,
+                Frame::Checkpoint {
+                    chunks: total,
+                    verifying: true,
+                },
+            )
+        });
+    let _ = futures_util::future::join_all(validating).await;
     let mut inspector = ReceiveFile::new(manifest.size()).map_err(file_io)?;
     let file_hash = inspector.checksum(&target).await.map_err(file_io)?;
     if file_hash != manifest.checksum() {
@@ -285,7 +315,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
             .retain_verified(&mut inspector, &target, &manifest, chunk_size, &mut bitmap)
             .await
             .map_err(file_io)?;
-        store.save_bitmap(file, &bitmap).map_err(file_io)?;
+        with_staged_file_io(|| store.save_bitmap(file, &bitmap)).map_err(file_io)?;
         return Err(SessionError::UnexpectedMessage);
     }
     drop(inspector);
@@ -294,7 +324,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     if !current() {
         return Ok(false);
     }
-    store.finalize(file).map_err(file_io)?;
+    with_staged_file_io(|| store.finalize(file)).map_err(file_io)?;
     progress();
     let _ = futures_util::future::join_all(connected.iter_mut().map(|peer| async move {
         if (peer.authorized)() {
@@ -318,7 +348,8 @@ async fn run_lane<'a>(
 ) -> Option<RangePeer<'a>> {
     let manifest = work.manifest;
     let mut receiver = ReceiveFile::new(manifest.size()).ok()?;
-    let mut proof = ReceiveIndex::reserve(work.store, manifest, author).ok()?;
+    let mut proof =
+        with_staged_file_io(|| ReceiveIndex::reserve(work.store, manifest, author)).ok()?;
     let mut window = (INITIAL_REQUEST_CHUNKS * crate::file::CHUNK_SIZE)
         .div_ceil(manifest.chunk_size()? as usize);
     while current() && (peer.authorized)() {
@@ -370,9 +401,19 @@ async fn run_lane<'a>(
                     .await?;
                 }
                 receiver.flush().map_err(file_io)?;
-                work.target.sync_data().map_err(file_io)?;
-                proof.checkpoint().map_err(file_io)?;
-                work.checkpoint(batch).map_err(file_io)?;
+                sync_staged_data(work.target).await.map_err(file_io)?;
+                proof.checkpoint().await.map_err(file_io)?;
+                let confirmed = work.checkpoint(batch).map_err(file_io)?;
+                if peer.feedback && current() && (peer.authorized)() {
+                    send_one(
+                        &mut peer,
+                        Frame::Checkpoint {
+                            chunks: confirmed,
+                            verifying: false,
+                        },
+                    )
+                    .await?;
+                }
                 if batch.len() == window {
                     window =
                         crate::file::next_receive_window(window, REQUEST_CHUNKS, started.elapsed());
@@ -403,6 +444,190 @@ mod tests {
     use crate::node::raw_receive_store::{NodeRawReceiveStore, NodeRawReceiveStoreWithManifest};
     use std::sync::Arc;
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn plaintext_verification_can_finish_after_the_control_idle_deadline() {
+        Box::pin(assert_plaintext_confirmation_after_idle(true)).await;
+    }
+
+    #[tokio::test]
+    async fn legacy_plaintext_can_finish_after_the_control_idle_deadline() {
+        Box::pin(assert_plaintext_confirmation_after_idle(false)).await;
+    }
+
+    async fn assert_plaintext_confirmation_after_idle(feedback: bool) {
+        let source = tempfile::tempdir().unwrap();
+        let identity = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate();
+        let bytes = [0x8a; 12_288];
+        let file = ConversationId::new([15; 32]);
+        let v2 = FileManifestV2 {
+            name: "integrity.bin".into(),
+            size: bytes.len() as u64,
+            mime: "application/octet-stream".into(),
+            checksum: chunk_hash(&bytes),
+            file_key: [0; 32],
+            file_nonce: [0; 8],
+            file_conv: file,
+            chunk_size: 4096,
+            chunk_count: 3,
+            chunk_hashes: Vec::new(),
+        };
+        let snapshot = source.path().join("snapshot");
+        std::fs::write(&snapshot, bytes).unwrap();
+        Binding::from_staged(&v2)
+            .append_index(
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&snapshot)
+                    .unwrap(),
+                &bytes
+                    .as_chunks::<4096>()
+                    .0
+                    .iter()
+                    .map(|chunk| chunk_hash(chunk))
+                    .collect::<Vec<_>>(),
+                &identity,
+            )
+            .unwrap();
+        let manifest = crate::file::decode_manifest(
+            &FileManifestV6 {
+                inner: FileManifestV4 {
+                    v3: FileManifestV3 {
+                        v2,
+                        kind: FileKind::File,
+                        image_dimensions: None,
+                    },
+                }
+                .encode(),
+                mode: TransferMode::PlainTcp,
+            }
+            .encode_verified_ranges(&identity.public().ed25519_pub),
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let expected = identity.public();
+        let (progress_tx, mut progress_rx) = tokio::sync::mpsc::unbounded_channel();
+        let sender = tokio::spawn({
+            let manifest = manifest.clone();
+            async move {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut channel = SecureChannel::accept(stream, &identity).await.unwrap();
+                let request = channel.recv().await.unwrap();
+                assert_eq!(fetch_conversation(&request), Some((file, feedback)));
+                let source = Source {
+                    #[cfg(not(windows))]
+                    file: File::open(snapshot).unwrap(),
+                    #[cfg(windows)]
+                    path: snapshot,
+                    revoked: std::sync::atomic::AtomicBool::new(false),
+                };
+                send_from_file(
+                    &mut channel,
+                    &manifest,
+                    &source,
+                    feedback,
+                    || true,
+                    |confirmed| {
+                        progress_tx.send(confirmed).unwrap();
+                    },
+                )
+                .await
+            }
+        });
+        let mut channel = SecureChannel::connect(stream, &recipient, Some(&expected))
+            .await
+            .unwrap();
+        let _ = request_fetch(&mut channel, file, feedback).await.unwrap();
+        channel
+            .send(&packet(&Frame::RequestRanges { missing: vec![0] }).unwrap())
+            .await
+            .unwrap();
+        assert!(matches!(
+            unpack(&channel.recv().await.unwrap()),
+            Ok(Frame::SignedIndex(_))
+        ));
+        let target = tempfile::tempfile().unwrap();
+        target.set_len(bytes.len() as u64).unwrap();
+        let mut receive = ReceiveFile::new(bytes.len() as u64).unwrap();
+        for index in 0..3u32 {
+            let expected_hash =
+                chunk_hash(&bytes[index as usize * 4096..(index as usize + 1) * 4096]);
+            assert!(
+                matches!(unpack(&channel.recv().await.unwrap()), Ok(Frame::PlainChunk { index: actual, hash }) if actual == index && hash == expected_hash)
+            );
+            receive_plain_payload(
+                &mut channel,
+                &mut receive,
+                &target,
+                &manifest,
+                index,
+                expected_hash,
+            )
+            .await
+            .unwrap();
+            if index == 0 {
+                if feedback {
+                    sync_staged_data(&target).await.unwrap();
+                    channel
+                        .send(
+                            &packet(&Frame::Checkpoint {
+                                chunks: 1,
+                                verifying: false,
+                            })
+                            .unwrap(),
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(progress_rx.recv().await.unwrap(), 1);
+                }
+                channel
+                    .send(
+                        &packet(&Frame::RequestRanges {
+                            missing: vec![1, 2],
+                        })
+                        .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        if feedback {
+            channel
+                .send(
+                    &packet(&Frame::Checkpoint {
+                        chunks: 3,
+                        verifying: true,
+                    })
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(progress_rx.recv().await.unwrap(), 2);
+        } else {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::pause();
+        tokio::time::advance(CHUNK_IDLE + std::time::Duration::from_secs(1)).await;
+        tokio::time::resume();
+        assert!(
+            !sender.is_finished(),
+            "the validating receiver still owns the final reply"
+        );
+        channel
+            .send(
+                &packet(&Frame::Done {
+                    file_hash: chunk_hash(&bytes),
+                })
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(sender.await.unwrap().unwrap());
+    }
 
     #[tokio::test]
     async fn surviving_native_sources_recover_another_lanes_page_and_publish_once() {

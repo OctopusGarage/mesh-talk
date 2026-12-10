@@ -2312,7 +2312,7 @@ impl Node {
         } else {
             use super::session::raw_file::RawReceiveStore as _;
             let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
-            if store.is_complete(file) {
+            if store.completed_cache_available(&self.raw_receive_claims, file) {
                 total
             } else {
                 store
@@ -2523,6 +2523,45 @@ impl Node {
         Ok(())
     }
 
+    /// Revalidate the source of a failed export while excluding replacement.
+    /// Persist a new download ticket before discarding its derived bytes.
+    fn recover_damaged_plain_cache(
+        &self,
+        store: &super::raw_receive_store::NodeRawReceiveStore,
+        manifest: &AnyManifest,
+    ) -> Result<(), NodeError> {
+        use super::raw_receive_store::RawReceiveTurn;
+        let file = manifest.file_conv();
+        let Some(repair) =
+            RawReceiveTurn::try_acquire_repair(&self.raw_receive_claims, store, file)
+        else {
+            return Ok(());
+        };
+        let Some(source) = store.completed_path(file) else {
+            return Ok(());
+        };
+        let mut body = std::fs::File::open(source)
+            .map_err(|err| NodeError::File(format!("open retained attachment: {err}")))?;
+        let mut checksum = Sha256::new();
+        let length = std::io::copy(&mut body, &mut checksum)
+            .map_err(|err| NodeError::File(format!("validate retained attachment: {err}")))?;
+        drop(body);
+        let actual: [u8; 32] = checksum.finalize().into();
+        if length == manifest.size() && actual == manifest.checksum() {
+            return Ok(());
+        }
+
+        self.files
+            .lock()
+            .expect("files lock")
+            .request_download(file)?;
+        let invalidated = repair.invalidate_damaged_cache();
+        drop(repair);
+        self.note_file_download_demand();
+        self.note_file_progress_change();
+        invalidated.map_err(|err| NodeError::File(format!("invalidate retained attachment: {err}")))
+    }
+
     fn save_file_progress_inner(
         &self,
         file_conv: ConversationId,
@@ -2537,12 +2576,20 @@ impl Node {
             .manifest(file_conv)?
             .ok_or_else(|| NodeError::File("unknown file".into()))?;
 
-        if !manifest.transfer_mode().is_encrypted()
-            && let Some(source) =
-                super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
-                    .completed_path(file_conv)
+        let raw_store = (!manifest.transfer_mode().is_encrypted())
+            .then(|| super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone()));
+        if let Some(store) = raw_store
+            && let Some(source) = store.completed_path(file_conv)
         {
-            publish_attachment_export(dest, manifest.size(), |part| {
+            let mut checksum_mismatch = false;
+            let published = publish_attachment_export(dest, manifest.size(), |part| {
+                let length = std::fs::metadata(&source)
+                    .map_err(|e| NodeError::File(format!("inspect retained attachment: {e}")))?
+                    .len();
+                if length != manifest.size() {
+                    checksum_mismatch = true;
+                    return Err(NodeError::File("raw file checksum mismatch".into()));
+                }
                 std::fs::copy(&source, part)
                     .map_err(|e| NodeError::File(format!("copy attachment: {e}")))?;
                 let mut file = std::fs::File::open(part)
@@ -2552,10 +2599,17 @@ impl Node {
                     .map_err(|e| NodeError::File(format!("hash staged attachment: {e}")))?;
                 let actual: [u8; 32] = checksum.finalize().into();
                 if actual != manifest.checksum() {
+                    checksum_mismatch = true;
                     return Err(NodeError::File("raw file checksum mismatch".into()));
                 }
                 Ok(())
-            })?;
+            });
+            if checksum_mismatch {
+                // A destination write can also corrupt the staged file. Only
+                // discard the profile cache if the source independently fails.
+                self.recover_damaged_plain_cache(&store, &manifest)?;
+            }
+            published?;
             let total = manifest.chunk_count();
             on_progress(FileProgress { done: total, total });
             return Ok(());
@@ -3032,6 +3086,114 @@ mod indexed_file_payload_tests {
             node.log.lock().unwrap().append(chunk).unwrap();
         }
         (node, file)
+    }
+
+    #[test]
+    fn corrupt_plain_export_requeues_download_without_overwriting_destination() {
+        use super::super::raw_receive_store::NodeRawReceiveStore;
+        use super::super::session::raw_file::RawReceiveStore as _;
+
+        let profile = tempfile::tempdir().unwrap();
+        let downloads = tempfile::tempdir().unwrap();
+        let source = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&source, &Account::generate(), "source", 4000);
+        let (node, _, _) = super::super::test_support::node_with_files(
+            profile.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.set_attachment_global_auto(true).unwrap();
+        let host = super::super::conversation::dm_conversation_id(
+            &source.public(),
+            &node.identity.public(),
+        );
+        let file = ConversationId::new([41; 32]);
+        let data = b"verified bytes";
+        let manifest = crate::file::FileManifestV6 {
+            inner: FileManifestV4 {
+                v3: FileManifestV3 {
+                    v2: FileManifestV2 {
+                        name: "retained.bin".into(),
+                        size: data.len() as u64,
+                        mime: "application/octet-stream".into(),
+                        checksum: crate::file::file_checksum(data),
+                        file_key: [3; 32],
+                        file_nonce: [0; 8],
+                        file_conv: file,
+                        chunk_size: CHUNK_SIZE as u32,
+                        chunk_count: 1,
+                        chunk_hashes: vec![],
+                    },
+                    kind: FileKind::File,
+                    image_dimensions: None,
+                },
+            }
+            .encode(),
+            mode: crate::file::TransferMode::PlainTcp,
+        }
+        .encode_verified_ranges(&source.public().ed25519_pub);
+        let event = Event::new(
+            &source,
+            host,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::FileManifest,
+            crate::dm::seal(&source, &node.identity.public().x25519_pub, &manifest).unwrap(),
+        );
+        node.accept_manifest_event(
+            &event,
+            &proof,
+            super::super::received_log::ReceivedEntry {
+                event_id: event.id,
+                conversation: host,
+                from: source.user_id(),
+                wall_clock: 1,
+                plaintext: manifest,
+            },
+        )
+        .unwrap();
+
+        let store = NodeRawReceiveStore::new(node.storage.clone());
+        std::fs::write(store.target_path(file).unwrap(), data).unwrap();
+        store.finalize(file).unwrap();
+        let cached = store.completed_path(file).unwrap();
+        let book = node.files.lock().unwrap().clone();
+        let old_download = book.claim_downloads().unwrap()[0];
+        assert_eq!(old_download.file, file);
+        book.finish_download(old_download).unwrap();
+        assert!(book.claim_downloads().unwrap().is_empty());
+
+        let unwritable = downloads.path().join("missing").join("retained.bin");
+        assert!(node.save_file(file, &unwritable).is_err());
+        assert!(node.file_ready_to_save(file).unwrap());
+        assert!(book.claim_downloads().unwrap().is_empty());
+        assert_eq!(std::fs::read(&cached).unwrap(), data);
+
+        {
+            use super::super::raw_receive_store::RawReceiveTurn;
+            let _repair =
+                RawReceiveTurn::try_acquire_repair(&node.raw_receive_claims, &store, file).unwrap();
+            assert!(RawReceiveTurn::try_acquire(&node.raw_receive_claims, &store, file).is_none());
+            assert!(!node.file_ready_to_save(file).unwrap());
+        }
+        assert!(node.file_ready_to_save(file).unwrap());
+
+        let destination = downloads.path().join("retained.bin");
+        std::fs::write(&destination, b"user data").unwrap();
+        std::fs::write(&cached, vec![0; data.len()]).unwrap();
+        assert!(
+            matches!(node.save_file(file, &destination), Err(NodeError::File(message))
+                if message.contains("checksum mismatch"))
+        );
+        assert_eq!(std::fs::read(&destination).unwrap(), b"user data");
+        assert!(!cached.exists());
+        assert!(!node.file_ready_to_save(file).unwrap());
+        let recovered = book.claim_downloads().unwrap();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(recovered[0].file, file);
     }
 
     #[test]

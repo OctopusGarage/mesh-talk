@@ -16,6 +16,10 @@ file as plaintext. The file contents are readable on the network path and by
 any post office that stores the attachment. The transfer still requires
 receiving permission and a compatible endpoint.
 
+Reachable devices can transfer files directly on a local network. A post office
+is optional and can keep a copy for later pickup. An interrupted download can
+resume when a permitted source still has the missing data.
+
 ## Attach a folder
 
 Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.

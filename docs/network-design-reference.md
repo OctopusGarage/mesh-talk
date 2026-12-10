@@ -1189,8 +1189,11 @@ See the [attachment transfer architecture](attachment-transfer.md) for the
 end-to-end behavior shared by both modes and their payload-specific implementations.
 
 The durable download queue owns receive consent, bounded work admission and
-exact-revision completion for both attachment modes. Its native and signed
-payload readers own their framing, storage, and resume evidence. Immediate and
+exact-revision completion for both attachment modes. A fresh eligible small
+download can yield one bulk attempt per running pass. Cancellation preserves
+the bulk ticket and durable checkpoints. Actual file workers hold their
+runtime admission until they retire. The native and signed readers own
+framing, storage and resume evidence. Immediate and
 background private sends use the same exact-device and eligible-relay route
 selection. Optional capacity previews affect route choice when an alternate
 exists. The selected relay applies its payload-specific write admission.
@@ -1200,13 +1203,18 @@ controls and subsequent completion queries use the same manifest-bound proof
 selection. Attachment progress and save readiness share the retained-byte
 observation while leaving each payload reader in charge of its durable evidence.
 
-Direct attachment recovery assigns bounded, disjoint sequence attempts to
-authorized device sources. An exact response must match the requested file,
+Direct attachment recovery assigns bounded, disjoint signed sequence attempts
+or plaintext range pages to authorized device sources. An exact response must match the requested file,
 signed author and sequence before normal event admission. A relay continues to
 serve opaque mailbox bodies by their outer IDs. When one of those bodies adds
 a retained attachment block, it wakes the direct recovery owner, which checks
 the same durable log before issuing further requests. Competing relays defer an
-already active mailbox-body request without consuming its cursor.
+already active mailbox-body request without consuming its cursor. A direct
+request and an opaque mailbox request can overlap before the inner event is
+identified. A bounded runtime hint can avoid fetching the exact wrapper after
+the inner chunk is durably retained on a direct route. The mailbox still
+requires exact outer identity and current local retention. Durable admission
+preserves one retained inner record.
 
 The group-file retry turn admits up to two recipient jobs and shares the
 existing two relay connection slots across them. A stalled relay handshake
@@ -1670,7 +1678,8 @@ active-transfer acceptance remain separate from simulated policy assertions.
 ### E. Files, folders, consent and completion
 
 This sequence illustrates the default encrypted transfer. The
-[attachment transfer architecture](attachment-transfer.md) covers both modes.
+[attachment transfer architecture](attachment-transfer.md#push-pull-and-destination-selection)
+specifies when each endpoint starts an offer, body transfer or recovery.
 
 ```mermaid
 sequenceDiagram
@@ -1682,13 +1691,19 @@ sequenceDiagram
   B->>B: Persist decision bound to exact offer and revision
   B->>P: Encrypted signed approval or decline
   P->>A: Admit valid current decision
-  A->>P: Permitted encrypted chunks
+  Note over A,B: A direct route can work without a post office
+  B->>P: Request missing chunks when pulling
+  A->>P: Provide permitted encrypted chunks
   P->>B: Recover chunks and verify integrity
   B->>P: Exact eligible completion control
   P->>A: Validate completion and update sender state
 ```
 
-The middle participant describes the appropriate feature transport; it is not a plaintext-reading intermediary. Offers, consent controls, manifests, chunks and completion have distinct validation rules. Approving one offer must not authorize another sender, file, recipient or superseded revision. A file card is not completed byte delivery. Chunk completion and saving/exporting to a user path remain separate operations.
+The middle participant represents a direct or opaque sync path. An optional
+post office can stage authorized encrypted data before local download approval.
+Offers, consent controls, manifests, chunks and completion each have validation
+rules. Approval binds the exact sender, file, recipient and revision. A file
+card, durable custody, device completion and export each carry separate evidence.
 
 A retry can reuse the IDs from a completely examined receive queue while the
 leased database source epoch remains current. The per-owner cache holds eight

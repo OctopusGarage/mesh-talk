@@ -2028,6 +2028,32 @@ mod tests {
     }
 
     #[test]
+    fn download_priority_snapshot_includes_new_requests_without_rotating_tickets() {
+        let f = Fixture::new();
+        let (row, event, manifest) = f.fixture(1);
+        f.book
+            .profile
+            .database()
+            .transaction(|c| Fixture::install(c, &row, &event))
+            .unwrap();
+        let before = f.book.claim_downloads().unwrap()[0];
+        let frontier = f.book.download_ticket_frontier().unwrap();
+        assert!(f.book.downloads_since(frontier).unwrap().is_empty());
+        f.book.request_download(manifest.file_conv()).unwrap();
+        let changes = f.book.profile.database().successful_write_commits();
+        let requested = f.book.downloads_since(frontier).unwrap();
+        assert_eq!(requested.len(), 1);
+        assert_eq!(requested[0].1.file, before.file);
+        assert!(requested[0].1.revision > before.revision);
+        assert_eq!(
+            f.book.profile.database().successful_write_commits(),
+            changes
+        );
+        f.book.finish_download(before).unwrap();
+        assert_eq!(f.book.downloads_since(frontier).unwrap().len(), 1);
+    }
+
+    #[test]
     fn download_claim_rotation_failure_preserves_queue_and_counter() {
         let f = Fixture::new();
         for n in 1..=9 {

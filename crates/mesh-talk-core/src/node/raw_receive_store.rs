@@ -17,7 +17,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 const MAX_ACTIVE_RECEIVES: usize = 4;
-pub(in crate::node) type RawReceiveClaims = Mutex<HashMap<ConversationId, bool>>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::node) enum RawReceiveClaim {
+    Receiving,
+    Repairing,
+    Cancelled,
+}
+
+pub(in crate::node) type RawReceiveClaims = Mutex<HashMap<ConversationId, RawReceiveClaim>>;
 
 pub(in crate::node) struct RawReceiveTurn<'a> {
     claims: &'a RawReceiveClaims,
@@ -31,23 +38,58 @@ impl<'a> RawReceiveTurn<'a> {
         store: &'a NodeRawReceiveStore,
         file: ConversationId,
     ) -> Option<Self> {
+        Self::try_claim(claims, store, file, RawReceiveClaim::Receiving)
+    }
+
+    pub(in crate::node) fn try_acquire_repair(
+        claims: &'a RawReceiveClaims,
+        store: &'a NodeRawReceiveStore,
+        file: ConversationId,
+    ) -> Option<Self> {
+        Self::try_claim(claims, store, file, RawReceiveClaim::Repairing)
+    }
+
+    fn try_claim(
+        claims: &'a RawReceiveClaims,
+        store: &'a NodeRawReceiveStore,
+        file: ConversationId,
+        claim: RawReceiveClaim,
+    ) -> Option<Self> {
         let mut active = claims.lock().expect("direct receive claims lock");
         if active.len() >= MAX_ACTIVE_RECEIVES || active.contains_key(&file) {
             return None;
         }
-        active.insert(file, false);
+        active.insert(file, claim);
         Some(Self {
             claims,
             store,
             file,
         })
     }
+
+    pub(in crate::node) fn invalidate_damaged_cache(&self) -> io::Result<()> {
+        let repairing = self
+            .claims
+            .lock()
+            .expect("direct receive claims lock")
+            .get(&self.file)
+            == Some(&RawReceiveClaim::Repairing);
+        if repairing {
+            // The turn owns this file until drop. Unrelated transfers must
+            // still be able to acquire their claims during filesystem work.
+            self.store.remove(self.file)?;
+        }
+        // A concurrent recall marks this turn cancelled and owns its cleanup.
+        Ok(())
+    }
 }
 
 impl Drop for RawReceiveTurn<'_> {
     fn drop(&mut self) {
         let mut active = self.claims.lock().expect("direct receive claims lock");
-        if active.remove(&self.file) == Some(true) && self.store.remove(self.file).is_err() {
+        if active.remove(&self.file) == Some(RawReceiveClaim::Cancelled)
+            && self.store.remove(self.file).is_err()
+        {
             log::warn!("local direct attachment cleanup failed");
         }
     }
@@ -110,8 +152,8 @@ impl NodeRawReceiveStore {
         file: ConversationId,
     ) -> io::Result<()> {
         let mut active = claims.lock().expect("direct receive claims lock");
-        if let Some(cancelled) = active.get_mut(&file) {
-            *cancelled = true;
+        if let Some(claim) = active.get_mut(&file) {
+            *claim = RawReceiveClaim::Cancelled;
             return Ok(());
         }
         self.remove(file)
@@ -172,6 +214,16 @@ impl NodeRawReceiveStore {
 
     pub(in crate::node) fn completed_path(&self, conv: ConversationId) -> Option<PathBuf> {
         self.final_path(conv).filter(|path| path.is_file())
+    }
+
+    pub(in crate::node) fn completed_cache_available(
+        &self,
+        claims: &RawReceiveClaims,
+        conv: ConversationId,
+    ) -> bool {
+        let active = claims.lock().expect("direct receive claims lock");
+        matches!(active.get(&conv), None | Some(RawReceiveClaim::Receiving))
+            && self.completed_path(conv).is_some()
     }
 
     pub(in crate::node) fn open_replica(
@@ -418,7 +470,7 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest<'_> {
                     .map(|claims| claims.lock().expect("direct receive claims lock"));
                 if active
                     .as_ref()
-                    .is_some_and(|claims| claims.get(&conv) != Some(&false))
+                    .is_some_and(|claims| claims.get(&conv) != Some(&RawReceiveClaim::Receiving))
                 {
                     return Err(io::ErrorKind::PermissionDenied.into());
                 }

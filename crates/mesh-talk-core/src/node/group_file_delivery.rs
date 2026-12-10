@@ -166,6 +166,7 @@ impl Node {
         &self,
         channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
         manifest: &crate::file::AnyManifest,
+        feedback: bool,
     ) -> Result<bool, super::session::SessionError> {
         use super::session::raw_file;
         let own = self.identity.public().ed25519_pub;
@@ -246,20 +247,21 @@ impl Node {
                 raw_file::exchange_timeout(manifest.chunk_count()),
                 async {
                     if let Ok((body, index)) = store.open_replica(manifest) {
-                        return raw_file::send_from_replica(
-                            channel, manifest, &body, &index, current,
+                        return raw_file::send_replica_with_feedback(
+                            channel, manifest, &body, &index, None, feedback, current,
                         )
                         .await;
                     }
                     let Ok(partial) = store.open_partial(manifest) else {
                         return Ok(false);
                     };
-                    raw_file::send_partial_replica(
+                    raw_file::send_replica_with_feedback(
                         channel,
                         manifest,
                         &partial.body,
                         &partial.index,
-                        &partial.available,
+                        Some(&partial.available),
+                        feedback,
                         current,
                     )
                     .await

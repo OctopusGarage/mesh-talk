@@ -2049,7 +2049,7 @@ impl Node {
                                 entry.wall_clock,
                             )
                         {
-                            self.file_pull_notify.notify_one();
+                            self.note_file_download_demand();
                             if !self.certified_sibling(&sender) {
                                 let logical = self.file_message_row_logical_id(&entry)?;
                                 let aliases = self
@@ -5005,7 +5005,9 @@ impl Node {
                 }
             }
             FilePhase::RawChunks => {
-                return self.send_raw_file_turn(channel, file, destination).await;
+                return self
+                    .send_raw_file_turn(channel, file, destination, false)
+                    .await;
             }
             FilePhase::FinalCustody => {
                 if super::session::request_durable_have(
@@ -5037,6 +5039,7 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
         file: &super::delivery_store::FileCard,
         destination: &super::delivery_store::FileDestination,
+        feedback: bool,
     ) -> Result<bool, SessionError> {
         let key = (file.id, destination.binding.event_id);
         let _turn = super::session::raw_file::FileTurn::try_acquire(
@@ -5067,6 +5070,7 @@ impl Node {
             channel,
             &manifest,
             &source,
+            feedback,
             current,
             |confirmed| {
                 let previous = self
@@ -5090,6 +5094,7 @@ impl Node {
         &self,
         channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
         file: ConversationId,
+        feedback: bool,
     ) -> Result<bool, SessionError> {
         let manifest = self.files.lock().expect("files lock").manifest(file)?;
         let Some(manifest) = manifest.filter(|value| value.uses_verified_ranges()) else {
@@ -5114,7 +5119,7 @@ impl Node {
             }
             let finished = tokio::time::timeout(
                 super::session::raw_file::exchange_timeout(card.chunk_count),
-                self.send_raw_file_turn(channel, &card, destination),
+                self.send_raw_file_turn(channel, &card, destination, feedback),
             )
             .await
             .map_err(|_| SessionError::NoProgress)??;
@@ -5123,7 +5128,7 @@ impl Node {
             }
             return Ok(finished);
         }
-        self.serve_plain_channel_file_fetch(channel, &manifest)
+        self.serve_plain_channel_file_fetch(channel, &manifest, feedback)
             .await
     }
 
@@ -5327,7 +5332,8 @@ impl Node {
             Frame::Held if current() => Ok(()),
             Frame::Admitted => {
                 let held =
-                    raw_file::send_from_file(channel, &manifest, &source, current, |_| {}).await?;
+                    raw_file::send_from_file(channel, &manifest, &source, false, current, |_| {})
+                        .await?;
                 held.then_some(()).ok_or(SessionError::NoProgress)
             }
             _ => Err(SessionError::ResourceUnavailable),
@@ -5605,7 +5611,7 @@ impl Node {
                 }
                 if !file.transfer_mode.is_encrypted() {
                     return self
-                        .send_raw_file_turn(&mut channel, file, destination)
+                        .send_raw_file_turn(&mut channel, file, destination, false)
                         .await
                         .unwrap_or(false);
                 }

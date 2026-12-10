@@ -9,6 +9,7 @@ use crate::file::AnyManifest;
 use crate::file::crypto::{FileKey, chunk_hash, open_chunk_indexed};
 use crate::file::manifest::TransferMode;
 use crate::file::verified_ranges::{Binding, DigestPage, PAGE_CHUNKS};
+use crate::transport::plain_file::with_staged_file_io;
 use sha2::Digest;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -110,6 +111,11 @@ enum Frame {
         chunk_size: u32,
         available: Vec<u8>,
     },
+    /// The original Fetch remains the fallback for peers that do not negotiate feedback.
+    FetchFeedback { file_conv: ConversationId },
+    /// All counted pieces have reached a durable checkpoint. Verification is a
+    /// separate bounded phase and never serves as a completion receipt.
+    Checkpoint { chunks: u32, verifying: bool },
 }
 
 fn packet(frame: &Frame) -> Result<Vec<u8>, SessionError> {
@@ -134,9 +140,10 @@ fn unpack(bytes: &[u8]) -> Result<Frame, SessionError> {
         .map_err(|_| SessionError::UnexpectedMessage)
 }
 
-pub(in crate::node) fn fetch_conversation(bytes: &[u8]) -> Option<ConversationId> {
+pub(in crate::node) fn fetch_conversation(bytes: &[u8]) -> Option<(ConversationId, bool)> {
     match unpack(bytes).ok()? {
-        Frame::Fetch { file_conv } => Some(file_conv),
+        Frame::Fetch { file_conv } => Some((file_conv, false)),
+        Frame::FetchFeedback { file_conv } => Some((file_conv, true)),
         _ => None,
     }
 }
@@ -144,8 +151,14 @@ pub(in crate::node) fn fetch_conversation(bytes: &[u8]) -> Option<ConversationId
 pub(in crate::node) async fn request_fetch(
     channel: &mut SecureChannel<tokio::net::TcpStream>,
     file_conv: ConversationId,
+    feedback: bool,
 ) -> Result<Vec<u8>, SessionError> {
-    channel.send(&packet(&Frame::Fetch { file_conv })?).await?;
+    let request = if feedback {
+        Frame::FetchFeedback { file_conv }
+    } else {
+        Frame::Fetch { file_conv }
+    };
+    channel.send(&packet(&request)?).await?;
     read_fetch_offer(channel, file_conv).await
 }
 
@@ -224,12 +237,6 @@ pub(in crate::node) fn bitmap_set(bitmap: &mut Vec<u8>, index: u32) {
     bitmap[byte] |= 1 << bit;
 }
 
-fn bitmap_unset(bitmap: &mut [u8], index: u32) {
-    if let Some(byte) = bitmap.get_mut((index / 8) as usize) {
-        *byte &= !(1 << (index % 8));
-    }
-}
-
 /// Returns the list of chunk indices in `0..total` that are NOT yet set.
 #[cfg(test)]
 fn bitmap_missing(bitmap: &[u8], total: u32) -> Vec<u32> {
@@ -272,6 +279,14 @@ pub(crate) trait RawReceiveStore: Send + Sync {
 // ---------------------------------------------------------------------------
 // Outcome types
 // ---------------------------------------------------------------------------
+
+/// A cloned handle may finish syncing after cancellation. It cannot write
+/// new data, rename the part, update the journal or advance its bitmap.
+async fn sync_staged_data(file: &std::fs::File) -> io::Result<()> {
+    tokio::fs::File::from_std(file.try_clone()?)
+        .sync_data()
+        .await
+}
 
 fn open_reserved_receive(
     store: &dyn RawReceiveStore,
@@ -330,17 +345,15 @@ impl ReceiveIndex {
         {
             return Err(SessionError::UnexpectedMessage);
         }
-        self.binding
-            .write_page(&mut self.file, &page)
-            .map_err(file_io)?;
+        with_staged_file_io(|| self.binding.write_page(&mut self.file, &page)).map_err(file_io)?;
         self.current = Some(page);
         self.dirty = true;
         Ok(())
     }
 
-    fn checkpoint(&mut self) -> io::Result<()> {
+    async fn checkpoint(&mut self) -> io::Result<()> {
         if self.dirty {
-            self.file.sync_data()?;
+            sync_staged_data(&self.file).await?;
             self.dirty = false;
         }
         Ok(())
@@ -507,6 +520,7 @@ pub(in crate::node) async fn send_from_file(
     channel: &mut SecureChannel<tokio::net::TcpStream>,
     manifest: &AnyManifest,
     source: &Source,
+    feedback: bool,
     mut authorized: impl FnMut() -> bool + Send,
     confirm_prefix: impl FnMut(u32) + Send,
 ) -> Result<bool, SessionError> {
@@ -534,6 +548,7 @@ pub(in crate::node) async fn send_from_file(
             index_offset: manifest.size(),
             available: None,
         },
+        feedback,
         || !revoked(),
         authorized,
         confirm_prefix,
@@ -550,6 +565,18 @@ pub(crate) async fn send_from_replica(
     index: &std::fs::File,
     authorized: impl FnMut() -> bool + Send,
 ) -> Result<bool, SessionError> {
+    send_replica_with_feedback(channel, manifest, file, index, None, false, authorized).await
+}
+
+pub(crate) async fn send_replica_with_feedback(
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
+    manifest: &AnyManifest,
+    file: &std::fs::File,
+    index: &std::fs::File,
+    available: Option<&[u8]>,
+    feedback: bool,
+    authorized: impl FnMut() -> bool + Send,
+) -> Result<bool, SessionError> {
     if !manifest.uses_verified_ranges() {
         return Err(SessionError::UnexpectedMessage);
     }
@@ -560,8 +587,9 @@ pub(crate) async fn send_from_replica(
             body: file,
             index,
             index_offset: 0,
-            available: None,
+            available,
         },
+        feedback,
         || true,
         authorized,
         |_| {},
@@ -577,21 +605,14 @@ pub(crate) async fn send_partial_replica(
     available: &[u8],
     authorized: impl FnMut() -> bool + Send,
 ) -> Result<bool, SessionError> {
-    if !manifest.uses_verified_ranges() {
-        return Err(SessionError::UnexpectedMessage);
-    }
-    send_ranges(
+    send_replica_with_feedback(
         channel,
         manifest,
-        TransferFiles {
-            body: file,
-            index,
-            index_offset: 0,
-            available: Some(available),
-        },
-        || true,
+        file,
+        index,
+        Some(available),
+        false,
         authorized,
-        |_| {},
     )
     .await
 }
@@ -607,6 +628,7 @@ async fn send_ranges(
     channel: &mut SecureChannel<tokio::net::TcpStream>,
     manifest: &AnyManifest,
     files: TransferFiles<'_>,
+    feedback: bool,
     live: impl Fn() -> bool + Send,
     mut authorized: impl FnMut() -> bool + Send,
     mut confirm_prefix: impl FnMut(u32) + Send,
@@ -644,12 +666,54 @@ async fn send_ranges(
     let mut buffer = Vec::new();
     let mut next_index = 0;
     let mut requested = false;
+    let mut independent = false;
+    let mut durable = 0;
+    let mut verification_deadline = None;
     loop {
-        let frame = unpack(&read_control(channel).await?)?;
+        // A resumed legacy receiver can finish on a low index. A negotiated
+        // range lane can also wait on a disk checkpoint or on another source
+        // before it is able to announce final verification.
+        let waiting_for_receiver =
+            mode == TransferMode::PlainTcp && requested && (!feedback || independent);
+        let deadline = verification_deadline.unwrap_or_else(|| {
+            tokio::time::Instant::now()
+                + if waiting_for_receiver {
+                    exchange_timeout(total)
+                } else {
+                    CHUNK_IDLE
+                }
+        });
+        let frame = unpack(
+            &tokio::time::timeout_at(deadline, channel.recv())
+                .await
+                .map_err(timeout_error)??,
+        )?;
         if !authorized() || !live() {
             return Err(SessionError::UnexpectedMessage);
         }
-        let (missing, independent) = match frame {
+        let (missing, range_request) = match frame {
+            Frame::Checkpoint { chunks, verifying }
+                if feedback
+                    && proof_binding.is_some()
+                    && requested
+                    && independent
+                    && verification_deadline.is_none()
+                    && (durable..=total).contains(&chunks)
+                    && if verifying {
+                        chunks == total
+                    } else {
+                        chunks > durable
+                    } =>
+            {
+                durable = chunks;
+                // A byte-complete checkpoint is still waiting for final proof.
+                confirm_prefix(durable.min(total.saturating_sub(1)));
+                if verifying {
+                    verification_deadline =
+                        Some(tokio::time::Instant::now() + exchange_timeout(total));
+                }
+                continue;
+            }
             Frame::Request { missing }
                 if files.available.is_none()
                     && if mode == TransferMode::PlainTcp {
@@ -677,7 +741,11 @@ async fn send_ranges(
             Frame::Fallback => return Ok(false),
             _ => return Err(SessionError::UnexpectedMessage),
         };
+        if verification_deadline.is_some() {
+            return Err(SessionError::UnexpectedMessage);
+        }
         requested = true;
+        independent = range_request;
 
         // Every request starts at the receiver's first missing chunk and
         // follows its synced checkpoint. Unsent data never increments progress.
@@ -853,19 +921,19 @@ pub(crate) async fn receive_preluded(
         return Err(SessionError::UnexpectedMessage);
     }
     if store.is_complete(expected_conv) {
-        store.finalize(expected_conv).map_err(file_io)?;
+        with_staged_file_io(|| store.finalize(expected_conv)).map_err(file_io)?;
         channel.send(&packet(&Frame::AlreadyComplete)?).await?;
         return Ok(ReceiveOutcome::AlreadyComplete);
     }
 
-    let prepared = (|| {
+    let prepared = with_staged_file_io(|| {
         let index = manifest
             .range_author()
             .map(|author| ReceiveIndex::reserve(store, &manifest, author))
             .transpose()?;
         let (target, bitmap) = open_reserved_receive(store, expected_conv, manifest.size())?;
         Ok::<_, io::Error>((target, bitmap, index))
-    })();
+    });
     let (mut target, mut bitmap, mut proof) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -961,19 +1029,20 @@ pub(crate) async fn receive_preluded(
             next_index = expected_index + 1;
             received += 1;
             if mode != TransferMode::PlainTcp && received % REQUEST_CHUNKS as u32 == 0 {
-                target.sync_data().map_err(file_io)?;
-                store.save_bitmap(expected_conv, &bitmap).map_err(file_io)?;
+                sync_staged_data(&target).await.map_err(file_io)?;
+                with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap))
+                    .map_err(file_io)?;
                 progress();
             }
         }
         if let Some(receiver) = &mut direct {
             receiver.flush().map_err(file_io)?;
         }
-        target.sync_data().map_err(file_io)?;
+        sync_staged_data(&target).await.map_err(file_io)?;
         if let Some(proof) = proof.as_mut() {
-            proof.checkpoint().map_err(file_io)?;
+            proof.checkpoint().await.map_err(file_io)?;
         }
-        store.save_bitmap(expected_conv, &bitmap).map_err(file_io)?;
+        with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap)).map_err(file_io)?;
         progress();
         if mode == TransferMode::PlainTcp && requested == request_window {
             request_window =
@@ -1008,7 +1077,7 @@ pub(crate) async fn receive_preluded(
         } else {
             bitmap.clear();
         }
-        store.save_bitmap(expected_conv, &bitmap).map_err(file_io)?;
+        with_staged_file_io(|| store.save_bitmap(expected_conv, &bitmap)).map_err(file_io)?;
         return Err(SessionError::UnexpectedMessage);
     }
     drop(direct);
@@ -1023,7 +1092,7 @@ pub(crate) async fn receive_preluded(
     if !authorized() || !channel.io_admitted() {
         return Err(SessionError::UnexpectedMessage);
     }
-    store.finalize(expected_conv).map_err(file_io)?;
+    with_staged_file_io(|| store.finalize(expected_conv)).map_err(file_io)?;
     progress();
     let reply = if received == 0 {
         Frame::AlreadyComplete
