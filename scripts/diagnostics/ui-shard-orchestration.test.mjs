@@ -42,7 +42,7 @@ test("full desktop matrices admit successful direct prerequisites after the push
     const condition = job(name).split("    if: >-\n")[1].split(/\n    (?! )/u)[0];
     assert.ok(condition.includes("!cancelled() && needs.scope.result == 'success'"));
     assert.ok(condition.includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''"));
-    assert.equal(condition.includes("needs.portable-shards.result == 'success'"), name === "desktop");
+    assert.equal(condition.includes("needs.portable-shards.result == 'success'"), false);
   }
 });
 
@@ -95,16 +95,16 @@ test("browser job budget reserves cleanup before dependency work and persists in
 });
 
 
-test("desktop browser burst waits for Health and WebKit with bounded admission while Linux starts independently", () => {
+test("desktop browser burst starts independently and keeps bounded admission while Linux starts independently", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
-  assert.match(job("desktop"), /needs: \[portable-shards, scope\]/);
+  assert.match(job("desktop"), /needs: \[scope\]/);
   assert.match(job("desktop-windows"), /needs: \[scope\]/);
   assert.doesNotMatch(job("desktop-windows"), /portable/);
-  assert.match(job("desktop"), /max_parallel: 2/, "desktop admission is intentionally capped to protect the shared hosted macOS pool");
-  assert.match(job("desktop-windows"), /max_parallel: 3/, "desktop-windows admission is intentionally capped to preserve a lane for companion Windows checks");
+  assert.match(job("desktop"), /max_parallel: \$\{\{ vars.UI_DESKTOP_MAX_PARALLEL != '' && fromJSON\(vars.UI_DESKTOP_MAX_PARALLEL\) \|\| 8 \}\}/, "desktop admission is load-tunable via variable with a high-throughput default");
+  assert.match(job("desktop-windows"), /max_parallel: \$\{\{ vars.UI_WINDOWS_MAX_PARALLEL != '' && fromJSON\(vars.UI_WINDOWS_MAX_PARALLEL\) \|\| 4 \}\}/, "desktop-windows admission stays bounded but is tunable via variable");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
-  assert.doesNotMatch(job("linux"), /max_parallel:/);
+  assert.match(job("linux"), /max_parallel: \$\{\{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 4 \}\}/, "linux shard admission is tunable via variable");
   assert.doesNotMatch(job("desktop"), /if: always\(\)/);
   assert.match(job("linux"), /needs: \[scope\]/);
 });
