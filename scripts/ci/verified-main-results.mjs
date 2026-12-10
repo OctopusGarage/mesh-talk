@@ -3,8 +3,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { archiveProfile } from "./windows-coverage.mjs";
 
 const sha = /^[a-f0-9]{40}$/;
+const macShards = archiveProfile("macos-remaining").partitions;
 const calledWorkflows = {
   "ci.yml": ["dependency-acceptance.yml", "linux-workspace-consumer.yml", "windows-workspace.yml"],
   "e2e-backend.yml": ["ci-scope.yml", "hidden-contacts-native.yml", "verified-platform-results.yml"],
@@ -98,8 +100,10 @@ const profiles = {
     file: "ci.yml", gate: "Full Rust CI candidate", label: "ci",
     jobs: [
       ["macOS remaining archive", "Produce sealed remaining workspace archive"],
-      ["macOS remaining tests (1/2)", "Execute validated four-worker partition"],
-      ["macOS remaining tests (2/2)", "Execute validated four-worker partition"],
+      ...macShards.map((shard) => [
+        `macOS remaining tests (${shard}/${macShards.length})`,
+        "Execute validated four-worker partition",
+      ]),
       ["checks (macos-latest)", "Collect exact execution union for the verified producer"],
     ],
   },
@@ -123,7 +127,7 @@ export async function findMainResults(profile, options) {
   const { run, candidate } = evidence;
   const names = profile === "backend"
     ? ["backend-core-windows-2022-1", "backend-core-macos-26-intel-1"]
-    : [1, 2].map(shard => `macos-remaining-results-${shard}-${candidate}-${run.id}-1`);
+    : macShards.map((shard) => `macos-remaining-results-${shard}-${candidate}-${run.id}-1`);
   for (const name of names) {
     const page = await options.read(`actions/runs/${run.id}/artifacts?name=${name}`);
     assert.ok(page.total_count === 1 && page.artifacts.length === 1 &&

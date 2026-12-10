@@ -5,8 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { inspectFailure } from "../ci/main-first-failure.mjs";
+import { archiveProfile } from "../ci/windows-coverage.mjs";
 
 const repository = "example/repo";
+const macShards = archiveProfile("macos-remaining").partitions;
 const run = {
   name: "CI",
   event: "push",
@@ -21,7 +23,7 @@ const run = {
 };
 const allocation = {
   id: 60,
-  name: "macOS remaining tests (1/2)",
+  name: `macOS remaining tests (${macShards[0]}/${macShards.length})`,
   run_id: run.id,
   run_attempt: 1,
   head_sha: run.head_sha,
@@ -64,7 +66,7 @@ test("targets exactly one provider-confirmed allocation loss and retains the ori
   );
   assert.equal(rerunJob, allocation.id);
   assert.match(summary, /actions\/runs\/25\/attempts\/1/);
-  assert.match(summary, /macOS remaining tests \(1\/2\)/);
+  assert.match(summary, new RegExp(`macOS remaining tests \\(${macShards[0]}\\/${macShards.length}\\)`));
 });
 
 test("links each failed job and step, preserving assertions and manual cancellations", () => {
@@ -159,7 +161,13 @@ test("write job checks the live attempt and uses only the targeted endpoint", (t
 test("allows only the matching prerequisite guard when a qualified CI shard loses its runner", () => {
   for (const mac of [true, false]) {
     const names = mac
-      ? ["macOS native Host", "macOS remaining archive", "macOS remaining tests (2/2)"]
+      ? [
+          "macOS native Host",
+          "macOS remaining archive",
+          ...macShards.filter((shard) => shard !== macShards[0]).map(
+            (shard) => `macOS remaining tests (${shard}/${macShards.length})`,
+          ),
+        ]
       : ["Linux native archive producer", "Linux default tests (2/2) / execute", "Linux ignored acceptance / execute"];
     const siblings = names.map((name, i) => ({
       ...allocation,

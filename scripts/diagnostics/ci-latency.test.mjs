@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { versions } from "../ci/windows-coverage.mjs";
+import { archiveProfile, versions } from "../ci/windows-coverage.mjs";
 import { nextestProfileSection, replaceNextestProfileText } from "./test-fixtures/nextest.mjs";
 
 // Also runs in cheap PR validation. Keep this owner limited to configuration
@@ -12,6 +12,7 @@ import { nextestProfileSection, replaceNextestProfileText } from "./test-fixture
 
 const read = name => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
 const step = (source, name) => source.split(/^      - /m).find(value => value.startsWith(`name: ${name}\n`));
+const macShards = archiveProfile("macos-remaining").partitions;
 
 const workflowJob = (source, id) => source.split(`  ${id}:\n`)[1]?.split(/^  [a-z][\w-]*:\n/m)[0];
 
@@ -762,7 +763,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.ok(toolInstall < native.indexOf("scripts/ci/macos-remaining-cli.test.mjs"));
   assert.equal((ci.match(/scripts\/ci\/macos-remaining-cli.test.mjs/gu) ?? []).length, 1);
   assert.match(consumers, /^    needs: \[scope, macos-remaining-build\]$/mu);
-  assert.match(consumers, /fail-fast: false[\s\S]*shard: \[1, 2\]/u);
+  const shardList = macShards.join(", ");
+  assert.match(consumers, new RegExp(`fail-fast: false[\\s\\S]*shard: \\[${shardList}\\]`, "u"));
   for (const block of [producer, consumers]) {
     assert.match(block, /runs-on: macos-latest/u);
     assert.match(block, /node-version: 22/u);
@@ -876,8 +878,8 @@ test("macOS archives bind transient binaries and shard receipts to their produci
   }
   assert.ok(collector.includes("ARCHIVE_PLATFORM: macos"));
   assert.ok(collector.includes("run: *resolve_archive_attempts"));
-  for (const shard of [1, 2]) assert.ok(collector.includes(`env.MESH_MACOS_SHARD_${shard}_ATTEMPT || github.run_attempt`));
-  assert.equal((collector.match(/uses: actions\/download-artifact@/gu) ?? []).length, 3);
+  for (const shard of macShards) assert.ok(collector.includes(`env.MESH_MACOS_SHARD_${shard}_ATTEMPT || github.run_attempt`));
+  assert.equal((collector.match(/uses: actions\/download-artifact@/gu) ?? []).length, 1 + macShards.length);
 });
 
 

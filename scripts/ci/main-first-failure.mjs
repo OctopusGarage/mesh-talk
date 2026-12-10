@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { archiveProfile } from "./windows-coverage.mjs";
 
 const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const macShards = archiveProfile("macos-remaining").partitions;
+const macShardPattern = macShards.join("|");
 const responsePaths = new Set(
   ["ci"].map(
     (name) => `.github/workflows/${name}.yml`,
@@ -14,7 +17,9 @@ const responsePaths = new Set(
 const recoverableJobs = new Map([
   [
     ".github/workflows/ci.yml",
-    /^(Linux default tests \([12]\/2\) \/ execute|Linux ignored acceptance \/ execute|macOS remaining tests \([12]\/2\))$/,
+    new RegExp(
+      `^(Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute|macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\))$`,
+    ),
   ],
 ]);
 const unsuccessful = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
@@ -78,7 +83,11 @@ function isDependentGuard(run, lost, collector, jobs) {
   // The guard checks the sibling outcomes; Linux also checks the immutable producer metadata ID.
   // Successful Linux consumers explicitly validate that same ID before reading their archives.
   const siblings = mac
-    ? ["macOS native Host", "macOS remaining archive", "macOS remaining tests (1/2)", "macOS remaining tests (2/2)"]
+    ? [
+        "macOS native Host",
+        "macOS remaining archive",
+        ...macShards.map((shard) => `macOS remaining tests (${shard}/${macShards.length})`),
+      ]
     : [
         "Linux native archive producer",
         "Linux default tests (1/2) / execute",
