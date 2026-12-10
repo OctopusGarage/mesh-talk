@@ -664,6 +664,13 @@ preallocated part file. Those views remove the application staging buffer and
 separate file write, while the socket receive still copies into the mapped
 pages. Native kernel and filesystem behavior can also copy internally.
 
+PlainTcp bounds individual I/O waits and the final checksum exchange. A
+size-derived absolute cutoff applies to the legacy framed mode. Custody
+allocators may yield explicitly so another recipient gets a turn. Windows
+keeps cancelled overlapped requests with their completion owner and publishes
+staged attachment files with same-volume write-through moves. Abrupt power-loss
+behavior remains a separate filesystem acceptance check.
+
 For ordinary TCP, Linux `splice` keeps the payload in kernel space, and its
 [pipe-to-file implementation](https://docs.kernel.org/filesystems/splice.html#c.iter_file_splice_write)
 can move or copy pages. The macOS [XNU receive path](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_socket.c#L3456-L3458)

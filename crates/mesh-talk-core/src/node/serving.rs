@@ -1384,7 +1384,8 @@ impl Node {
     ) -> Result<Served, super::session::SessionError> {
         use super::session::raw_file::{self, ReceiveOutcome};
         let conv = manifest.file_conv();
-        let deadline = raw_file::exchange_timeout(manifest.chunk_count());
+        let mode = manifest.transfer_mode();
+        let chunks = manifest.chunk_count();
         let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
             self.storage.clone(),
             manifest,
@@ -1393,15 +1394,18 @@ impl Node {
         let Some(_receive) = store.claim(&self.raw_receive_claims) else {
             return Ok(Served::Closed);
         };
-        let outcome = tokio::time::timeout(
-            deadline,
-            raw_file::receive_preluded(channel, &store, conv, offer, authorized, || {
-                self.note_file_progress_change()
-            }),
-        )
-        .await;
-        let Ok(outcome) = outcome else {
-            return Ok(Served::Closed);
+        let receive = raw_file::receive_preluded(channel, &store, conv, offer, authorized, || {
+            self.note_file_progress_change()
+        });
+        let outcome = if mode == crate::file::TransferMode::PlainTcp {
+            receive.await
+        } else {
+            let Ok(outcome) =
+                tokio::time::timeout(raw_file::legacy_exchange_timeout(chunks), receive).await
+            else {
+                return Ok(Served::Closed);
+            };
+            outcome
         };
         match outcome? {
             ReceiveOutcome::Complete { .. } => {
@@ -1844,11 +1848,9 @@ impl Node {
                 None => return Ok(false),
             }
         };
-        // Start receiving on the first route. The remaining handshakes are
-        // polled alongside payload work and can only join this short window.
-        let others = attempts
-            .filter_map(std::future::ready)
-            .take_until(tokio::time::sleep(Duration::from_millis(300)));
+        // The bounded dial and control futures stay owned by this receive.
+        // Poll them beside the first lane until they settle or the file is complete.
+        let others = attempts.filter_map(std::future::ready);
         let sources = futures_util::stream::once(std::future::ready(first)).chain(others);
         let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
             self.storage.clone(),
@@ -1859,18 +1861,16 @@ impl Node {
             return Ok(false);
         };
         let advanced = std::sync::atomic::AtomicBool::new(false);
-        let outcome = tokio::time::timeout(
-            raw_file::exchange_timeout(manifest.chunk_count()),
+        let outcome =
             raw_file::receive_from_sources(sources, &store, manifest.clone(), current, || {
                 advanced.store(true, std::sync::atomic::Ordering::Relaxed);
                 self.note_file_progress_change();
-            }),
-        )
-        .await;
+            })
+            .await;
         if advanced.into_inner() {
             self.file_pull_notify.notify_one();
         }
-        outcome.unwrap_or(Ok(false))
+        outcome
     }
 
     pub(in crate::node) fn plain_group_replica_current(
@@ -1933,12 +1933,16 @@ impl Node {
         let book = self.files.lock().expect("files lock").clone();
         book.discover_downloads(generation)?;
         let mut frontier = book.download_ticket_frontier()?;
+        let mut observed_end = frontier;
         let pending = book.claim_downloads()?;
         let cursor = self
             .file_pull_cursor
             .fetch_add(8, std::sync::atomic::Ordering::Relaxed)
             / 8;
-        let mut seen: std::collections::HashSet<_> = pending.iter().map(|work| work.file).collect();
+        let seen: std::collections::HashMap<_, _> = pending
+            .iter()
+            .map(|work| (work.file, work.revision))
+            .collect();
         let mut pending: Vec<_> = pending
             .into_iter()
             .map(|work| DownloadJob::new(&book, work))
@@ -2005,20 +2009,37 @@ impl Node {
                         Ok(Ok(())) => {}
                     }
                 }
-                Ok(()) = changes.changed(), if !promoted && active.iter().all(|turn| !turn.short) => {
-                    // A bounded read sees fresh, durable demand. Only an
-                    // accepted small file may displace one bulk transfer.
-                    let recent = match book.downloads_since(frontier) {
-                        Ok(recent) => recent,
+                observe = async {
+                    if frontier < observed_end {
+                        tokio::task::yield_now().await;
+                        false
+                    } else {
+                        let _ = changes.changed().await;
+                        true
+                    }
+                }, if !promoted && active.iter().all(|turn| !turn.short) => {
+                    // One watch notification may represent many commits. Page
+                    // through its finite snapshot without requiring another wake.
+                    let page = (|| -> Result<_, crate::eventlog::LogError> {
+                        if observe {
+                            observed_end = book.download_ticket_frontier()?;
+                        }
+                        book.download_ticket_page(frontier, observed_end)
+                    })();
+                    let (recent, next) = match page {
+                        Ok(page) => page,
                         Err(error) => {
                             log::warn!("new download demand observation deferred: {error}");
                             promoted = true;
                             continue;
                         }
                     };
-                    for (ticket, work) in recent {
-                        frontier = frontier.max(ticket.saturating_add(1));
-                        if seen.contains(&work.file) {
+                    frontier = next;
+                    for work in recent {
+                        if seen.get(&work.file).is_some_and(|&revision| revision >= work.revision)
+                            || active.iter().any(|turn| turn.file == work.file)
+                            || pending.iter().any(|job| job.work.file == work.file)
+                        {
                             continue;
                         }
                         let job = DownloadJob::new(&book, work);
@@ -2031,7 +2052,6 @@ impl Node {
                         if active.len() == DOWNLOAD_SLOTS {
                             active.last().expect("occupied download slot").abort.abort();
                         }
-                        seen.insert(work.file);
                         pending.push_front(job);
                         promoted = true;
                         break;
@@ -4499,7 +4519,7 @@ mod file_recovery_tests {
     use crate::identity::{account::Account, device::DeviceIdentity};
 
     #[tokio::test]
-    async fn new_small_attachment_advances_while_bulk_download_is_stalled() {
+    async fn new_small_attachment_advances_before_a_burst_of_bulk_downloads() {
         use super::TcpListener;
         use crate::file::{CHUNK_SIZE, FileKind};
         use crate::node::{Node, test_support::node_with_files};
@@ -4558,12 +4578,12 @@ mod file_recovery_tests {
         receiver.set_post_office_enabled(false);
         receiver.set_attachment_global_auto(true).unwrap();
 
-        async fn stage(
+        async fn prepare_offer(
             sender: &std::sync::Arc<Node>,
             receiver: &Node,
             path: &std::path::Path,
             bytes: &[u8],
-        ) -> crate::eventlog::ConversationId {
+        ) -> (crate::eventlog::ConversationId, crate::eventlog::Event) {
             std::fs::write(path, bytes).unwrap();
             let (id, file) = sender
                 .enqueue_file_to_account(&receiver.account_id(), path, FileKind::File)
@@ -4578,6 +4598,13 @@ mod file_recovery_tests {
                 .destinations[0]
                 .event
                 .clone();
+            (file, offer)
+        }
+
+        fn admit_offer(
+            receiver: &Node,
+            (file, offer): (crate::eventlog::ConversationId, crate::eventlog::Event),
+        ) -> crate::eventlog::ConversationId {
             receiver
                 .log
                 .lock()
@@ -4594,20 +4621,42 @@ mod file_recovery_tests {
         }
 
         let bulk_bytes = vec![0x95; 16 * CHUNK_SIZE];
-        let first = stage(
+        let first = prepare_offer(
             &bulk,
             &receiver,
             &profiles.path().join("first"),
             &bulk_bytes,
         )
         .await;
-        let second = stage(
+        let second = prepare_offer(
             &bulk,
             &receiver,
             &profiles.path().join("second"),
             &bulk_bytes,
         )
         .await;
+        let first = admit_offer(&receiver, first);
+        let second = admit_offer(&receiver, second);
+        let wanted = b"latency-sensitive attachment";
+        let small_offer = prepare_offer(
+            &small,
+            &receiver,
+            &profiles.path().join("small-input"),
+            wanted,
+        )
+        .await;
+        let mut burst = Vec::new();
+        for index in 0..8 {
+            burst.push(
+                prepare_offer(
+                    &bulk,
+                    &receiver,
+                    &profiles.path().join(format!("bulk-{index}")),
+                    &bulk_bytes,
+                )
+                .await,
+            );
+        }
         let remote = small.clone();
         let small_server = tokio::spawn(remote.run_accept_loop(small_listener));
         let running = receiver.clone();
@@ -4616,15 +4665,13 @@ mod file_recovery_tests {
             // Withhold the handshake on a live bulk connection until after
             // the fresh small file has reached verified export.
             let (stalled, _) = bulk_listener.accept().await.unwrap();
-            let wanted = b"latency-sensitive attachment";
             let mut changes = receiver.subscribe_file_changes();
-            let file = stage(
-                &small,
-                &receiver,
-                &profiles.path().join("small-input"),
-                wanted,
-            )
-            .await;
+            // Install the entire burst without yielding to the scheduler so
+            // the demand watch can coalesce these nine durable tickets.
+            let file = admit_offer(&receiver, small_offer);
+            for offer in burst {
+                admit_offer(&receiver, offer);
+            }
             while !receiver.file_ready_to_save(file).unwrap() {
                 changes.changed().await.unwrap();
             }

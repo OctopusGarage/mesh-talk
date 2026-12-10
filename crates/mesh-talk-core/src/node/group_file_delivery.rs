@@ -243,32 +243,25 @@ impl Node {
                 return Ok(false);
             };
             let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
-            return tokio::time::timeout(
-                raw_file::exchange_timeout(manifest.chunk_count()),
-                async {
-                    if let Ok((body, index)) = store.open_replica(manifest) {
-                        return raw_file::send_replica_with_feedback(
-                            channel, manifest, &body, &index, None, feedback, current,
-                        )
-                        .await;
-                    }
-                    let Ok(partial) = store.open_partial(manifest) else {
-                        return Ok(false);
-                    };
-                    raw_file::send_replica_with_feedback(
-                        channel,
-                        manifest,
-                        &partial.body,
-                        &partial.index,
-                        Some(&partial.available),
-                        feedback,
-                        current,
-                    )
-                    .await
-                },
+            if let Ok((body, index)) = store.open_replica(manifest) {
+                return raw_file::send_replica_with_feedback(
+                    channel, manifest, &body, &index, None, feedback, current,
+                )
+                .await;
+            }
+            let Ok(partial) = store.open_partial(manifest) else {
+                return Ok(false);
+            };
+            return raw_file::send_replica_with_feedback(
+                channel,
+                manifest,
+                &partial.body,
+                &partial.index,
+                Some(&partial.available),
+                feedback,
+                current,
             )
-            .await
-            .map_err(|_| super::session::SessionError::NoProgress)?;
+            .await;
         }
         Ok(false)
     }
@@ -1665,13 +1658,20 @@ impl Node {
                     let manifest = super::files::validated_manifest(&offer.row.plaintext)?;
                     Some((offer, manifest))
                 });
+                // Alternatives share one scheduler turn. PlainTcp can resume from
+                // the relay's durable ranges after yielding the custody slot.
                 let budget = payload.as_ref().map_or(
                     super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
-                    |(_, manifest)| super::session::raw_file::exchange_timeout(manifest.chunk_count()),
+                    |(_, manifest)| {
+                        if manifest.uses_verified_ranges() {
+                            MAX_GROUP_CUSTODY_TURN
+                        } else {
+                            super::session::raw_file::legacy_exchange_timeout(manifest.chunk_count())
+                                .min(MAX_GROUP_CUSTODY_TURN)
+                        }
+                    },
                 );
-                // Alternatives share one bounded turn. A bulk transfer that
-                // yields here can resume from the relay's durable inventory.
-                let deadline = tokio::time::Instant::now() + budget.min(MAX_GROUP_CUSTODY_TURN);
+                let deadline = tokio::time::Instant::now() + budget;
                 let plain = payload.filter(|(_, manifest)| manifest.uses_verified_ranges());
                 // Race route setup, then let just one alternative publish this
                 // recipient's payload at a time.

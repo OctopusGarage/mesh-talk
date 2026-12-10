@@ -703,7 +703,7 @@ impl Node {
             event_count: manifest.chunk_count(),
             asset_digest: descriptor.asset_ciphertext_digest,
         };
-        let receive_deadline = raw_file::exchange_timeout(manifest.chunk_count());
+        let receive_deadline = raw_file::legacy_exchange_timeout(manifest.chunk_count());
         let commit = |store: &crate::node::raw_receive_store::NodeRawReceiveStore, file| {
             let delivery = self.delivery.lock().expect("delivery mutex");
             let current = match result_event.as_ref() {

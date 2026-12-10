@@ -131,6 +131,11 @@ impl ReceiveFile {
         if self.dirty
             && let Some(view) = &self.view
         {
+            #[cfg(windows)]
+            // FlushViewOfFile submits these pages before a view rolls over.
+            // The checkpoint owner then syncs the file before saving any bits.
+            with_staged_file_io(|| view.flush_async())?;
+            #[cfg(not(windows))]
             with_staged_file_io(|| view.flush())?;
             self.dirty = false;
         }
@@ -221,14 +226,18 @@ impl Pipe {
             if filled == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
             }
-            let mut pending = filled;
-            while pending != 0 {
-                let written = splice(self.0.as_raw_fd(), file.as_raw_fd(), &mut position, pending)?;
-                if written == 0 {
-                    return Err(io::ErrorKind::WriteZero.into());
+            with_staged_file_io(|| {
+                let mut pending = filled;
+                while pending != 0 {
+                    let written =
+                        splice(self.0.as_raw_fd(), file.as_raw_fd(), &mut position, pending)?;
+                    if written == 0 {
+                        return Err(io::ErrorKind::WriteZero.into());
+                    }
+                    pending -= written;
                 }
-                pending -= written;
-            }
+                Ok::<_, io::Error>(())
+            })?;
             len -= filled;
         }
         Ok(())

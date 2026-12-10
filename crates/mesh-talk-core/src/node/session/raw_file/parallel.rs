@@ -204,7 +204,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
             };
         std::future::ready(valid.then_some(peer))
     });
-    futures_util::pin_mut!(sources);
+    let mut sources = Box::pin(sources);
     let Some(mut first) = sources.next().await else {
         return Ok(false);
     };
@@ -285,6 +285,8 @@ pub(in crate::node) async fn receive_from_sources<'a>(
             }
         }
     }
+    // Drop unfinished admission and handshake work before the local scan.
+    drop(sources);
     let mut bitmap = work
         .state
         .into_inner()
@@ -309,7 +311,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
         });
     let _ = futures_util::future::join_all(validating).await;
     let mut inspector = ReceiveFile::new(manifest.size()).map_err(file_io)?;
-    let file_hash = inspector.checksum(&target).await.map_err(file_io)?;
+    let file_hash = verify_plain_file(&mut inspector, &target, &manifest).await?;
     if file_hash != manifest.checksum() {
         proof
             .retain_verified(&mut inspector, &target, &manifest, chunk_size, &mut bitmap)
@@ -430,10 +432,7 @@ async fn run_lane<'a>(
 }
 
 async fn send_one(peer: &mut RangePeer<'_>, frame: Frame) -> Result<(), SessionError> {
-    tokio::time::timeout(CHUNK_IDLE, peer.channel.send(&packet(&frame)?))
-        .await
-        .map_err(timeout_error)??;
-    Ok(())
+    write_control(&mut peer.channel, &packet(&frame)?).await
 }
 
 #[cfg(test)]
@@ -447,15 +446,20 @@ mod tests {
 
     #[tokio::test]
     async fn plaintext_verification_can_finish_after_the_control_idle_deadline() {
-        Box::pin(assert_plaintext_confirmation_after_idle(true)).await;
+        Box::pin(assert_plaintext_confirmation_after_idle(true, false)).await;
     }
 
     #[tokio::test]
     async fn legacy_plaintext_can_finish_after_the_control_idle_deadline() {
-        Box::pin(assert_plaintext_confirmation_after_idle(false)).await;
+        Box::pin(assert_plaintext_confirmation_after_idle(false, false)).await;
     }
 
-    async fn assert_plaintext_confirmation_after_idle(feedback: bool) {
+    #[tokio::test]
+    async fn repeated_plaintext_range_does_not_extend_the_senders_deadline() {
+        Box::pin(assert_plaintext_confirmation_after_idle(true, true)).await;
+    }
+
+    async fn assert_plaintext_confirmation_after_idle(feedback: bool, repeat_range: bool) {
         let source = tempfile::tempdir().unwrap();
         let identity = DeviceIdentity::generate();
         let recipient = DeviceIdentity::generate();
@@ -584,6 +588,40 @@ mod tests {
                         .unwrap();
                     assert_eq!(progress_rx.recv().await.unwrap(), 1);
                 }
+                tokio::time::pause();
+                tokio::time::advance(CHUNK_IDLE - Duration::from_secs(1)).await;
+                tokio::time::resume();
+                if repeat_range {
+                    channel
+                        .send(&packet(&Frame::RequestRanges { missing: vec![0] }).unwrap())
+                        .await
+                        .unwrap();
+                    assert!(matches!(
+                        unpack(&channel.recv().await.unwrap()),
+                        Ok(Frame::PlainChunk { index: 0, .. })
+                    ));
+                    receive_plain_payload(
+                        &mut channel,
+                        &mut receive,
+                        &target,
+                        &manifest,
+                        0,
+                        expected_hash,
+                    )
+                    .await
+                    .unwrap();
+                    tokio::time::pause();
+                    tokio::time::advance(CHUNK_IDLE + Duration::from_secs(3)).await;
+                    tokio::time::resume();
+                    assert!(
+                        tokio::time::timeout(Duration::from_secs(1), sender)
+                            .await
+                            .expect("replay must not renew the original wait")
+                            .unwrap()
+                            .is_err()
+                    );
+                    return;
+                }
                 channel
                     .send(
                         &packet(&Frame::RequestRanges {
@@ -611,7 +649,9 @@ mod tests {
             tokio::task::yield_now().await;
         }
         tokio::time::pause();
-        tokio::time::advance(CHUNK_IDLE + std::time::Duration::from_secs(1)).await;
+        // Combined with the earlier delay, completing now exceeds the old
+        // whole-exchange allowance for this three-chunk file.
+        tokio::time::advance(CHUNK_IDLE + Duration::from_secs(4)).await;
         tokio::time::resume();
         assert!(
             !sender.is_finished(),

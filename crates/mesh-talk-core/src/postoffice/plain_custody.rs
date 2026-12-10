@@ -482,29 +482,23 @@ pub(super) async fn serve(
     );
     let current = || unix_ms() < expiry && !_claim.cancelled.load(Ordering::Acquire);
     if !uploading {
-        tokio::time::timeout(raw_file::exchange_timeout(manifest.chunk_count()), async {
-            if let Ok((body, index)) = NodeRawReceiveStore::open_replica_in(&directory, &manifest) {
-                send(channel, &Frame::Admitted).await?;
-                raw_file::send_from_replica(channel, &manifest, &body, &index, current).await?;
-            } else if let Ok(partial) = NodeRawReceiveStore::open_partial_in(&directory, &manifest)
-            {
-                send(channel, &Frame::Admitted).await?;
-                raw_file::send_partial_replica(
-                    channel,
-                    &manifest,
-                    &partial.body,
-                    &partial.index,
-                    &partial.available,
-                    current,
-                )
-                .await?;
-            } else {
-                send(channel, &Frame::Unavailable).await?;
-            }
-            Ok::<_, IndexedRelayError>(())
-        })
-        .await
-        .map_err(|_| "plaintext custody fetch deadline exceeded".to_string())??;
+        if let Ok((body, index)) = NodeRawReceiveStore::open_replica_in(&directory, &manifest) {
+            send(channel, &Frame::Admitted).await?;
+            raw_file::send_from_replica(channel, &manifest, &body, &index, current).await?;
+        } else if let Ok(partial) = NodeRawReceiveStore::open_partial_in(&directory, &manifest) {
+            send(channel, &Frame::Admitted).await?;
+            raw_file::send_partial_replica(
+                channel,
+                &manifest,
+                &partial.body,
+                &partial.index,
+                &partial.available,
+                current,
+            )
+            .await?;
+        } else {
+            send(channel, &Frame::Unavailable).await?;
+        }
         return Ok(());
     }
     match custody.reserve(&grant, cost, now) {
@@ -537,7 +531,6 @@ pub(super) async fn serve(
         .await
         .map_err(|_| "plaintext custody offer deadline exceeded".to_string())??;
     let file = manifest.file_conv();
-    let timeout = raw_file::exchange_timeout(manifest.chunk_count());
     let commit = |store: &NodeRawReceiveStore, file| {
         if !current() {
             return Err(io::ErrorKind::PermissionDenied.into());
@@ -549,12 +542,7 @@ pub(super) async fn serve(
     };
     let store =
         NodeRawReceiveStoreWithManifest::in_directory(&directory, manifest).with_commit(&commit);
-    tokio::time::timeout(
-        timeout,
-        raw_file::receive_preluded(channel, &store, file, &preface, current, || {}),
-    )
-    .await
-    .map_err(|_| "plaintext custody upload deadline exceeded".to_string())??;
+    raw_file::receive_preluded(channel, &store, file, &preface, current, || {}).await?;
     Ok(())
 }
 

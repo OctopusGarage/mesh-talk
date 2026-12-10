@@ -14,6 +14,8 @@ use sha2::Digest;
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::io::{self, SeekFrom};
+use std::time::Duration;
+use tokio::time::Instant;
 
 mod parallel;
 pub(in crate::node) use parallel::{RangePeer, receive_from_sources};
@@ -30,10 +32,14 @@ const REQUEST_CHUNKS: usize = 256;
 const INITIAL_REQUEST_CHUNKS: usize = 8;
 const LEGACY_REQUEST_CHUNKS: usize = 14_000;
 
-pub(crate) fn exchange_timeout(chunks: u32) -> std::time::Duration {
-    // Allow time for backpressure, disk writes, and the final full-file scan.
-    // The bounded bitmap lets the next attempt continue after this deadline.
-    std::time::Duration::from_secs(30 + u64::from(chunks).div_ceil(200))
+pub(crate) fn legacy_exchange_timeout(chunks: u32) -> Duration {
+    Duration::from_secs(30 + u64::from(chunks).div_ceil(200))
+}
+
+fn verification_timeout(size: u64) -> Duration {
+    // A full SHA-256 scan has a separate allowance based on bytes. Legacy
+    // peers cannot announce when it begins.
+    Duration::from_secs(30 + size.div_ceil(200 * crate::file::CHUNK_SIZE as u64))
 }
 
 pub(in crate::node) struct Source {
@@ -158,7 +164,7 @@ pub(in crate::node) async fn request_fetch(
     } else {
         Frame::Fetch { file_conv }
     };
-    channel.send(&packet(&request)?).await?;
+    write_control(channel, &packet(&request)?).await?;
     read_fetch_offer(channel, file_conv).await
 }
 
@@ -181,7 +187,7 @@ pub(in crate::node) async fn request_custody(
 ) -> Result<mesh_talk_protocol::plain_custody::Frame, SessionError> {
     use mesh_talk_protocol::plain_custody::{decode, encode};
     let bytes = encode(request).ok_or(SessionError::UnexpectedMessage)?;
-    channel.send(&bytes).await?;
+    write_control(channel, &bytes).await?;
     decode(&read_control(channel).await?).ok_or(SessionError::UnexpectedMessage)
 }
 
@@ -283,9 +289,12 @@ pub(crate) trait RawReceiveStore: Send + Sync {
 /// A cloned handle may finish syncing after cancellation. It cannot write
 /// new data, rename the part, update the journal or advance its bitmap.
 async fn sync_staged_data(file: &std::fs::File) -> io::Result<()> {
-    tokio::fs::File::from_std(file.try_clone()?)
-        .sync_data()
-        .await
+    tokio::time::timeout(
+        CHUNK_IDLE,
+        tokio::fs::File::from_std(file.try_clone()?).sync_data(),
+    )
+    .await
+    .map_err(|_| io::ErrorKind::TimedOut)?
 }
 
 fn open_reserved_receive(
@@ -655,7 +664,7 @@ async fn send_ranges(
             mode,
         },
     };
-    channel.send(&packet(&offer)?).await?;
+    write_control(channel, &packet(&offer)?).await?;
 
     let proof_binding = if manifest.uses_verified_ranges() {
         Some(Binding::from_manifest(manifest).ok_or(SessionError::UnexpectedMessage)?)
@@ -668,21 +677,15 @@ async fn send_ranges(
     let mut requested = false;
     let mut independent = false;
     let mut durable = 0;
+    let plain = mode == TransferMode::PlainTcp;
+    let mut sent = Vec::new();
+    let mut control_deadline = Instant::now() + CHUNK_IDLE;
     let mut verification_deadline = None;
     loop {
-        // A resumed legacy receiver can finish on a low index. A negotiated
-        // range lane can also wait on a disk checkpoint or on another source
-        // before it is able to announce final verification.
-        let waiting_for_receiver =
-            mode == TransferMode::PlainTcp && requested && (!feedback || independent);
-        let deadline = verification_deadline.unwrap_or_else(|| {
-            tokio::time::Instant::now()
-                + if waiting_for_receiver {
-                    exchange_timeout(total)
-                } else {
-                    CHUNK_IDLE
-                }
-        });
+        let deadline = verification_deadline.unwrap_or(control_deadline);
+        if Instant::now() >= deadline {
+            return Err(file_io(io::ErrorKind::TimedOut.into()));
+        }
         let frame = unpack(
             &tokio::time::timeout_at(deadline, channel.recv())
                 .await
@@ -710,7 +713,9 @@ async fn send_ranges(
                 confirm_prefix(durable.min(total.saturating_sub(1)));
                 if verifying {
                     verification_deadline =
-                        Some(tokio::time::Instant::now() + exchange_timeout(total));
+                        Some(Instant::now() + verification_timeout(manifest.size()));
+                } else {
+                    control_deadline = Instant::now() + verification_timeout(manifest.size());
                 }
                 continue;
             }
@@ -774,55 +779,80 @@ async fn send_ranges(
             }
             next_index = index + 1;
             let (offset, len) = chunk_range(manifest, index, chunk_size);
-            if mode == TransferMode::PlainTcp {
-                let hash = if let Some(binding) = proof_binding {
-                    let page = index / PAGE_CHUNKS;
-                    if digest_page
-                        .as_ref()
-                        .is_none_or(|cached| cached.page != page)
-                    {
-                        let published = binding
-                            .read_page(files.index, files.index_offset, page)
+            if plain {
+                // A repeated range is legal. Only a new range or an advancing
+                // durable checkpoint may extend the sender's wait.
+                let new_range = !bitmap_get(&sent, index);
+                let send_deadline = (!new_range).then_some(control_deadline);
+                let send_range = async {
+                    let hash = if let Some(binding) = proof_binding {
+                        let page = index / PAGE_CHUNKS;
+                        if digest_page
+                            .as_ref()
+                            .is_none_or(|cached| cached.page != page)
+                        {
+                            let published = with_staged_file_io(|| {
+                                binding.read_page(files.index, files.index_offset, page)
+                            })
                             .map_err(file_io)?;
-                        channel
-                            .send(&packet(&Frame::SignedIndex(published.clone()))?)
+                            write_control(
+                                channel,
+                                &packet(&Frame::SignedIndex(published.clone()))?,
+                            )
                             .await?;
-                        digest_page = Some(published);
+                            digest_page = Some(published);
+                        }
+                        digest_page
+                            .as_ref()
+                            .and_then(|page| page.hash(index))
+                            .ok_or(SessionError::UnexpectedMessage)?
+                    } else {
+                        let mut hash = [0; 32];
+                        with_staged_file_io(|| {
+                            crate::transport::net::read_file_at(
+                                files.index,
+                                manifest.size() + u64::from(index) * 32,
+                                &mut hash,
+                            )
+                        })
+                        .map_err(file_io)?;
+                        hash
+                    };
+                    write_control(channel, &packet(&Frame::PlainChunk { index, hash })?).await?;
+                    // Bound each native admission turn even when the signed
+                    // integrity chunk is larger than a normal wire payload.
+                    for sent in (0..len).step_by(crate::file::CHUNK_SIZE) {
+                        if !live() {
+                            return Err(SessionError::UnexpectedMessage);
+                        }
+                        let bytes = (len - sent).min(crate::file::CHUNK_SIZE);
+                        channel
+                            .send_plain_file_chunk(files.body, offset + sent as u64, bytes)
+                            .await?;
                     }
-                    digest_page
-                        .as_ref()
-                        .and_then(|page| page.hash(index))
-                        .ok_or(SessionError::UnexpectedMessage)?
-                } else {
-                    let mut hash = [0; 32];
-                    crate::transport::net::read_file_at(
-                        files.index,
-                        manifest.size() + u64::from(index) * 32,
-                        &mut hash,
-                    )
-                    .map_err(file_io)?;
-                    hash
+                    Ok::<_, SessionError>(())
                 };
-                channel
-                    .send(&packet(&Frame::PlainChunk { index, hash })?)
-                    .await?;
-                // Bound each native admission turn even when the signed
-                // integrity chunk is larger than a normal wire payload.
-                for sent in (0..len).step_by(crate::file::CHUNK_SIZE) {
-                    if !live() {
-                        return Err(SessionError::UnexpectedMessage);
+                if let Some(deadline) = send_deadline {
+                    if Instant::now() >= deadline {
+                        return Err(file_io(io::ErrorKind::TimedOut.into()));
                     }
-                    let bytes = (len - sent).min(crate::file::CHUNK_SIZE);
-                    channel
-                        .send_plain_file_chunk(files.body, offset + sent as u64, bytes)
-                        .await?;
+                    tokio::time::timeout_at(deadline, send_range)
+                        .await
+                        .map_err(timeout_error)??;
+                } else {
+                    send_range.await?;
+                    bitmap_set(&mut sent, index);
+                    // A lane can wait on another lane or on verification
+                    // before it can request further work or send its receipt.
+                    control_deadline = Instant::now() + verification_timeout(manifest.size());
                 }
             } else {
                 buffer.resize(len, 0);
                 crate::transport::net::read_file_at(files.body, offset, &mut buffer)
                     .map_err(file_io)?;
-                channel.send(&packet(&Frame::Chunk { index })?).await?;
-                channel.send(&buffer).await?;
+                write_control(channel, &packet(&Frame::Chunk { index })?).await?;
+                write_control(channel, &buffer).await?;
+                control_deadline = Instant::now() + CHUNK_IDLE;
             }
         }
     }
@@ -834,7 +864,7 @@ fn chunk_range(manifest: &AnyManifest, index: u32, chunk_size: u32) -> (u64, usi
     (offset, len)
 }
 
-const CHUNK_IDLE: std::time::Duration = std::time::Duration::from_secs(15);
+const CHUNK_IDLE: Duration = Duration::from_secs(15);
 
 fn timeout_error(_: tokio::time::error::Elapsed) -> SessionError {
     file_io(std::io::ErrorKind::TimedOut.into())
@@ -846,6 +876,30 @@ async fn read_control(
     Ok(tokio::time::timeout(CHUNK_IDLE, channel.recv())
         .await
         .map_err(timeout_error)??)
+}
+
+async fn write_control(
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
+    bytes: &[u8],
+) -> Result<(), SessionError> {
+    tokio::time::timeout(CHUNK_IDLE, channel.send(bytes))
+        .await
+        .map_err(timeout_error)??;
+    Ok(())
+}
+
+async fn verify_plain_file(
+    receiver: &mut crate::transport::plain_file::ReceiveFile,
+    target: &std::fs::File,
+    manifest: &AnyManifest,
+) -> Result<[u8; 32], SessionError> {
+    tokio::time::timeout(
+        verification_timeout(manifest.size()),
+        receiver.checksum(target),
+    )
+    .await
+    .map_err(timeout_error)?
+    .map_err(file_io)
 }
 
 fn file_io(error: io::Error) -> SessionError {
@@ -922,7 +976,7 @@ pub(crate) async fn receive_preluded(
     }
     if store.is_complete(expected_conv) {
         with_staged_file_io(|| store.finalize(expected_conv)).map_err(file_io)?;
-        channel.send(&packet(&Frame::AlreadyComplete)?).await?;
+        write_control(channel, &packet(&Frame::AlreadyComplete)?).await?;
         return Ok(ReceiveOutcome::AlreadyComplete);
     }
 
@@ -938,7 +992,7 @@ pub(crate) async fn receive_preluded(
         Ok(prepared) => prepared,
         Err(error) => {
             if error.kind() == io::ErrorKind::StorageFull {
-                channel.send(&packet(&Frame::CapacityUnavailable)?).await?;
+                write_control(channel, &packet(&Frame::CapacityUnavailable)?).await?;
             }
             return Err(file_io(error));
         }
@@ -971,15 +1025,17 @@ pub(crate) async fn receive_preluded(
         let started = tokio::time::Instant::now();
         let legacy_all = mode != TransferMode::PlainTcp && missing.len() == limit;
         let indices = if legacy_all { 0..total } else { 0..0 };
-        channel
-            .send(&packet(&Frame::Request {
+        write_control(
+            channel,
+            &packet(&Frame::Request {
                 missing: if legacy_all {
                     Vec::new()
                 } else {
                     missing.clone()
                 },
-            })?)
-            .await?;
+            })?,
+        )
+        .await?;
 
         if !authorized() {
             return Err(SessionError::UnexpectedMessage);
@@ -1051,7 +1107,7 @@ pub(crate) async fn receive_preluded(
     }
 
     let file_hash = if let Some(receiver) = direct.as_mut() {
-        receiver.checksum(&target).await.map_err(file_io)?
+        verify_plain_file(receiver, &target, &manifest).await?
     } else {
         // Legacy Raw retains the bounded read-based verification path.
         use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
@@ -1085,10 +1141,8 @@ pub(crate) async fn receive_preluded(
     if !authorized() || !channel.io_admitted() {
         return Err(SessionError::UnexpectedMessage);
     }
-    tokio::fs::File::from_std(target)
-        .sync_data()
-        .await
-        .map_err(file_io)?;
+    sync_staged_data(&target).await.map_err(file_io)?;
+    drop(target);
     if !authorized() || !channel.io_admitted() {
         return Err(SessionError::UnexpectedMessage);
     }
@@ -1099,7 +1153,7 @@ pub(crate) async fn receive_preluded(
     } else {
         Frame::Done { file_hash }
     };
-    channel.send(&packet(&reply)?).await?;
+    write_control(channel, &packet(&reply)?).await?;
     Ok(ReceiveOutcome::Complete { file_hash })
 }
 

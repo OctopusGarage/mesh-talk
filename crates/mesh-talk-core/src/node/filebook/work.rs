@@ -91,30 +91,35 @@ impl IndexedFileBook {
         })
     }
 
-    /// Observe new work without consuming a ticket. Normal rotation still owns
-    /// the durable queue; this read can only prioritize a running pass.
-    pub(crate) fn downloads_since(
+    /// Read a bounded page of one demand observation without rotating tickets.
+    /// The returned cursor advances only over examined tickets.
+    pub(crate) fn download_ticket_page(
         &self,
-        frontier: i64,
-    ) -> Result<Vec<(i64, FileDownload)>, LogError> {
+        start: i64,
+        end: i64,
+    ) -> Result<(Vec<FileDownload>, i64), LogError> {
+        const PAGE: usize = 8;
         self.profile.database().read(|c| {
             self.check(c)?;
             let mut statement = c.prepare_cached(
                 "SELECT ticket,file,revision FROM file_download_pending
-                 WHERE account=?1 AND ticket>=?2 ORDER BY ticket DESC,file DESC LIMIT 8",
+                 WHERE account=?1 AND ticket>=?2 AND ticket<?3 ORDER BY ticket,file LIMIT ?4",
             )?;
-            let mut rows = statement.query(params![self.account.as_slice(), frontier])?;
-            let mut jobs = Vec::new();
+            let mut rows =
+                statement.query(params![self.account.as_slice(), start, end, PAGE as i64])?;
+            let mut jobs = Vec::with_capacity(PAGE);
+            let mut next = start;
             while let Some(row) = rows.next()? {
-                jobs.push((
-                    row.get(0)?,
-                    FileDownload {
-                        file: ConversationId::new(blob(row, 1)?),
-                        revision: row.get(2)?,
-                    },
-                ));
+                next = row.get::<_, i64>(0)?.saturating_add(1);
+                jobs.push(FileDownload {
+                    file: ConversationId::new(blob(row, 1)?),
+                    revision: row.get(2)?,
+                });
             }
-            Ok(jobs)
+            if jobs.len() < PAGE {
+                next = end;
+            }
+            Ok((jobs, next))
         })
     }
 

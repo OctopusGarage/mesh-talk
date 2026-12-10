@@ -2812,8 +2812,14 @@ fn publish_attachment_export(
         .sync_all()
         .map_err(|e| NodeError::File(format!("sync staged attachment: {e}")))?;
     drop(staged);
-    part.persist(dest)
-        .map_err(|e| NodeError::File(format!("publish attachment: {}", e.error)))?;
+    #[cfg(windows)]
+    let published = {
+        use super::raw_receive_store::windows_publication::{Publication, publish_temp};
+        publish_temp(part, dest, Publication::Replace)
+    };
+    #[cfg(not(windows))]
+    let published = part.persist(dest).map_err(|e| e.error);
+    published.map_err(|e| NodeError::File(format!("publish attachment: {e}")))?;
     super::media_store::sync_parent(dest)
         .map_err(|e| NodeError::File(format!("sync directory: {e}")))
 }
@@ -2862,6 +2868,41 @@ mod mime_tests {
 #[cfg(test)]
 mod export_publication_tests {
     use super::{NodeError, publish_attachment_export};
+
+    #[cfg(windows)]
+    #[test]
+    fn attachment_publication_rejects_invalid_windows_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("file.bin");
+        std::fs::write(&dest, b"previous export").unwrap();
+        let invalid_dest = dir.path().join("file.bin\0invalid");
+        assert!(
+            publish_attachment_export(&invalid_dest, 6, |part| {
+                std::fs::write(part, b"export").unwrap();
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&dest).unwrap(), b"previous export");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn attachment_publication_replaces_long_windows_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("長".repeat(130)).join("文".repeat(130));
+        std::fs::create_dir_all(&parent).unwrap();
+        let dest = parent.join("file.bin");
+        std::fs::write(&dest, b"previous export").unwrap();
+        publish_attachment_export(&dest, 6, |part| {
+            std::fs::write(part, b"export").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"export");
+        assert_eq!(std::fs::read_dir(&parent).unwrap().count(), 1);
+    }
 
     #[test]
     fn attachment_publication_cleans_only_its_own_staging_on_failure() {

@@ -80,9 +80,12 @@ reachable, the transfer waits and can resume when one returns.
 The durable receive queue rotates pending pages and starts files that fit one
 ordinary storage batch first within the selected page. Two file jobs can run
 concurrently. Once per active pass, a newly queued, authorized small file can
-take a slot from one bulk job. That job retains its durable ticket and resume
-state. The desktop runtime drives file jobs independently so a native storage
-wait stays with its file.
+take a slot from one bulk job. A coalesced demand wake captures an upper ticket
+bound and inspects that snapshot in ascending, bounded pages. The scheduler
+yields between pages and advances the cursor only past work it has inspected.
+The displaced job retains its durable ticket and resume state. The desktop
+runtime drives file jobs independently so a native storage wait stays with its
+file.
 
 | Source | Encrypted | PlainTcp |
 | --- | --- | --- |
@@ -113,9 +116,10 @@ and the [payload pack](../crates/mesh-talk-core/src/eventlog/repository/attachme
 
 **PlainTcp.** A receive can admit up to two participant and two post-office
 connections. The original author has first preference in the participant list.
-The first validated source starts immediately. Additional handshakes can join
-during the next 300 ms while requests are already in flight. The receiver leases
-disjoint digest pages and requests only missing ranges the source advertises. Requests adapt to the
+The first validated source starts immediately. Other admitted handshakes can join
+while ranges are still missing. Each connection retains its own setup deadlines.
+The receiver leases disjoint digest pages and requests only missing ranges the
+source advertises. Requests adapt to the
 observed receive, verification and checkpoint time with an approximately one-second
 target. Each adjustment can halve or double the batch size, within the 256-chunk
 ceiling. The signed chunk layout stays fixed. Each lane
@@ -129,6 +133,16 @@ persist download demand and discard the damaged copy. A destination write
 failure preserves valid retained bytes. Compatible participant links also
 report durable checkpoints and a bounded final verification phase. Older
 peers use the original request and completion frames.
+Active PlainTcp transfers use bounded control writes and reads, native payload
+operations and checkpoint waits. New ranges and advancing checkpoints keep a
+source eligible to continue through a slow link. Repeating an already served range does not renew
+the wait. The whole-file scan and final receipt have their own deadline. Legacy
+peers can begin verification without a distinct signal, so the source allows
+a possible final reply after serving new data. Initial best-effort delivery and
+group relay work retain explicit scheduler turns and can resume from durable
+ranges. Native range operations keep their per-operation ceilings to bound
+policy admission and cancellation. A synchronous filesystem call may delay
+the surrounding task until the operating system returns.
 See the [signed range layout](../crates/mesh-talk-core/src/file/verified_ranges.rs),
 [parallel receiver](../crates/mesh-talk-core/src/node/session/raw_file/parallel.rs)
 and [receive store](../crates/mesh-talk-core/src/node/raw_receive_store.rs).
@@ -193,6 +207,11 @@ reads the data and consumes CPU, memory bandwidth and potentially disk I/O.
 Receive needs at most one view per lane of up to 4 MiB plus a chunk across a
 window boundary. Linux also keeps one pipe per lane. Encrypted delivery uses
 bounded application buffers for chunk crypto, framing and verification.
+Unix native file operations hand off the multithreaded runtime scheduler while
+the transfer retains the staging claim. A kernel file syscall can still finish
+after the caller's nominal deadline. Windows cancellation retires the channel
+and leaves the outstanding request and its capacity with the completion worker.
+Windows checkpoints and file publication use same-volume write-through moves.
 Both paths avoid a full-file heap allocation. Bitmap, retained proof, index
 and disk use still grow with the amount of data. See the
 [platform I/O rationale](decisions.md#chunk-addressed-file-transfer-protocol-v2).

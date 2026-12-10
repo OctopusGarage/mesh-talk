@@ -540,6 +540,12 @@ losers, release their permits, and recheck the exact captured demand before
 retiring it. A fixed outer deadline must not silently override a progress-aware
 transfer budget. The [group file custody regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
 stalls an alternative relay while a healthy relay confirms the requested data.
+For durable range transfers, let new payload work advance through bounded
+network and checkpoint operations. Reserve a separate deadline for final
+verification. A repeated range or replayed checkpoint does not renew the
+sender's wait. Keep any scheduler slice explicit with a durable resume boundary.
+The [PlainTcp protocol tests](../crates/mesh-talk-core/src/node/session/raw_file/parallel.rs)
+exercise delayed verification, range replay and recovery from a failed lane.
 
 Check cancellation cleanup and late completion as well as elapsed time. Async
 timers cannot interrupt a thread blocked in a synchronous mutex, native call or
@@ -938,6 +944,14 @@ in an unreachable checkpoint loses recovery. The account document contention
 regression in [document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
 requires one attempt under repeated blocked wakes and automatic recovery after
 admission is released, with unchanged recovery deadlines and joined fixture work.
+
+A coalesced demand observation can cover more durable entries than one query
+page. Capture its upper bound, process pages in cursor order, and continue
+without another signal until the bound is reached or the owner admits its
+selected work. Verify a burst larger than the page and a later observation.
+Attachment coverage lives in
+[`download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst`](../crates/mesh-talk-core/src/node/filebook/indexed.rs)
+and the [receive scheduler loopbacks](../crates/mesh-talk-core/src/node/serving.rs).
 
 Bounded caches must preserve useful unfinished work between turns. Protecting
 only actively borrowed entries lets rotating demand evict every partial owner,

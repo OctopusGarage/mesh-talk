@@ -1754,20 +1754,23 @@ impl Node {
         account_id: &str,
         file_conv: ConversationId,
     ) -> bool {
-        let size = match self.files.lock().expect("files lock").manifest(file_conv) {
-            Ok(manifest) => manifest.map_or(0, |manifest| manifest.size()),
+        let manifest = match self.files.lock().expect("files lock").manifest(file_conv) {
+            Ok(manifest) => manifest,
             Err(error) => {
                 log::warn!("attachment serving deferred: {error}");
                 return false;
             }
         };
-        let deadline = attachment_deadline(size);
-        tokio::time::timeout(
-            deadline,
-            self.serve_account_attachment_inner(channel, version, account_id, file_conv),
-        )
-        .await
-        .unwrap_or(false)
+        let serve = self.serve_account_attachment_inner(channel, version, account_id, file_conv);
+        if manifest
+            .as_ref()
+            .is_some_and(|manifest| manifest.uses_verified_ranges())
+        {
+            serve.await
+        } else {
+            let deadline = attachment_deadline(manifest.map_or(0, |manifest| manifest.size()));
+            tokio::time::timeout(deadline, serve).await.unwrap_or(false)
+        }
     }
 
     async fn serve_account_attachment_inner(
@@ -2064,19 +2067,15 @@ impl Node {
                             .personal_attachment_allowed(file_conv, &personal_cut)
                             .unwrap_or(false)
                 };
-                let outcome = tokio::time::timeout(
-                    raw_file::exchange_timeout(manifest.chunk_count()),
-                    Box::pin(raw_file::receive_preluded(
-                        &mut channel,
-                        &store,
-                        file_conv,
-                        &bytes,
-                        current,
-                        || self.note_file_progress_change(),
-                    )),
-                )
+                let outcome = Box::pin(raw_file::receive_preluded(
+                    &mut channel,
+                    &store,
+                    file_conv,
+                    &bytes,
+                    current,
+                    || self.note_file_progress_change(),
+                ))
                 .await
-                .map_err(|_| NodeError::File("attachment read timed out".into()))?
                 .map_err(|error| NodeError::File(error.to_string()))?;
                 return match outcome {
                     ReceiveOutcome::Complete { .. } | ReceiveOutcome::AlreadyComplete => {
@@ -3127,22 +3126,23 @@ impl Node {
                     let peer = peer.clone();
                     let id = id.clone();
                     let version = *version;
-                    let transfer_size = if favorite {
-                        self.favorite_file_size(file).unwrap_or(0)
+                    let (transfer_size, native) = if favorite {
+                        (self.favorite_file_size(file).unwrap_or(0), false)
                     } else {
                         self.files
                             .lock()
                             .expect("files mutex not poisoned")
                             .manifest(file)
-                            .map(|manifest| manifest.map_or(0, |manifest| manifest.size()))
+                            .map(|manifest| {
+                                manifest.map_or((0, false), |manifest| {
+                                    (manifest.size(), manifest.uses_verified_ranges())
+                                })
+                            })
                             .unwrap_or_else(|error| {
                                 log::warn!("attachment size lookup deferred: {error}");
-                                0
+                                (0, false)
                             })
                     };
-                    // Bound the complete exchange without rejecting large legitimate
-                    // archives solely because they need more than a fixed short timeout.
-                    let deadline = attachment_deadline(transfer_size);
                     let Some(permit) = self.runtime_work.admit() else {
                         return;
                     };
@@ -3151,7 +3151,7 @@ impl Node {
                     let checked = !attachment_unsupported.contains_key(&id);
                     let task = attachments.spawn(permit.track(async move {
                         let mut unsupported = false;
-                        let result = tokio::time::timeout(deadline, async {
+                        let receive = async {
                             if favorite {
                                 if node
                                     .account_blocking(move |node| {
@@ -3182,13 +3182,18 @@ impl Node {
                                 ))
                                 .await
                             }
-                        })
-                        .await
-                        .unwrap_or_else(|_| {
-                            Err(NodeError::File(
-                                "account attachment exchange timed out".into(),
-                            ))
-                        });
+                        };
+                        let result = if native {
+                            receive.await
+                        } else {
+                            tokio::time::timeout(attachment_deadline(transfer_size), receive)
+                                .await
+                                .unwrap_or_else(|_| {
+                                    Err(NodeError::File(
+                                        "account attachment exchange timed out".into(),
+                                    ))
+                                })
+                        };
                         #[cfg(test)]
                         if matches!(result, Ok(AttachmentOutcome::Complete)) {
                             node.trace_account_client(&peer.public, || {

@@ -2038,19 +2038,66 @@ mod tests {
             .unwrap();
         let before = f.book.claim_downloads().unwrap()[0];
         let frontier = f.book.download_ticket_frontier().unwrap();
-        assert!(f.book.downloads_since(frontier).unwrap().is_empty());
+        assert!(
+            f.book
+                .download_ticket_page(frontier, frontier)
+                .unwrap()
+                .0
+                .is_empty()
+        );
         f.book.request_download(manifest.file_conv()).unwrap();
+        let end = f.book.download_ticket_frontier().unwrap();
         let changes = f.book.profile.database().successful_write_commits();
-        let requested = f.book.downloads_since(frontier).unwrap();
+        let (requested, next) = f.book.download_ticket_page(frontier, end).unwrap();
+        assert_eq!(next, end);
         assert_eq!(requested.len(), 1);
-        assert_eq!(requested[0].1.file, before.file);
-        assert!(requested[0].1.revision > before.revision);
+        assert_eq!(requested[0].file, before.file);
+        assert!(requested[0].revision > before.revision);
         assert_eq!(
             f.book.profile.database().successful_write_commits(),
             changes
         );
         f.book.finish_download(before).unwrap();
-        assert_eq!(f.book.downloads_since(frontier).unwrap().len(), 1);
+        assert_eq!(
+            f.book.download_ticket_page(frontier, end).unwrap().0.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst() {
+        let f = Fixture::new();
+        let start = f.book.download_ticket_frontier().unwrap();
+        let install = |n| {
+            let (row, event, manifest) = f.fixture(n);
+            f.book
+                .profile
+                .database()
+                .transaction(|c| Fixture::install(c, &row, &event))
+                .unwrap();
+            manifest.file_conv()
+        };
+        let observed: Vec<_> = (1..=9).map(install).collect();
+        let end = f.book.download_ticket_frontier().unwrap();
+        let next_file = install(10);
+
+        let (first, continuation) = f.book.download_ticket_page(start, end).unwrap();
+        let (second, completed) = f.book.download_ticket_page(continuation, end).unwrap();
+        assert_eq!(first.len(), 8);
+        assert_eq!(completed, end);
+        assert_eq!(
+            first
+                .into_iter()
+                .chain(second)
+                .map(|job| job.file)
+                .collect::<Vec<_>>(),
+            observed
+        );
+
+        let next_end = f.book.download_ticket_frontier().unwrap();
+        let (next, completed) = f.book.download_ticket_page(completed, next_end).unwrap();
+        assert_eq!(next[0].file, next_file);
+        assert_eq!(completed, next_end);
     }
 
     #[test]

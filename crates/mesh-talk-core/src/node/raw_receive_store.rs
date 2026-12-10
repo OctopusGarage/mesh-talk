@@ -16,6 +16,9 @@ use std::io::{self, Seek as _, SeekFrom, Write as _};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+#[cfg(windows)]
+use windows_publication::{Publication, move_file, publish_temp};
+
 const MAX_ACTIVE_RECEIVES: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::node) enum RawReceiveClaim {
@@ -301,13 +304,20 @@ impl NodeRawReceiveStore {
     ) -> io::Result<()> {
         let path = self.final_path(conv).ok_or(io::ErrorKind::NotFound)?;
         let index = self.index_path(conv).ok_or(io::ErrorKind::NotFound)?;
-        replica
-            .index
-            .persist_noclobber(&index)
-            .map_err(|error| error.error)?;
-        if let Err(error) = replica.body.persist_noclobber(&path) {
+        #[cfg(windows)]
+        let persist = |file: tempfile::NamedTempFile, dest: &std::path::Path| {
+            publish_temp(file.into_temp_path(), dest, Publication::NoReplace)
+        };
+        #[cfg(not(windows))]
+        let persist = |file: tempfile::NamedTempFile, dest: &std::path::Path| {
+            file.persist_noclobber(dest)
+                .map(drop)
+                .map_err(|error| error.error)
+        };
+        persist(replica.index, &index)?;
+        if let Err(error) = persist(replica.body, &path) {
             let _ = std::fs::remove_file(index);
-            return Err(error.error);
+            return Err(error);
         }
         super::media_store::sync_parent(&path)
     }
@@ -333,6 +343,9 @@ impl RawReceiveStore for NodeRawReceiveStore {
         checkpoint.write_all(bitmap)?;
         checkpoint.sync_all()?;
         drop(checkpoint);
+        #[cfg(windows)]
+        move_file(&temporary, &path, Publication::Replace)?;
+        #[cfg(not(windows))]
         std::fs::rename(temporary, &path)?;
         super::media_store::sync_parent(&path)
     }
@@ -367,6 +380,9 @@ impl RawReceiveStore for NodeRawReceiveStore {
             .final_path(conv)
             .ok_or_else(|| io::Error::other("raw receive storage unavailable"))?;
         if !final_path.is_file() {
+            #[cfg(windows)]
+            move_file(&part, &final_path, Publication::NoReplace)?;
+            #[cfg(not(windows))]
             std::fs::rename(part, &final_path)?;
         }
         super::media_store::sync_parent(&final_path)?;
@@ -374,6 +390,79 @@ impl RawReceiveStore for NodeRawReceiveStore {
             let _ = std::fs::remove_file(bitmap);
         }
         Ok(())
+    }
+}
+
+#[cfg(windows)]
+pub(in crate::node) mod windows_publication {
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::{Component, Path, Prefix};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_NORMAL, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+        SetFileAttributesW,
+    };
+
+    pub(in crate::node) enum Publication {
+        NoReplace,
+        Replace,
+    }
+
+    pub(super) fn move_file(from: &Path, to: &Path, publication: Publication) -> io::Result<()> {
+        move_wide(&wide_path(from)?, &wide_path(to)?, publication)
+    }
+
+    pub(in crate::node) fn publish_temp(
+        mut from: tempfile::TempPath,
+        to: &Path,
+        publication: Publication,
+    ) -> io::Result<()> {
+        let source = wide_path(&from)?;
+        let target = wide_path(to)?;
+        // SAFETY: source is a live, NUL-terminated Windows path.
+        // Match tempfile's persist semantics by clearing FILE_ATTRIBUTE_TEMPORARY.
+        if unsafe { SetFileAttributesW(source.as_ptr(), FILE_ATTRIBUTE_NORMAL) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        move_wide(&source, &target, publication)?;
+        from.disable_cleanup(true);
+        Ok(())
+    }
+
+    fn move_wide(from: &[u16], to: &[u16], publication: Publication) -> io::Result<()> {
+        // Omit MOVEFILE_COPY_ALLOWED so the staged file must move on the same volume.
+        let flags = MOVEFILE_WRITE_THROUGH
+            | match publication {
+                Publication::NoReplace => 0,
+                Publication::Replace => MOVEFILE_REPLACE_EXISTING,
+            };
+        // SAFETY: both arguments come from wide_path and remain alive during the call.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
+        // On Windows, absolute normalizes ordinary paths without resolving links
+        // and rejects interior NULs before they can be passed to the OS.
+        let path = std::path::absolute(path)?;
+        let mut wide: Vec<_> = path.as_os_str().encode_wide().collect();
+        // Use extended-length DOS and UNC paths when they reach the Win32 limit.
+        if wide.len() >= 260
+            && let Some(Component::Prefix(prefix)) = path.components().next()
+        {
+            wide = match prefix.kind() {
+                Prefix::Disk(_) => r"\\?\".encode_utf16().chain(wide).collect(),
+                Prefix::UNC(..) => r"\\?\UNC\"
+                    .encode_utf16()
+                    .chain(wide.into_iter().skip(2))
+                    .collect(),
+                _ => wide,
+            };
+        }
+        wide.push(0);
+        Ok(wide)
     }
 }
 
@@ -477,5 +566,93 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest<'_> {
                 self.inner.finalize(conv)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_windows_checkpoint_keeps_previous_bitmap_until_retry() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = NodeRawReceiveStore {
+            anchor: Some(dir.path().join("profile.db")),
+        };
+        let file = ConversationId::new([7; 32]);
+        store.save_bitmap(file, &[1]).unwrap();
+        let checkpoint = store.bitmap_path(file).unwrap();
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&checkpoint)
+            .unwrap();
+        assert!(store.save_bitmap(file, &[3]).is_err());
+        assert_eq!(store.bitmap(file).as_deref(), Some(&[1][..]));
+        drop(held);
+
+        store.save_bitmap(file, &[3]).unwrap();
+        assert_eq!(store.bitmap(file).as_deref(), Some(&[3][..]));
+        assert!(!checkpoint.with_extension("bitmap.tmp").exists());
+    }
+
+    #[test]
+    fn checkpoint_replacement_and_final_publication_recover_from_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NodeRawReceiveStore {
+            anchor: Some(dir.path().join("profile.db")),
+        };
+        let file = ConversationId::new([17; 32]);
+        let part = store.target_path(file).unwrap();
+        let final_path = store.final_path(file).unwrap();
+        std::fs::write(&part, b"verified attachment").unwrap();
+        store.save_bitmap(file, &[1]).unwrap();
+        store.save_bitmap(file, &[3]).unwrap();
+        assert_eq!(store.bitmap(file).as_deref(), Some(&[3][..]));
+
+        std::fs::create_dir(&final_path).unwrap();
+        assert!(store.finalize(file).is_err());
+        assert!(!store.is_complete(file));
+        assert_eq!(store.bitmap(file).as_deref(), Some(&[3][..]));
+        assert_eq!(std::fs::read(&part).unwrap(), b"verified attachment");
+
+        std::fs::remove_dir(&final_path).unwrap();
+        store.finalize(file).unwrap();
+        assert!(store.is_complete(file));
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"verified attachment");
+        assert!(!part.exists());
+        assert_eq!(store.bitmap(file), None);
+        store.finalize(file).unwrap();
+    }
+
+    #[test]
+    fn replica_publication_preserves_existing_completed_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = NodeRawReceiveStore {
+            anchor: Some(dir.path().join("profile.db")),
+        };
+        let file = ConversationId::new([27; 32]);
+        let final_path = store.final_path(file).unwrap();
+        let index_path = store.index_path(file).unwrap();
+        std::fs::write(&final_path, b"prior body").unwrap();
+
+        let prepare = || {
+            let mut staged = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            staged.write_all(b"new bodyindex").unwrap();
+            PreparedRawReplica::split(staged, 8).unwrap()
+        };
+        assert!(store.publish_replica(file, prepare()).is_err());
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"prior body");
+        assert!(!index_path.exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        std::fs::remove_file(&final_path).unwrap();
+        store.publish_replica(file, prepare()).unwrap();
+        assert_eq!(std::fs::read(&final_path).unwrap(), b"new body");
+        assert_eq!(std::fs::read(&index_path).unwrap(), b"index");
     }
 }

@@ -31,6 +31,8 @@ const FILE_TRANSFER_IDLE: std::time::Duration = std::time::Duration::from_secs(3
 const FILE_CONSENT_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
 pub(in crate::node) const FILE_EXCHANGE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(15);
+// A foreground flush is a best-effort discovery and delivery opportunity.
+const FILE_PLAIN_FLUSH_TURN: std::time::Duration = std::time::Duration::from_secs(60);
 pub(in crate::node) const RELAY_EXCHANGE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(5);
 const RELAY_FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -4597,15 +4599,21 @@ impl Node {
             FilePhase::RelayPlainBytes => "file-relay-plain-bytes",
             FilePhase::RelayHeld => "file-relay-held",
         });
-        let timeout = if matches!(
-            transfer.phase,
-            FilePhase::RawChunks | FilePhase::RelayPlainBytes
-        ) {
-            super::session::raw_file::exchange_timeout(transfer.file.chunk_count)
-        } else {
-            FILE_EXCHANGE_TIMEOUT
+        let outcome = match (transfer.phase, transfer.file.transfer_mode) {
+            (
+                FilePhase::RawChunks | FilePhase::RelayPlainBytes,
+                crate::file::TransferMode::PlainTcp,
+            ) => Ok(self.advance_file_transfer(transfer).await),
+            (FilePhase::RawChunks, _) => {
+                let timeout =
+                    super::session::raw_file::legacy_exchange_timeout(transfer.file.chunk_count);
+                tokio::time::timeout(timeout, self.advance_file_transfer(transfer)).await
+            }
+            _ => {
+                tokio::time::timeout(FILE_EXCHANGE_TIMEOUT, self.advance_file_transfer(transfer))
+                    .await
+            }
         };
-        let outcome = tokio::time::timeout(timeout, self.advance_file_transfer(transfer)).await;
         #[cfg(test)]
         let phase = transfer.phase;
         #[cfg(test)]
@@ -5117,12 +5125,9 @@ impl Node {
             {
                 continue;
             }
-            let finished = tokio::time::timeout(
-                super::session::raw_file::exchange_timeout(card.chunk_count),
-                self.send_raw_file_turn(channel, &card, destination, feedback),
-            )
-            .await
-            .map_err(|_| SessionError::NoProgress)??;
+            let finished = self
+                .send_raw_file_turn(channel, &card, destination, feedback)
+                .await?;
             if finished {
                 self.retire_delivered_file(card.id, destination.binding.event_id)?;
             }
@@ -5469,10 +5474,12 @@ impl Node {
             }
             #[cfg(test)]
             let phase = std::sync::atomic::AtomicU8::new(0);
-            let timeout = if file.transfer_mode.is_encrypted() {
-                FILE_EXCHANGE_TIMEOUT
-            } else {
-                super::session::raw_file::exchange_timeout(file.chunk_count)
+            let timeout = match file.transfer_mode {
+                crate::file::TransferMode::PlainTcp => FILE_PLAIN_FLUSH_TURN,
+                crate::file::TransferMode::Raw => {
+                    super::session::raw_file::legacy_exchange_timeout(file.chunk_count)
+                }
+                crate::file::TransferMode::Encrypted => FILE_EXCHANGE_TIMEOUT,
             };
             let outcome = tokio::time::timeout(timeout, async {
                 let Ok(mut channel) = self.privacy_dial(peer.addr, &peer.public).await else {
