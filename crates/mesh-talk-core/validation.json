@@ -1819,7 +1819,8 @@
     {
       "id": "core-file",
       "paths": [
-        "crates/mesh-talk-core/src/file/"
+      "crates/mesh-talk-core/src/file/",
+      "crates/mesh-talk-core/README.md"
       ],
       "rust": [
         {

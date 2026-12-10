@@ -1169,9 +1169,6 @@ impl Node {
         let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
             // MRF1 Raw/Encrypted direct file transfer: the first frame is an Offer.
             if first.starts_with(b"MRF1") {
-                // Parse only the conversation ID from the pre-read Offer.
-                // We use the magic + bincode payload; the full parse is done
-                // by receive_preluded after we resolve the manifest.
                 let conv = super::session::raw_file::offer_conversation(&first);
                 if let Some(conv) = conv {
                     let manifest = self

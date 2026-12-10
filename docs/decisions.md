@@ -610,9 +610,8 @@ Both endpoints check the declaration before accepting chunk work. Above the
 200,000-ID legacy inventory, a compatible original sender can serve signed
 chunks in sequence from the receiver's durable prefix. This avoids building
 a whole-file inventory before the first byte. Bounded range reconciliation
-remains available for replicas and older peers. The file card remains in the
-original conversation. A failed send without a committed card is dismissed by
-its local client ID.
+remains available for replicas and older peers. The file card remains in the original conversation. A failed
+send without a committed card is dismissed by its local client ID.
 
 Keep participant attachment ciphertext in a separate append file per transfer.
 Index it only after syncing the extent. This preserves signed chunk identity

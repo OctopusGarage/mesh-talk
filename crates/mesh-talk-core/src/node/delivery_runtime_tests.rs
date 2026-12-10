@@ -4049,14 +4049,34 @@ async fn measure_direct_file_transfer(mib: usize) {
     let receiver_dir = tempfile::tempdir().unwrap();
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
-    let aa = Account::generate();
-    let ba = Account::generate();
+    let sender_account = Account::generate();
+    let recipient_account = Account::generate();
     let al = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let bl = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let ap = Announce::new_with_account(&alice, &aa, "sender", al.local_addr().unwrap().port());
-    let bp = Announce::new_with_account(&bob, &ba, "recipient", bl.local_addr().unwrap().port());
-    let (sender, _) = node(sender_dir.path(), alice, aa, &bp);
-    let (receiver, _) = node(receiver_dir.path(), bob, ba, &ap);
+    let sender_announcement = Announce::new_with_account(
+        &alice,
+        &sender_account,
+        "sender",
+        al.local_addr().unwrap().port(),
+    );
+    let recipient_announcement = Announce::new_with_account(
+        &bob,
+        &recipient_account,
+        "recipient",
+        bl.local_addr().unwrap().port(),
+    );
+    let (sender, _) = node(
+        sender_dir.path(),
+        alice,
+        sender_account,
+        &recipient_announcement,
+    );
+    let (receiver, _) = node(
+        receiver_dir.path(),
+        bob,
+        recipient_account,
+        &sender_announcement,
+    );
     let path = sender_dir.path().join("payload.bin");
     {
         let mut source = std::fs::File::create(&path).unwrap();

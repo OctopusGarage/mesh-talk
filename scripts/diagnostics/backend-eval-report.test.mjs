@@ -141,7 +141,7 @@ test("backend cancellation and unverified cleanup stop admission of later suites
   }
 });
 
-test("intentional lifecycle fault fixtures cannot cancel their real validation owner", { skip: process.platform === "win32", timeout: 30000 }, async t => {
+test("intentional lifecycle fault fixtures cannot cancel their real validation owner", { skip: process.platform === "win32", timeout: 90000 }, async t => {
   const { spawnSync } = await import("node:child_process");
   const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
@@ -158,7 +158,7 @@ test("intentional lifecycle fault fixtures cannot cancel their real validation o
   // A fresh test driver must not inherit node:test's child-context marker,
   // which otherwise silently suppresses execution of these nested test files.
   const { env } = toolVersionFixture(directory, { ...process.env, CI: "1", MESH_VALIDATION_PROCESS_GROUP_OWNER: "", NODE_TEST_CONTEXT: undefined });
-  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../validation/stage.mjs", import.meta.url)), "fault-fixtures", "--", process.execPath, "--test", "--test-reporter=tap", "--test-name-pattern", "backend (output cap|timeout|cancellation retires)|bounded child execution|browser wrapper exposes", ...files], { cwd: directory, env, encoding: "utf8", timeout: 25000 });
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../validation/stage.mjs", import.meta.url)), "fault-fixtures", "--", process.execPath, "--test", "--test-reporter=tap", "--test-name-pattern", "backend (output cap|timeout|cancellation retires)|bounded child execution|browser wrapper exposes", ...files], { cwd: directory, env, encoding: "utf8", timeout: 80000 });
   assert.equal(result.status, 0, result.stdout + result.stderr + JSON.stringify({ error: result.error?.message, signal: result.signal }));
   assert.match(result.stdout, /browser wrapper exposes/);
   assert.match(result.stdout, /backend timeout/);

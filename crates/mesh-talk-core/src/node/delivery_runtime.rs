@@ -4971,7 +4971,7 @@ impl Node {
                 transfer.phase = FilePhase::Chunks;
             }
             FilePhase::Chunks => {
-                // Raw 모드이면 event-log 경로를 건너뛰고 raw_file::send() 경로로 분기
+                // Raw mode bypasses the event-log path and streams bytes directly.
                 if file.transfer_mode == crate::file::TransferMode::Raw {
                     let done = self.send_raw_file_turn(channel, file).await?;
                     if done {
