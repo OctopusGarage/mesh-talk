@@ -200,7 +200,7 @@ jobs:
       - name: Install frontend deps
         run: |
           cd frontend
-          npm ci
+          npm ci --no-audit --no-fund --prefer-offline
           npm run build
           npm run check:build-syntax
 
