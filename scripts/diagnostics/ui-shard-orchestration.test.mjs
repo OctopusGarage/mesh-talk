@@ -96,8 +96,9 @@ test("desktop browser burst waits for Health and WebKit with bounded admission w
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
   assert.match(job("desktop"), /needs: \[portable-shards, scope\]/);
   assert.match(job("desktop-windows"), /needs: \[scope\]/);
-  assert.doesNotMatch(job("desktop-windows"), /portable|max_parallel:/);
+  assert.doesNotMatch(job("desktop-windows"), /portable/);
   assert.match(job("desktop"), /max_parallel: 3/, "desktop admission is intentionally capped to reduce hosted macOS starvation");
+  assert.match(job("desktop-windows"), /max_parallel: 3/, "desktop-windows admission is intentionally capped to preserve a lane for companion Windows checks");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
   assert.doesNotMatch(job("linux"), /max_parallel:/);

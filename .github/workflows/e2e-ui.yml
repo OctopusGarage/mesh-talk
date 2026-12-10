@@ -124,6 +124,10 @@ jobs:
       operating_systems: '["windows-latest"]'
       shards: '[1,2,3,4]'
       shard_total: 4
+      # Shared hosted Windows capacity is also used by backend/native checks.
+      # Keep one lane free so companion required checks can start instead of
+      # being starved behind the Chromium fan-out.
+      max_parallel: 3
 
   coverage:
     # This existing name is required by branch protection. It now certifies
