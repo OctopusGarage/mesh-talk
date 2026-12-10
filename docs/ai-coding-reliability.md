@@ -24,6 +24,12 @@ availability separately. Recovery must preserve external edits and the ordering
 of subsequent user actions. The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
 owns the relevant native regressions.
 
+An export owns its staging object only after an exclusive reservation. Test
+with an unrelated file at the old predictable staging path and with an existing
+destination. Verify that failure removes only the operation's own temporary.
+The attachment export owner exercises both plaintext and encrypted inputs in
+the `plain_tcp_and_encrypted_16mib_loopback` regression.
+
 A separately stored attachment extent must reach disk before its durable
 database reference. Test rollback tails, duplicate delivery, altered
 ciphertext, process restart and last-reference deletion. Test peak database
@@ -527,6 +533,13 @@ When moving a caller onto this shared exchange, revalidate its file consumers.
 The consented-file relay fallback in the same test owner rejects receipt control
 after failed payload custody, keeps the accepted card pending, then verifies the
 real relayed offer, consent, encrypted chunks and final recipient bytes.
+
+When a logical request can settle from the first successful route, do not delay
+its durable checkpoint until other routes finish. The owning task must stop
+losers, release their permits, and recheck the exact captured demand before
+retiring it. A fixed outer deadline must not silently override a progress-aware
+transfer budget. The [group file custody regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
+stalls an alternative relay while a healthy relay confirms the requested data.
 
 Check cancellation cleanup and late completion as well as elapsed time. Async
 timers cannot interrupt a thread blocked in a synchronous mutex, native call or

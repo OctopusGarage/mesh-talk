@@ -27,18 +27,6 @@ const MAGIC: &[u8; 4] = b"MRF1";
 const FRAME_LIMIT: u64 = 60 * 1024;
 const REQUEST_CHUNKS: usize = 256;
 const INITIAL_REQUEST_CHUNKS: usize = 8;
-const MIN_REQUEST_CHUNKS: usize = 1;
-const TARGET_CHECKPOINT: std::time::Duration = std::time::Duration::from_secs(1);
-
-fn next_request_window(current: usize, elapsed: std::time::Duration) -> usize {
-    let predicted = current as u128 * TARGET_CHECKPOINT.as_micros() / elapsed.as_micros().max(1);
-    // Limit each adjustment to a factor of two, with a common wire ceiling.
-    predicted.clamp(
-        (current / 2).max(MIN_REQUEST_CHUNKS) as u128,
-        (current * 2).min(REQUEST_CHUNKS) as u128,
-    ) as usize
-}
-
 const LEGACY_REQUEST_CHUNKS: usize = 14_000;
 
 pub(crate) fn exchange_timeout(chunks: u32) -> std::time::Duration {
@@ -657,7 +645,7 @@ async fn send_ranges(
     let mut next_index = 0;
     let mut requested = false;
     loop {
-        let frame = unpack(&channel.recv().await?)?;
+        let frame = unpack(&read_control(channel).await?)?;
         if !authorized() || !live() {
             return Err(SessionError::UnexpectedMessage);
         }
@@ -988,7 +976,8 @@ pub(crate) async fn receive_preluded(
         store.save_bitmap(expected_conv, &bitmap).map_err(file_io)?;
         progress();
         if mode == TransferMode::PlainTcp && requested == request_window {
-            request_window = next_request_window(request_window, started.elapsed());
+            request_window =
+                crate::file::next_receive_window(request_window, REQUEST_CHUNKS, started.elapsed());
         }
     }
 
@@ -1056,12 +1045,30 @@ mod tests {
     #[test]
     fn checkpoint_window_tracks_measured_rate_with_legacy_bounds() {
         use std::time::Duration;
-        assert_eq!(next_request_window(256, Duration::from_secs(4)), 128);
-        assert_eq!(next_request_window(128, Duration::from_secs(4)), 64);
-        assert_eq!(next_request_window(8, Duration::from_secs(4)), 4);
-        assert_eq!(next_request_window(1, Duration::from_secs(4)), 1);
-        assert_eq!(next_request_window(64, Duration::from_millis(250)), 128);
-        assert_eq!(next_request_window(256, Duration::from_millis(250)), 256);
+        assert_eq!(
+            crate::file::next_receive_window(256, REQUEST_CHUNKS, Duration::from_secs(4)),
+            128
+        );
+        assert_eq!(
+            crate::file::next_receive_window(128, REQUEST_CHUNKS, Duration::from_secs(4)),
+            64
+        );
+        assert_eq!(
+            crate::file::next_receive_window(8, REQUEST_CHUNKS, Duration::from_secs(4)),
+            4
+        );
+        assert_eq!(
+            crate::file::next_receive_window(1, REQUEST_CHUNKS, Duration::from_secs(4)),
+            1
+        );
+        assert_eq!(
+            crate::file::next_receive_window(64, REQUEST_CHUNKS, Duration::from_millis(250)),
+            128
+        );
+        assert_eq!(
+            crate::file::next_receive_window(256, REQUEST_CHUNKS, Duration::from_millis(250)),
+            256
+        );
     }
 
     // -----------------------------------------------------------------------

@@ -20,3 +20,17 @@ pub use manifest::{
     AnyManifest, FileKind, FileManifest, FileManifestV2, FileManifestV3, FileManifestV4,
     FileManifestV6, TransferMode, decode_manifest, open_chunk_for, reassemble_and_verify,
 };
+
+/// Grow or shrink a request batch toward one second of verified receive work.
+pub(crate) fn next_receive_window(
+    current: usize,
+    ceiling: usize,
+    elapsed: std::time::Duration,
+) -> usize {
+    let target = std::time::Duration::from_secs(1);
+    let predicted = current as u128 * target.as_micros() / elapsed.as_micros().max(1);
+    predicted.clamp(
+        (current / 2).max(1) as u128,
+        (current * 2).min(ceiling) as u128,
+    ) as usize
+}

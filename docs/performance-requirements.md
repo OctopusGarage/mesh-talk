@@ -69,7 +69,11 @@ can retain at most seven later frames until disconnect. Large sender staging
 Sender staging commits the first chunk immediately and batches up to eight
 subsequent chunks per data sync and index commit. Verify a failed batch
 leaves the prior committed prefix readable and retries without duplicating bytes.
-The signed-chunk pull can request up to 32 frames from one source in a turn.
+A signed-chunk availability window covers up to 32 indices. Within a bounded
+four-window turn, reuse the connection and adjust multi-source window sizes
+from observed receive and checkpoint time. A retained count may advance the
+cursor only when the original author's contiguous prefix is still qualified.
+Otherwise use the existing bounded reconciliation.
 For ordinary encrypted attachments, admit contiguous original-author records
 in native pack transactions of up to eight events. Check each event's signature
 and lineage and sync the pack before committing the corresponding index rows.

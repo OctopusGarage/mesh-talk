@@ -442,6 +442,85 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
 }
 
 #[tokio::test]
+async fn group_attachments_in_both_modes_complete_without_a_post_office() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let mut f = GroupRelayFixture::new().await;
+        // Remove the optional service and every published route to it before
+        // the cards or file bytes exist. Only the participant TCP servers run.
+        for task in f.tasks.iter().skip(1) {
+            task.abort();
+        }
+        let a_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_addr = a_listener.local_addr().unwrap();
+        let b_addr = b_listener.local_addr().unwrap();
+        let a_proof =
+            Announce::new_with_account(&f.a.identity, &f.a.account, "Alice", a_addr.port());
+        let b_proof = Announce::new_with_account(&f.b.identity, &f.b.account, "Bob", b_addr.port());
+        for (node, peer, address) in [(&f.a, &b_proof, b_addr), (&f.b, &a_proof, a_addr)] {
+            let mut roster = node.roster.lock().unwrap();
+            roster.forget(&f.p.public());
+            roster.forget(&f.q.public());
+            roster.update(peer, address.ip(), &node.user_id());
+            assert!(node.post_office_candidates(&roster).is_empty());
+        }
+        f.tasks
+            .push(tokio::spawn(f.a.clone().run_accept_loop(a_listener)));
+        f.tasks
+            .push(tokio::spawn(f.b.clone().run_accept_loop(b_listener)));
+        for plain in [false, true] {
+            let payload = vec![if plain { 0xae } else { 0x37 }; 70 * crate::file::CHUNK_SIZE];
+            let input = f.directory.path().join(if plain {
+                "lan-plain.bin"
+            } else {
+                "lan-encrypted.bin"
+            });
+            std::fs::write(&input, &payload).unwrap();
+            let kind = crate::file::FileKind::File;
+            let (offer, file) = if plain {
+                f.a.enqueue_plain_file_channel_progress_expiring_if(
+                    f.group,
+                    &input,
+                    kind,
+                    |_| {},
+                    None,
+                    |accept| accept(),
+                )
+                .await
+                .unwrap()
+            } else {
+                f.a.enqueue_file_channel_progress_expiring_if(
+                    f.group,
+                    &input,
+                    kind,
+                    |_| {},
+                    None,
+                    |accept| accept(),
+                )
+                .await
+                .unwrap()
+            };
+            f.a.flush_channel_file_record(f.group, file, offer).await;
+            settle_group_files(&f.b, f.group).await;
+            assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
+            assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
+            f.b.decide_attachment(file, true).unwrap();
+            for _ in 0..12 {
+                f.b.pull_pending_files_direct().await;
+                if f.b.file_ready_to_save(file).unwrap() {
+                    break;
+                }
+            }
+            let output = input.with_extension("saved");
+            f.b.save_file(file, &output).unwrap();
+            assert_eq!(std::fs::read(output).unwrap(), payload);
+        }
+    })
+    .await
+    .expect("ordinary group attachments must transfer over LAN without relay custody");
+}
+
+#[tokio::test]
 async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm_access() {
     use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
     use crate::storage::profile::ProfileStorageLease;
@@ -948,6 +1027,38 @@ async fn offline_group_file_is_deposited_before_consent_and_received_after_sende
     })
     .await
     .expect("offline group file custody and later receipt must make bounded progress");
+}
+
+#[tokio::test]
+async fn group_file_settles_while_another_relay_is_stalled() {
+    let f = GroupRelayFixture::new().await;
+    let (manifest, file, _) = f.enqueue_offer_expiring(None).await;
+    let blackhole = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = blackhole.local_addr().unwrap();
+    let stalled = DeviceIdentity::generate();
+    let proof = Announce::new_post_office(&stalled, "Unresponsive relay", address.port());
+    f.a.roster
+        .lock()
+        .unwrap()
+        .update(&proof, address.ip(), &f.a.user_id());
+    f.a.set_bridge_hub_id(Some(&f.p.user_id())).unwrap();
+    let settled = || {
+        f.a.files
+            .lock()
+            .unwrap()
+            .group_custody_settled(file, manifest, &f.bp.public(), None)
+            .unwrap()
+    };
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !settled() {
+            f.a.retry_group_file_delivery().await;
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the successful relay owns custody before another relay times out");
+    assert!(settled());
+    drop(blackhole);
 }
 
 #[tokio::test]

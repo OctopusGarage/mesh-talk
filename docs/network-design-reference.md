@@ -1185,6 +1185,21 @@ transient chunks after its durable local copy is verified.
 
 ### Ordinary file custody
 
+See the [attachment transfer architecture](attachment-transfer.md) for the
+end-to-end behavior shared by both modes and their payload-specific implementations.
+
+The durable download queue owns receive consent, bounded work admission and
+exact-revision completion for both attachment modes. Its native and signed
+payload readers own their framing, storage, and resume evidence. Immediate and
+background private sends use the same exact-device and eligible-relay route
+selection. Optional capacity previews affect route choice when an alternate
+exists. The selected relay applies its payload-specific write admission.
+Signed payload capacity estimates share the same per-record allowance, with
+receiver-specific write margin applied separately. Incoming private completion
+controls and subsequent completion queries use the same manifest-bound proof
+selection. Attachment progress and save readiness share the retained-byte
+observation while leaving each payload reader in charge of its durable evidence.
+
 Direct attachment recovery assigns bounded, disjoint sequence attempts to
 authorized device sources. An exact response must match the requested file,
 signed author and sequence before normal event admission. A relay continues to
@@ -1197,7 +1212,12 @@ The group-file retry turn admits up to two recipient jobs and shares the
 existing two relay connection slots across them. A stalled relay handshake
 for one admitted recipient does not prevent the other recipient from starting.
 The turn advances its cursor at admission and preserves both launch deadlines
-if it is cancelled.
+if it is cancelled. A successful candidate settles the exact captured request
+without waiting for other relays. Candidates share a bounded per-recipient turn
+scaled to the manifest and capped at one minute, with separate encrypted
+mailbox step deadlines. Route setup may overlap, with one payload publisher
+per recipient job. The owner cancels other candidates once a relay confirms
+custody and retains the existing authorization and retry checks.
 
 The group-file retry owner distinguishes paid bounded preparation from an
 unavailable dependency. A stale checkpoint preserves the launch backoff;
@@ -1649,6 +1669,9 @@ active-transfer acceptance remain separate from simulated policy assertions.
 
 ### E. Files, folders, consent and completion
 
+This sequence illustrates the default encrypted transfer. The
+[attachment transfer architecture](attachment-transfer.md) covers both modes.
+
 ```mermaid
 sequenceDiagram
   participant A as Sender A
@@ -1685,58 +1708,13 @@ Consent/completion controls can travel in encrypted mailboxes without a direct c
 
 #### Opt-in direct plaintext attachments
 
-Private and group attachments can explicitly select `PlainTcp`. An authenticated Noise
-session carries consent-related controls, the manifest, ordered requests,
-chunk digests and completion. MFM7 identifies the digest signer in the manifest.
-Signed pages bind range hashes to the exact file and page. Exact-length file bytes between those frames
-are readable on the route. A receive writes only the ranges accepted under the
-bound manifest and publishes the file after whole-file SHA-256 verification.
-Linux uses `sendfile` and `splice` for payload I/O. macOS uses `sendfile`
-and Windows uses `TransmitFile`. On macOS and Windows, TCP fills a bounded
-file-backed view directly. Its socket-to-page copy remains. Chunk and final
-checksums read file-backed pages. The bitmap advances after the data and
-its signed digest page are synced. If the final checksum detects a damaged
-checkpoint, intact ranges keep their progress. The final file is published
-before the completion reply.
-
-Encrypted participant transfers sample space on the owning database volume
-before advertising capacity through the existing consent exchange or requesting
-missing blocks. The estimate covers remaining payload, event overhead and a
-writer margin. The database still checks write admission as space changes.
-Post offices report how much of an encrypted file estimate can fit before a
-payload transfer. Dispatch can choose another route when a relay has no room
-for a useful turn. Actual custody still uses authenticated mailbox admission,
-and encrypted rows and native plaintext reservations share the relay budget.
-
-The receiver can request missing ranges from the original sender when its
-authenticated route is available. The sender serves only destinations with a
-current delivery grant for the same manifest. Its profile-owned
-snapshot is bound to the durable outgoing intent and survives a profile reopen.
-The receiver restores its last durable bitmap and reserves file space before
-requesting bytes. MFM7 chooses the chunk size once during staging based on
-file length, up to 256 KiB. The receiver adjusts the requested count using
-measured receive and checkpoint time. A receiver with multiple eligible sources
-assigns disjoint signed pages, checkpoints each verified batch, and reassigns
-unfinished pages when a lane stops. One owner verifies the whole checksum and
-publishes the result. Each download uses at most two participant routes and two
-post-office routes. A sharing-enabled group member or post office can advertise
-the subset it has already verified and synced. The receiver only assigns work
-that the source advertised for that connection.
-
-The indexed post office admits a signed custody grant for the exact manifest and
-recipient before requesting native bytes. It bounds quota and physically reserves
-space, resumes incomplete work from disk, and accepts a fetch on an authenticated
-connection for the named recipient and exact manifest. Each matching manifest and
-publisher pair can share one retained body across multiple recipients. The
-existing relay maintenance owner expires grants and reclaims bytes when the final
-grant ends. See the [transfer mode decision](decisions.md) for compatibility and
-storage ownership.
-
-A verified local copy retains its signed index for the existing certified
-same-account attachment exchange. A linked source serves these files only
-while attachment sync and the exact live file-card scope allow it. The
-receiving device still verifies the original content author's range signatures
-and commits under its current account attachment policy.
+Private and group attachment manifests can explicitly select `PlainTcp`. Noise
+authenticates the connection and protects control frames. File bytes between those
+frames are readable on the payload route and at a post office holding plaintext
+custody. A source must authorize the exact manifest and recipient before serving
+ranges. The receiver only acknowledges a completed file after verifying and
+publishing it. See the [attachment transfer architecture](attachment-transfer.md)
+for native I/O, digest pages, checkpointing, scheduling and custody implementation.
 
 ### F. Calls: live signaling and separate media
 

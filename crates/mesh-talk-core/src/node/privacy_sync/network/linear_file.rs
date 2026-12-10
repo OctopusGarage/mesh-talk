@@ -58,29 +58,17 @@ impl GuardedSyncStore<'_> {
                 }));
             }
         }
-        let log = self.node.log.lock().expect("log lock");
-        let (count, last) = log.count_and_last_id(&file)?;
         let total = manifest.chunk_count();
-        if count > u64::from(total) || total == 0 {
-            return Ok(None);
-        }
-        if count > 0 {
-            let repo = log.repository()?;
-            let author = Author::from_ed25519(self.peer.ed25519_pub);
-            if !repo.history_sync_binding(&file)?.fresh_appends(count)
-                || repo
-                    .authored_header(&file, author, count)?
-                    .is_none_or(|h| Some(h.id) != last || h.kind != EventKind::Message)
-            {
-                return Ok(None);
-            }
-        }
-        Ok(Some(Cursor {
-            offer,
-            total,
-            next: count as u32,
-            last,
-        }))
+        self.node
+            .signed_attachment_prefix(file, Author::from_ed25519(self.peer.ed25519_pub), total)
+            .map(|prefix| {
+                prefix.map(|(next, last)| Cursor {
+                    offer,
+                    total,
+                    next,
+                    last,
+                })
+            })
     }
 
     pub(in crate::node) fn original_file_page(

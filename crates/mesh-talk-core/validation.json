@@ -64,6 +64,7 @@
       "id": "core-automatic-file-export",
       "paths": [
         "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/tests/raw_file_transfer.rs",
         "crates/mesh-talk-core/src/node/files/export.rs",
         "crates/mesh-talk-core/src/node/files/export/manual.rs",
         "crates/mesh-talk-core/src/node/favorites/capture_tests.rs",
@@ -77,7 +78,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "automatic_export_",
-            "manual_export_"
+            "manual_export_",
+            "attachment_publication_cleans_only_its_own_staging_on_failure"
           ]
         }
       ],
@@ -88,11 +90,15 @@
           {
             "name": "An interrupted manual export restores a receipt only for its verified publication. Recovery preserves the selected destination and keeps transfer inputs until the receipt commits. Owner and device changes isolate queued work and receipts.",
             "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
+          },
+          {
+            "name": "All attachment export sources stage verified bytes through one length, sync and publication operation. Each write owns a unique same-volume temporary and preserves unrelated sibling paths when successful or interrupted.",
+            "reference": "docs/ARCHITECTURE.md#device-local-attachment-exports"
           }
         ]
       },
       "escalation": [
-        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage."
+        "Verify exclusive rename and interrupted filesystem publication on each supported desktop OS. Reopen after clearing WebView storage. Run the three ignored raw_file_transfer loopbacks when attachment recovery or export changes."
       ]
     },
     {
@@ -3080,6 +3086,10 @@
         "crates/mesh-talk-core/src/node/files/channel_receive.rs",
         "crates/mesh-talk-core/src/node/opaque_relay.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/file/mod.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync/network/linear_file.rs",
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
         "crates/mesh-talk-core/src/node/delivery_retry.rs",
         "crates/mesh-talk-core/src/node/filebook/work.rs",
@@ -3095,6 +3105,8 @@
             "node::group_file_delivery_tests::",
             "count_and_last_id_matches_clock_order_without_body_reads",
             "node::serving::file_recovery_tests::",
+            "node::session::raw_file::parallel::tests::",
+            "checkpoint_window_tracks_measured_rate_with_legacy_bounds",
             "private_file_restart_reconnects_after_a_partial_chunk_round_timeout",
             "node::group_file_delivery::authorization_tests::",
             "node::file_consent_tests::",

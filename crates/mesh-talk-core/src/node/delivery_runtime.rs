@@ -4721,25 +4721,7 @@ impl Node {
                     observation,
                 });
             }
-            let mut candidates = Vec::new();
-            if let Some(peer) = self
-                .routing_peer(&binding.device.user_id())
-                .filter(|peer| peer.public == binding.device && peer.account_id == binding.account)
-            {
-                candidates.push((false, peer));
-            }
-            if self.file_relay_custody_current(file, destination) {
-                let relays = {
-                    let roster = self.roster.lock().expect("roster lock not poisoned");
-                    self.post_office_candidates_for(&roster, &binding.device)
-                };
-                candidates.extend(
-                    relays
-                        .into_iter()
-                        .filter(|peer| self.relay_send_allowed(&peer.public))
-                        .map(|peer| (true, peer)),
-                );
-            }
+            let mut candidates = self.file_route_candidates(file, destination, true);
             if candidates.is_empty() {
                 return Err(SessionError::UnexpectedMessage);
             }
@@ -4749,12 +4731,9 @@ impl Node {
                 return Err(SessionError::NoProgress);
             }
             let (relay, peer) = candidates.swap_remove(index);
-            if relay
-                && file.transfer_mode.is_encrypted()
-                && self
-                    .encrypted_relay_backpressured(&peer, file.file_conversation)
-                    .await
-                && index + 1 < transfer.candidate_count
+            if self
+                .file_route_backpressured(file, relay, &peer, index + 1 < transfer.candidate_count)
+                .await
             {
                 return Err(SessionError::ResourceUnavailable);
             }
@@ -5367,9 +5346,10 @@ impl Node {
         let Ok(Some(manifest)) = manifest else {
             return false;
         };
-        let estimated_bytes = manifest
-            .size()
-            .saturating_add(u64::from(manifest.chunk_count()) * 2048);
+        let estimated_bytes = super::files::estimated_signed_attachment_storage(
+            manifest.size(),
+            u64::from(manifest.chunk_count()),
+        );
         let answer = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             let mut channel = self.privacy_dial(relay.addr, &relay.public).await.ok()?;
             channel
@@ -5399,6 +5379,53 @@ impl Node {
         result.map(|_| ())
     }
 
+    fn file_route_candidates(
+        &self,
+        file: &super::delivery_store::FileCard,
+        destination: &super::delivery_store::FileDestination,
+        direct: bool,
+    ) -> Vec<(bool, crate::discovery::PeerRecord)> {
+        let binding = &destination.binding;
+        let mut candidates = Vec::new();
+        if direct
+            && let Some(peer) = self
+                .routing_peer(&binding.device.user_id())
+                .filter(|peer| peer.public == binding.device && peer.account_id == binding.account)
+        {
+            candidates.push((false, peer));
+        }
+        if self.file_relay_custody_current(file, destination) {
+            let relays = {
+                let roster = self.roster.lock().expect("roster lock not poisoned");
+                self.post_office_candidates_for(&roster, &binding.device)
+            };
+            candidates.extend(
+                relays
+                    .into_iter()
+                    .filter(|peer| self.relay_send_allowed(&peer.public))
+                    .map(|peer| (true, peer)),
+            );
+        }
+        candidates
+    }
+
+    async fn file_route_backpressured(
+        &self,
+        file: &super::delivery_store::FileCard,
+        relay: bool,
+        peer: &crate::discovery::PeerRecord,
+        has_alternative: bool,
+    ) -> bool {
+        // A preview only affects route selection. The selected relay always
+        // applies the authoritative capacity check of its payload protocol.
+        has_alternative
+            && relay
+            && file.transfer_mode.is_encrypted()
+            && self
+                .encrypted_relay_backpressured(peer, file.file_conversation)
+                .await
+    }
+
     async fn retry_file_destination_inner(
         self: &Arc<Self>,
         file: &super::delivery_store::FileCard,
@@ -5420,18 +5447,7 @@ impl Node {
         }
         let manifest_conv =
             super::conversation::dm_conversation_id(&self.identity.public(), &binding.device);
-        let mut candidates = Vec::new();
-        if direct && let Some(peer) = self.routing_peer(&binding.device.user_id()) {
-            candidates.push((false, peer));
-        }
-        if self.file_relay_custody_current(file, destination) {
-            let roster = self.roster.lock().expect("roster lock not poisoned");
-            candidates.extend(
-                self.post_office_candidates_for(&roster, &binding.device)
-                    .into_iter()
-                    .map(|peer| (true, peer)),
-            );
-        }
+        let candidates = self.file_route_candidates(file, destination, direct);
         let candidate_count = candidates.len();
         for (index, (relay, peer)) in candidates.into_iter().enumerate() {
             if (relay && !self.relay_send_allowed(&peer.public))
@@ -5439,12 +5455,9 @@ impl Node {
             {
                 continue;
             }
-            if relay
-                && file.transfer_mode.is_encrypted()
-                && self
-                    .encrypted_relay_backpressured(&peer, file.file_conversation)
-                    .await
-                && index + 1 < candidate_count
+            if self
+                .file_route_backpressured(file, relay, &peer, index + 1 < candidate_count)
+                .await
             {
                 continue;
             }

@@ -10,14 +10,20 @@ Attach a file in a conversation and control whether incoming transfers require a
 
 An attachment card and completed local file bytes are separate things. A file can be visible in history while its contents are not available locally.
 
+Files are encrypted by default. In a direct conversation or channel, choose
+**Send unencrypted** from the attachment tools when you want to send a single
+file as plaintext. The file contents are readable on the network path and by
+any post office that stores the attachment. The transfer still requires
+receiving permission and a compatible endpoint.
+
 ## Attach a folder
 
 Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.
 
 Ordinary files and packed folders can be up to 64 GiB each. Use **Attach a
 file** or **Attach a folder** for large items. Transfers above the legacy
-inventory size (about 9.16 GiB) need compatible endpoints. Allow space for
-encrypted transfer data as well as the download. Saving a folder temporarily
+inventory size in encrypted mode (about 9.16 GiB) need compatible endpoints.
+Allow space for retained transfer data as well as the download. Saving a folder temporarily
 requires space for both its archive and extracted contents. A post office uses its
 own custody quota. Use a reachable compatible peer for files beyond that quota.
 

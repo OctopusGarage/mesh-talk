@@ -1013,12 +1013,22 @@ waits until the extracted folder is durable so failed extraction remains retryab
 
 #### Device-local attachment exports
 
+See the [attachment transfer architecture](attachment-transfer.md) for offer,
+consent, receipt, transfer modes and restartable delivery before export.
+
 The desktop automatic download worker persists accepted pending work and saved
 locations under its local user, cryptographic account and device before updating
 the tray. The native projection allows 500 saved paths, 4,096 queued offers and
 4 MiB of JSON. Opening a profile imports its owner-scoped browser values once.
 Pending work changes drive persistence and watching. Idle workers add no timer.
 Automatic recovery selects only journal IDs present in the restored queue.
+
+Attachment export sources share one filesystem publication operation. Native
+bytes are copied, signed ciphertext is decoded, and managed media is streamed
+through their existing readers. Each prepares verified bytes in its own
+same-volume temporary. The publisher checks the length, syncs the staged file,
+renames it and syncs the destination directory where supported. Export intents
+and ownership of the outer journal staging directory remain device-local.
 
 Each automatic export uses the file conversation as its stable operation ID
 within that same scope. Before writing plaintext, the encrypted participant

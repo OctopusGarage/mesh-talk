@@ -18,6 +18,7 @@ thread_local! { static AUTHORIZATION_PREPARE_CALLS: std::cell::Cell<usize> = con
 
 type UploadKey = (EventId, [u8; 32]);
 const MAX_GROUP_FILE_JOBS: usize = 10_000;
+const MAX_GROUP_CUSTODY_TURN: std::time::Duration = std::time::Duration::from_secs(60);
 const MAX_AUTHORIZATION_VIEWS: usize = 4;
 const AUTHORIZATION_REPAIR: std::time::Duration = std::time::Duration::from_secs(300);
 type AuthorizationKey = ([u8; 32], [u8; 32], [u8; 32]);
@@ -1658,23 +1659,30 @@ impl Node {
                 };
                 let candidates = self.relay_candidate_batch("group-file:relays", candidates);
                 let candidate_count = candidates.len();
-                let held = std::sync::atomic::AtomicBool::new(false);
-                let plain = offer.lock().expect("group offer attempt lock").clone().and_then(|offer| {
+                let payload = offer.lock().expect("group offer attempt lock").clone().and_then(|offer| {
                     let manifest = super::files::validated_manifest(&offer.row.plaintext)?;
-                    manifest.uses_verified_ranges().then_some((offer, manifest))
+                    Some((offer, manifest))
                 });
-                stream::iter(candidates.into_iter().enumerate())
-                    .for_each_concurrent(relays_per_job, |(index, relay)| {
+                let budget = payload.as_ref().map_or(
+                    super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
+                    |(_, manifest)| super::session::raw_file::exchange_timeout(manifest.chunk_count()),
+                );
+                // Alternatives share one bounded turn. A bulk transfer that
+                // yields here can resume from the relay's durable inventory.
+                let deadline = tokio::time::Instant::now() + budget.min(MAX_GROUP_CUSTODY_TURN);
+                let plain = payload.filter(|(_, manifest)| manifest.uses_verified_ranges());
+                // Race route setup, then let just one alternative publish this
+                // recipient's payload at a time.
+                let payload_slot = tokio::sync::Semaphore::new(1);
+                let held = stream::iter(candidates.into_iter().enumerate())
+                    .map(|(index, relay)| {
                         let job = &job;
-                        let held = &held;
                         let offer = &offer;
                         let plain = &plain;
+                        let payload_slot = &payload_slot;
                         async move {
-                            let deadline = plain.as_ref().map_or(
-                                super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
-                                |(_, manifest)| super::session::raw_file::exchange_timeout(manifest.chunk_count()),
-                            );
-                            let _ = tokio::time::timeout(
+                            let mut held = false;
+                            let _ = tokio::time::timeout_at(
                                 deadline,
                                 async {
                                     if !self.relay_send_allowed(&relay.public)
@@ -1690,22 +1698,34 @@ impl Node {
                                     };
                                     #[cfg(test)]
                                     self.trace_account_client(&job.recipient, || "group_file_relay_attempt".into());
-                                    if let Some((intrinsic, manifest)) = plain {
-                                        if self.upload_plain_group_relay(job, offer, &relay, intrinsic, manifest).await.unwrap_or(false) {
-                                            held.store(true, Ordering::Relaxed);
-                                        }
-                                        return;
-                                    }
-                                    if self.encrypted_relay_backpressured(&relay, job.file).await
+                                    if plain.is_none()
+                                        && self.encrypted_relay_backpressured(&relay, job.file).await
                                         && index + 1 < candidate_count
                                     {
                                         return;
                                     }
-                                    let Ok(mut channel) =
+                                    let channel = if plain.is_some() {
+                                        self.privacy_dial(relay.addr, &relay.public).await
+                                    } else {
                                         self.privacy_sync_dial(relay.addr, &relay.public).await
-                                    else {
+                                    };
+                                    let Ok(mut channel) = channel else {
                                         return;
                                     };
+                                    let Ok(_payload) = payload_slot.acquire().await else {
+                                        return;
+                                    };
+                                    if !self.relay_send_allowed(&relay.public)
+                                        || !self.group_file_custody_current(job, offer)
+                                    {
+                                        return;
+                                    }
+                                    if let Some((intrinsic, manifest)) = plain {
+                                        held = self.upload_plain_group_relay(
+                                            &mut channel, job, offer, &relay, intrinsic, manifest,
+                                        ).await.unwrap_or(false);
+                                        return;
+                                    }
                                     let mut mailboxes = vec![RelayMailbox::new(
                                         &self.identity,
                                         &job.recipient,
@@ -1746,17 +1766,17 @@ impl Node {
                                                     })
                                         };
                                         loop {
-                                            match self
-                                                .advance_opaque_mailbox_if(
+                                            match tokio::time::timeout(
+                                                super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
+                                                self.advance_opaque_mailbox_if(
                                                     &mut channel,
                                                     &mut progress,
                                                     &current,
-                                                )
-                                                .await
-                                            {
-                                                Ok(true) => break,
-                                                Ok(false) => {}
-                                                Err(_) => return,
+                                                ),
+                                            ).await {
+                                                Ok(Ok(true)) => break,
+                                                Ok(Ok(false)) => {}
+                                                _ => return,
                                             }
                                             if !current() {
                                                 return;
@@ -1807,17 +1827,20 @@ impl Node {
                                             )
                                             && current()
                                         {
-                                            held.store(true, Ordering::Relaxed);
+                                            held = true;
                                         }
                                     }
                                     self.recycle_sync_channel(channel);
                                 },
                             )
                             .await;
+                            held
                         }
                     })
+                    .buffer_unordered(relays_per_job)
+                    .any(std::future::ready)
                     .await;
-                if held.load(Ordering::Relaxed) {
+                if held {
                     #[cfg(test)]
                     self.trace_account_client(&job.recipient, || "group_file_dispatch_before_settle".into());
                     let settled = self.files.lock().expect("files lock")
@@ -1837,11 +1860,14 @@ impl Node {
                 }
             }
         });
-        let _ = tokio::time::timeout(super::delivery_runtime::FILE_EXCHANGE_TIMEOUT, work).await;
+        // Each recipient owns its transfer turn. A shared shorter deadline
+        // would cut through an independent recipient's custody confirmation.
+        work.await;
     }
 
     async fn upload_plain_group_relay(
         &self,
+        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
         job: &GroupFileUpload,
         offer: &AttemptOffer,
         relay: &crate::discovery::PeerRecord,
@@ -1850,7 +1876,6 @@ impl Node {
     ) -> Result<bool, super::session::SessionError> {
         use super::session::{SessionError, raw_file};
         use mesh_talk_protocol::plain_custody::Frame;
-        let mut channel = self.privacy_dial(relay.addr, &relay.public).await?;
         let current = || {
             self.relay_send_allowed(&relay.public)
                 && self.group_file_custody_current(job, offer)
@@ -1876,10 +1901,10 @@ impl Node {
             super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
                 .open_replica(manifest)
                 .map_err(|error| SessionError::Transport(error.into()))?;
-        match raw_file::request_custody(&mut channel, &Frame::Reserve(Box::new(grant))).await? {
+        match raw_file::request_custody(channel, &Frame::Reserve(Box::new(grant))).await? {
             Frame::Held => Ok(current()),
             Frame::Admitted => {
-                raw_file::send_from_replica(&mut channel, manifest, &body, &index, current).await
+                raw_file::send_from_replica(channel, manifest, &body, &index, current).await
             }
             _ => Ok(false),
         }

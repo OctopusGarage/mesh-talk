@@ -19,6 +19,17 @@ fn plain_completion(file: ConversationId, offer: EventId) -> EventId {
     EventId::new(hash.finalize().into())
 }
 
+fn expected_file_completion(
+    card: &super::delivery_store::FileCard,
+    offer: EventId,
+) -> Option<EventId> {
+    if card.transfer_mode == crate::file::TransferMode::PlainTcp {
+        Some(plain_completion(card.file_conversation, offer))
+    } else {
+        card.final_chunk
+    }
+}
+
 #[cfg(test)]
 pub(super) mod signature_observations {
     thread_local! {
@@ -441,14 +452,7 @@ impl Node {
             {
                 return Ok(true);
             }
-            let accepted = {
-                let mut store = self.file_consent.lock().expect("file consent lock");
-                if direct {
-                    store.receive_direct_control(event.clone())?
-                } else {
-                    store.receive_control(event.clone())?
-                }
-            };
+            let accepted = self.record_file_consent_control(event, direct)?;
             if accepted {
                 self.file_pull_notify.notify_one();
                 self.note_file_change();
@@ -486,24 +490,12 @@ impl Node {
             })
             .filter(|card| {
                 payload.completion.is_none_or(|chunk| {
-                    let expected = if card.transfer_mode == crate::file::TransferMode::PlainTcp {
-                        Some(plain_completion(payload.file, payload.manifest))
-                    } else {
-                        card.final_chunk
-                    };
-                    expected == Some(chunk)
+                    expected_file_completion(card, payload.manifest) == Some(chunk)
                 })
             })
             .map(|card| card.id);
         let Some(card) = card else { return Ok(true) };
-        let accepted = {
-            let mut store = self.file_consent.lock().expect("consent lock not poisoned");
-            if direct {
-                store.receive_direct_control(event.clone())?
-            } else {
-                store.receive_control(event.clone())?
-            }
-        };
+        let accepted = self.record_file_consent_control(event, direct)?;
         drop(delivery);
         if accepted {
             self.outgoing_file_consents
@@ -514,6 +506,15 @@ impl Node {
             self.note_file_progress_change();
         }
         Ok(true)
+    }
+
+    fn record_file_consent_control(&self, event: &Event, direct: bool) -> Result<bool, LogError> {
+        let mut store = self.file_consent.lock().expect("file consent lock");
+        if direct {
+            store.receive_direct_control(event.clone())
+        } else {
+            store.receive_control(event.clone())
+        }
     }
 
     /// Prefer an ordered signed answer. Legacy endpoints reconnect before their
@@ -646,12 +647,7 @@ impl Node {
                     .as_ref()
                     .is_none_or(|id| id == &payload.recipient_account)
                 && payload.completion.is_some()
-                && payload.completion
-                    == if file.transfer_mode == crate::file::TransferMode::PlainTcp {
-                        Some(plain_completion(file.file_conversation, binding.event_id))
-                    } else {
-                        file.final_chunk
-                    }
+                && payload.completion == expected_file_completion(file, binding.event_id)
         }))
     }
 }

@@ -492,6 +492,8 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
 
     // Bob actively pulls pending chunks, then saves once progress converges.
     let dest_encrypted = dir.path().join("saved-encrypted.bin");
+    let encrypted_neighbor = dir.path().join("saved-encrypted.bin.part");
+    std::fs::write(&encrypted_neighbor, b"unrelated file").unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(90), async {
         let mut pull_turn = 0usize;
         loop {
@@ -520,6 +522,10 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
     .expect("bob pulled and saved encrypted file within 300s");
 
     assert_eq!(std::fs::read(&dest_encrypted).unwrap(), payload);
+    assert_eq!(
+        std::fs::read(&encrypted_neighbor).unwrap(),
+        b"unrelated file"
+    );
     assert_eq!(observed_plaintext.load(Ordering::Acquire), 0);
     eprintln!("[test] Encrypted file verified: SHA-256 matches");
 
@@ -654,8 +660,11 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
     assert_eq!(std::fs::read(&raw_storage_path).unwrap(), payload);
 
     let dest_raw = dir.path().join("saved-raw.bin");
+    let plain_neighbor = dir.path().join("saved-raw.bin.part");
+    std::fs::write(&plain_neighbor, b"unrelated file").unwrap();
     bob_node.save_file(file_conv_raw, &dest_raw).unwrap();
     assert_eq!(std::fs::read(&dest_raw).unwrap(), payload);
+    assert_eq!(std::fs::read(&plain_neighbor).unwrap(), b"unrelated file");
 
     // Bob reaches Alice, but Alice cannot open a push connection to Bob.
     // Once Bob has the signed offer, its regular download worker can fetch it.

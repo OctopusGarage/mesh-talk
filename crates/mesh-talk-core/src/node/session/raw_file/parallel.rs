@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::transport::plain_file::ReceiveFile;
+use futures_util::{Stream, StreamExt, stream::FuturesUnordered};
 use std::{collections::VecDeque, fs::File, sync::Mutex};
 use tokio::{net::TcpStream, sync::Notify};
 
@@ -112,6 +113,11 @@ impl FileWork<'_> {
         }
     }
 
+    fn complete(&self) -> bool {
+        let state = self.state.lock().expect("range allocation lock");
+        (0..state.total).all(|index| bitmap_get(&state.bitmap, index))
+    }
+
     fn checkpoint(&self, verified: &[u32]) -> io::Result<()> {
         let mut state = self.state.lock().expect("range allocation lock");
         for &index in verified {
@@ -143,8 +149,8 @@ impl FileWork<'_> {
     }
 }
 
-pub(in crate::node) async fn receive_from_sources(
-    mut peers: Vec<RangePeer<'_>>,
+pub(in crate::node) async fn receive_from_sources<'a>(
+    sources: impl Stream<Item = RangePeer<'a>> + Send,
     store: &dyn RawReceiveStore,
     manifest: AnyManifest,
     current: impl Fn() -> bool + Send + Sync,
@@ -158,45 +164,47 @@ pub(in crate::node) async fn receive_from_sources(
     let chunk_size = manifest
         .chunk_size()
         .ok_or(SessionError::UnexpectedMessage)?;
-    peers.retain_mut(|peer| {
-        if !(peer.authorized)() {
-            return false;
-        }
-        match unpack(&peer.offer) {
-            Ok(Frame::Offer {
-                file_conv,
-                total: offered,
-                chunk_size: size,
-                mode: TransferMode::PlainTcp,
-            }) => file_conv == file && offered == total && size == chunk_size,
-            Ok(Frame::PartialOffer {
-                file_conv,
-                total: offered,
-                chunk_size: size,
-                available,
-            }) if file_conv == file
-                && offered == total
-                && size == chunk_size
-                && available.len() <= (total as usize).div_ceil(8)
-                && available.iter().any(|&byte| byte != 0) =>
-            {
-                peer.available = Some(available);
-                true
-            }
-            _ => false,
-        }
+    let sources = sources.filter_map(|mut peer| {
+        let valid = (peer.authorized)()
+            && match unpack(&peer.offer) {
+                Ok(Frame::Offer {
+                    file_conv,
+                    total: offered,
+                    chunk_size: size,
+                    mode: TransferMode::PlainTcp,
+                }) => file_conv == file && offered == total && size == chunk_size,
+                Ok(Frame::PartialOffer {
+                    file_conv,
+                    total: offered,
+                    chunk_size: size,
+                    available,
+                }) if file_conv == file
+                    && offered == total
+                    && size == chunk_size
+                    && available.len() <= (total as usize).div_ceil(8)
+                    && available.iter().any(|&byte| byte != 0) =>
+                {
+                    peer.available = Some(available);
+                    true
+                }
+                _ => false,
+            };
+        std::future::ready(valid.then_some(peer))
     });
-    if peers.is_empty() || !current() {
+    futures_util::pin_mut!(sources);
+    let Some(mut first) = sources.next().await else {
+        return Ok(false);
+    };
+    if !current() {
         return Ok(false);
     }
-    if peers.len() == 1 && peers[0].available.is_none() {
-        let peer = &mut peers[0];
+    if sources.size_hint().1 == Some(0) && first.available.is_none() {
         let result = receive_preluded(
-            &mut peer.channel,
+            &mut first.channel,
             store,
             file,
-            &peer.offer,
-            || current() && (peer.authorized)(),
+            &first.offer,
+            || current() && (first.authorized)(),
             progress,
         )
         .await?;
@@ -207,7 +215,7 @@ pub(in crate::node) async fn receive_from_sources(
     }
     if store.is_complete(file) {
         store.finalize(file).map_err(file_io)?;
-        send_terminal(&mut peers, Frame::AlreadyComplete).await;
+        let _ = send_one(&mut first, Frame::AlreadyComplete).await;
         return Ok(true);
     }
     let prepared = (|| {
@@ -219,7 +227,7 @@ pub(in crate::node) async fn receive_from_sources(
         Ok(prepared) => prepared,
         Err(error) => {
             if error.kind() == io::ErrorKind::StorageFull {
-                send_terminal(&mut peers, Frame::CapacityUnavailable).await;
+                let _ = send_one(&mut first, Frame::CapacityUnavailable).await;
             }
             return Err(file_io(error));
         }
@@ -237,15 +245,31 @@ pub(in crate::node) async fn receive_from_sources(
         wake: Notify::new(),
         progress: &progress,
     };
-    let mut connected = futures_util::future::join_all(
-        peers
-            .into_iter()
-            .map(|peer| run_lane(peer, &work, author, &current)),
-    )
-    .await
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>();
+    let mut connected = Vec::new();
+    {
+        let mut lanes = FuturesUnordered::new();
+        lanes.push(run_lane(first, &work, author, &current));
+        let mut accepting_sources = true;
+        while accepting_sources || !lanes.is_empty() {
+            tokio::select! {
+                lane = lanes.next(), if !lanes.is_empty() => {
+                    if let Some(Some(peer)) = lane {
+                        connected.push(peer);
+                    }
+                    // A complete bitmap makes further handshakes unnecessary.
+                    if work.complete() {
+                        accepting_sources = false;
+                    }
+                }
+                source = sources.next(), if accepting_sources => {
+                    match source {
+                        Some(peer) => lanes.push(run_lane(peer, &work, author, &current)),
+                        None => accepting_sources = false,
+                    }
+                }
+            }
+        }
+    }
     let mut bitmap = work
         .state
         .into_inner()
@@ -350,7 +374,8 @@ async fn run_lane<'a>(
                 proof.checkpoint().map_err(file_io)?;
                 work.checkpoint(batch).map_err(file_io)?;
                 if batch.len() == window {
-                    window = next_request_window(window, started.elapsed());
+                    window =
+                        crate::file::next_receive_window(window, REQUEST_CHUNKS, started.elapsed());
                 }
                 offset = end;
             }
@@ -368,12 +393,6 @@ async fn send_one(peer: &mut RangePeer<'_>, frame: Frame) -> Result<(), SessionE
         .await
         .map_err(timeout_error)??;
     Ok(())
-}
-
-async fn send_terminal(peers: &mut [RangePeer<'_>], frame: Frame) {
-    let _ =
-        futures_util::future::join_all(peers.iter_mut().map(|peer| send_one(peer, frame.clone())))
-            .await;
 }
 
 #[cfg(test)]
@@ -439,7 +458,10 @@ mod tests {
         let recipient = Arc::new(DeviceIdentity::generate());
         let mut lanes = Vec::new();
         let mut servers = tokio::task::JoinSet::new();
+        let (first_request, additional_sources) = tokio::sync::oneshot::channel();
+        let mut first_request = Some(first_request);
         for lane in 0..3 {
+            let first_request = first_request.take();
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let carrier = DeviceIdentity::generate();
@@ -456,6 +478,7 @@ mod tests {
                     }).unwrap()).await.unwrap();
                     let first = channel.recv().await.unwrap();
                     assert!(matches!(unpack(&first), Ok(Frame::RequestRanges { missing }) if missing.first() == Some(&0)));
+                    first_request.unwrap().send(()).unwrap();
                     return (lane, 0);
                 }
                 let body = File::open(body).unwrap();
@@ -476,10 +499,20 @@ mod tests {
         }
         let store =
             NodeRawReceiveStoreWithManifest::in_directory(received.path(), manifest.clone());
+        let remaining = lanes.split_off(1);
+        let sources = futures_util::stream::iter(lanes).chain(
+            futures_util::stream::once(async move {
+                additional_sources
+                    .await
+                    .expect("first source must start before its alternatives");
+                futures_util::stream::iter(remaining)
+            })
+            .flatten(),
+        );
         assert!(
             tokio::time::timeout(
-                exchange_timeout(chunk_count),
-                receive_from_sources(lanes, &store, manifest.clone(), || true, || {}),
+                std::time::Duration::from_secs(10),
+                receive_from_sources(sources, &store, manifest.clone(), || true, || {}),
             )
             .await
             .unwrap()

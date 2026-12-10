@@ -170,6 +170,10 @@ impl NodeRawReceiveStore {
         )
     }
 
+    pub(in crate::node) fn completed_path(&self, conv: ConversationId) -> Option<PathBuf> {
+        self.final_path(conv).filter(|path| path.is_file())
+    }
+
     pub(in crate::node) fn open_replica(
         &self,
         manifest: &AnyManifest,
@@ -300,7 +304,7 @@ impl RawReceiveStore for NodeRawReceiveStore {
     }
 
     fn is_complete(&self, conv: ConversationId) -> bool {
-        self.final_path(conv).is_some_and(|path| path.is_file())
+        self.completed_path(conv).is_some()
     }
 
     fn finalize(&self, conv: ConversationId) -> io::Result<()> {

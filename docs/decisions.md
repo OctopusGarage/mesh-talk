@@ -142,6 +142,8 @@ the operation before publication. After interruption the native host can finish
 a receipt and transfer completion from verified publication evidence. A previous
 file with identical contents cannot establish that the operation took place.
 A later save of the same attachment takes precedence over older pending receipts.
+Plaintext copies, signed ciphertext, and managed media use the same verified
+filesystem publisher. Each save owns a unique temporary beside the destination.
 See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports).
 
 ## Keep recoverable desktop business state in its native profile
@@ -626,6 +628,10 @@ carry attachment contents. See [Backup and recovery](backup-recovery.md).
 
 ## Chunk-addressed file transfer protocol (v2)
 
+The [attachment transfer architecture](attachment-transfer.md) is the current
+implementation reference for both modes. This decision records mode compatibility,
+native I/O choices and storage ownership.
+
 The direct attachment protocol addresses file ranges by chunk index. The
 manifest records the whole-file checksum, chunk count, chunk size and
 transfer mode. Legacy Raw carries per-chunk hashes in the manifest. PlainTcp
@@ -672,6 +678,13 @@ For ordinary encrypted attachment pulls, amortize storage sync and round trips
 within the existing signed-chunk format. Keep the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
 with the native attachment repository and retain per-event admission for
 transfers that need special visibility or media checks.
+
+Group relay dispatch settles the captured request on the first verified custody
+success and cancels alternative exchanges. Deadline ownership stays with the
+bounded payload exchanges. PlainTcp starts with the first usable source and
+lets additional handshakes join existing work. Both payload paths adapt batch
+counts within the current wire ceilings, with signed recovery advancing fast
+cursors only from a qualified original-author prefix.
 
 The receiver keeps one mapping per active lane, covering at most 4 MiB
 plus one chunk at a window boundary. Linux also holds one pipe per lane.
