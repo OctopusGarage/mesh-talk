@@ -854,7 +854,7 @@ test("macOS archives bind transient binaries and shard receipts to their produci
   assert.match(binary, /compression-level: 0/u);
   assert.match(binary, /retention-days: 1\n/u);
   const metadata = step(producer, "Upload sealed small metadata");
-  for (const file of ["manifest.json", "inventory-0.json", "inventory-1.json", "inventory-2.json", "feature-resolution.json"]) assert.ok(metadata.includes(file));
+  for (const file of ["manifest.json", "inventory-0.json", "inventory-1.json", "inventory-2.json", "inventory-3.json", "inventory-4.json", "feature-resolution.json"]) assert.ok(metadata.includes(file));
   assert.doesNotMatch(metadata, /workspace\.tar|target\/|dSYM/u);
   assert.match(metadata, /if-no-files-found: error/u);
   const diagnostics = step(producer, "Preserve raw producer diagnostics");

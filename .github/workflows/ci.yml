@@ -780,6 +780,8 @@ jobs:
             ${{ runner.temp }}/macos-remaining-archive/inventory-0.json
             ${{ runner.temp }}/macos-remaining-archive/inventory-1.json
             ${{ runner.temp }}/macos-remaining-archive/inventory-2.json
+            ${{ runner.temp }}/macos-remaining-archive/inventory-3.json
+            ${{ runner.temp }}/macos-remaining-archive/inventory-4.json
             ${{ runner.temp }}/macos-remaining-archive/feature-resolution.json
           retention-days: 14
           if-no-files-found: error
