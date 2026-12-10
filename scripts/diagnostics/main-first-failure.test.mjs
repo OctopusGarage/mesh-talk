@@ -92,18 +92,8 @@ test("links each failed job and step, preserving assertions and manual cancellat
     assert.equal(inspect([allocation], notes).rerunJob, undefined);
 });
 
-test("all nine main workflows report first failures and only qualified jobs can request recovery", () => {
-  for (const file of [
-    "ci",
-    "e2e-ui",
-    "e2e-backend",
-    "sanitizers",
-    "codeql",
-    "gitleaks",
-    "mutants",
-    "pages",
-    "scorecard",
-  ]) {
+test("main first-failure response stays scoped to recoverable workflow owners", () => {
+  for (const file of ["ci", "e2e-backend", "sanitizers", "gitleaks", "mutants"]) {
     const source = { ...run, path: `.github/workflows/${file}.yml` };
     const response = inspect([{ ...allocation, name: "unknown job" }], [annotation], source);
     assert.match(response.summary, /unknown job/);

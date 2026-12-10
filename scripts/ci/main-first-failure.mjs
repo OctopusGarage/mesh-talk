@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const responsePaths = new Set(
-  ["ci", "e2e-ui", "e2e-backend", "sanitizers", "codeql", "gitleaks", "mutants", "pages", "scorecard"].map(
+  ["ci", "e2e-backend", "sanitizers", "gitleaks", "mutants"].map(
     (name) => `.github/workflows/${name}.yml`,
   ),
 );
