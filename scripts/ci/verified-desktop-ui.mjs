@@ -39,7 +39,7 @@ export async function coreEvidence({ jobs, run, pr, candidate, url }, read) {
   const packs = "Optional pack UI and asset check";
   firstPass(packs, "Check JavaScript for macOS 12 WKWebView");
   firstPass(packs, "Verify desktop build has no bundled packs");
-  const job = requireJob(jobs, "Portable UI (macos-26-intel, webkit)", "Validate complete WebKit evidence union");
+  const job = requireJob(jobs, "WebKit portable evidence", "Validate complete WebKit evidence union");
   assert.equal(job.run_attempt, 1);
   const artifact = `portable-ui-macos-26-intel-webkit-${job.run_attempt}`;
   const page = await read(`actions/runs/${run.id}/artifacts?name=${artifact}`);

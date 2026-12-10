@@ -268,7 +268,7 @@ test("the stable required WebKit check admits only both successful partitions", 
   assert.doesNotMatch(producer, /npx playwright install/);
   assert.match(producer, /frontend\/ui-runner-evidence\//);
   assert.match(producer, /ui-runner.mjs.*--workers=1 --retries=0 --shard=\$\{\{ matrix.shard \}\}\/2/);
-  assert.match(collector, /name: Portable UI \(macos-26-intel, webkit\)/);
+  assert.match(collector, /name: WebKit portable evidence/);
   assert.match(collector, /needs: \[portable-shards, scope\]/);
   assert.match(collector, /portable-runner.mjs collect-partitions/);
   const block = root().split(/^      - /m).find(value => value.startsWith("name: Require both WebKit partitions\n"));

@@ -434,7 +434,7 @@ jobs:
           retention-days: 14
 
   portable:
-    name: Portable UI (macos-26-intel, webkit)
+    name: WebKit portable evidence
     needs: [portable-shards, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -487,12 +487,18 @@ jobs:
           echo "WebKit evidence: $SOURCE" >> "$GITHUB_STEP_SUMMARY"
 
   chromium-extended:
-    name: Extended Chromium portable (${{ matrix.os }})
+    name: Extended Chromium portable (${{ matrix.lane }})
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.extended)
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26-intel, windows-latest]
+        include:
+          - lane: extended-a
+            os: ubuntu-24.04
+          - lane: extended-b
+            os: macos-26-intel
+          - lane: extended-c
+            os: windows-latest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:

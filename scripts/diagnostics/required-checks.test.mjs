@@ -74,7 +74,7 @@ test("Mac capacity allocation migrates Intel work while preserving ARM acceptanc
   }
   for (const name of armNames) assert.ok(names.includes(name));
   assert.ok(!names.includes(webkit));
-  assert.ok(names.includes(webkit.replace("macos-latest", "macos-26-intel")));
+  assert.ok(names.includes("WebKit portable evidence"));
   for (const name of ["health / Portable checks (portable-b)", "Backend core (backend-b)", "native-core / Native UI checks (native-c)", ...armNames]) assert.ok(releaseSourceChecks.includes(name));
   assert.deepEqual(migrateRequiredChecks(policy), policy);
 });

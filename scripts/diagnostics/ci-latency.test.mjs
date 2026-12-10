@@ -534,7 +534,7 @@ test("full Chromium execution owns portable evidence while unique engines remain
   const ui = read("e2e-ui.yml");
   const portable = ui.split("  portable:\n")[1].split("  chromium-extended:\n")[0];
   assert.doesNotMatch(portable, /browser: chromium/);
-  assert.match(portable, /name: Portable UI \(macos-26-intel, webkit\)/);
+  assert.match(portable, /name: WebKit portable evidence/);
   assert.match(portable, /needs: \[portable-shards, scope\]/);
   assert.match(ui, /name: Chromium portable evidence/);
   assert.match(read("ui-shards.yml"), /chromium-evidence.mjs extract/);
@@ -958,8 +958,11 @@ test("portable labels stay stable while their execution shifts off scarce macOS 
   assert.equal(job("desktop"), undefined);
   assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
   assert.match(job("portable-shards"), /runs-on: ubuntu-24.04/);
-  assert.match(job("portable"), /name: Portable UI \(macos-26-intel, webkit\)/);
-  assert.match(job("chromium-extended"), /os: \[ubuntu-24.04, macos-26-intel, windows-latest\]/);
+  assert.match(job("portable"), /name: WebKit portable evidence/);
+  assert.match(job("chromium-extended"), /name: Extended Chromium portable \(\$\{\{ matrix\.lane \}\}\)/);
+  assert.match(job("chromium-extended"), /- lane: extended-a\n\s+os: ubuntu-24\.04/);
+  assert.match(job("chromium-extended"), /- lane: extended-b\n\s+os: macos-26-intel/);
+  assert.match(job("chromium-extended"), /- lane: extended-c\n\s+os: windows-latest/);
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
