@@ -84,7 +84,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: python scripts/release/sevenzip.py install
       - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         working-directory: frontend
         run: npm ci --no-audit --no-fund --prefer-offline
       - name: Check full-source standards and hygiene
