@@ -70,6 +70,33 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
   expect(markdownText).toContain("You create a local account");
   expect(markdownText).toContain("Connect across subnets or offices");
   expect(markdownText).toContain("still hold the required message and keys");
+  expect(markdownText).toContain(
+    "Can our office keep group chat working when the internet goes down?",
+  );
+  const officeGuide = page.locator("#faq-offline");
+  await officeGuide.locator("summary").click();
+  await expect(officeGuide).toContainText("private group channels");
+  await expect(
+    officeGuide.getByRole("link", { name: "Set up an offline office." }),
+  ).toHaveAttribute("href", "help/offline-office.html");
+  const officePage = await request.get(base + "help/offline-office.html");
+  expect(officePage.status()).toBe(200);
+  expect(await officePage.text()).toContain(
+    'id="test-with-the-internet-uplink-disconnected"',
+  );
+  const evidenceLinks = [
+    "help/favorites.html#save-one-message-or-a-discussion",
+    "help/history.html#keep-an-unfinished-message",
+    "help/notifications.html#mute-a-group",
+    "help/calls.html#sketch-together-on-a-whiteboard",
+  ];
+  for (const href of evidenceLinks) {
+    await expect(page.locator(`a[href="${href}"]`)).toBeVisible();
+    const [path, anchor] = href.split("#");
+    const response = await request.get(base + path);
+    expect(response.status(), path).toBe(200);
+    expect(await response.text()).toContain(`id="${anchor}"`);
+  }
   await expect(
     page.getByRole("link", { name: "More ways to use Mesh-Talk" }),
   ).toHaveAttribute(

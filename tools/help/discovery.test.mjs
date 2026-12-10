@@ -36,6 +36,11 @@ test("help discovery preserves canonical version scope and escapes metadata", as
     const markdown = await readFile(join(out, prefix, "index.md"), "utf8");
     assert.ok(markdown.includes(`${base}${prefix}connect.md`));
     assert.ok(markdown.includes("0.4.0"));
+    const article = await readFile(join(out, prefix, "connect.md"), "utf8");
+    assert.match(article, /^# Connect devices\n\nDocumentation source version: 0\.4\.0\./);
+    assert.ok(article.includes(`[Canonical HTML article](${base}${prefix}connect.html)`));
+    assert.ok(article.includes("https://github.com/OctopusGarage/mesh-talk/releases/latest"));
+    assert.ok(article.includes("[Again](connect.md)"));
     const full = await readFile(join(out, prefix, "llms-full.txt"), "utf8");
     assert.ok(full.includes(`${base}${prefix}connect.html`));
     assert.ok(full.includes("not proof of a published Stable release"));
@@ -137,9 +142,12 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  assert.ok(locationSet.has(`${url}help/offline-office.html`));
+  assert.ok(llms.includes(`${url}help/offline-office.md`));
   assert.ok(locationSet.has(`${url}architecture/index.html`));
   assert.match(html, /href="architecture\/index\.html"/);
   const gallery = await readFile(join(out, "architecture/index.html"), "utf8");
+  assert.ok(gallery.includes(`<link rel="canonical" href="${url}architecture/index.html"`));
   const diagrams = [
     ...gallery.matchAll(/href="([a-z]+(?:-[a-z]+)+)\.html"/g),
   ].map(([, slug]) => slug);

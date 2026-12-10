@@ -145,8 +145,6 @@
   "Frequently asked questions": "常见问题",
   "Open the user guide": "打开用户指南",
   "Does it work without the internet?": "没有互联网也能使用吗？",
-  "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.": "可以。同一局域网内可达的节点无需互联网或中心服务器，即可互相发现并交换加密消息。网络必须允许本地发现和节点间连接。",
-  "Read the connection guide.": "阅读连接指南。",
   "Link to this answer": "此回答的链接",
   "Can Mesh-Talk work across different LANs?": "Mesh-Talk 能跨局域网使用吗？",
   "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "可以。使用 Tailscale 或 EasyTier 等已有路由，或在可达路径上配置受信任的邮局桥接。如果同事离线，符合条件的邮局可以在容量和保留期限内暂存加密消息，供对方稍后领取。",
@@ -302,7 +300,12 @@
   "Preview couldn’t load. Choose it again to retry.": "预览加载失败，请再次选择以重试。",
   "Loading preview…": "正在加载预览…",
   "More ways to use Mesh-Talk": "Mesh-Talk 的更多用法",
-  "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.": "功能指南介绍了语音留言、实验性音视频通话、代码片段、屏幕截图、可搜索的收藏和受保护的消息。",
   "Decentralized LAN messenger": "去中心化局域网通信",
-  "Explore cross-site connections.": "探索跨地点连接。"
+  "Explore cross-site connections.": "探索跨地点连接。",
+  "Save searchable discussions": "收藏可搜索的讨论",
+  "Continue a draft on another device": "在另一台设备上继续编辑草稿",
+  "Mute a group and keep mentions": "群聊静音，保留提及提醒",
+  "Sketch during experimental voice and video calls": "在实验性语音和视频通话中绘图",
+  "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "可以。外网中断时，使用 Windows、macOS 和 Linux 的同事仍可在私密群组频道里聊天、分享加密文件。电脑之间必须仍能通过办公室局域网互通，无需中央服务器。",
+  "Set up an offline office.": "查看办公室断网使用指南。"
 }

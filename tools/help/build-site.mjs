@@ -47,6 +47,15 @@ export async function buildPublicSite({
       ),
   });
   await publishDiagrams(diagramSource, join(destination, "architecture"));
+  const galleryPath = join(destination, "architecture/index.html");
+  const gallery = await readFile(galleryPath, "utf8");
+  await writeFile(
+    galleryPath,
+    gallery.replace(
+      'href="https://octopusgarage.github.io/mesh-talk/architecture/index.html"',
+      () => `href="${escapeHtml(new URL("architecture/index.html", base).href)}"`,
+    ),
+  );
   // A static host serves this page at the missing URL, at any nesting depth.
   const recoveryPath = join(destination, "404.html");
   const recovery = await readFile(recoveryPath, "utf8");

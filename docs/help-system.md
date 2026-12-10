@@ -105,6 +105,9 @@ Each help page has an escaped topic description and a self-canonical absolute
 HTML URL. Current and version-qualified pages retain separate canonical URLs.
 Each reader publishes a Markdown index and full-manual export; aggregate exports
 make relative topic links absolute and retain source URLs and version scope.
+Standalone Markdown topics carry the documentation source version and link to
+their matching canonical HTML article and the current Stable release. This
+keeps a directly retrieved passage in scope without a separate index fetch.
 The generated sitemaps list only current canonical HTML, avoiding duplicate
 Markdown/JSON representations and development snapshots. No build-time `lastmod`
 is fabricated. Existing older snapshots are not a promised release archive.

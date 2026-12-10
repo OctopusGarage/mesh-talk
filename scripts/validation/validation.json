@@ -625,6 +625,7 @@
         "docs/evals/window-sharing-ai-eval-suite.json",
         "docs/evals/whiteboard-ai-eval-suite.json",
         "docs/evals/public-discovery-ai-eval-suite.json",
+        "docs/evals/public-discovery-live-scenario-suite.json",
         "docs/evals/prompts/public-discovery-review.md"
       ],
       "node": ["scripts/test-ai-eval.mjs"],

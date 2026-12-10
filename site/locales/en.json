@@ -145,8 +145,6 @@
   "Frequently asked questions": "Frequently asked questions",
   "Open the user guide": "Open the user guide",
   "Does it work without the internet?": "Does it work without the internet?",
-  "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.": "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.",
-  "Read the connection guide.": "Read the connection guide.",
   "Link to this answer": "Link to this answer",
   "Can Mesh-Talk work across different LANs?": "Can Mesh-Talk work across different LANs?",
   "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.",
@@ -302,7 +300,12 @@
   "Preview couldn’t load. Choose it again to retry.": "Preview couldn’t load. Choose it again to retry.",
   "Loading preview…": "Loading preview…",
   "More ways to use Mesh-Talk": "More ways to use Mesh-Talk",
-  "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.": "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.",
   "Decentralized LAN messenger": "Decentralized LAN messenger",
-  "Explore cross-site connections.": "Explore cross-site connections."
+  "Explore cross-site connections.": "Explore cross-site connections.",
+  "Save searchable discussions": "Save searchable discussions",
+  "Continue a draft on another device": "Continue a draft on another device",
+  "Mute a group and keep mentions": "Mute a group and keep mentions",
+  "Sketch during experimental voice and video calls": "Sketch during experimental voice and video calls",
+  "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.",
+  "Set up an offline office.": "Set up an offline office."
 }
