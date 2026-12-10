@@ -94,7 +94,7 @@ test("documentation scope retains every required matrix identity and guards expe
           `${file}/${id}: work after scope verification must explicitly select full or docs`);
       }
       if (/matrix\.os/u.test(block)) {
-        assert.match(block, /runs-on: \$\{\{ .* == 'true' && matrix\.os \|\| 'ubuntu-latest' \}\}/u,
+        assert.match(block, /runs-on: \$\{\{ .* == 'true' && (?:\(matrix\.runner \|\| matrix\.os\)|matrix\.os) \|\| 'ubuntu-latest' \}\}/u,
           `${file}/${id}: docs retain names without admitting native runners`);
       }
     }
@@ -130,14 +130,14 @@ test("Linux archives preserve the sole native cache writer and strict required a
   for(const command of ["cargo clippy --workspace --all-targets -- -D warnings","cargo build --workspace --locked","cargo test --workspace --doc --locked","linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);
   assert.ok(producer.indexOf("linux-workspace-cli.test.mjs")<producer.indexOf("linux-workspace.sh produce"));
   assert.match(aggregate,/name: checks \(ubuntu-latest\)/u);
-  assert.match(aggregate,/needs: \[scope, dependencies, checks, linux-default-tests, linux-ignored-tests\]/u);
+  assert.match(aggregate,/needs: \[scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests\]/u);
   assert.match(aggregate,/timeout-minutes: 15/u);assert.match(producer,/timeout-minutes: 90/u);
   const guard=step(aggregate,"Require every actual Linux lane before collection");
   assert.ok(guard); assert.ok(aggregate.indexOf("Require every actual Linux lane")<aggregate.indexOf("uses: actions/download-artifact@"));
   assert.match(step(aggregate,"Upload coverage to Codecov"),/files:.*linux-default-results-1\/coverage.lcov.*linux-default-results-2\/coverage.lcov.*backend-eval-results\/coverage.lcov/u);
   const upload=step(aggregate,"Upload coverage to Codecov");
   assert.ok(upload.includes("name: workspace-ubuntu-latest-"));assert.match(upload,/fail_ci_if_error: true/u);
-  assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
+  assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
 
   const consumer=read("linux-workspace-consumer.yml");
   assert.ok(producer.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
@@ -159,7 +159,7 @@ test("Codecov action and downloaded CLI versions are pinned independently", () =
       uploads++;
     }
   }
-  assert.equal(uploads, 6);
+  assert.equal(uploads, 8);
 });
 
 test("browser and native dependency installation use the same Linux-only preparation", async () => {
@@ -281,6 +281,11 @@ test("only auxiliary diagnostic transport is optional; acceptance artifacts stay
         assert.match(block, /id: idle_artifact/);
         assert.match(block, /continue-on-error: true/);
         assert.match(block, /if-no-files-found: error/);
+      }
+      else if (file === "e2e-ui.yml" && artifact.startsWith("verified-browser-lcov-")) {
+        assert.match(block, /id: stage/);
+        assert.match(block, /continue-on-error: true/);
+        assert.match(read(file), /steps.stage.outcome == 'success' && steps.stage.outputs.artifact-id && steps.desktop.outputs.linux_source/);
       }
       else if (prefix) assert.match(block, /^        continue-on-error: true$/mu, `${file}: ${artifact}`);
       else assert.doesNotMatch(block, /^        continue-on-error:/mu, `${file}: ${artifact} is mandatory`);
@@ -411,22 +416,22 @@ test("one complete Linux frontend unit cohort owns coverage without duplicate OS
   const coverage = step(health, "Frontend unit tests and coverage");
   assert.ok(coverage, "the complete unit coverage cohort must exist");
   assert.equal(health.split(/^      - /m).filter(value => value.startsWith("name: Frontend unit tests")).length, 1);
-  assert.match(coverage, /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(runner.os == 'Linux'\) \}\}$/m);
+  assert.match(coverage, /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && \(runner.os == 'Linux'\) \}\}$/m);
   assert.match(coverage, /^        run: npm run test:coverage$/m);
   assert.match(coverage, /^        working-directory: frontend$/m);
   assert.doesNotMatch(coverage, /continue-on-error|timeout|--exclude|--testNamePattern/);
   const { scripts } = JSON.parse(readFileSync(new URL("../../frontend/package.json", import.meta.url), "utf8"));
   assert.equal(scripts.test, "vitest run");
   assert.equal(scripts["test:coverage"], `${scripts.test} --coverage`);
-  assert.match(step(health, "Seal browser unit line map from this run"), /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(runner.os == 'Linux'\) \}\}$/m);
+  assert.match(step(health, "Seal browser unit line map from this run"), /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && \(runner.os == 'Linux'\) \}\}$/m);
 });
 
 test("CI caches the workspace output and retains native lint and build coverage", () => {
   const ci = read("ci.yml");
   assert.match(ci, /workspaces: ['"]?\. -> target/);
-  assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
+  assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
   assert.match(step(ci, "Build workspace"), /cargo build --workspace --locked/);
-  assert.match(step(ci, "Build workspace"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
+  assert.ok(step(ci, "Build workspace").includes("needs.verified-workspace.outputs.linux_source == ''"));
 });
 
 test("health owns fast checks without repeating Rust or browser suites", () => {
@@ -656,7 +661,7 @@ test("actual native Perl acceptance runs in the serial Windows producer after bo
     producer.indexOf("node scripts/ci/windows-native-deps.mjs") <
       producer.indexOf("scripts/ci/windows-native-deps.test.mjs"),
   );
-  const scopeGuard = /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}\n/mu;
+  const scopeGuard = /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && inputs\.verified_source == '' \}\}\n/mu;
   assert.match(contract, scopeGuard);
   assert.doesNotMatch(contract.replace(scopeGuard, ""), /continue-on-error|\|\| true|\n\s*if:/u);
 });
@@ -738,7 +743,8 @@ test("macOS archives start independently and retain the complete native Host own
   const producer = workflowJob(ci, "macos-remaining-build");
   const consumers = workflowJob(ci, "macos-remaining-tests");
   const collector = workflowJob(ci, "checks-macos");
-  for (const block of [linux, native, producer]) assert.match(block, /^    needs: \[scope\]$/mu);
+  assert.match(linux, /^    needs: \[scope, verified-workspace\]$/mu);
+  for (const block of [native, producer]) assert.match(block, /^    needs: \[scope\]$/mu);
   assert.match(linux, /name: Linux native archive producer/u);
   assert.doesNotMatch(linux, /matrix:|needs:.*macos/u);
   assert.match(native, /runs-on: macos-latest/u);
@@ -770,7 +776,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.match(consumers, /RUST_TEST_THREADS: '4'/u);
   assert.doesNotMatch(consumers, /rust-cache|cargo install/u);
   assert.match(consumers, /consume-macos-remaining .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
-  for (const block of [linux, native, producer]) {
+  assert.match(linux, /^    needs: \[scope, verified-workspace\]$/mu);
+  for (const block of [native, producer]) {
     assert.match(block, /shared-key: workspace-checks-checks/u);
     assert.doesNotMatch(block, /^          key:/mu);
     const cache = block.split("uses: Swatinem/rust-cache@v2")[0];
@@ -886,7 +893,7 @@ test("pure source gates are canonical while real checker portability stays on ev
   assert.match(docs, /if: steps\.scope\.outputs\.full == 'false'/u);
   for (const command of ["git diff --check HEAD^1 HEAD", "node scripts/validation/standards.mjs", "node scripts/check-repository-hygiene.mjs"]) assert.ok(docs.includes(command));
   const ui = read("e2e-ui.yml");
-  assert.match(workflowJob(ui, "health"), /needs: \[scope\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
+  assert.match(workflowJob(ui, "health"), /needs: \[scope, verified-health\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
   const { releaseSourceChecks, releaseSourceWorkflows } = await import("../ci/required-checks.mjs");
   assert.ok(releaseSourceChecks.includes("health / Portable checks (ubuntu-latest)"));
   assert.equal(releaseSourceWorkflows["health / Portable checks (ubuntu-latest)"], ".github/workflows/e2e-ui.yml");
@@ -907,7 +914,7 @@ test("native workspace jobs retain their own builds, doctests and platform cover
     const block=workflowJob(workflow,id);
     assert.match(block,new RegExp(`runs-on: ${os}`,"u"));assert.match(block,/shell: bash/u);assert.doesNotMatch(block,/matrix:/u);
     const install=step(block,"Install cargo-llvm-cov and cargo-nextest");
-    assert.match(install,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
+    assert.ok(install.includes(id === "checks" ? "steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == ''" : "steps.scope.outputs.full == 'true' }}"));
     assert.ok(install.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
     for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"]]) {
       const boundary=step(block,name);assert.ok(boundary.includes(command));
@@ -934,7 +941,7 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   for(const command of ["cargo test --workspace --doc --locked","cargo build --workspace --locked","cargo clippy --workspace --all-targets -- -D warnings","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
 });
 
-test("macOS browsers, Health and backend use Intel while Rust and native retain ARM", () => {
+test("macOS browsers, backend and portable Health use their available Intel runner", () => {
   const ui = read("e2e-ui.yml");
   const job = id => workflowJob(ui, id);
   const health = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
@@ -948,6 +955,8 @@ test("macOS browsers, Health and backend use Intel while Rust and native retain 
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
+  assert.match(health, /- os: macos-26-intel\n\s+runner: macos-26-intel/);
+  assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.runner \|\| matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])
     assert.match(workflowJob(rust, id), /runs-on: macos-latest/);
@@ -966,7 +975,7 @@ test("Linux full-scope aggregate rejects unsuccessful or missing lanes before do
   assert.match(collector,/collect-linux .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
   assert.doesNotMatch(collector,/linux-workspace-binaries|rust-toolchain|rust-cache/u);
   for(const value of ["PRODUCER","CONSUMERS","IGNORED"]) assert.ok(collector.includes(`MESH_LINUX_${value}_RESULT`));
-  for(const lane of ["linux-default-tests","linux-ignored-tests"]) assert.match(workflowJob(read("ci.yml"),lane),/needs: \[scope, checks\]/u);
+  for(const lane of ["linux-default-tests","linux-ignored-tests"]) assert.match(workflowJob(read("ci.yml"),lane),/needs: \[scope, verified-workspace, checks\]/u);
 });
 
 for (const profile of ["help", "frontend"]) {
@@ -1095,4 +1104,39 @@ test("Intel Mac compiles native backend fixtures before timed scenario execution
   assert.match(build, /timeout-minutes: 35/u);
   assert.match(build, /backend-runner\.mjs --build-native/u);
   assert.ok(job.indexOf(build) < job.indexOf("name: Run multi-process E2E"));
+});
+
+test("main Rust coverage reuse is platform-specific and requires successful publication and fresh Linux idle evidence", () => {
+  const ci = read("ci.yml");
+  const scope = workflowJob(ci, "verified-workspace");
+  for (const lane of ["linux-default-tests", "linux-ignored-tests"]) {
+    assert.match(workflowJob(ci, lane), /^    if: .*needs\.verified-workspace\.outputs\.linux_source == ''/mu);
+  }
+  for (const [platform, shards] of [["linux", [0, 1, 2]], ["windows", [1, 2, 3, 4, 5, 6, 7, 8]]]) {
+    assert.ok(scope.includes(`${platform}_source: ${"$"}{{ steps.${platform}_coverage.outcome == 'success' && steps.rust_evidence.outputs.${platform} || '' }}`));
+    const upload = step(scope, `Publish verified ${platform === "linux" ? "Linux" : "Windows"} coverage on the main commit`);
+    assert.ok(upload.includes(`steps.rust_evidence.outputs.${platform} != ''`));
+    assert.match(upload, /disable_search: true/u);
+    for (const shard of shards) assert.ok(upload.includes(`/${platform}-${shard}.lcov`));
+  }
+  const gate = "Accept verified Linux execution with the current resource build";
+  const values = { PRODUCER_RESULT: "success", DEFAULT_RESULT: "skipped", IGNORED_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
+  assert.equal(runGate("ci.yml", gate, values).status, 0);
+  for (const key of Object.keys(values).filter(key => key.endsWith("_RESULT"))) {
+    for (const result of ["success", "skipped", "cancelled", "failure", ""]) {
+      if (values[key] !== result) assert.notEqual(runGate("ci.yml", gate, { ...values, [key]: result }).status, 0);
+    }
+  }
+  const linuxProducer = workflowJob(ci, "checks");
+  for (const name of ["Install frontend dependencies", "Build frontend", "Build workspace", "Install Tauri system dependencies (Linux)"]) {
+    assert.ok(step(linuxProducer, name).includes("needs.verified-workspace.outputs.linux_source == ''"), name);
+  }
+  const headless = step(linuxProducer, "Build headless node for current Linux measurements");
+  assert.ok(headless.includes("needs.verified-workspace.outputs.linux_source != ''"));
+  assert.match(headless, /run: cargo build --workspace --locked --bin mesh-talk-node$/mu);
+  for (const name of ["Measure Linux headless idle resources", "Preserve Linux resource benchmark", "Prepare and verify Linux native crash evidence", "Collect Linux native crash evidence and retire its storage"]) {
+    assert.doesNotMatch(step(workflowJob(ci, "checks"), name), /linux_source/u);
+  }
+  assert.doesNotMatch(step(workflowJob(ci, "checks-linux"), "Require Linux idle measurement and evidence"), /linux_source/u);
+  assert.ok(workflowJob(ci, "windows").includes("verified_source: ${{ needs.verified-workspace.outputs.windows_source }}"));
 });

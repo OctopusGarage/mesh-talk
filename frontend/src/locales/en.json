@@ -319,7 +319,7 @@
     "noneSelectedDesc": "Pick a contact or channel to start chatting.",
     "unlockingTitle": "Unlocking your encrypted stores…",
     "unlockingDesc": "Decrypting keys and starting peer discovery.",
-    "startFailedTitle": "Couldn’t start Mesh-Talk",
+    "startFailedTitle": "Couldn’t start {{appName}}",
     "startFailedDesc": "The local node did not become ready. Open the logs for details, then restart the app after resolving the issue.",
     "channel": "channel",
     "members_one": "{{count}} member",
@@ -585,7 +585,7 @@
     "language": "Language",
     "languageDesc": "Choose the display language.",
     "launchAtLogin": "Launch at login",
-    "launchAtLoginDesc": "Start Mesh-Talk in the background when you sign in.",
+    "launchAtLoginDesc": "Start {{appName}} in the background when you sign in.",
     "closeToTray": "Close to tray",
     "closeToTrayDesc": "Closing the window hides it to the tray instead of quitting.",
     "notifications": "Notifications",
@@ -683,7 +683,7 @@
     "clearThirtySeconds": "After 30 seconds",
     "clearOneMinute": "After 1 minute",
     "lockNow": "Lock now",
-    "lockedTitle": "Mesh-Talk is locked",
+    "lockedTitle": "{{appName}} is locked",
     "lockedDescription": "Messages stay available after you unlock. Background delivery continues.",
     "unlock": "Unlock",
     "useTouchId": "Use Touch ID or Mac password",
@@ -996,6 +996,9 @@
     "documentsError": "Additional account data could not sync. Keep both apps open and retry."
   },
   "call": {
+    "historyOutgoing": "Outgoing",
+    "historyIncoming": "Incoming",
+    "historyInterrupted": "Interrupted",
     "start": "Start call",
     "offlineHint": "Can't call — contact is offline",
     "incoming": "Incoming call",
@@ -1268,6 +1271,7 @@
     "title": "About",
     "description": "App version and project links.",
     "tagline": "Encrypted, peer-to-peer messaging over your local network.",
+    "versionUnavailable": "Version unavailable",
     "version": "Version {{version}}",
     "sourceRepo": "Source repository",
     "license": "Licenses and notices",
@@ -1307,14 +1311,14 @@
       "updateAndRestart": "Update and restart",
       "restartToUpdate": "Restart to update",
       "installing": "Installing update…",
-      "restarting": "Restarting Mesh-Talk…",
-      "automaticHelp": "Mesh-Talk will install the update and restart. Your system may ask for permission.",
+      "restarting": "Restarting {{appName}}…",
+      "automaticHelp": "{{appName}} will install the update and restart. Your system may ask for permission.",
       "readyToRestart": "The update is verified. Restart when you are ready.",
       "downloadManually": "Download manually",
       "finishCall": "Finish the current call before updating.",
       "finishTransfers": "Finish the current file transfers before updating.",
       "saveDraftsFailed": "Your drafts could not be saved. Try again before restarting.",
-      "automaticWindowsHelp": "The Windows installer will close Mesh-Talk and restart it after updating. If you cancel installation, reopen Mesh-Talk to try again."
+      "automaticWindowsHelp": "The Windows installer will close {{appName}} and restart it after updating. If you cancel installation, reopen {{appName}} to try again."
     }
   },
   "offlineConnect": {

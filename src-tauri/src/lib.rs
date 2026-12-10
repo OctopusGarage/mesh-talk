@@ -198,6 +198,8 @@ pub fn run_tauri_configured(
                 log::warn!("Cannot restore main window on repeated launch: {error}");
             }
         }));
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(crate::tray::application_menu);
     // Extensions come after single-instance, which must remain the first plugin.
     let builder = extend(builder)
         // Restore window size/position across launches (clamps off-screen geometry).

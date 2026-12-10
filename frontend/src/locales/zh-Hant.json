@@ -319,7 +319,7 @@
     "noneSelectedDesc": "選擇一位聯絡人或頻道開始聊天。",
     "unlockingTitle": "正在解鎖你的加密儲存空間…",
     "unlockingDesc": "正在解密金鑰並啟動對方探索。",
-    "startFailedTitle": "Mesh-Talk 無法啟動",
+    "startFailedTitle": "{{appName}} 無法啟動",
     "startFailedDesc": "本機節點未能啟動。請查看日誌瞭解原因，解決問題後重新啟動應用程式。",
     "channel": "頻道",
     "members_one": "{{count}} 位成員",
@@ -585,7 +585,7 @@
     "language": "語言",
     "languageDesc": "選擇顯示語言。",
     "launchAtLogin": "登入時啟動",
-    "launchAtLoginDesc": "登入系統時在背景啟動 Mesh-Talk。",
+    "launchAtLoginDesc": "登入系統時在背景啟動 {{appName}}。",
     "closeToTray": "關閉至系統列",
     "closeToTrayDesc": "關閉視窗時隱藏至系統列，而非結束程式。",
     "notifications": "通知",
@@ -683,7 +683,7 @@
     "clearThirtySeconds": "30 秒後",
     "clearOneMinute": "1 分鐘後",
     "lockNow": "立即鎖定",
-    "lockedTitle": "Mesh-Talk 已鎖定",
+    "lockedTitle": "{{appName}} 已鎖定",
     "lockedDescription": "解鎖後可以繼續查看訊息。背景接收訊息會繼續。",
     "unlock": "解鎖",
     "useTouchId": "使用觸控 ID 或 Mac 密碼",
@@ -996,6 +996,9 @@
     "documentsError": "額外帳號資料暫未同步成功。請保持兩端應用程式開啟後重試。"
   },
   "call": {
+    "historyOutgoing": "已撥",
+    "historyIncoming": "已接",
+    "historyInterrupted": "通話中斷",
     "start": "發起通話",
     "offlineHint": "無法通話——對方離線",
     "incoming": "來電",
@@ -1268,6 +1271,7 @@
     "title": "關於",
     "description": "應用程式版本與專案連結。",
     "tagline": "在區域網路內進行端對端加密的點對點通訊。",
+    "versionUnavailable": "無法取得版本資訊",
     "version": "版本 {{version}}",
     "sourceRepo": "原始碼儲存庫",
     "license": "授權與聲明",
@@ -1307,14 +1311,14 @@
       "updateAndRestart": "更新並重新啟動",
       "restartToUpdate": "重新啟動以完成更新",
       "installing": "正在安裝更新…",
-      "restarting": "正在重新啟動 Mesh-Talk…",
-      "automaticHelp": "Mesh-Talk 將自動安裝更新並重新啟動。系統可能會要求授權。",
+      "restarting": "正在重新啟動 {{appName}}…",
+      "automaticHelp": "{{appName}} 將自動安裝更新並重新啟動。系統可能會要求授權。",
       "readyToRestart": "更新已驗證。準備好後即可重新啟動。",
       "downloadManually": "手動下載",
       "finishCall": "請先結束目前通話，再安裝更新。",
       "finishTransfers": "請先完成目前檔案傳輸，再安裝更新。",
       "saveDraftsFailed": "無法儲存草稿。請重試後再重新啟動。",
-      "automaticWindowsHelp": "Windows 安裝程式會關閉 Mesh-Talk，並在更新後重新開啟。若取消安裝，請重新開啟 Mesh-Talk 後重試。"
+      "automaticWindowsHelp": "Windows 安裝程式會關閉 {{appName}}，並在更新後重新開啟。若取消安裝，請重新開啟 {{appName}} 後重試。"
     }
   },
   "offlineConnect": {

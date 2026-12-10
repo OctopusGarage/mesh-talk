@@ -21,6 +21,7 @@ export type SearchTarget =
     };
 
 export interface ChatMessage {
+  call?: import("@/lib/types").CallSummary;
   /** Group publication presentation; never an ordinary message or delivery receipt. */
   announcement?: import("@/lib/types").ChannelMetadataValue;
   fileMessageAliases?: string[];

@@ -341,7 +341,7 @@ test("backend main reuse keeps both release checks and the full native workflow"
   assert.match(report, /\$VERIFIED_SOURCE.*GITHUB_STEP_SUMMARY/);
   for (const step of steps.slice(2).filter(value => value !== report))
     assert.match(step, /steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == ''/);
-  assert.doesNotMatch(job("native-core"), /verified-backend|VERIFIED_SOURCE/);
+  assert.match(job("native-core"), /verified_sources: .*needs.verified-native.outputs.sources/);
   assert.doesNotMatch(job("relay-idle-hour"), /verified-backend|VERIFIED_SOURCE/);
   const receipt = job("verified-pr-backend");
   assert.match(receipt, /name: Full backend candidate/);

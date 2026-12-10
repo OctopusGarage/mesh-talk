@@ -1190,6 +1190,7 @@
         "src/store/packs.test.ts"
       ],
       "escalation": [
+        "Exercise both marketplace shortcuts in WebKit and Chromium at desktop and narrow widths. Check the dialog header, close action, keyboard focus and visible catalog controls.",
         "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
       ]
     },
@@ -2280,6 +2281,7 @@
     {
       "id": "frontend-app-icon",
       "paths": [
+        "frontend/src/components/Logo.tsx",
         "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/useAppIconSettings.ts",
@@ -2289,6 +2291,8 @@
       ],
       "frontend": [
         "src/features/chat/settings/AppIconSettings.test.ts",
+        "src/features/chat/AboutDialog.test.ts",
+        "src/features/auth/LoginScreen.test.ts",
         "src/lib/marketplace.test.ts",
         "src/lib/pack.test.ts"
       ],
@@ -2305,6 +2309,7 @@
         "frontend/e2e/window-controls.spec.ts",
         "frontend/src/features/chat/SettingsDialog.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
+        "frontend/src/features/chat/settings/GeneralSettings.test.ts",
         "frontend/src/features/chat/settings/model.ts",
         "frontend/src/features/chat/settings/model.test.ts",
         "frontend/src/lib/settingsTranslations.test.ts",
@@ -2325,6 +2330,7 @@
         "src/features/chat/settingsDialogSession.test.ts",
         "src/lib/settingsTranslations.test.ts",
         "src/features/chat/SettingsDialog.test.ts",
+        "src/features/chat/settings/GeneralSettings.test.ts",
         "src/features/chat/settings/SettingsPage.test.ts"
       ],
       "capability": {
@@ -2481,6 +2487,7 @@
         "frontend/src/store/groupVoice.lifecycle.test.ts",
         "frontend/src/features/chat/GroupVoiceControls.tsx",
         "frontend/src/features/chat/GroupVoiceControls.test.ts",
+        "frontend/src/store/directCallHistory.ts",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.test.ts",
@@ -2521,6 +2528,10 @@
         "summary": "Play remote voice and video through the shipped call dialog, preserve audio-only fallback, and release playback and capture on termination.",
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
+          {
+            "name": "A connected direct call checkpoints and finalizes one private summary using elapsed time from the first connection.",
+            "reference": "docs/help/topics/calls.md#direct-call-history"
+          },
           {
             "name": "Ringtone preview plays one local cycle and stops on replacement, view retirement, account change or calls being disabled.",
             "reference": "docs/settings.md#ringtone-preview"

@@ -686,3 +686,82 @@ it("keeps virtual row identity, group presentation and message actions wired thr
     vi.unstubAllGlobals();
   }
 });
+
+it("renders finished call records in their original conversation and hides the active checkpoint", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const previous = useChat.getState();
+  const { useCalls } = await import("@/store/calls");
+  const priorCall = useCalls.getState().callId;
+  const day = new Date(2025, 5, 10, 12).getTime();
+  const row = (
+    call: NonNullable<ChatMessage["call"]>,
+    wallClock: number,
+  ): ChatMessage => ({
+    call,
+    wallClock,
+    id: null,
+    fromMe: call.outgoing,
+    who: "peer",
+    text: "",
+    replyTo: null,
+  });
+  const received = row(
+    {
+      call_id: "video",
+      outgoing: false,
+      video: true,
+      outcome: "completed",
+      seconds: 222,
+    },
+    day,
+  );
+  const failed = row(
+    {
+      call_id: "voice",
+      outgoing: true,
+      video: false,
+      outcome: "failed",
+      seconds: null,
+    },
+    day + 1000,
+  );
+  const interrupted = row(
+    {
+      call_id: "live",
+      outgoing: true,
+      video: false,
+      outcome: "interrupted",
+      seconds: 0,
+    },
+    day + 86400000,
+  );
+  useCalls.setState({ callId: "live" });
+  useChat.setState({
+    active: { kind: "account", id: "peer", name: "Peer" },
+    myAccountId: "me",
+    ready: true,
+    loading: false,
+    searchTarget: null,
+    messages: { "account:peer": [received, failed, interrupted] },
+  });
+  observed.renderRows = true;
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(observed.keys).toEqual(["call-video", "call-voice"]);
+    expect(host.textContent).toContain("Incoming · Video call · 03:42");
+    expect(host.textContent).toContain("Outgoing · Voice call · Call failed");
+    await act(async () => useCalls.setState({ callId: null }));
+    expect(observed.keys).toEqual(["call-video", "call-voice", "call-live"]);
+    expect(host.textContent).toContain(
+      "Outgoing · Voice call · Interrupted · 00:00",
+    );
+  } finally {
+    await act(async () => root.unmount());
+    observed.renderRows = false;
+    useCalls.setState({ callId: priorCall });
+    useChat.setState(previous);
+    vi.unstubAllGlobals();
+  }
+});

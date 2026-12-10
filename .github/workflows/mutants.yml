@@ -12,7 +12,7 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: '0 4 * * *' # Daily deep assurance, outside the merge critical path
+    - cron: '17 4 * * *' # Avoid GitHub's high-load start-of-hour schedule window.
   workflow_dispatch:
 
 concurrency:

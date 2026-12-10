@@ -391,5 +391,5 @@ test("saved credentials require only the second factor and allow retry", async (
   await expect(page.getByRole("alert")).toBeVisible();
   await page.locator("#totp").fill("fixture-recovery-code");
   await submit.click();
-  await expect(page.getByTestId("chat-shell")).toBeVisible();
+  await waitForChatShell(page);
 });

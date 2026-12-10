@@ -15,12 +15,13 @@ reused PIDs and actual contenders.
 
 ## Accept bounded PR test results on identical main trees
 
-Keep main push gates and reuse verified test results for the macOS remaining
-workspace, backend process tests and eligible portable browser checks.
-Preserve independent native, coverage, sanitizer and security execution.
-Compare first-pass outcomes and end-to-end timing separately from runner
-minutes. [PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the
-eligibility and fallback rules.
+Preserve main check identities and accept recent PR results per platform when the
+tested merge candidate has the same tree and ordered parents. Publish validated
+coverage data for the main SHA. Keep current Linux resource measurements, native
+Host verification, relevant sanitizer executions and default-branch security and
+deployment work. A missing receipt or changed verification policy selects fresh
+work. Measure wall time and runner minutes independently. The
+[PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the per-lane rules.
 
 ## Require current route evidence for direct DM delivery
 
@@ -454,8 +455,7 @@ Windows and Linux use the selection’s full-color window, desktop or brand artw
 for a customized tray when available, falling back to the tray artwork. macOS
 keeps using the tray artwork for its template icon.
 The live Windows window selection sets both small and large window icons.
-Optional sidebar brand text follows the same selection and fallback. It applies
-only to the in-app sidebar heading.
+The optional display name follows the selected brand across login, lock, sidebar, About, document title and logo accessibility labels. About keeps the installed build identity. The macOS application menu and the tray open the same in-app About page as the sidebar, including when opening the main window from the background.
 Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
@@ -598,3 +598,7 @@ Library management uses the dialog body and returns to the selected library.
 An author can recall a validated attachment within the same two-minute window as
 a text message, including while transfer is pending. Recall identifies the
 message in its conversation. It does not erase copies already saved by recipients.
+
+## Keep direct-call summaries in each participant’s account history
+
+The device participating in a direct call checkpoints a private account document on connection and finalizes it at termination. Its monotonic clock measures elapsed time. The peer and local account scope the record, and the personal conversation deletion floor scopes its visibility after clearing history. Certified siblings exchange summaries under the History sync policy after advertising support. Signaling and media remain ephemeral. See [direct call history](help/topics/calls.md#direct-call-history).

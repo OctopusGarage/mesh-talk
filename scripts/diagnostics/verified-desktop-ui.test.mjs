@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
-import { coreEvidence, findEvidence } from "../ci/verified-desktop-ui.mjs";
+import { coreEvidence, firefoxEvidence, findEvidence, linuxEvidence, verifiedBrowserCoverage } from "../ci/verified-desktop-ui.mjs";
 
 const repo = "OctopusGarage/mesh-talk";
 const [before, after, head, candidate, tree] = "abcde".split("").map(key => key.repeat(40));
@@ -19,6 +21,7 @@ function fixture() {
   const commit = { sha: candidate, parents: [{ sha: before }, { sha: head }], tree: { sha: tree } };
   const artifact = { name: "chromium-portable-validated-1", expired: false };
   const api = new Map([
+    [`compare/${before}...${after}`, { files: [{ filename: "crates/core/src/lib.rs", status: "modified" }] }],
     [`git/commits/${after}`, { sha: after, parents: [{ sha: before }], tree: { sha: tree } }],
     [`commits/${after}/pulls?per_page=100`, [pr]],
     [`actions/workflows/e2e-ui.yml/runs?event=pull_request&head_sha=${head}&per_page=1`, { workflow_runs: [run] }],
@@ -61,16 +64,16 @@ test("allows a finishing PR workflow to settle before validating its evidence", 
   const waits = [];
   await f.resolve(async ms => {
     waits.push(ms);
-    f.run.status = "completed";
+    if (waits.length === 4) f.run.status = "completed";
   });
-  assert.deepEqual(waits, [15000]);
+  assert.deepEqual(waits, Array(4).fill(15000));
 });
 test("an unfinished workflow exhausts its bounded wait and selects fresh tests", async () => {
   const f = fixture();
   f.run.status = "in_progress";
   const waits = [];
   await assert.rejects(f.resolve(async ms => { waits.push(ms); }), /not successful/);
-  assert.deepEqual(waits, [15000, 15000, 15000]);
+  assert.deepEqual(waits, Array(6).fill(15000));
 });
 
 test("a different workflow attempt cannot complete the original wait", async () => {
@@ -105,6 +108,8 @@ function coreFixture() {
 test("full UI reuse verifies first-pass WebKit and pack execution and retained WebKit reports", async () => {
   const f = coreFixture();
   assert.equal(await f.resolve(), f.evidence.url);
+  f.evidence.run.run_attempt = 2;
+  assert.equal(await f.resolve(), f.evidence.url);
   for (const [index, job] of f.evidence.jobs.entries()) {
     for (let step = 0; step < job.steps.length; step++) {
       const invalid = coreFixture();
@@ -116,7 +121,8 @@ test("full UI reuse verifies first-pass WebKit and pack execution and retained W
     await assert.rejects(missing.resolve(), undefined, job.name);
   }
   for (const invalidate of [
-    f => { f.evidence.run.run_attempt = 2; },
+    f => { f.evidence.jobs[1].run_attempt = 2; },
+    f => { f.evidence.jobs[3].run_attempt = 2; },
     f => { f.evidence.jobs[0].steps[0].name = `Verified desktop UI for PR 10 at ${candidate}`; },
     f => { f.page.total_count = 0; f.page.artifacts = []; },
     f => { f.page.artifacts[0].expired = true; },
@@ -125,5 +131,96 @@ test("full UI reuse verifies first-pass WebKit and pack execution and retained W
     const invalid = coreFixture();
     invalidate(invalid);
     await assert.rejects(invalid.resolve());
+  }
+});
+
+test("Firefox accepts intact first-pass producers across unrelated retries", async () => {
+  const { evidence } = coreFixture();
+  evidence.run.run_attempt = 2;
+  const job = { name: "Firefox portable UI", run_attempt: 1, conclusion: "success",
+    steps: ["Run validated portable Firefox core", "Validate complete Firefox evidence", "Upload Firefox evidence"]
+      .map(name => ({ name, conclusion: "success" })) };
+  evidence.jobs.push(job);
+  const artifact = { name: "portable-ui-linux-firefox-1", expired: false };
+  const read = async () => ({ total_count: 1, artifacts: [artifact] });
+  assert.equal(await firefoxEvidence(evidence, read), evidence.url);
+  artifact.expired = true;
+  await assert.rejects(firefoxEvidence(evidence, read));
+  artifact.expired = false;
+  job.run_attempt = 2;
+  await assert.rejects(firefoxEvidence(evidence, read));
+  job.run_attempt = 1;
+  job.steps.pop();
+  await assert.rejects(firefoxEvidence(evidence, read));
+});
+
+function linuxFixture() {
+  const { evidence } = coreFixture();
+  evidence.run.head_sha = head;
+  const complete = (name, ...steps) => ({ name, run_attempt: 1, conclusion: "success",
+    steps: steps.map(name => ({ name, conclusion: "success" })) });
+  for (let shard = 1; shard <= 4; shard++) {
+    evidence.jobs.push(complete(`linux / Full UI regression (ubuntu-24.04, shard ${shard}/4)`,
+      "Run UI E2E", "Validate portable evidence from this full-suite shard", "Upload portable shard evidence",
+      "Upload Linux coverage parts", "Upload UI evidence"));
+  }
+  evidence.jobs.push(complete("Chromium portable evidence", "Validate every OS and the complete portable inventory"),
+    complete("Full Linux UI regression", "Validate and collect all coverage parts", "Validate unit coverage provenance and restore line map",
+      "Merge browser coverage", "Preserve candidate browser line coverage", "Upload browser coverage"),
+    complete("Merged UI reports", "Render each OS report from its raw blobs", "Preserve merged UI reports"));
+  evidence.jobs.find(job => job.name === "Full Linux UI regression").steps.push({
+    name: "Candidate browser LCOV artifact 18 at " + "f".repeat(64), conclusion: "success" });
+  evidence.jobs.find(job => job.name === "Merged UI reports").steps.push({
+    name: "Candidate merged UI artifact 17 at " + "f".repeat(64), conclusion: "success" });
+  const names = ["merged-ui-1", `browser-lcov-${candidate}-42-1`];
+  const artifacts = names.map((name, index) => ({ name, id: index + 17, size_in_bytes: 512,
+    workflow_run: { id: 42, head_sha: head }, digest: "sha256:" + "f".repeat(64), expired: false }));
+  const read = async path => {
+    const rows = artifacts.filter(item => path === `actions/runs/42/artifacts?name=${item.name}`);
+    return { total_count: rows.length, artifacts: rows };
+  };
+  return { evidence, artifacts, run: () => linuxEvidence(evidence, read) };
+}
+
+test("Linux reuse binds every successful shard and collector to attempt-one coverage and merged reports", async () => {
+  const f = linuxFixture();
+  assert.deepEqual(await f.run(), { coverage: f.artifacts[1], reportUrl: `https://github.com/${repo}/actions/runs/42/artifacts/17` });
+  for (const job of f.evidence.jobs.filter(job => /linux \/|Full Linux|Merged UI|Chromium portable|Playwright UI/.test(job.name))) {
+    job.run_attempt = 2;
+    await assert.rejects(f.run(), undefined, job.name);
+    job.run_attempt = 1;
+    for (const step of job.steps) {
+      step.conclusion = "skipped";
+      await assert.rejects(f.run(), undefined, step.name);
+      step.conclusion = "success";
+    }
+  }
+  for (const index of [0, 1]) {
+    for (const invalid of [{ expired: true }, { id: 0 }, { id: 64 }, { digest: "sha256:" + "e".repeat(64) }, { digest: "" }, { size_in_bytes: 0 },
+      { name: "unrelated" }, { workflow_run: { id: 41, head_sha: head } }, { workflow_run: { id: 42, head_sha: before } }]) {
+      const changed = linuxFixture();
+      Object.assign(changed.artifacts[index], invalid);
+      await assert.rejects(changed.run());
+    }
+  }
+  f.evidence.run.run_attempt = 2;
+  await assert.rejects(f.run());
+});
+
+// The archive reader only runs on the Ubuntu push scope runner.
+test("coverage transfer rejects changed archive bytes, paths, payloads and invalid LCOV totals", { skip: process.platform === "win32" }, () => {
+  const lcov = "TN:browser\nSF:src/lib/case.ts\nDA:12,1\nLF:1\nLH:1\nend_of_record\n";
+  const archive = (name, contents, extra = "") => execFileSync("python3", ["-c",
+    "import io, sys, zipfile; b=io.BytesIO(); z=zipfile.ZipFile(b,'w'); z.writestr(sys.argv[1],sys.argv[2]); " +
+    "sys.argv[3] and z.writestr(sys.argv[3],'extra'); z.close(); sys.stdout.buffer.write(b.getvalue())", name, contents, extra]);
+  const proof = bytes => ({ size_in_bytes: bytes.length, digest: "sha256:" + createHash("sha256").update(bytes).digest("hex") });
+  const valid = archive("e2e.lcov", lcov);
+  assert.equal(verifiedBrowserCoverage(proof(valid), valid), lcov);
+  assert.throws(() => verifiedBrowserCoverage({ ...proof(valid), digest: "sha256:" + "0".repeat(64) }, valid));
+  assert.throws(() => verifiedBrowserCoverage({ ...proof(valid), size_in_bytes: valid.length + 1 }, valid));
+  for (const bytes of [archive("../e2e.lcov", lcov), archive("e2e.lcov", lcov, "other"), archive("e2e.lcov", ""),
+    archive("e2e.lcov", lcov.replace("src/lib", "src/..")), archive("e2e.lcov", lcov.replace("LH:1", "LH:0")),
+    archive("e2e.lcov", lcov.replace("DA:12,1", "DA:12,bad")), archive("e2e.lcov", lcov + "junk")]) {
+    assert.throws(() => verifiedBrowserCoverage(proof(bytes), bytes));
   }
 });

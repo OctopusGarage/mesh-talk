@@ -3,7 +3,7 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { isProseChange, parseRawDiff } from "./docs-scope.mjs";
 
-// Keep an independent main run for changes outside the renderer and ordinary
+// Keep an independent main run for changes outside the excluded desktop Host, renderer and ordinary
 // prose. In particular, first-pass Rust acceptance has diverged on identical trees.
 export function eligibleMacosInputs(before, after, cwd = process.cwd()) {
   if (![before, after].every(sha => typeof sha === "string" && /^[a-f0-9]{40}$/u.test(sha))) return false;
@@ -16,10 +16,19 @@ export function eligibleMacosInputs(before, after, cwd = process.cwd()) {
 
 export function eligibleMacosDiff(raw) {
   const records = parseRawDiff(raw);
+  const unrelatedWorkflowFiles = new Set([
+    ".github/workflows/pages.yml", ".github/workflows/e2e-ui.yml",
+    "scripts/diagnostics/ui-shard-orchestration.test.mjs",
+  ]);
   return records.length > 0 && records.every(record => isProseChange(record) || (
     record.newMode === "100644" &&
     ((record.status === "M" && record.oldMode === "100644") || (record.status === "A" && record.oldMode === "000000")) &&
-    /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(record.path) &&
+    ((record.status === "M" && unrelatedWorkflowFiles.has(record.path)) ||
+    /^frontend\/e2e\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.ts$/u.test(record.path) ||
+    /^frontend\/src\/locales\/[A-Za-z0-9_-]+\.json$/u.test(record.path) ||
+    /^site\/(?:architecture\/[A-Za-z0-9_-]+\.(?:html|json|css)|locales\/[A-Za-z0-9_-]+\.json|[A-Za-z0-9_-]+\.(?:html|css|js))$/u.test(record.path) ||
+    /^src-tauri\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.rs$/u.test(record.path) ||
+    /^frontend\/src\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.(?:css|tsx?)$/u.test(record.path)) &&
     !/[\r\n]/u.test(record.path)
   ));
 }

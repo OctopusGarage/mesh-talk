@@ -319,7 +319,7 @@
     "noneSelectedDesc": "Escolha um contato ou canal para começar a conversar.",
     "unlockingTitle": "Desbloqueando seus dados criptografados…",
     "unlockingDesc": "Descriptografando chaves e iniciando a descoberta de participantes.",
-    "startFailedTitle": "Não foi possível iniciar o Mesh-Talk",
+    "startFailedTitle": "Não foi possível iniciar o {{appName}}",
     "startFailedDesc": "O nó local não ficou pronto. Abra os registros para ver os detalhes e reinicie o aplicativo após resolver o problema.",
     "channel": "canal",
     "members_one": "{{count}} membro",
@@ -582,7 +582,7 @@
     "language": "Idioma",
     "languageDesc": "Escolha o idioma da interface.",
     "launchAtLogin": "Abrir ao iniciar a sessão",
-    "launchAtLoginDesc": "Iniciar o Mesh-Talk em segundo plano ao entrar no sistema.",
+    "launchAtLoginDesc": "Iniciar o {{appName}} em segundo plano ao entrar no sistema.",
     "closeToTray": "Fechar para a bandeja do sistema",
     "closeToTrayDesc": "Ao fechar a janela, o aplicativo fica oculto na bandeja do sistema em vez de encerrar.",
     "notifications": "Notificações",
@@ -680,7 +680,7 @@
     "clearThirtySeconds": "Após 30 segundos",
     "clearOneMinute": "Após 1 minuto",
     "lockNow": "Bloquear agora",
-    "lockedTitle": "O Mesh-Talk está bloqueado",
+    "lockedTitle": "O {{appName}} está bloqueado",
     "lockedDescription": "As mensagens continuam disponíveis após o desbloqueio. A entrega em segundo plano continua.",
     "unlock": "Desbloquear",
     "useTouchId": "Usar Touch ID ou senha do Mac",
@@ -996,6 +996,9 @@
     "documentsError": "Não foi possível sincronizar dados adicionais da conta. Mantenha os dois aplicativos abertos e tente novamente."
   },
   "call": {
+    "historyOutgoing": "Efetuada",
+    "historyIncoming": "Recebida",
+    "historyInterrupted": "Interrompida",
     "start": "Iniciar chamada",
     "offlineHint": "Não é possível ligar. O contato está offline",
     "incoming": "Chamada recebida",
@@ -1268,6 +1271,7 @@
     "title": "Sobre",
     "description": "Versão do aplicativo e links do projeto.",
     "tagline": "Mensagens criptografadas de ponto a ponto na sua rede local.",
+    "versionUnavailable": "Versão indisponível",
     "version": "Versão {{version}}",
     "sourceRepo": "Repositório do código-fonte",
     "license": "Licenças e avisos",
@@ -1307,14 +1311,14 @@
       "updateAndRestart": "Atualizar e reiniciar",
       "restartToUpdate": "Reiniciar para atualizar",
       "installing": "Instalando atualização…",
-      "restarting": "Reiniciando o Mesh-Talk…",
-      "automaticHelp": "O Mesh-Talk instalará a atualização e reiniciará. O sistema pode solicitar permissão.",
+      "restarting": "Reiniciando o {{appName}}…",
+      "automaticHelp": "O {{appName}} instalará a atualização e reiniciará. O sistema pode solicitar permissão.",
       "readyToRestart": "A atualização foi verificada. Reinicie quando estiver pronto.",
       "downloadManually": "Baixar manualmente",
       "finishCall": "Encerre a chamada atual antes de atualizar.",
       "finishTransfers": "Conclua as transferências de arquivos atuais antes de atualizar.",
       "saveDraftsFailed": "Não foi possível salvar seus rascunhos. Tente novamente antes de reiniciar.",
-      "automaticWindowsHelp": "O instalador do Windows fechará o Mesh-Talk e o reiniciará após a atualização. Se cancelar a instalação, abra o Mesh-Talk novamente para tentar de novo."
+      "automaticWindowsHelp": "O instalador do Windows fechará o {{appName}} e o reiniciará após a atualização. Se cancelar a instalação, abra o {{appName}} novamente para tentar de novo."
     }
   },
   "offlineConnect": {

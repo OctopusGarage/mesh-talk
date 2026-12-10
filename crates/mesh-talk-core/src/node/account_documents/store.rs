@@ -22,7 +22,7 @@ const MAX_OWNED_BLOBS: usize = MAX_ORDINARY_KEYS
     + MAX_REFERENCE_KEYS
     + MAX_GROUP_CONTROL_KEYS
     + MAX_GROUP_OPERATION_KEYS
-    + 2 * MAX_PRESENTATION_KEYS;
+    + 3 * MAX_PRESENTATION_KEYS;
 // Include key.salt and one replacement/partial blob interrupted before cleanup.
 const MAX_MEDIA_ENTRIES: usize = MAX_OWNED_BLOBS + 2;
 const MAX_LIVE: u64 = 128 * 1024 * 1024;
@@ -185,6 +185,7 @@ pub(in crate::node) struct AccountDocumentStore {
     file: EncryptedRecordLog<Vec<u8>>,
     media: MediaStore,
     current: BTreeMap<AccountDocumentKey, AccountDocumentMeta>,
+    pub(in crate::node) call_accounts: BTreeSet<String>,
     pub(super) personal_pending: BTreeSet<DocumentConversation>,
     pub(super) personal_floors:
         BTreeMap<DocumentConversation, (AccountDocumentMeta, super::personal::PersonalControl)>,
@@ -195,11 +196,11 @@ pub(in crate::node) struct AccountDocumentStore {
     account: [u8; 32],
     records: usize,
     journal_bytes: usize,
-    counts: [usize; 12],
+    counts: [usize; super::DOMAIN_COUNT],
     live_bytes: u64,
     operation_keys: usize,
     operation_bytes: u64,
-    digest_xor: [[u8; 32]; 12],
+    digest_xor: [[u8; 32]; super::DOMAIN_COUNT],
     incomplete: BTreeSet<AccountDocumentKey>,
     local_receipts: BTreeMap<AccountDocumentKey, RetainedPublicationReceipt>,
     // Bounded by current inventory keys; never exported in document metadata.
@@ -338,6 +339,7 @@ impl AccountDocumentStore {
             file,
             media,
             current: BTreeMap::new(),
+            call_accounts: BTreeSet::new(),
             personal: BTreeMap::new(),
             personal_pending: BTreeSet::new(),
             personal_floors: BTreeMap::new(),
@@ -346,11 +348,11 @@ impl AccountDocumentStore {
             account: *account,
             records: rows.len(),
             journal_bytes,
-            counts: [0; 12],
+            counts: [0; super::DOMAIN_COUNT],
             live_bytes: 0,
             operation_keys: 0,
             operation_bytes: 0,
-            digest_xor: [[0; 32]; 12],
+            digest_xor: [[0; 32]; super::DOMAIN_COUNT],
             incomplete: BTreeSet::new(),
             local_receipts: BTreeMap::new(),
             inventory_source_floors: BTreeSet::new(),
@@ -600,6 +602,30 @@ impl AccountDocumentStore {
         }
         Ok(out)
     }
+    pub(super) fn recent_calls(
+        &self,
+        peer: &str,
+        limit: usize,
+        since: u64,
+    ) -> Result<Vec<AccountDocument>, LogError> {
+        let floor = self
+            .personal_floors
+            .get(&DocumentConversation::Account(peer.into()))
+            .map(|(meta, _)| hex::encode(meta.content_hash));
+        let bound = |started_ms| AccountDocumentKey::CallHistory {
+            peer_account: peer.into(),
+            floor: floor.clone(),
+            started_ms,
+            call_id: String::new(),
+        };
+        self.current
+            .range(bound(since)..bound(u64::MAX))
+            .rev()
+            .filter(|(_, meta)| !meta.tombstone)
+            .take(limit)
+            .filter_map(|(key, _)| self.get(key).transpose())
+            .collect()
+    }
     pub(super) fn list(
         &self,
         domain: AccountDocumentDomain,
@@ -831,6 +857,10 @@ impl AccountDocumentStore {
         receipt: Option<LocalPublicationReceipt>,
         source_authenticated: bool,
     ) {
+        if let AccountDocumentKey::CallHistory { peer_account, .. } = &meta.key {
+            self.call_accounts.insert(peer_account.clone());
+        }
+
         if let Some(old) = self.current.get(&meta.key) {
             let row_len = self.local_receipts.get(&meta.key).map_or_else(
                 || {
@@ -1339,6 +1369,12 @@ impl AccountDocumentStore {
         receipt: Option<LocalPublicationReceipt>,
     ) -> Result<bool, LogError> {
         self.validate(&meta)?;
+        if matches!(meta.key, AccountDocumentKey::CallHistory { .. })
+            && !meta.tombstone
+            && !CallSummary::valid_payload(payload)
+        {
+            return Err(corrupt());
+        }
         if matches!(meta.key, AccountDocumentKey::ConversationPersonal { .. })
             && self.current.get(&meta.key).is_some_and(|old| old != &meta)
         {
@@ -1585,7 +1621,8 @@ impl AccountDocumentStore {
             AccountDocumentKey::GroupControl { .. }
                 | AccountDocumentKey::ConversationPersonal { .. }
         );
-        let count = if presentation {
+        let call = matches!(meta.key, AccountDocumentKey::CallHistory { .. });
+        let count = if presentation || call {
             self.counts[meta.key.domain() as usize]
         } else if operation {
             self.operation_keys
@@ -1606,10 +1643,11 @@ impl AccountDocumentStore {
                 - self.counts[AccountDocumentDomain::GroupControl as usize]
                 - self.counts[AccountDocumentDomain::PublicProfile as usize]
                 - self.counts[AccountDocumentDomain::GroupActivity as usize]
+                - self.counts[AccountDocumentDomain::CallHistory as usize]
         };
         if !self.current.contains_key(&meta.key)
             && count
-                >= if presentation {
+                >= if presentation || call {
                     MAX_PRESENTATION_KEYS
                 } else if operation {
                     MAX_GROUP_OPERATION_KEYS
@@ -2542,7 +2580,7 @@ mod tests {
                 + MAX_REFERENCE_KEYS
                 + MAX_GROUP_CONTROL_KEYS
                 + MAX_GROUP_OPERATION_KEYS
-                + 2 * MAX_PRESENTATION_KEYS
+                + 3 * MAX_PRESENTATION_KEYS
         );
     }
 

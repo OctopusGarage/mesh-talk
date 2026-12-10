@@ -1,5 +1,5 @@
 import { nativeAppearance } from "@/lib/appearancePersistence";
-import { initializeAppBrand } from "@/lib/appIconTheme";
+import { initializeAppBrand, useAppDisplayName } from "@/lib/appIconTheme";
 import { startNativeWindowVisibility } from "@/lib/nativeWindowVisibility";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Loader2, LockKeyhole } from "lucide-react";
@@ -28,8 +28,43 @@ const ChatApp = lazy(() =>
   })),
 );
 
+const AboutDialog = lazy(() =>
+  import("@/features/chat/AboutDialog").then(({ AboutDialog }) => ({
+    default: AboutDialog,
+  })),
+);
+
+// The signed-in sidebar owns menu navigation while chat is mounted.
+function EntryScreenAbout() {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const listener = listen<string>("tray-navigate", ({ payload }) => {
+      if (
+        active &&
+        ["about", "help", "settings", "diagnostics"].includes(payload)
+      )
+        setOpen(payload === "about");
+    });
+    void listener.catch(() => {});
+    return () => {
+      active = false;
+      void listener.then((stop) => stop()).catch(() => {});
+    };
+  }, []);
+  return open ? (
+    <Suspense fallback={null}>
+      <AboutDialog open onOpenChange={setOpen} hideTrigger />
+    </Suspense>
+  ) : null;
+}
+
 export default function App() {
   useEffect(initializeAppBrand, []);
+  const displayName = useAppDisplayName();
+  useEffect(() => {
+    document.title = displayName;
+  }, [displayName]);
   const { t } = useTranslation();
   const user = useAuth((s) => s.user);
   const owner = user?.id ?? null;
@@ -309,6 +344,7 @@ export default function App() {
       )}
       {/* Custom min/max/close for the frameless window (Windows/Linux); null on macOS/web. */}
       <WindowControls />
+      {(!user || locked) && <EntryScreenAbout />}
       {owner && !locked && (
         <SensitiveVerificationDialog
           key={`${owner}:${generation}`}
@@ -343,6 +379,7 @@ export default function App() {
 }
 
 function LockScreen() {
+  const displayName = useAppDisplayName();
   const { t } = useTranslation();
   const [password, setPassword] = useState("");
   const attemptedMacAuth = useRef(false);
@@ -377,7 +414,9 @@ function LockScreen() {
           className="h-7 w-7 text-muted-foreground"
           aria-hidden="true"
         />
-        <h1 className="text-xl font-semibold">{t("settings.lockedTitle")}</h1>
+        <h1 className="text-xl font-semibold">
+          {t("settings.lockedTitle", { appName: displayName })}
+        </h1>
         <p className="text-sm text-muted-foreground">
           {t("settings.lockedDescription")}
         </p>

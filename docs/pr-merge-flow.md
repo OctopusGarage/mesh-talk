@@ -3,12 +3,12 @@
 1. Branch from an up-to-date `origin/main`. Run the affected tests and open the PR with `./scripts/create-pr.sh -- <gh pr create options>`. Record what you tested and which checks still need CI.
 2. Wait for review and the protected checks on the current candidate. If the base advances, update the branch or let the configured merge queue test the new combination. A previous head's green checks do not authorize a merge.
 3. Inspect the first failing job. Fix a source or fixture defect on the PR. For a confirmed infrastructure failure, rerun the affected jobs and inspect their new results. Squash merge after the current candidate satisfies protection.
-4. Follow the push workflows for the resulting main SHA. Open the UI scope job summary to see whether desktop Chromium ran again or refers to a verified PR run. The linked run owns its validated desktop report. Linux coverage, Health and the main UI gate stay fresh. See the per-workflow rules below.
+4. Follow the push workflows for the resulting main SHA. Inspect the job summaries to identify each accepted PR result and any lane that executed again. Coverage is published against the main commit. See the per-workflow rules below.
 5. For Stable, wait for all required main evidence on the intended commit and follow the [release procedure](updates.md). The PR result alone cannot authorize publication.
 
 ## Desktop Chromium reuse
 
-A same-repository PR can supply its 16 macOS and four Windows Chromium shards after a single squash merge. The verifier checks the PR number, latest successful UI workflow, full-candidate checkout, ordered base and head parents, identical Git tree, and retained Chromium report. If the latest PR workflow is still finishing, the verifier checks the same run and attempt up to three more times at 15-second intervals. A replacement or unsuccessful run selects fresh desktop tests. Evidence expires after 24 hours. Missing, ambiguous or unavailable evidence selects fresh tests. PRs, merge groups, scheduled runs and manual runs continue through normal scope selection.
+A same-repository PR can supply its 16 macOS and four Windows Chromium shards after a single squash merge. The verifier checks the PR number, latest successful UI workflow, full-candidate checkout, ordered base and head parents, identical Git tree, and retained Chromium report. If the latest PR workflow is still finishing, the verifier checks the same run and attempt up to six more times at 15-second intervals. A replacement or unsuccessful run selects fresh desktop tests. Evidence expires after 24 hours. Missing, ambiguous or unavailable evidence selects fresh tests. PRs, merge groups, scheduled runs and manual runs continue through normal scope selection.
 
 The repository Actions variable `DESKTOP_UI_REUSE` controls rollout. Its default records eligibility while running both sets. Compare the linked PR report with the fresh main results before setting it to `enabled`. Set it to `off` to force fresh execution without a lookup. Investigate any divergent result before enabling or expanding reuse. A manual UI dispatch runs fresh tests for diagnosis. Release eligibility remains tied to the main push workflow.
 
@@ -26,21 +26,36 @@ PR run. Main never downloads or runs a PR executable through this mechanism.
 
 | Main workflow | Eligible PR evidence | Fresh main work |
 | --- | --- | --- |
-| CI | macOS remaining-workspace results for eligible renderer/prose changes, accepted by the main collector | Linux and Windows workspace execution and coverage, native macOS Host coverage |
-| Backend E2E | Windows and Intel macOS backend processes and large-folder tests | Native UI on all three platforms |
-| UI E2E | Desktop Chromium under its existing switch. An additional full UI receipt plus the retained WebKit report can cover WebKit and the optional-pack check | Firefox, Linux shards and merged coverage, Health and the final main gate |
-| Sanitizers | Audit only | Build and execute the instrumented archive and all eight partitions |
+| CI | Linux default and ignored partitions, and Windows workspace partitions, when their complete report sets can be published for the main SHA. macOS remaining partitions use the additional input rule below. | Linux headless node build and idle measurements, instrumented macOS Host; fresh platform tests when verification or coverage import fails |
+| Backend E2E | Windows and Intel macOS backend processes; each first-pass native UI platform with a retained report from its actual producer | Each platform missing its own acceptable evidence; scheduled/manual relay recovery |
+| UI E2E | Desktop Chromium, Firefox and WebKit; four Linux Chromium shards with validated LCOV and merged HTML; Windows and Intel macOS Health diagnostics with their retained reports | Linux Health and source/supply-chain checks, main coverage publication and final UI gate |
+| Sanitizers | First-pass complete ASan union and all eight instrumented shards for changes outside the instrumented inputs described below | Relevant core, protocol, Cargo or instrumentation changes, unknown paths, scheduled and manual runs |
 | Mutation Testing | None | The pinned runner contract. Deep mutation samples run on schedule or dispatch |
 | CodeQL, Gitleaks, Scorecard | None | Publish main security analysis, scan pushed history, or assess repository state respectively |
 
 macOS remaining-workspace reuse additionally requires the entire push diff to
 contain only eligible ordinary prose or additions/edits to regular TypeScript,
-TSX and CSS files under `frontend/src`. Rust, workflow, dependency, toolchain,
+TSX and CSS files under `frontend/src`, Playwright TypeScript under `frontend/e2e`, renderer locale JSON, public site pages and their styles, scripts, diagrams and translations, desktop Host Rust files under `src-tauri/src`, or regular-file edits to the Pages workflow, UI E2E workflow or its shard-orchestration test. Shared Rust, other workflow, dependency, toolchain,
 deletion and mixed changes retain fresh macOS execution. A first-pass PR
 previously passed on the same tree as an independently failing main macOS
 shard. Exact-tree checks establish source identity; they cannot establish that
 two hosted images, runtime schedules or toolchain binaries were identical.
 Purely scoped PRs that did not execute the full suite cannot supply its receipt.
+
+A change to a verification workflow, one of its called workflows, a shared local Action
+or a CI helper selects fresh work for the affected workflow. Incomplete change
+lists also select fresh work. The first merge of new verification code exercises
+its fresh path. Measure reuse on a subsequent eligible merge.
+
+Rust coverage imports use immutable artifacts from the successful PR jobs,
+check the archive and coverage digests, and read only the receipt and LCOV
+data. Each platform falls back independently if its reports cannot be validated
+and published to Codecov for the main commit. With verified Linux coverage, main builds only the headless node from the locked workspace for its idle measurement. Frontend installation, Tauri dependencies and the full workspace build run on the fresh path. Linux browser reuse stages its
+verified LCOV before skipping the four shards. The original PR owns the HTML
+report. Main links that report and publishes coverage for the main SHA. Security
+analysis, deployment and release authorization retain their main workflows.
+
+A retry elsewhere in the PR UI workflow is acceptable only if the final gate verifies the candidate and each reused portable producer and its required collector succeeded on attempt one. Firefox additionally requires its executed suite, report validation, upload and a live report artifact. Missing evidence runs the corresponding lane on main.
 
 Site deployment is path-triggered and publishes the main site. Dependency
 Review and AI Eval have their own PR or manual triggers; they add no ordinary
@@ -49,11 +64,13 @@ for an unsuccessful upstream run.
 
 `MAIN_CI_REUSE` defaults to enabled for the new result paths. Set it to
 `observe` for a fresh comparison or `off` to force fresh execution.
-Additional UI reuse also requires enabled desktop reuse. Direct pushes without
+Browser reuse additionally requires enabled desktop reuse. Portable Health follows `MAIN_CI_REUSE`. Direct pushes without
 verified PR provenance and merge groups retain fresh execution. PR checks,
 release builds and tag authorization remain under their existing owners.
 
 ## ASan reuse pilot
+
+Main may accept first-pass ASan results for frontend, site, desktop Host source and resources, prose and explicitly isolated workflow changes. The verifier checks every actual instrumentation control, partition and report plus the union. Scheduled and manual runs execute the complete cohort.
 
 The weekly sanitizer workflow samples the five most recent main push sanitizer
 runs; supply explicit merge SHAs to inspect other runs locally:
@@ -72,7 +89,7 @@ workflows on that commit, including reruns. A pending workflow leaves the
 metric unknown. This retrospective estimate does not model changed queue
 contention. Expired or unavailable evidence yields an unverified observation.
 PR metadata and artifact names alone cannot certify identical host or compiler
-binaries across runs. Main continues to execute the full sanitizer acceptance.
+binaries across runs. The audit counts only independently executed main runs as comparisons.
 
 ## macOS archive reuse audit
 

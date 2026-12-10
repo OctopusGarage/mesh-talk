@@ -78,6 +78,16 @@ watchdogs independent; successful assertions can still leave an unsuccessful job
 when post-actions exceed its envelope. Inspect the timed-out phase and its
 measurements before changing a deadline.
 
+For portable macOS Health checks, keep the required check name on
+`macos-26-intel` and run that cohort on the matching Intel label. Recent ARM
+Health pins (`macos-26`, then `macos-latest`) queued with no runner for ~30
+minutes, abandoned, and cascaded into required UI aggregators even while Intel
+WebKit shards were available. Prefer Intel for this portable Health job; keep
+ARM capacity for native Host/archive work. If Homebrew on Intel starts building
+`librsvg` from source and exhausts the Health budget, record that evidence and
+switch only when an ARM runner is actually obtainable. Do not widen the timeout
+or omit the packaging regression to hide toolchain compilation.
+
 Answer four questions in the change when they are material:
 
 - What requirement needs new evidence, and why is existing evidence insufficient?

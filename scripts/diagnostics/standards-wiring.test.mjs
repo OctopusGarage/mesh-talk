@@ -156,7 +156,7 @@ test("Health Linux owns full-source standards after dependencies", () => {
   assert.ok(gate, "full-source standards must have one canonical Health gate");
   assert.match(
     gate,
-    /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(runner\.os == 'Linux'\) \}\}/u,
+    /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && \(runner\.os == 'Linux'\) \}\}/u,
   );
   assert.match(
     gate,

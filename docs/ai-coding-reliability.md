@@ -2435,6 +2435,12 @@ Shared audit helpers must make teardown explicit when a later assertion still
 needs the open menu; preserve default cleanup for other callers. The
 [focus owner](module-boundaries.md#dialog-focus-ownership) retains real keyboard
 navigation and activation controls in both themes.
+For dialogs with an independently scrolling body, keep the frame outside the scroll
+chain. When a shortcut expands a section, reveal it inside the body after layout.
+Check that its controls and the dialog close button are simultaneously reachable.
+The [marketplace regression](../frontend/e2e/packs-empty.spec.ts) exercises both
+appearance shortcuts and closes the dialog at narrow width.
+
 Visibility during an exit animation does not certify an open popup. Check the
 semantic open state and complete the new action; observing the transient shell
 alone can accept an already dismissed interaction. Retire live call controls and players
@@ -2533,8 +2539,17 @@ reader input even when the application owner rejects it. A delayed scrolling-sto
 callback must preserve the last reader-owned anchor instead of sampling shifted
 geometry. Layout restoration must retire the preceding gesture window, so its
 own delayed scroll events cannot become fresh reader intent. Pending new input
-still takes priority. The viewport regressions exercise stop and insertion
-corrections inside the old gesture window. A virtualized predecessor can mount
+still takes priority. At scroll stop, use the wheel-direction guard only while
+the anchor retains the same virtual item index; when older history changes that
+index, restore the exact reader offset despite the last wheel direction. Also
+limit that guard to the active interaction window: a later layout correction at
+the same index must not inherit stale wheel direction. The
+`restores the reading anchor after layout changes outlive the last wheel gesture`
+regression covers that boundary. This distinguishes a geometry correction from
+new rows inserted ahead of the reader. The viewport regressions exercise both
+stop directions and shifted virtual indices, alongside insertion corrections
+inside the old gesture window. A
+virtualized predecessor can mount
 after scrolling stops; image load capture must restore the existing position and
 select the current first visible row before decode, even after an earlier stop
 capture. The late-predecessor regression rejects anchoring a later row while the

@@ -993,7 +993,7 @@
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
       "node": ["scripts/diagnostics/macos-icon-package.test.mjs"],
-      "escalation": ["Run the real Dock plug-in host test, then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."]
+      "escalation": ["Run the real Dock plug-in host test including repeated same-preset redraws. After clearing an imported theme, inspect the same visible Launchpad item before restarting Dock. Then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."]
     },
     {
       "id": "desktop-settings",
@@ -1159,7 +1159,7 @@
         }
       ],
       "escalation": [
-        "On macOS run the native-window-reopen-eval example with an isolated absolute data root and --hidden. Verify physical packaged Dock and tray Open/click restoration after close-to-tray and minimization, repeated activation, locked entry and hidden autostart. Mock runtime tests do not establish native visibility or focus.",
+        "On macOS run the native-window-reopen-eval example with an isolated absolute data root and --hidden. Click About in the packaged macOS application menu and verify that the shared About page displays the logical build version. Verify physical packaged Dock and tray Open/click restoration after close-to-tray and minimization, repeated activation, locked entry and hidden autostart. Mock runtime tests do not establish native visibility or focus.",
         "Verify registered main-window presentation IPC, queued hide/ack/fallback ordering and hidden launch. Preserve X11 placement and geometry; require actual packaged first-visible-frame evidence plus browser image/library readiness and unchanged visuals."
       ],
       "capability": {

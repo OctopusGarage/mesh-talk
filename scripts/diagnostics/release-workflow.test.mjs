@@ -49,6 +49,13 @@ test("Linux installer compression precedes both release roles and uses Tauri RPM
   assert.deepEqual(config.bundle.linux.rpm.compression, { type: "xz", level: 6 });
 });
 
+test("native release builds reuse the existing frontend npm download cache", () => {
+  const build = workflow.split("  build-release:\n")[1].split("  verify-release:\n")[0];
+  const setupNode = build.split("      - name: Setup Node.js\n")[1].split("      - name:")[0];
+  assert.match(setupNode, /cache: npm/u);
+  assert.match(setupNode, /cache-dependency-path: frontend\/package-lock\.json/u);
+});
+
 test("manual packages exclude updater payloads while the signed manifest binds standalone roles", { skip: process.platform === "win32" }, () => {
   for (const [target, platform, extensions] of [
     ["aarch64-apple-darwin", "macos_arm64", ["dmg"]],
