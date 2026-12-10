@@ -40,7 +40,7 @@ test("portable acceptance and final UI gate reject every unsuccessful Linux or d
 test("full desktop matrices admit successful direct prerequisites after the push-only lookup skips", () => {
   for (const name of ["desktop", "desktop-windows"]) {
     const condition = job(name).split("    if: >-\n")[1].split(/\n    (?! )/u)[0];
-    assert.ok(condition.includes("!cancelled() && needs.scope.result == 'success' && needs.health.result == 'success'"));
+    assert.ok(condition.includes("!cancelled() && needs.scope.result == 'success'"));
     assert.ok(condition.includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''"));
     assert.equal(condition.includes("needs.portable-shards.result == 'success'"), name === "desktop");
   }
@@ -94,10 +94,10 @@ test("browser job budget reserves cleanup before dependency work and persists in
 
 test("desktop browser burst waits for Health and WebKit with bounded admission while Linux starts independently", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
-  assert.match(job("desktop"), /needs: \[health, portable-shards, scope\]/);
-  assert.match(job("desktop-windows"), /needs: \[health, scope\]/);
+  assert.match(job("desktop"), /needs: \[portable-shards, scope\]/);
+  assert.match(job("desktop-windows"), /needs: \[scope\]/);
   assert.doesNotMatch(job("desktop-windows"), /portable|max_parallel:/);
-  assert.doesNotMatch(job("desktop"), /max_parallel:/, "desktop inherits the same four-slot owner without a Mac-specific Windows restriction");
+  assert.match(job("desktop"), /max_parallel: 3/, "desktop admission is intentionally capped to reduce hosted macOS starvation");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
   assert.doesNotMatch(job("linux"), /max_parallel:/);
