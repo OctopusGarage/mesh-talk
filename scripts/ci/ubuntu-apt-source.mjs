@@ -6,6 +6,7 @@ import {
   open,
   rename,
   unlink,
+  writeFile,
 } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -42,6 +43,96 @@ function archiveUri(uri) {
   throw new Error(
     `Unsupported ${parsed.hostname === "azure.archive.ubuntu.com" ? "Azure " : "Ubuntu "}APT URI`,
   );
+}
+
+const ubuntuArchiveUris = new Set([
+  "https://mirrors.ocf.berkeley.edu/ubuntu",
+  "https://mirrors.ocf.berkeley.edu/ubuntu/",
+  "https://mirrors.ocf.berkeley.edu/ubuntu-ports",
+  "https://mirrors.ocf.berkeley.edu/ubuntu-ports/",
+  "http://azure.archive.ubuntu.com/ubuntu",
+  "http://azure.archive.ubuntu.com/ubuntu/",
+  "https://azure.archive.ubuntu.com/ubuntu",
+  "https://azure.archive.ubuntu.com/ubuntu/",
+  "http://us-east-2.ec2.archive.ubuntu.com/ubuntu",
+  "http://us-east-2.ec2.archive.ubuntu.com/ubuntu/",
+  "https://us-east-2.ec2.archive.ubuntu.com/ubuntu",
+  "https://us-east-2.ec2.archive.ubuntu.com/ubuntu/",
+  "http://archive.ubuntu.com/ubuntu",
+  "http://archive.ubuntu.com/ubuntu/",
+  "https://archive.ubuntu.com/ubuntu",
+  "https://archive.ubuntu.com/ubuntu/",
+  "http://security.ubuntu.com/ubuntu",
+  "http://security.ubuntu.com/ubuntu/",
+  "https://security.ubuntu.com/ubuntu",
+  "https://security.ubuntu.com/ubuntu/",
+  "http://ports.ubuntu.com/ubuntu-ports",
+  "http://ports.ubuntu.com/ubuntu-ports/",
+  "https://ports.ubuntu.com/ubuntu-ports",
+  "https://ports.ubuntu.com/ubuntu-ports/",
+]);
+
+function parseOsRelease(text) {
+  const fields = new Map();
+  for (const line of text.split("\n")) {
+    const row = /^([A-Z0-9_]+)=(.*)$/u.exec(line);
+    if (!row) continue;
+    const [, key, raw] = row;
+    fields.set(key, raw.replace(/^"(.*)"$/u, "$1"));
+  }
+  return fields;
+}
+
+function hostedUbuntuSuite(text) {
+  const fields = parseOsRelease(text);
+  const version = fields.get("VERSION_ID");
+  const inferred = new Map([
+    ["22.04", "jammy"],
+    ["24.04", "noble"],
+    ["26.04", "resolute"],
+  ]);
+  const codename =
+    fields.get("UBUNTU_CODENAME") ||
+    fields.get("VERSION_CODENAME") ||
+    inferred.get(version);
+  if (!codename || !/^[a-z][a-z0-9-]*$/u.test(codename))
+    throw new Error("Missing Ubuntu suite codename");
+  return codename;
+}
+
+function sourceUris(text, deb822) {
+  const uris = [];
+  let uriField = false;
+  for (const line of text.split(/\r?\n/u)) {
+    if (!line.trim() || /^[ \t]*#/.test(line)) {
+      uriField = false;
+      continue;
+    }
+    if (!deb822) {
+      const row =
+        /^([ \t]*deb(?:-src)?[ \t]+(?:\[[^\]\r\n]*\][ \t]+)?)(\S+)(.*)$/.exec(
+          line,
+        );
+      if (row) uris.push(row[2]);
+      continue;
+    }
+    const field = /^([A-Za-z][A-Za-z0-9-]*:[ \t]*)(.*)$/.exec(line);
+    if (field) {
+      uriField = field[1].split(":")[0].toLowerCase() === "uris";
+      if (uriField) uris.push(...field[2].trim().split(/[ \t]+/u).filter(Boolean));
+      continue;
+    }
+    if (uriField && /^[ \t]/.test(line))
+      uris.push(...line.trim().split(/[ \t]+/u).filter(Boolean));
+  }
+  return uris;
+}
+
+function hasHostedUbuntuSource(text, deb822) {
+  return sourceUris(text, deb822).some((uri) => {
+    if (uri.startsWith("mirror+file:")) return true;
+    return ubuntuArchiveUris.has(uri);
+  });
 }
 
 const localMirrorLists = new Set(["/etc/apt/apt-mirrors.txt"]);
@@ -161,11 +252,14 @@ export async function prepareUbuntuAptSources({
   }
   const changes = [];
   const references = new Set();
+  let hasUbuntuSource = false;
   // Validate every candidate before replacing any source file.
   for (const path of files) {
     const info = await regularFile(path);
     if (!info) continue;
     const before = await readFile(path, "utf8");
+    if (hasHostedUbuntuSource(before, path.endsWith(".sources")))
+      hasUbuntuSource = true;
     const after = rewriteSource(before, path.endsWith(".sources"), references);
     if (after !== before) changes.push({ path, info, after });
   }
@@ -174,6 +268,27 @@ export async function prepareUbuntuAptSources({
     const before = await readFile(path, "utf8");
     const after = rewriteUbuntuAptMirrorList(before);
     if (after !== before) changes.push({ path, info, after });
+  }
+  if (!hasUbuntuSource) {
+    const suite = hostedUbuntuSuite(await readFile(join(root, "etc/os-release"), "utf8"));
+    const fallback = join(apt, "sources.list.d/mesh-talk-ubuntu.sources");
+    const content = `Types: deb
+URIs: https://mirrors.ocf.berkeley.edu/ubuntu/
+Suites: ${suite} ${suite}-updates ${suite}-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+Types: deb
+URIs: https://mirrors.ocf.berkeley.edu/ubuntu/
+Suites: ${suite}-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+`;
+    const info = await regularFile(fallback);
+    if (!info || (await readFile(fallback, "utf8")) !== content) {
+      await writeFile(fallback, content, { mode: 0o644 });
+      changes.push({ path: fallback, info: info ?? await lstat(fallback), after: content });
+    }
   }
   for (const { path, info, after } of changes) {
     const temporary = join(dirname(path), `.mesh-talk-apt-${randomUUID()}`);

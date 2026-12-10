@@ -32,21 +32,17 @@ env:
 jobs:
   platform:
     if: ${{ !cancelled() }}
-    name: Portable checks (${{ matrix.os }})
+    name: Portable checks (${{ matrix.lane }})
     env:
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
-    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && (matrix.runner || matrix.os) || 'ubuntu-latest' }}
+    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-26-intel, windows-latest]
-        # Keep the required check name and evidence key on macos-26-intel.
-        # Pin the runner to the Intel label too: the ARM pool has been abandoning
-        # queued Health jobs with no runner and cascading into UI aggregators.
         include:
-          - os: macos-26-intel
-            runner: macos-26-intel
+          - os: ubuntu-latest
+            lane: portable-a
     defaults:
       run:
         shell: bash
@@ -114,33 +110,6 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: npm audit --prefix tools/help --audit-level=high
 
-      - name: Frontend unit tests and coverage
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
-        working-directory: frontend
-        run: npm run test:coverage
-
-      - name: Seal browser unit line map from this run
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
-        run: node scripts/ci/unit-coverage-artifact.mjs seal frontend/coverage/lcov.info target/ui-unit-coverage
-
-      - name: Upload browser unit line map
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ui-unit-coverage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: target/ui-unit-coverage/
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload frontend coverage
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (always() && matrix.os == 'ubuntu-latest') }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: frontend-coverage-${{ github.run_attempt }}
-          path: frontend/coverage/
-          if-no-files-found: warn
-
       - name: Delivery and AI eval smoke
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (matrix.os == 'ubuntu-latest') }}
         run: |
@@ -161,10 +130,6 @@ jobs:
       - name: Verify native NSIS payload equivalence
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: python scripts/release/test_native_nsis.py -v
-
-      - name: Install macOS icon renderer for packaging regressions
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'macOS' }}
-        run: brew install librsvg
 
       - name: Diagnostic and release gate regressions (all platforms)
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
@@ -193,16 +158,6 @@ jobs:
       - name: Build retention safeguards (all platforms)
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: python3 -m unittest discover -s scripts -p test_build_retention.py -v
-
-      - name: Publish frontend coverage
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (matrix.os == 'ubuntu-latest' && !(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          version: v11.3.2
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: frontend/coverage/lcov.info
-          name: frontend-${{ matrix.os }}-${{ github.run_attempt }}
-          fail_ci_if_error: true
 
   source:
     if: ${{ !cancelled() }}

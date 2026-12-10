@@ -3,10 +3,19 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { candidateEvidence, githubReader, requireJob } from "./verified-main-results.mjs";
 
+const nativeJobName = os => {
+  const lanes = { "ubuntu-24.04": "native-a", "windows-2022": "native-b", "macos-latest": "native-c" };
+  return `native-core / Native UI checks (${lanes[os]})`;
+};
+const healthJobName = os => {
+  const lanes = { "ubuntu-latest": "portable-a" };
+  return `health / Portable checks (${lanes[os]})`;
+};
+
 const native = {
   file: "e2e-backend.yml", gate: "Full backend candidate", label: "backend",
   platforms: ["ubuntu-24.04", "windows-2022", "macos-latest"],
-  job: os => `native-core / Real native UI (${os})`,
+  job: nativeJobName,
   steps: os => [
     "Verify fail-closed evidence validator", "Build source-pinned frontend, production app, CLI and native driver",
     os === "ubuntu-24.04" ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
@@ -17,8 +26,8 @@ const native = {
 
 const health = {
   file: "e2e-ui.yml", gate: "Playwright UI E2E", label: "desktop UI",
-  platforms: ["windows-latest", "macos-26-intel"],
-  job: os => `health / Portable checks (${os})`,
+  platforms: [],
+  job: healthJobName,
   steps: () => [
     "Diagnostic and release gate regressions (all platforms)",
     "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)",

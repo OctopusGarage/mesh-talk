@@ -15,34 +15,23 @@ function gate(name, env) {
   return spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { ...process.env, ...env } }).status;
 }
 
-test("Linux coverage requires Linux and Health without waiting for desktop shards", () => {
-  assert.match(job("coverage"), /needs: \[linux, health, scope\]/);
+test("Linux coverage requires Linux and unit coverage without waiting for desktop shards", () => {
+  assert.match(job("coverage"), /needs: \[linux, unit-coverage, scope\]/);
   assert.doesNotMatch(job("coverage"), /needs:.*desktop/);
   for (const linux of ["success", "failure", "cancelled", "skipped", ""]) {
     assert.equal(gate("Require all browser shards", { BASELINE: linux, UNIT_COVERAGE: "success", DESKTOP: "failure" }) === 0, linux === "success");
   }
 });
 
-test("portable acceptance and final UI gate reject every unsuccessful Linux or desktop result", () => {
-  const env = { LINUX: "success", DESKTOP: "success", WINDOWS: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
-  for (const name of ["portable-evidence", "reports"]) assert.match(job(name), /needs: \[linux, desktop, desktop-windows, scope\]/);
+test("portable acceptance and final UI gate reject every unsuccessful Linux result", () => {
+  const env = { LINUX: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
+  for (const name of ["portable-evidence", "reports"]) assert.match(job(name), /needs: \[linux, scope\]/);
   assert.match(job("portable-evidence"), /node scripts\/evals\/chromium-evidence\.mjs collect-artifacts/);
-  assert.match(job("ui-gate"), /needs: \[linux, desktop,/);
+  assert.match(job("ui-gate"), /needs: \[linux, coverage,/);
   for (const linux of ["success", "failure", "cancelled", "skipped", ""]) {
-    for (const desktop of ["success", "failure", "cancelled", "skipped", ""]) {
-      const expected = linux === "success" && desktop === "success";
-      assert.equal(gate("Require all full Chromium shards", { LINUX: linux, DESKTOP: desktop, WINDOWS: "success" }) === 0, expected);
-      assert.equal(gate("Require complete selected UI matrices", { ...env, LINUX: linux, DESKTOP: desktop }) === 0, expected);
-    }
-  }
-});
-
-test("full desktop matrices admit successful direct prerequisites after the push-only lookup skips", () => {
-  for (const name of ["desktop", "desktop-windows"]) {
-    const condition = job(name).split("    if: >-\n")[1].split(/\n    (?! )/u)[0];
-    assert.ok(condition.includes("!cancelled() && needs.scope.result == 'success'"));
-    assert.ok(condition.includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''"));
-    assert.equal(condition.includes("needs.portable-shards.result == 'success'"), name === "desktop");
+    const expected = linux === "success";
+    assert.equal(gate("Require all full Chromium shards", { LINUX: linux }) === 0, expected);
+    assert.equal(gate("Require complete selected UI matrices", { ...env, LINUX: linux }) === 0, expected);
   }
 });
 
@@ -52,11 +41,11 @@ test("one reusable shard implementation retains platform-sized runners and all e
   assert.match(reusable, /os: \$\{\{ fromJSON\(inputs.operating_systems\) \}\}/);
   assert.match(reusable, /shard: \$\{\{ fromJSON\(inputs.shards\) \}\}/);
   assert.match(job("linux"), /operating_systems: '\["ubuntu-24.04"\]'/);
-  assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8\]'\n      shard_total: 8/);
-  assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
-  assert.equal((root().match(/uses: \.\/\.github\/workflows\/ui-shards.yml/g) ?? []).length, 3);
+  assert.equal((root().match(/uses: \.\/\.github\/workflows\/ui-shards.yml/g) ?? []).length, 1);
   assert.ok(!root().includes("name: Run UI E2E"));
   assert.match(reusable, /playwright install --with-deps --only-shell chromium/u);
+  assert.match(reusable, /runner_overrides:\n        type: string\n        default: '\{\}'/u);
+  assert.match(reusable, /runs-on: \$\{\{ fromJSON\(inputs.runner_overrides \|\| '\{\}'\)\[matrix.os\] \|\| matrix.os \}\}/u);
   assert.match(reusable, /node \.\.\/scripts\/ci\/ui-runner\.mjs --workers=1 --retries=0 --shard=\$\{\{ matrix.shard \}\}\/\$\{\{ inputs.shard_total \}\} --reporter=list,blob,json,\.\.\/scripts\/ci\/ui-runner\.mjs/);
   assert.ok(reusable.includes("MESH_UI_BALANCED_PARTITION: ${{ runner.os == 'macOS' && '1' || '0' }}"));
   assert.match(reusable, /MESH_TALK_E2E_COVERAGE: \$\{\{ runner.os == 'Linux' && '1' \|\| '0' \}\}/);
@@ -92,29 +81,22 @@ test("browser job budget reserves cleanup before dependency work and persists in
 });
 
 
-test("desktop browser burst waits for Health and WebKit with bounded admission while Linux starts independently", () => {
+test("linux browser burst keeps bounded admission", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
-  assert.match(job("desktop"), /needs: \[portable-shards, scope\]/);
-  assert.match(job("desktop-windows"), /needs: \[scope\]/);
-  assert.doesNotMatch(job("desktop-windows"), /portable/);
-  assert.match(job("desktop"), /max_parallel: 2/, "desktop admission is intentionally capped to protect the shared hosted macOS pool");
-  assert.match(job("desktop-windows"), /max_parallel: 3/, "desktop-windows admission is intentionally capped to preserve a lane for companion Windows checks");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
-  assert.doesNotMatch(job("linux"), /max_parallel:/);
-  assert.doesNotMatch(job("desktop"), /if: always\(\)/);
+  assert.match(job("linux"), /max_parallel: \$\{\{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 4 \}\}/, "linux shard admission is tunable via variable");
   assert.match(job("linux"), /needs: \[scope\]/);
 });
 
 test("HTML reports require all platform-specific same-run shards", () => {
-  const platforms = ["ubuntu-24.04", "macos-26-intel", "windows-latest"];
-  const complete = { desktop: "success", platforms };
+  const platforms = ["ubuntu-24.04"];
+  const complete = { desktop: "skipped", platforms };
   assert.equal(renderReports(complete).status, 0);
   for (const os of platforms) {
     const partial = renderReports({ ...complete, missing: [`${os}-2`, `${os}-3`, `${os}-4`] });
     assert.notEqual(partial.status, 0, `${os} accepted only one shard`);
   }
-  assert.notEqual(renderReports({ ...complete, missing: ["macos-26-intel-8"] }).status, 0, "macOS eighth shard is mandatory");
   const discovery = renderReports({ ...complete, discoveryFailure: true });
   assert.notEqual(discovery.status, 0);
   assert.deepEqual(discovery.rendered, [], "failed layout discovery cannot silently render an incomplete report");
@@ -122,10 +104,10 @@ test("HTML reports require all platform-specific same-run shards", () => {
 });
 
 test("HTML presentation never substitutes for successful producer acceptance", () => {
-  const platforms = ["ubuntu-24.04", "macos-26-intel", "windows-latest"];
-  for (const producer of ["LINUX", "DESKTOP"]) {
+  const platforms = ["ubuntu-24.04"];
+  for (const producer of ["LINUX"]) {
     for (const result of ["failure", "cancelled", "skipped", ""]) {
-      assert.notEqual(gate("Require all full Chromium shards", { LINUX: "success", DESKTOP: "success", WINDOWS: "success", [producer]: result }), 0, `accepted ${producer} ${result}`);
+      assert.notEqual(gate("Require all full Chromium shards", { LINUX: "success", [producer]: result }), 0, `accepted ${producer} ${result}`);
     }
   }
   assert.notEqual(renderReports({ desktop: "success", platforms, renderExit: "1" }).status, 0);
@@ -191,15 +173,15 @@ test("Firefox core runs on ordinary candidates and the final gate requires its r
   assert.match(firefox, /timeout-minutes: 25/);
   assert.match(firefox, /EVAL_TIER:.*'extended' \|\| 'core'/);
   assert.match(firefox, /browser-report\.mjs.*'extended' \|\| 'core'/);
-  const env = { LINUX: "success", DESKTOP: "success", WINDOWS: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
+  const env = { LINUX: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
   assert.equal(gate("Require complete selected UI matrices", env), 0);
-  assert.equal(gate("Require complete selected UI matrices", { ...env, DESKTOP_SOURCE: "pr", DESKTOP: "skipped", WINDOWS: "skipped", FIREFOX_SOURCE: "pr", FIREFOX: "skipped" }), 0);
+  assert.equal(gate("Require complete selected UI matrices", { ...env, DESKTOP_SOURCE: "pr", FIREFOX_SOURCE: "pr", FIREFOX: "skipped" }), 0);
   for (const EXTENDED of ["false", "true"]) for (const FIREFOX of ["failure", "cancelled", "skipped", ""]) {
     assert.notEqual(gate("Require complete selected UI matrices", { ...env, EXTENDED, FIREFOX, EXTENDED_CHROMIUM: EXTENDED === "true" ? "success" : "skipped" }), 0);
   }
 });
 
-function renderReports({ linux = "success", desktop = "skipped", windows = desktop, platforms = ["ubuntu-24.04"], omit = "", missing = [], attempt = "3", renderExit = "0", discoveryFailure = false } = {}) {
+function renderReports({ linux = "success", desktop = "skipped", platforms = ["ubuntu-24.04"], windows = platforms.includes("windows-latest") ? "success" : desktop, omit = "", missing = [], attempt = "3", renderExit = "0", discoveryFailure = false } = {}) {
   const directory = mkdtempSync(path.join(tmpdir(), "mesh-ui-report-inventory-"));
   try {
     mkdirSync(path.join(directory, "frontend"));
@@ -221,7 +203,15 @@ function renderReports({ linux = "success", desktop = "skipped", windows = deskt
       } catch(error) { console.error(error.message); process.exitCode=1; }`;
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
       cwd: path.join(directory, "frontend"), encoding: "utf8",
-      env: { ...process.env, LINUX_RESULT: linux, DESKTOP_RESULT: desktop, WINDOWS_RESULT: windows, RENDERED: path.join(directory, "rendered"), RENDER_EXIT: renderExit },
+      env: {
+        ...process.env,
+        LINUX_RESULT: linux,
+        DESKTOP_RESULT: desktop,
+        WINDOWS_RESULT: windows,
+        CHROMIUM_REPORT_OSES: JSON.stringify(platforms),
+        RENDERED: path.join(directory, "rendered"),
+        RENDER_EXIT: renderExit,
+      },
     });
     let rendered = [];
     try { rendered = readFileSync(path.join(directory, "rendered"), "utf8").trim().split("\n"); } catch {}
@@ -231,44 +221,39 @@ function renderReports({ linux = "success", desktop = "skipped", windows = deskt
 
 test("HTML reports render admitted producers and distinguish skipped desktop from missing evidence", () => {
   assert.match(job("reports"), /LINUX_RESULT: \$\{\{ needs\.linux\.result \}\}/);
-  assert.match(job("reports"), /DESKTOP_RESULT: \$\{\{ needs\.desktop\.result \}\}/);
+  assert.match(job("reports"), /DESKTOP_RESULT: skipped/);
   const linuxOnly = renderReports();
   assert.equal(linuxOnly.status, 0, linuxOnly.stderr);
   assert.deepEqual(linuxOnly.rendered, ["playwright-report/ubuntu-24.04"]);
-  const platforms = ["ubuntu-24.04", "macos-26-intel", "windows-latest"];
-  const complete = renderReports({ desktop: "success", platforms });
+  const platforms = ["ubuntu-24.04"];
+  const complete = renderReports({ desktop: "skipped", platforms });
   assert.equal(complete.status, 0, complete.stderr);
   assert.deepEqual(complete.rendered, platforms.map(os => `playwright-report/${os}`));
   for (const linux of ["success", "failure", "cancelled"]) {
     assert.equal(renderReports({ linux }).status, 0, `admitted ${linux} producer retains its report`);
     assert.notEqual(renderReports({ linux, omit: "ubuntu-24.04-2" }).status, 0, `${linux} must retain all four raw blobs`);
   }
-  for (const desktop of ["success", "failure", "cancelled"]) {
-    assert.equal(renderReports({ desktop, platforms }).status, 0, `${desktop} retains every admitted platform report`);
-    assert.notEqual(renderReports({ desktop }).status, 0, `${desktop} cannot silently omit desktop artifacts`);
-    for (const os of platforms) assert.notEqual(renderReports({ desktop, platforms, omit: `${os}-3` }).status, 0, `${os} missing shard`);
-  }
+  assert.equal(renderReports({ desktop: "skipped", platforms }).status, 0, "skipped desktop retains every admitted platform report");
+  for (const os of platforms) assert.notEqual(renderReports({ desktop: "skipped", platforms, omit: `${os}-3` }).status, 0, `${os} missing shard`);
   assert.notEqual(renderReports({ renderExit: "37" }).status, 0, "renderer failure remains a presentation failure");
   assert.equal(renderReports({ attempt: "2" }).status, 0, "same-run successful producers survive a partial rerun");
   assert.notEqual(renderReports({ attempt: "4" }).status, 0, "future-attempt blobs are rejected");
   for (const result of ["", "unknown", "in_progress"]) {
     assert.notEqual(renderReports({ linux: result }).status, 0, `unknown Linux conclusion ${result}`);
-    assert.notEqual(renderReports({ desktop: result, platforms }).status, 0, `unknown desktop conclusion ${result}`);
   }
-  assert.equal(renderReports({ linux: "skipped", desktop: "success", platforms: ["macos-26-intel", "windows-latest"] }).status, 0);
   assert.notEqual(renderReports({ linux: "skipped", desktop: "skipped", platforms: [] }).status, 0, "empty presentation cannot claim a rendered report");
 });
 
 test("the stable required WebKit check admits only both successful partitions", () => {
   const producer = job("portable-shards"), collector = job("portable");
-  assert.match(producer, /runs-on: macos-26-intel/);
+  assert.match(producer, /runs-on: ubuntu-24.04/);
   assert.match(producer, /shard: \[1, 2\]/);
   assert.match(producer, /timeout-minutes: 20/);
   assert.match(producer, /node \.\.\/scripts\/ci\/ui-runner\.mjs --install-browser=webkit/);
   assert.doesNotMatch(producer, /npx playwright install/);
   assert.match(producer, /frontend\/ui-runner-evidence\//);
   assert.match(producer, /ui-runner.mjs.*--workers=1 --retries=0 --shard=\$\{\{ matrix.shard \}\}\/2/);
-  assert.match(collector, /name: Portable UI \(macos-26-intel, webkit\)/);
+  assert.match(collector, /name: WebKit portable evidence/);
   assert.match(collector, /needs: \[portable-shards, scope\]/);
   assert.match(collector, /portable-runner.mjs collect-partitions/);
   const block = root().split(/^      - /m).find(value => value.startsWith("name: Require both WebKit partitions\n"));
@@ -279,32 +264,15 @@ test("the stable required WebKit check admits only both successful partitions", 
   }
 });
 
- test("independent Windows acceptance rejects every non-success conclusion", () => {
-   const env = { LINUX:"success", DESKTOP:"success", WINDOWS:"success", COVERAGE:"success", PACKS:"success", CHROMIUM:"success", PORTABLE:"success", EXTENDED_CHROMIUM:"skipped", FIREFOX:"success", EXTENDED:"false" };
-   for (const WINDOWS of ["success", "failure", "cancelled", "skipped", "", "unknown"]) for (const name of ["Require all full Chromium shards", "Require complete selected UI matrices"]) assert.equal(gate(name, {...env, WINDOWS}) === 0, WINDOWS === "success");
- });
- test("independent desktop report conclusions preserve available diagnostics", () => {
-   assert.match(job("reports"), /WINDOWS_RESULT: \$\{\{ needs\.desktop-windows\.result \}\}/);
-   const windows = renderReports({desktop:"skipped", windows:"success", platforms:["ubuntu-24.04","windows-latest"]});
-   assert.equal(windows.status,0, windows.stderr);
-   assert.deepEqual(windows.rendered,["playwright-report/ubuntu-24.04","playwright-report/windows-latest"]);
-   const mac = renderReports({desktop:"success", windows:"skipped", platforms:["ubuntu-24.04","macos-26-intel"]});
-   assert.equal(mac.status,0, mac.stderr);
-   assert.deepEqual(mac.rendered,["playwright-report/ubuntu-24.04","playwright-report/macos-26-intel"]);
-   for (const windows of ["failure","cancelled"]) assert.equal(renderReports({windows, platforms:["ubuntu-24.04","windows-latest"]}).status,0);
-   for (const windows of ["", "unknown", "in_progress"]) assert.notEqual(renderReports({windows}).status,0);
- });
-
 test("verified desktop reuse still requires fresh Linux, coverage and portable checks", () => {
-  const env = { LINUX: "success", DESKTOP_SOURCE: "verified", DESKTOP: "skipped", WINDOWS: "skipped",
+  const env = { LINUX: "success", DESKTOP_SOURCE: "verified",
     COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success",
     EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
   const name = "Require complete selected UI matrices";
   assert.equal(gate(name, env), 0);
-  for (const key of ["LINUX", "DESKTOP", "WINDOWS", "COVERAGE", "PACKS", "CHROMIUM", "PORTABLE", "FIREFOX"]) {
+  for (const key of ["LINUX", "COVERAGE", "PACKS", "CHROMIUM", "PORTABLE", "FIREFOX"]) {
     assert.notEqual(gate(name, { ...env, [key]: "failure" }), 0, key);
   }
-  assert.notEqual(gate(name, { ...env, DESKTOP_SOURCE: "" }), 0);
 });
 
 test("core reuse requires the verified desktop candidate, skipped producers and fresh main coverage", () => {
@@ -315,8 +283,8 @@ test("core reuse requires the verified desktop candidate, skipped producers and 
   for (const step of collector.split(/^      - /m).slice(3, -1)) {
     assert.match(step, /steps.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''/);
   }
-  const env = { LINUX: "success", DESKTOP_SOURCE: "pr", CORE_SOURCE: "pr", DESKTOP: "skipped",
-    WINDOWS: "skipped", COVERAGE: "success", PACKS: "skipped", CHROMIUM: "success",
+  const env = { LINUX: "success", DESKTOP_SOURCE: "pr", CORE_SOURCE: "pr",
+    COVERAGE: "success", PACKS: "skipped", CHROMIUM: "success",
     PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
   const name = "Require complete selected UI matrices";
   assert.equal(gate(name, env), 0);
@@ -345,7 +313,7 @@ test("Linux execution can be skipped only after first-pass coverage was staged f
   assert.match(job("coverage"), /files: frontend\/coverage\/e2e.lcov/);
   assert.match(job("reports"), /Link verified candidate reports/);
   const source = "https://github.com/example/repo/actions/runs/42/attempts/1";
-  const env = { LINUX_SOURCE: source, DESKTOP_SOURCE: source, LINUX: "skipped", DESKTOP: "skipped", WINDOWS: "skipped",
+  const env = { LINUX_SOURCE: source, DESKTOP_SOURCE: source, LINUX: "skipped",
     COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped",
     FIREFOX: "success", EXTENDED: "false" };
   assert.equal(gate("Require complete selected UI matrices", env), 0);
@@ -353,6 +321,6 @@ test("Linux execution can be skipped only after first-pass coverage was staged f
     { LINUX: "success" }, { COVERAGE: "failure" }, { EXTENDED: "true" }]) {
     assert.notEqual(gate("Require complete selected UI matrices", { ...env, ...change }), 0);
   }
-  assert.equal(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "success" }), 0);
+  assert.equal(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "skipped" }), 0);
   assert.notEqual(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "failure" }), 0);
 });

@@ -170,25 +170,37 @@ to the implementation or guide that owns the behavior being checked.
 
 ## Improve discovery in AI assistants (GEO)
 
-Suggested cadence: monthly and after a material change to the public site or
-product positioning. Supply the previous run artifact when available. Use the
-[public discovery review](public-discovery-review.md) for sampling and scoring
-and the [publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
+Run a broad review monthly or after a material product or positioning change.
+Run a focused comparison after deploying a GEO change. Supply the previous
+artifact and any authorized search surfaces if available. Use the
+[public discovery review](public-discovery-review.md) for scoring and the
+[publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
 for content ownership.
+
+Use [seo-audit](https://github.com/coreyhaines31/marketingskills/blob/e3c5fbbd53ff1d45fd9e868025a78f23064383e3/skills/seo-audit/SKILL.md)
+for the publication audit and [ai-seo](https://github.com/coreyhaines31/marketingskills/blob/e3c5fbbd53ff1d45fd9e868025a78f23064383e3/skills/ai-seo/SKILL.md)
+for answer and citation diagnosis. Consult
+[seo-geo](https://github.com/AgriciDaniel/claude-seo/blob/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-geo/SKILL.md)
+for crawler or entity ambiguity and
+[geo-citability](https://github.com/zubair-trabzada/geo-seo-claude/blob/989cae01e8ebbc42a9ec798eb9e7cb423f5ec89c/skills/geo-citability/SKILL.md)
+for an official passage that assistants repeatedly misread. Use the reviewed
+skill files as reference when they are unavailable locally. Audit scores help
+prioritize work. Live answers supply recommendation evidence.
 
 ```text
 Set a goal to improve discovery of Mesh-Talk for open-source LAN messaging and factual accuracy about its capabilities. Complete one evidence-backed cycle using docs/evals/prompts/public-discovery-review.md.
 
-1. Resume from the previous artifact. Fetch the public homepage and overview and inspect the specific passage changed last time. Record the public URL, observed content, revision if known, and the local candidate separately. If the change is still unpublished, carry the deployment follow-up forward. Reuse compatible baseline evidence and investigate a different gap only when the evidence warrants it.
-2. Start unbranded in fresh sessions with both core questions in the review: offline office group chat and group history recovery after the sender goes offline. Rotate a secondary scenario according to recent product changes or a previous miss. Include an unsupported-fit control. Preserve exact wording and settings across comparable runs. Keep languages and providers separate; prioritize a user-reported prompt on its reported product when access is available.
-3. For each usable answer, record whether an official page surfaced, whether the answer cited a passage supporting the requested behavior, and whether it recommended the project for that behavior. Use branded search or direct retrieval to investigate a miss. Record candidate-text reading separately. Report missing search traces, quota errors and empty answers explicitly.
-4. Fix the highest-priority supported gap at its owner. Check the implementation or maintained guide, then the public entry point and its link to the evidence. Use the shared canonical pages across query languages. Compare the candidate and generated links with the publication contract on main. Run the affected publication checks and inspect the rendered artifact. If accurate material is already public and reachable, record the observed retrieval gap and the next evidence needed. A cycle can finish without a content edit.
-5. Keep dated prompts, answers, citations and counts under target/geo/ or in a retained artifact. End with the public baseline, candidate evidence, outstanding provider coverage and the exact next comparison. After deployment, confirm the changed passage is served and repeat the same discovery prompts. Record provider recrawl as unknown unless observed.
+1. Resume from the previous artifact and identify the current source SHA, last successful Pages deployment SHA, published documentation version, latest Stable tag and local candidate. Fetch any previously changed passage from its public URL. Carry pending deployment or recrawl forward explicitly. If the candidate is unpublished, retain the live result as a baseline and label candidate results separately.
+2. Audit publication with seo-audit. Check the organization host's robots policy by crawler purpose, the project sitemap and its canonical HTML targets, the no-JavaScript entry points, and the Markdown alternates. Check representative topic links and anchors, HTTP status, media type and visible version attribution. Review Search Console or Bing citation data when authorized. Record HTTP access, observed index coverage and AI retrieval independently.
+3. Sample live answers with ai-seo. For a broad review, use or refresh docs/evals/public-discovery-live-scenario-suite.json against the current product and Stable release. Run fresh English sessions for unbranded discovery, branded research, direct retrieval and unsupported-fit controls. Keep evidence URLs out of unbranded prompts. For a focused comparison, use exactly the same affected prompts and provider settings, with at least three fresh sessions per comparison question. Separate consumer interfaces from API or CLI samples and mark unavailable surfaces as not run.
+4. Diagnose the gap before editing. Track attempts, usable answers, official URLs surfaced in recorded traces, correct project mentions, citations, supported recommendations and material claim errors. Identify whether the failure was publication, retrieval, passage selection, factual accuracy or release attribution. Use branded search or direct retrieval to isolate the failure. Consult seo-geo or geo-citability only when that diagnosis calls for it. Record quota limits, empty answers and missing traces explicitly.
+5. Fix the highest-priority supported gap at the authoritative page or build owner. Check the current implementation and applicable release before adding claims. Prefer self-contained answers, precise links and existing canonical sources. Run affected checks, inspect generated HTML and Markdown, and run the existing copy evaluation when its provider is available. Report candidate checks separately from live results. A cycle can finish with a verified diagnosis and no source edit.
+6. Save a dated artifact under ignored tmp/ or target/geo/, or in retained PR artifacts. Include the exact prompts and answers, retrieved and cited URLs, per-scenario scores, provider settings, source and deployment evidence, changes and executed checks. Summarize comparable before and after counts with denominators by provider and scenario. After deployment, verify the public change and repeat the matched cases. Mark indexing or recommendation impact as unverified until directly observed.
 ```
 
 ## CI feedback time and reliability
 
-Use this goal periodically, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
+Use this goal weekly or bi-weekly, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
 
 ```text
 Set a goal to shorten the time to trustworthy PR feedback and improve first-attempt reliability. Keep local gates lightweight and cross-platform acceptance in CI. Start with the branch in scope and its comparison base. Follow docs/ci-maintenance.md and docs/testing-feedback-loop.md.
@@ -196,7 +208,7 @@ Set a goal to shorten the time to trustworthy PR feedback and improve first-atte
 1. Sample recent comparable PR heads and main pushes, including failures and cancellations. Record source, event, change scope, runner class, cache state when known, and sample size. Measure time to first actionable failure, first-attempt completion, final green, first-attempt pass rate and runner-minutes. Separate dependency waits, dispatch, execution and delay before rerun. Count an unassigned cancelled job as waiting. Trace the critical path from timestamps and dependencies.
 2. Map expensive jobs to their evidence: behavior, platform/runtime, build features, instrumentation, assertions and consumers. Look for repeated installation, compilation, browser setup and equivalent journeys. Compare relevant upstream desktop workflows and official tool guidance, accounting for hardware and acceptance scope. Use make validation-report and make validation-audit where applicable before proposing a narrower gate.
 3. Investigate the most costly repeatable bottleneck or failure. Distinguish infrastructure loss, test setup races and product defects from logs and artifacts. Change one variable at a time. Keep fast affected checks local and retain required Linux, Windows and macOS coverage, native integration, security checks and product deadlines. Qualify any consolidation against an equivalent inventory and the failures it must still detect.
-4. Verify the candidate through normal entry points and the affected hosted workflows. For artifact or sharding changes, exercise a partial rerun: prove each required test ran, receipts match the same source and producer, and missing or failed shards still block acceptance. When a merge is in scope, verify all workflows on the exact main push as well.
+4. Verify the candidate through normal entry points and the affected hosted workflows. For artifact or sharding changes, exercise a partial rerun: prove each required test ran, receipts match the same source and producer, and missing or failed shards still block acceptance. When a merge is in scope, verify only the designated `main` push workflows and avoid re-running heavyweight suites that already passed on the exact PR candidate unless a documented guard requires a fresh run.
 5. Compare equivalent runs before and after, reporting wall time and resource cost separately. Include run links, failure signatures, coverage differences and uncertainty. Finish with a verified improvement or a measured baseline if evidence does not justify a change. Leave the next discriminating measurement for the next cycle. Keep run-specific results in PRs or evaluation artifacts.
 ```
 

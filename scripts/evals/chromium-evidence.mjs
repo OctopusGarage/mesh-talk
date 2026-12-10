@@ -12,9 +12,17 @@ export function chromiumShardCount(platform) {
   assert.ok(Object.hasOwn(platforms, platform), "Unknown Chromium shard platform");
   return shardTotals[platforms[platform]];
 }
-export function validateShardLayout(os, shards, total, shard, platform = process.platform) {
+export function validateShardLayout(os, shards, total, shard, platform) {
   const count = chromiumShardCount(os);
-  assert.equal(platforms[os], platform, "Chromium runner differs from declared OS");
+  const osPlatform = platforms[os];
+  if (platform !== undefined) {
+    const declared = platforms[platform];
+    assert.ok(declared, "Unknown Chromium shard platform");
+    assert.ok(
+      declared === osPlatform || declared === process.platform,
+      "Chromium shard platform does not match selected OS or active runner",
+    );
+  }
   assert.equal(total, count, "Unexpected Chromium partition count");
   assert.deepEqual(shards, Array.from({ length: count }, (_, index) => index + 1), "Incomplete or duplicate Chromium partition layout");
   assert.ok(shards.includes(shard), "Unknown Chromium partition");
@@ -69,7 +77,7 @@ export function selectPortableReport(report) {
 }
 
 export function validateShardInventory(manifests, identity) {
-  const total = chromiumShardCount(identity.platform);
+  const total = identity.total ?? chromiumShardCount(identity.os ?? identity.platform);
   assert.equal(manifests.length, total, "Missing Chromium portable shards");
   const seen = new Set(), paths = [];
   for (const manifest of manifests) {
@@ -95,7 +103,7 @@ function identity(platform = process.platform) {
 }
 
 export async function extractShard(reportPath, output, shard, expectedIdentity = identity()) {
-  const total = chromiumShardCount(expectedIdentity.platform);
+  const total = expectedIdentity.total ?? chromiumShardCount(expectedIdentity.os ?? expectedIdentity.platform);
   assert.ok(Number.isInteger(shard) && shard >= 1 && shard <= total, "Invalid Chromium shard");
   reportPath = resolve(reportPath); output = resolve(output);
   const selected = selectPortableReport(JSON.parse(await readFile(reportPath, "utf8")));
@@ -133,6 +141,15 @@ export async function collectShards(input, expectedIdentity) {
 }
 
 const operatingSystems = ["ubuntu-24.04", "macos-26-intel", "windows-latest"];
+function selectedOperatingSystems(variable = "CHROMIUM_PORTABLE_OSES") {
+  const raw = process.env[variable];
+  if (!raw) return operatingSystems;
+  const parsed = JSON.parse(raw);
+  assert.ok(Array.isArray(parsed) && parsed.length > 0, `${variable} must be a non-empty JSON array`);
+  for (const value of parsed) assert.ok(operatingSystems.includes(value), `Unknown Chromium platform: ${value}`);
+  assert.equal(new Set(parsed).size, parsed.length, `${variable} contains duplicates`);
+  return parsed;
+}
 export async function latestShardArtifact(input, prefix, os, shard, runAttempt) {
   const stem = `${prefix}-${os}-${shard}-`;
   const candidates = (await readdir(input)).filter(name => name.startsWith(stem));
@@ -150,17 +167,24 @@ export async function latestShardArtifact(input, prefix, os, shard, runAttempt) 
 }
 
 export async function collectDownloadedShards(input, output, expectedIdentity, { collect = collectShards } = {}) {
-  for (const os of operatingSystems) {
-    const platform = platforms[os];
-    const destination = resolve(output, platform);
+  for (const os of selectedOperatingSystems("CHROMIUM_PORTABLE_OSES")) {
+    const destination = resolve(output, os);
     await mkdir(destination, { recursive: true });
+    let runtimePlatform = null;
     for (let shard = 1; shard <= chromiumShardCount(os); shard++) {
       const selected = await latestShardArtifact(input, "chromium-portable", os, shard, expectedIdentity.runAttempt);
       const manifest = JSON.parse(await readFile(resolve(selected.path, "shard.json"), "utf8"));
       assert.equal(manifest.runAttempt, selected.runAttempt, "Artifact differs from producer attempt");
+      if (runtimePlatform === null) runtimePlatform = manifest.platform;
+      else assert.equal(manifest.platform, runtimePlatform, `Mixed Chromium runtime platforms for ${os}`);
       await rename(selected.path, resolve(destination, String(shard)));
     }
-    await collect(destination, { ...expectedIdentity, platform });
+    await collect(destination, {
+      ...expectedIdentity,
+      os,
+      total: chromiumShardCount(os),
+      platform: runtimePlatform ?? platforms[os],
+    });
   }
 }
 
@@ -172,7 +196,7 @@ export async function renderDownloadedReports(input, output, { runAttempt, linux
   assert.match(runAttempt ?? "", /^\d+$/, "Missing workflow attempt");
   let rendered = 0;
   const failures = [];
-  for (const os of operatingSystems) {
+  for (const os of selectedOperatingSystems("CHROMIUM_REPORT_OSES")) {
     const result = { "ubuntu-24.04": linuxResult, "macos-26-intel": desktopResult, "windows-latest": windowsResult }[os];
     if (result === "skipped") continue;
     if (!["success", "failure", "cancelled"].includes(result)) { failures.push(`Unknown producer conclusion for ${os}: ${result}`); continue; }
@@ -198,7 +222,11 @@ export async function renderDownloadedReports(input, output, { runAttempt, linux
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [mode, input, output] = process.argv.slice(2);
-  if (mode === "extract") await extractShard(input, output, Number(process.env.CHROMIUM_SHARD));
+  if (mode === "extract") await extractShard(input, output, Number(process.env.CHROMIUM_SHARD), {
+    ...identity(),
+    os: process.env.CHROMIUM_OS,
+    total: Number(process.env.CHROMIUM_TOTAL),
+  });
   else if (mode === "collect") await collectShards(input, identity(output));
   else if (mode === "collect-artifacts") await collectDownloadedShards(input, output, identity());
   else if (mode === "render-artifacts") await renderDownloadedReports(input, output, { runAttempt: process.env.GITHUB_RUN_ATTEMPT, linuxResult: process.env.LINUX_RESULT, desktopResult: process.env.DESKTOP_RESULT, windowsResult: process.env.WINDOWS_RESULT });

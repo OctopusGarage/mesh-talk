@@ -472,7 +472,7 @@ test("macOS remaining profile is explicit and leaves Windows defaults intact", (
     "mesh-talk",
     "--locked",
   ]);
-  assert.deepEqual(mac.partitions, [1, 2]);
+  assert.deepEqual(mac.partitions, [1, 2, 3, 4]);
   assert.equal(mac.testThreads, 4);
   assert.equal(mac.instrumented, false);
   assert.throws(() => archiveProfile("other"), /profile/);
@@ -591,11 +591,11 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
     writeFileSync(path.join(directory, name), text);
     return hash(text);
   };
-  const all = inventory(listing(["a", "b", "c", "d"]));
-  const shards = [
-    ["a", "b"],
-    ["c", "d"],
-  ].map((names) => inventory(listing(names)));
+  const macShards = archiveProfile("macos-remaining").partitions;
+  const tests = ["a", "b", "c", "d"];
+  assert.equal(macShards.length, tests.length);
+  const all = inventory(listing(tests));
+  const shards = macShards.map((_, index) => inventory(listing([tests[index]])));
   const inventoryFiles = Object.fromEntries(
     [all, ...shards].map((rows, index) => [
       `inventory-${index}.json`,
@@ -628,7 +628,7 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
     testCount: all.length,
     runnableCount: 4,
     scheduling: {
-      partitions: 2,
+      partitions: macShards.length,
       partition: "hash",
       testThreads: 4,
       retries: 0,
@@ -667,7 +667,7 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
       featureResolutionSha256: manifest.featureResolutionSha256,
       selectedInventorySha256,
       executionSha256: hash(events),
-      executedTests: 2,
+      executedTests: rows.filter((row) => row.selected).length,
       totalTests: all.length,
       seconds: 0.1,
     });
@@ -727,7 +727,11 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
     /receipt/,
   );
   await assert.rejects(
-    collectMacRemaining(root, [outputs[0], outputs[0]], trusted),
+    collectMacRemaining(
+      root,
+      [outputs[0], outputs[0], ...outputs.slice(2)],
+      trusted,
+    ),
     /shard/,
   );
   const receipt = JSON.parse(
@@ -736,7 +740,7 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
   for (const changed of [
     { ...receipt, identity: { ...identity, rustc: "changed" } },
     { ...receipt, coverageSha256: hash("fake LCOV") },
-    { ...receipt, executedTests: 1 },
+    { ...receipt, executedTests: 0 },
     { ...receipt, featureResolutionSha256: hash("wrong") },
     { ...receipt, manifestSha256: hash("wrong") },
   ]) {
@@ -813,28 +817,32 @@ test("Windows shard reruns retain the trusted producer attempt and reject future
 });
 
 test("partial macOS reruns select only each shard's latest successful execution", () => {
+  const macShards = archiveProfile("macos-remaining").partitions;
+  const denominator = macShards.length;
   const env = { GITHUB_RUN_ATTEMPT: "3", MESH_MACOS_PRODUCER_ATTEMPT: "2" };
   const job = (shard, run_attempt, conclusion = "success") => ({
-    name: `macOS remaining tests (${shard}/2)`, run_attempt, conclusion,
+    name: `macOS remaining tests (${shard}/${denominator})`, run_attempt, conclusion,
     runner_id: shard, started_at: `2026-12-03T10:0${run_attempt}:00Z`,
     completed_at: `2026-12-03T10:0${run_attempt}:30Z`,
   });
   assert.throws(() => macShardAttempts(null, env), /Expected paginated GitHub jobs/u);
   assert.throws(() => macShardAttempts([{ message: "Server Error" }], env), /Invalid GitHub jobs page/u);
   assert.throws(() => macShardAttempts([{ jobs: [null] }], env), /Invalid GitHub job entry/u);
-  assert.throws(() => macShardAttempts([{ jobs: [job(1, 3)], total_count: 2 }], env), /Incomplete GitHub jobs response/u);
-  const first = [job(1, 2, "cancelled"), job(2, 2)];
+  assert.throws(() => macShardAttempts([{ jobs: [job(macShards[0], 3)], total_count: denominator + 1 }], env), /Incomplete GitHub jobs response/u);
+  const first = macShards.map((shard, index) => job(shard, 2, index === 0 ? "cancelled" : "success"));
   const resolve = jobs => macShardAttempts([{ jobs: first }, { jobs }], env);
-  assert.deepEqual(resolve([job(1, 3)]), ["3", "2"]);
-  const carried = { ...job(2, 2), run_attempt: 3 };
-  assert.deepEqual(resolve([job(1, 3), carried]), ["3", "2"]);
-  assert.throws(() => resolve([job(1, 3), { ...carried, runner_id: 0 }]));
-  assert.throws(() => macShardAttempts([{ jobs: [job(2, 1), { ...job(2, 1), run_attempt: 3 }, job(1, 3)] }], env));
-  for (const newer of [[job(1, 3, "failure")], [job(1, 3), job(1, 3)], [job(1, 4)], []]) {
+  const later = [job(macShards[0], 3)];
+  const expected = [String(3), ...macShards.slice(1).map(() => "2")];
+  assert.deepEqual(resolve(later), expected);
+  const carried = { ...job(macShards[1], 2), run_attempt: 3 };
+  assert.deepEqual(resolve([...later, carried]), expected);
+  assert.throws(() => resolve([...later, { ...carried, runner_id: 0 }]));
+  assert.throws(() => macShardAttempts([{ jobs: [job(macShards[1], 1), { ...job(macShards[1], 1), run_attempt: 3 }, job(macShards[0], 3), ...macShards.slice(2).map((shard) => job(shard, 2))] }], env));
+  for (const newer of [[job(macShards[0], 3, "failure")], [job(macShards[0], 3), job(macShards[0], 3)], [job(macShards[0], 4)], []]) {
     assert.throws(() => resolve(newer));
   }
-  assert.throws(() => macShardAttempts([{ jobs: [job(1, 1), job(2, 3)] }], env));
-  assert.throws(() => macShardAttempts([{ jobs: [job(1, 3)] }], env));
+  assert.throws(() => macShardAttempts([{ jobs: [job(macShards[0], 1), job(macShards[1], 3), ...macShards.slice(2).map((shard) => job(shard, 2))] }], env));
+  assert.throws(() => macShardAttempts([{ jobs: [job(macShards[0], 3)] }], env));
 });
 
 test("macOS symbol generation bounds concurrency and preserves manifest order", async () => {

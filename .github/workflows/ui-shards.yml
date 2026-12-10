@@ -23,20 +23,24 @@ on:
         type: number
         default: 4
         description: Maximum concurrent full-suite shard runners
+      runner_overrides:
+        type: string
+        default: '{}'
+        description: Optional JSON object mapping OS labels to runner labels
 
 permissions:
   contents: read
 
 jobs:
   e2e:
-    name: Full UI regression (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ inputs.shard_total }})
+    name: Full UI regression (shard ${{ matrix.shard }}/${{ inputs.shard_total }})
     strategy:
       fail-fast: false
       max-parallel: ${{ inputs.max_parallel }}
       matrix:
         os: ${{ fromJSON(inputs.operating_systems) }}
         shard: ${{ fromJSON(inputs.shards) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ fromJSON(inputs.runner_overrides || '{}')[matrix.os] || matrix.os }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     defaults:
       run:
@@ -116,6 +120,8 @@ jobs:
         run: node ../scripts/evals/chromium-evidence.mjs extract full-results.json eval-results/chromium-shard
         env:
           CHROMIUM_SHARD: ${{ matrix.shard }}
+          CHROMIUM_OS: ${{ matrix.os }}
+          CHROMIUM_TOTAL: ${{ inputs.shard_total }}
       - name: Upload portable shard evidence
         uses: actions/upload-artifact@v7
         with:

@@ -332,9 +332,10 @@ test("backend main reuse keeps both release checks and the full native workflow"
   assert.match(lookup, /source: .*steps.verify.outcome == 'success' && steps.verify.outputs.source \|\| ''/);
   assert.match(lookup, /run: node scripts\/ci\/verified-main-results.mjs backend/);
   const matrix = job("backend-platform");
-  assert.match(matrix, /name: Backend core \(\$\{\{ matrix.os \}\}\)/);
-  assert.match(matrix, /os: \[windows-2022, macos-26-intel\]/);
-  assert.match(matrix, /runs-on: .*needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.os/);
+  assert.match(matrix, /name: Backend core \(\$\{\{ matrix.lane \}\}\)/);
+  assert.match(matrix, /- os: windows-2022\n\s+lane: backend-a\n\s+runner: windows-2022/);
+  assert.match(matrix, /- os: macos-26-intel\n\s+lane: backend-b\n\s+runner: ubuntu-latest/);
+  assert.match(matrix, /runs-on: .*needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.runner/);
   const steps = matrix.split(/^      - /m).slice(1);
   const report = steps.find(value => value.startsWith("name: Record verified PR backend results"));
   assert.match(report, /env.VERIFIED_SOURCE != ''/);

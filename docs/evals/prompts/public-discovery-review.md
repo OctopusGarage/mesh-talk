@@ -21,7 +21,18 @@ Run three tracks independently:
 - Direct retrieval: supply the official website, its Markdown alternate or the
   explicitly configured read-only documentation MCP. Do not count this as discovery.
 
-### Core discovery questions
+### Current product assessment
+
+Use the [English live scenario inventory](../public-discovery-live-scenario-suite.json)
+for a broad assessment against current main, the matching Pages deployment and
+the latest published Stable tag. Run each case in a fresh session and score by
+family. Keep control and negative-fit cases outside the discovery denominator.
+Review each question against its evidence owner after a material change in the
+feature or release. The recorded URL is a scoring reference, never an input to
+an unbranded prompt. One session per scenario measures coverage; repeat a
+particular scenario before drawing a trend or attributing a change.
+
+### Historical discovery questions
 
 Keep these two English prompts stable, including the search instruction, so earlier office and recovery samples remain comparable:
 
@@ -114,8 +125,8 @@ tests prove publication contracts, not search placement or model recommendations
 | When | Check | Acceptance evidence |
 | --- | --- | --- |
 | Before changing public copy, metadata, routes or crawler policy | Run the Pages discovery test and the [copy suite](../public-discovery-ai-eval-suite.json). Compare with the last accepted evidence using the same model and rubric when available. | The static tests pass. Each copy case cites evidence and clears its threshold. Correct omitted core capabilities and unsupported claims before publication. |
-| After the intended revision is deployed | Fetch the canonical HTML, Markdown, AI index, sitemap and host robots policy publicly. Confirm the new text is actually served and rerun the two core discovery questions, a rotating feature and a negative control. | Record search traces, mentions, official citations and supported recommendations independently. Record stale passages and unknown recrawl separately. |
-| Monthly or after changing public positioning | Repeat the live sample under matching product, model, language, region and search mode. Review Search Console indexing and Bing citation data if authorized. | Keep denominators, original answers and cited evidence. Investigate repeated misses by comparing branded search and direct retrieval before changing copy. |
+| After the intended revision is deployed | Fetch the canonical HTML, Markdown, AI index, sitemap and host robots policy publicly. Confirm the new text is served, then rerun the affected scenarios and an applicable control. | Record search traces, mentions, official citations and supported recommendations independently. Record stale passages and unknown recrawl separately. |
+| Monthly or after changing public positioning | Review the [English scenario inventory](../public-discovery-live-scenario-suite.json) against current product capabilities and run a broad sample. Keep matching prompts, model, region and search mode for trend comparisons. Review Search Console indexing and Bing citation data if authorized. | Keep denominators, original answers and cited evidence. Investigate repeated misses by comparing branded search and direct retrieval before changing copy. |
 
 Use three fresh sessions per comparison question. For each prompt and provider,
 record **attempted / usable / official result in trace / mentioned / official

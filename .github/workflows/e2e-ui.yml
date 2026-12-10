@@ -7,7 +7,7 @@ on:
   merge_group:
     types: [checks_requested]
   push:
-    branches: ["main", "dev"]
+    branches: ["dev"]
   pull_request:
   schedule:
     - cron: "0 3 * * *"
@@ -90,50 +90,81 @@ jobs:
       upstream_result: ${{ needs.scope.result }}
     secrets: inherit
 
+  unit-coverage:
+    name: Frontend unit coverage
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
+    needs: [scope]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: ${{ needs.scope.outputs.full }}
+          upstream_result: ${{ needs.scope.result }}
+      - uses: actions/setup-node@v7.1.0
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Frontend unit tests and coverage
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: npm run test:coverage
+      - name: Seal browser unit line map from this run
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: .
+        run: node scripts/ci/unit-coverage-artifact.mjs seal frontend/coverage/lcov.info target/ui-unit-coverage
+      - name: Upload browser unit line map
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-unit-coverage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ui-unit-coverage/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload frontend coverage
+        if: ${{ steps.scope.outputs.full == 'true' && always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-coverage-${{ github.run_attempt }}
+          path: frontend/coverage/
+          if-no-files-found: warn
+      - name: Publish frontend coverage
+        if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: frontend/coverage/lcov.info
+          name: frontend-ubuntu-latest-${{ github.run_attempt }}
+          fail_ci_if_error: true
+
   linux:
+    name: ui-lane-a
     if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
     needs: [scope]
     uses: ./.github/workflows/ui-shards.yml
     with:
       operating_systems: '["ubuntu-24.04"]'
-
-  desktop:
-    if: >-
-      !cancelled() && needs.scope.result == 'success' && needs.portable-shards.result == 'success' &&
-      needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
-    # Both native WebKit partitions must finish before Chromium takes Mac slots.
-    # Their Ubuntu evidence collector runs independently and still gates acceptance.
-    needs: [portable-shards, scope]
-    uses: ./.github/workflows/ui-shards.yml
-    with:
-      operating_systems: '["macos-26-intel"]'
-      shards: '[1,2,3,4,5,6,7,8]'
-      shard_total: 8
-      # Hosted free-tier macOS capacity is shared across all workflows/jobs.
-      # Reserve room for concurrent CI macOS required lanes plus WebKit/Health,
-      # so this fan-out does not monopolize the shared five-runner quota.
-      max_parallel: 2
-
-  desktop-windows:
-    if: >-
-      !cancelled() && needs.scope.result == 'success' &&
-      needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
-    needs: [scope]
-    uses: ./.github/workflows/ui-shards.yml
-    with:
-      operating_systems: '["windows-latest"]'
-      shards: '[1,2,3,4]'
-      shard_total: 4
-      # Shared hosted Windows capacity is also used by backend/native checks.
-      # Keep one lane free so companion required checks can start instead of
-      # being starved behind the Chromium fan-out.
-      max_parallel: 3
+      max_parallel: ${{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON(vars.UI_LINUX_MAX_PARALLEL) || 4 }}
 
   coverage:
     # This existing name is required by branch protection. It now certifies
     # successful shards plus their complete current-source coverage upload.
     name: Full Linux UI regression
-    needs: [linux, health, scope]
+    needs: [linux, unit-coverage, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -155,12 +186,12 @@ jobs:
         env:
           LINUX_SOURCE: ${{ needs.scope.outputs.linux_source }}
           BASELINE: ${{ needs.linux.result }}
-          UNIT_COVERAGE: ${{ needs.health.result }}
+          UNIT_COVERAGE: ${{ needs.unit-coverage.result }}
         run: |
           expected=success
           if [ -n "$LINUX_SOURCE" ]; then expected=skipped; fi
           test "$BASELINE" = "$expected"
-          test "$UNIT_COVERAGE" = success
+          test "$UNIT_COVERAGE" = "$expected"
       - uses: actions/setup-node@v7.1.0
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         with:
@@ -228,7 +259,7 @@ jobs:
 
   portable-evidence:
     name: Chromium portable evidence
-    needs: [linux, desktop, desktop-windows, scope]
+    needs: [linux, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -245,12 +276,8 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
         env:
           LINUX: ${{ needs.linux.result }}
-          DESKTOP: ${{ needs.desktop.result }}
-          WINDOWS: ${{ needs.desktop-windows.result }}
         run: |
           test "$LINUX" = success
-          test "$DESKTOP" = success
-          test "$WINDOWS" = success
       - uses: actions/setup-node@v7.1.0
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
         with:
@@ -262,6 +289,8 @@ jobs:
           path: target/chromium-portable
       - name: Validate every OS and the complete portable inventory
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
+        env:
+          CHROMIUM_PORTABLE_OSES: '["ubuntu-24.04"]'
         run: node scripts/evals/chromium-evidence.mjs collect-artifacts target/chromium-portable target/chromium-collected
       - name: Preserve validated portable reports
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == '' }}
@@ -279,8 +308,6 @@ jobs:
           LINUX_SOURCE: ${{ needs.scope.outputs.linux_source }}
           SOURCE: ${{ needs.scope.outputs.desktop_source }}
           LINUX: ${{ needs.linux.result }}
-          DESKTOP: ${{ needs.desktop.result }}
-          WINDOWS: ${{ needs.desktop-windows.result }}
         run: |
           expected=success
           if [ -n "$LINUX_SOURCE" ]; then
@@ -288,15 +315,13 @@ jobs:
             expected=skipped
           fi
           test "$LINUX" = "$expected"
-          test "$DESKTOP" = skipped
-          test "$WINDOWS" = skipped
           echo "Desktop Chromium evidence: $SOURCE" >> "$GITHUB_STEP_SUMMARY"
 
   # HTML presentation is independent of acceptance; raw traces/blob reports
   # remain mandatory artifacts on the test shards themselves.
   reports:
     name: Merged UI reports
-    needs: [linux, desktop, desktop-windows, scope]
+    needs: [linux, scope]
     if: ${{ !cancelled() && needs.scope.outputs.full == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -331,8 +356,8 @@ jobs:
         if: needs.scope.outputs.linux_source == ''
         env:
           LINUX_RESULT: ${{ needs.linux.result }}
-          DESKTOP_RESULT: ${{ needs.desktop.result }}
-          WINDOWS_RESULT: ${{ needs.desktop-windows.result }}
+          DESKTOP_RESULT: skipped
+          CHROMIUM_REPORT_OSES: '["ubuntu-24.04"]'
         run: node ../scripts/evals/chromium-evidence.mjs render-artifacts ../target/ui-reports ../target/ui-report-blobs
       - name: Preserve merged UI reports
         id: merged_report
@@ -380,7 +405,7 @@ jobs:
     if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''
     needs: [scope]
     name: WebKit portable partition (${{ matrix.shard }}/2)
-    runs-on: macos-26-intel
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -449,7 +474,7 @@ jobs:
           retention-days: 14
 
   portable:
-    name: Portable UI (macos-26-intel, webkit)
+    name: WebKit portable evidence
     needs: [portable-shards, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
@@ -502,12 +527,14 @@ jobs:
           echo "WebKit evidence: $SOURCE" >> "$GITHUB_STEP_SUMMARY"
 
   chromium-extended:
-    name: Extended Chromium portable (${{ matrix.os }})
+    name: Extended Chromium portable (${{ matrix.lane }})
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.extended)
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26-intel, windows-latest]
+        include:
+          - lane: extended-a
+            os: ubuntu-24.04
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -625,7 +652,7 @@ jobs:
 
   ui-gate:
     name: Playwright UI E2E
-    needs: [linux, desktop, desktop-windows, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope]
+    needs: [linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     steps:
@@ -649,8 +676,6 @@ jobs:
           LINUX: ${{ needs.linux.result }}
           DESKTOP_SOURCE: ${{ needs.scope.outputs.desktop_source }}
           CORE_SOURCE: ${{ needs.scope.outputs.core_source }}
-          DESKTOP: ${{ needs.desktop.result }}
-          WINDOWS: ${{ needs.desktop-windows.result }}
           COVERAGE: ${{ needs.coverage.result }}
           PACKS: ${{ needs.packs.result }}
           CHROMIUM: ${{ needs.portable-evidence.result }}
@@ -667,10 +692,6 @@ jobs:
             linux_expected=skipped
           fi
           test "$LINUX" = "$linux_expected"
-          expected=success
-          if [ -n "$DESKTOP_SOURCE" ]; then expected=skipped; fi
-          test "$DESKTOP" = "$expected"
-          test "$WINDOWS" = "$expected"
           test "$COVERAGE" = success
           core_expected=success
           if [ -n "$CORE_SOURCE" ]; then

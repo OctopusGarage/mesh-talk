@@ -99,7 +99,7 @@ function coreFixture() {
     ["WebKit portable partition (1/2)", "Seal source-pinned partition evidence"],
     ["WebKit portable partition (2/2)", "Seal source-pinned partition evidence"],
     ["Optional pack UI and asset check", "Verify desktop build has no bundled packs", "Check JavaScript for macOS 12 WKWebView"],
-    ["Portable UI (macos-26-intel, webkit)", "Validate complete WebKit evidence union"],
+    ["WebKit portable evidence", "Validate complete WebKit evidence union"],
   ];
   const jobs = names.map(([name, ...steps]) => ({ name, run_attempt: 1, conclusion: "success",
     steps: steps.map(name => ({ name, conclusion: "success" })) }));
@@ -168,7 +168,7 @@ function linuxFixture() {
   const complete = (name, ...steps) => ({ name, run_attempt: 1, conclusion: "success",
     steps: steps.map(name => ({ name, conclusion: "success" })) });
   for (let shard = 1; shard <= 4; shard++) {
-    evidence.jobs.push(complete(`linux / Full UI regression (ubuntu-24.04, shard ${shard}/4)`,
+    evidence.jobs.push(complete(`ui-lane-a / Full UI regression (shard ${shard}/4)`,
       "Run UI E2E", "Validate portable evidence from this full-suite shard", "Upload portable shard evidence",
       "Upload Linux coverage parts", "Upload UI evidence"));
   }

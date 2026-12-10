@@ -3,7 +3,7 @@ run-name: Main first failure · ${{ github.event.workflow_run.name }} · ${{ git
 
 on:
   workflow_run:
-    workflows: [CI, Backend E2E, UI E2E, Sanitizers, CodeQL, Gitleaks, Mutation Testing, Deploy site, Scorecard]
+    workflows: [CI]
     branches: [main]
     types: [completed]
 

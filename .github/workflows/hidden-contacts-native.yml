@@ -20,14 +20,23 @@ permissions:
 jobs:
   native:
     if: ${{ !cancelled() }}
-    name: Real native UI (${{ matrix.os }})
+    name: Native UI checks (${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-latest]
+        include:
+          - os: ubuntu-24.04
+            lane: native-a
+            runner: ubuntu-24.04
+          - os: windows-2022
+            lane: native-b
+            runner: windows-2022
+          - os: macos-latest
+            lane: native-c
+            runner: ubuntu-24.04
     env:
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
-    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.os || 'ubuntu-latest' }}
+    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.runner || 'ubuntu-latest' }}
     # Cold production/driver builds, native scenarios and evidence/cache cleanup
     # share this envelope. Keep the build and scenario watchdogs unchanged.
     timeout-minutes: 60

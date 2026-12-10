@@ -16,6 +16,12 @@ citations and claim accuracy separately; source-review model scores do not prove
 search placement. Follow the [publication contract](../help-system.md#public-discovery-and-factual-accuracy)
 for authoritative content ownership and generated exports.
 
+The [English live scenario inventory](public-discovery-live-scenario-suite.json)
+covers deployment, messaging, continuity, collaboration, privacy, integrations,
+customization and support. Each scenario supplies a prompt, its track, an
+official evidence entry point and an acceptance criterion. Use it for a current
+product baseline and keep historical prompt comparisons separate.
+
 The [public discovery copy suite](public-discovery-ai-eval-suite.json) checks
 the landing page, README and public overview for product fit, distinctive
 features and accurate limits. Use the existing Pages discovery test for

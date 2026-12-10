@@ -3,10 +3,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { archiveProfile } from "./windows-coverage.mjs";
 
 const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
+const macShards = archiveProfile("macos-remaining").partitions;
+const macShardPattern = macShards.join("|");
 const responsePaths = new Set(
-  ["ci", "e2e-ui", "e2e-backend", "sanitizers", "codeql", "gitleaks", "mutants", "pages", "scorecard"].map(
+  ["ci"].map(
     (name) => `.github/workflows/${name}.yml`,
   ),
 );
@@ -14,12 +17,10 @@ const responsePaths = new Set(
 const recoverableJobs = new Map([
   [
     ".github/workflows/ci.yml",
-    /^(Linux default tests \([12]\/2\) \/ execute|Linux ignored acceptance \/ execute|macOS remaining tests \([12]\/2\))$/,
+    new RegExp(
+      `^(Linux default tests \\([12]\\/2\\) \\/ execute|Linux ignored acceptance \\/ execute|macOS remaining tests \\((?:${macShardPattern})\\/${macShards.length}\\))$`,
+    ),
   ],
-  [".github/workflows/e2e-backend.yml", /^Backend core \((windows-2022|macos-26-intel)\)$/],
-  [".github/workflows/sanitizers.yml", /^ASan core shard \([1-8]\/8\)$/],
-  [".github/workflows/gitleaks.yml", /^scan$/],
-  [".github/workflows/mutants.yml", /^runner-contract$/],
 ]);
 const unsuccessful = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
 const positiveId = (id) => Number.isSafeInteger(id) && id > 0;
@@ -82,7 +83,11 @@ function isDependentGuard(run, lost, collector, jobs) {
   // The guard checks the sibling outcomes; Linux also checks the immutable producer metadata ID.
   // Successful Linux consumers explicitly validate that same ID before reading their archives.
   const siblings = mac
-    ? ["macOS native Host", "macOS remaining archive", "macOS remaining tests (1/2)", "macOS remaining tests (2/2)"]
+    ? [
+        "macOS native Host",
+        "macOS remaining archive",
+        ...macShards.map((shard) => `macOS remaining tests (${shard}/${macShards.length})`),
+      ]
     : [
         "Linux native archive producer",
         "Linux default tests (1/2) / execute",

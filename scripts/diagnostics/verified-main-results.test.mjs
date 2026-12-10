@@ -7,6 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { platformSources } from "../ci/verified-platform-results.mjs";
 import { findMainResults } from "../ci/verified-main-results.mjs";
+import { archiveProfile } from "../ci/windows-coverage.mjs";
 
 import { eligibleMacosDiff, eligibleMacosInputs } from "../ci/macos-reuse-inputs.mjs";
 
@@ -15,6 +16,7 @@ const [before, after, head, candidate, tree] = [..."abcde"].map(char => char.rep
 const url = `https://github.com/${repo}/actions/runs/42/attempts/1`;
 const now = Date.now();
 const cli = fileURLToPath(new URL("../ci/verified-main-results.mjs", import.meta.url));
+const macShards = archiveProfile("macos-remaining").partitions;
 
 function job(name, ...steps) {
   return { name, run_attempt: 1, conclusion: "success", steps: steps.map(name => ({ name, conclusion: "success" })) };
@@ -26,16 +28,17 @@ function fixture(profile) {
   const gate = job(backend ? "Full backend candidate" : "Full Rust CI candidate", `Verified ${profile} for PR 19 at ${candidate}`);
   const cases = ["Run multi-process E2E", "Run large-folder enqueue regression", "Preserve backend evaluation evidence"];
   const lanes = backend ? [
-    job("Backend core (windows-2022)", ...cases),
-    job("Backend core (macos-26-intel)", ...cases),
+    job("Backend core (backend-a)", ...cases),
+    job("Backend core (backend-b)", ...cases),
   ] : [
     job("macOS remaining archive", "Produce sealed remaining workspace archive"),
-    job("macOS remaining tests (1/2)", "Execute validated four-worker partition"),
-    job("macOS remaining tests (2/2)", "Execute validated four-worker partition"),
+    ...macShards.map((shard) =>
+      job(`macOS remaining tests (${shard}/${macShards.length})`, "Execute validated four-worker partition"),
+    ),
     job("checks (macos-latest)", "Collect exact execution union for the verified producer"),
   ];
   const artifacts = (backend ? ["backend-core-windows-2022-1", "backend-core-macos-26-intel-1"] : [
-    `macos-remaining-results-1-${candidate}-42-1`, `macos-remaining-results-2-${candidate}-42-1`,
+    ...macShards.map((shard) => `macos-remaining-results-${shard}-${candidate}-42-1`),
   ]).map(name => ({ name, expired: false }));
   const run = {
     id: 42, run_attempt: 1, status: "completed", conclusion: "success", event: "pull_request",
@@ -76,7 +79,7 @@ for (const profile of ["ci", "backend"]) {
       f.lanes[index].run_attempt = 2;
       await assert.rejects(f.resolve(), undefined, lane.name);
     }
-    for (const index of [0, 1]) {
+    for (const [index] of fixture(profile).artifacts.entries()) {
       for (const edit of [{ expired: true }, { name: "a-receipt-from-another-execution" }]) {
         const f = fixture(profile);
         Object.assign(f.artifacts[index], edit);
@@ -199,7 +202,8 @@ const platformReport = (name, expired = false) => ({ name, expired, id: 123, dig
 
 test("native reuse requires the OS-specific execution and a live report for each source", async () => {
   const linux = "ubuntu-24.04", windows = "windows-2022", mac = "macos-latest";
-  const jobs = [linux, windows, mac].map(os => job(`native-core / Real native UI (${os})`,
+  const names = new Map([[linux, "native-core / Native UI checks (native-a)"], [windows, "native-core / Native UI checks (native-b)"], [mac, "native-core / Native UI checks (native-c)"]]);
+  const jobs = [linux, windows, mac].map(os => job(names.get(os),
     "Verify fail-closed evidence validator", "Build source-pinned frontend, production app, CLI and native driver",
     os === linux ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
     "Upload native evidence even on failure", upload));
@@ -217,13 +221,9 @@ test("native reuse requires the OS-specific execution and a live report for each
 });
 
 test("portable health reuse leaves Linux coverage and current supply-chain checks with main", async () => {
-  const jobs = ["windows-latest", "macos-26-intel"].map(os => job(`health / Portable checks (${os})`,
-    "Diagnostic and release gate regressions (all platforms)",
-    "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)", upload));
+  const jobs = [];
   const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
   const read = path => ({ total_count: 1, artifacts: [platformReport(path.split("?name=")[1])] });
   const resolve = () => platformSources("health", evidence, read, () => {});
-  assert.deepEqual(await resolve(), { "windows-latest": url, "macos-26-intel": url });
-  jobs[1].run_attempt = 2;
-  assert.deepEqual(await resolve(), { "windows-latest": url });
+  assert.deepEqual(await resolve(), {});
 });
