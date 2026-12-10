@@ -77,7 +77,7 @@ export async function linuxEvidence({ jobs, run, pr, candidate, url }, read) {
   const firstPass = (name, step) => assert.equal(requireJob(jobs, name, step).run_attempt, 1);
   firstPass("Playwright UI E2E", `Verified core UI for PR ${pr.number} at ${candidate}`);
   for (let shard = 1; shard <= 4; shard++) {
-    const name = `linux / Full UI regression (shard ${shard}/4)`;
+    const name = `ui-lane-a / Full UI regression (shard ${shard}/4)`;
     for (const step of ["Run UI E2E", "Validate portable evidence from this full-suite shard",
       "Upload portable shard evidence", "Upload Linux coverage parts", "Upload UI evidence"]) firstPass(name, step);
   }

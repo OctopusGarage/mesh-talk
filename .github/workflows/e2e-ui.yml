@@ -91,6 +91,7 @@ jobs:
     secrets: inherit
 
   linux:
+    name: ui-lane-a
     if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
     needs: [scope]
     uses: ./.github/workflows/ui-shards.yml
@@ -99,6 +100,7 @@ jobs:
       max_parallel: ${{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON(vars.UI_LINUX_MAX_PARALLEL) || 4 }}
 
   desktop-windows:
+    name: ui-lane-b
     if: >-
       !cancelled() && needs.scope.result == 'success' &&
       needs.scope.outputs.full == 'true' && needs.scope.outputs.desktop_source == ''
