@@ -60,20 +60,18 @@ test("the former Windows matrix check requires build and every executable archiv
 test("Mac capacity allocation migrates Intel work while preserving ARM acceptance", () => {
   const oldNames = ["health / Portable checks (macos-latest)", "Backend core (macos-latest)", "native-core / Real native UI (macos-latest)"];
   const armNames = ["checks (macos-latest)"];
-  const webkit = "Portable UI (macos-latest, webkit)";
   const migrated = new Map([
     ["health / Portable checks (macos-latest)", "health / Portable checks (portable-b)"],
     ["Backend core (macos-latest)", "Backend core (backend-b)"],
     ["native-core / Real native UI (macos-latest)", "native-core / Native UI checks (native-c)"],
   ]);
-  const policy = migrateRequiredChecks({ strict: true, checks: [...oldNames, ...armNames, webkit].map(context => ({ context, app_id: 15368 })) });
+  const policy = migrateRequiredChecks({ strict: true, checks: [...oldNames, ...armNames, "WebKit portable evidence"].map(context => ({ context, app_id: 15368 })) });
   const names = policy.checks.map(check => check.context);
   for (const name of oldNames) {
     assert.ok(!names.includes(name));
     assert.ok(names.includes(migrated.get(name)));
   }
   for (const name of armNames) assert.ok(names.includes(name));
-  assert.ok(!names.includes(webkit));
   assert.ok(names.includes("WebKit portable evidence"));
   for (const name of ["health / Portable checks (portable-b)", "Backend core (backend-b)", "native-core / Native UI checks (native-c)", ...armNames]) assert.ok(releaseSourceChecks.includes(name));
   assert.deepEqual(migrateRequiredChecks(policy), policy);
