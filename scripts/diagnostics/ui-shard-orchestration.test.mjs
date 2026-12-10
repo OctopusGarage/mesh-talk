@@ -114,7 +114,7 @@ test("HTML reports require all platform-specific same-run shards", () => {
     const partial = renderReports({ ...complete, missing: [`${os}-2`, `${os}-3`, `${os}-4`] });
     assert.notEqual(partial.status, 0, `${os} accepted only one shard`);
   }
-  assert.notEqual(renderReports({ ...complete, missing: ["macos-26-intel-16"] }).status, 0, "macOS sixteenth shard is mandatory");
+  assert.notEqual(renderReports({ ...complete, missing: ["macos-26-intel-8"] }).status, 0, "macOS eighth shard is mandatory");
   const discovery = renderReports({ ...complete, discoveryFailure: true });
   assert.notEqual(discovery.status, 0);
   assert.deepEqual(discovery.rendered, [], "failed layout discovery cannot silently render an incomplete report");
@@ -206,7 +206,7 @@ function renderReports({ linux = "success", desktop = "skipped", windows = deskt
     mkdirSync(path.join(directory, "scripts/evals"), { recursive: true });
     for (const file of ["chromium-evidence.mjs", "browser-report.mjs", "png-evidence.mjs", "trace-evidence.mjs"]) copyFileSync(new URL(`../evals/${file}`, import.meta.url), path.join(directory, "scripts/evals", file));
     if (discoveryFailure) writeFileSync(path.join(directory, "scripts/evals/chromium-evidence.mjs"), "process.exit(37);\n");
-    for (const os of platforms) for (const shard of os === "macos-26-intel" ? Array.from({ length: 16 }, (_, index) => index + 1) : [1, 2, 3, 4]) {
+    for (const os of platforms) for (const shard of os === "macos-26-intel" ? Array.from({ length: 8 }, (_, index) => index + 1) : [1, 2, 3, 4]) {
       if (`${os}-${shard}` === omit || missing.includes(`${os}-${shard}`)) continue;
       const blob = path.join(directory, "target", "ui-reports", `playwright-ui-${os}-${shard}-${attempt}`, "blob-report");
       mkdirSync(blob, { recursive: true });
