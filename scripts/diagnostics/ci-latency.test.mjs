@@ -961,7 +961,7 @@ test("portable labels stay stable while their execution shifts off scarce macOS 
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
-  assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.runner \|\| matrix\.os/);
+  assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])
     assert.match(workflowJob(rust, id), /runs-on: macos-latest/);

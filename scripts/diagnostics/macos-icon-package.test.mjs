@@ -35,7 +35,7 @@ test("the shared Stable and Nightly workflow prepares the macOS image renderer",
 test("portable Health runs a single Ubuntu lane without macOS duplication", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
   assert.match(workflow, /name: Portable checks \(\$\{\{ matrix\.lane \}\}\)/);
-  assert.match(workflow, /runs-on: \$\{\{ .*matrix\.runner \|\| matrix\.os.*\}\}/);
+  assert.match(workflow, /runs-on: \$\{\{ .*matrix\.os.*\}\}/);
   assert.match(workflow, /VERIFIED_SOURCE: .*\[matrix\.os\]/);
   assert.match(workflow, /name: health-diagnostics-\$\{\{ matrix\.os \}\}-\$\{\{ github\.run_attempt \}\}/);
   assert.match(workflow, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
