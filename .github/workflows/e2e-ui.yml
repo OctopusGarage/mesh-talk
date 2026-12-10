@@ -90,6 +90,67 @@ jobs:
       upstream_result: ${{ needs.scope.result }}
     secrets: inherit
 
+  unit-coverage:
+    name: Frontend unit coverage
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
+    needs: [scope]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: ${{ needs.scope.outputs.full }}
+          upstream_result: ${{ needs.scope.result }}
+      - uses: actions/setup-node@v7.1.0
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        timeout-minutes: 5
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Frontend unit tests and coverage
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: npm run test:coverage
+      - name: Seal browser unit line map from this run
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: .
+        run: node scripts/ci/unit-coverage-artifact.mjs seal frontend/coverage/lcov.info target/ui-unit-coverage
+      - name: Upload browser unit line map
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-unit-coverage-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/ui-unit-coverage/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload frontend coverage
+        if: ${{ steps.scope.outputs.full == 'true' && always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-coverage-${{ github.run_attempt }}
+          path: frontend/coverage/
+          if-no-files-found: warn
+      - name: Publish frontend coverage
+        if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: frontend/coverage/lcov.info
+          name: frontend-ubuntu-latest-${{ github.run_attempt }}
+          fail_ci_if_error: true
+
   linux:
     name: ui-lane-a
     if: needs.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == ''
@@ -103,7 +164,7 @@ jobs:
     # This existing name is required by branch protection. It now certifies
     # successful shards plus their complete current-source coverage upload.
     name: Full Linux UI regression
-    needs: [linux, health, scope]
+    needs: [linux, unit-coverage, scope]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -125,12 +186,12 @@ jobs:
         env:
           LINUX_SOURCE: ${{ needs.scope.outputs.linux_source }}
           BASELINE: ${{ needs.linux.result }}
-          UNIT_COVERAGE: ${{ needs.health.result }}
+          UNIT_COVERAGE: ${{ needs.unit-coverage.result }}
         run: |
           expected=success
           if [ -n "$LINUX_SOURCE" ]; then expected=skipped; fi
           test "$BASELINE" = "$expected"
-          test "$UNIT_COVERAGE" = success
+          test "$UNIT_COVERAGE" = "$expected"
       - uses: actions/setup-node@v7.1.0
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         with:

@@ -15,8 +15,8 @@ function gate(name, env) {
   return spawnSync("bash", ["-e", "-c", script], { encoding: "utf8", env: { ...process.env, ...env } }).status;
 }
 
-test("Linux coverage requires Linux and Health without waiting for desktop shards", () => {
-  assert.match(job("coverage"), /needs: \[linux, health, scope\]/);
+test("Linux coverage requires Linux and unit coverage without waiting for desktop shards", () => {
+  assert.match(job("coverage"), /needs: \[linux, unit-coverage, scope\]/);
   assert.doesNotMatch(job("coverage"), /needs:.*desktop/);
   for (const linux of ["success", "failure", "cancelled", "skipped", ""]) {
     assert.equal(gate("Require all browser shards", { BASELINE: linux, UNIT_COVERAGE: "success", DESKTOP: "failure" }) === 0, linux === "success");
@@ -321,6 +321,6 @@ test("Linux execution can be skipped only after first-pass coverage was staged f
     { LINUX: "success" }, { COVERAGE: "failure" }, { EXTENDED: "true" }]) {
     assert.notEqual(gate("Require complete selected UI matrices", { ...env, ...change }), 0);
   }
-  assert.equal(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "success" }), 0);
+  assert.equal(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "skipped" }), 0);
   assert.notEqual(gate("Require all browser shards", { LINUX_SOURCE: source, BASELINE: "skipped", UNIT_COVERAGE: "failure" }), 0);
 });

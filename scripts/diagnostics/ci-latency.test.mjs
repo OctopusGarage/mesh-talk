@@ -261,14 +261,14 @@ test("browser and native dependency installation use the same Linux-only prepara
 
 test("only auxiliary diagnostic transport is optional; acceptance artifacts stay mandatory", () => {
   const optional = {
-    "check-health.yml": ["health-diagnostics-", "frontend-coverage-"],
+    "check-health.yml": ["health-diagnostics-"],
     "ci.yml": ["runner-storage-", "native-crash-linux-", "test-timing-", "macos-remaining-producer-log-"],
     "linux-workspace-consumer.yml": ["native-crash-linux-", "runner-storage-"],
     "sanitizers.yml": ["runner-storage-", "asan-build-diagnostics-"],
     "mutants.yml": ["runner-storage-"],
     "hidden-contacts-native.yml": ["runner-storage-"],
     "release.yml": ["runner-storage-"],
-    "e2e-ui.yml": ["merged-ui-", "webkit-diagnostics-"],
+    "e2e-ui.yml": ["merged-ui-", "webkit-diagnostics-", "frontend-coverage-"],
     "ui-shards.yml": ["ui-failure-attachments-"],
     "fuzz.yml": ["fuzz-crashes"],
   };
@@ -400,31 +400,36 @@ test("portable diagnostics declare the Rust toolchain needed by their real Cargo
   assert.ok(toolchain >= 0 && toolchain < platform.indexOf("node --test --test-reporter=spec"));
 });
 
-test("portable validation runs beside native compilation using existing health runners", () => {
+test("portable validation runs beside native compilation and unit coverage stays in UI lane", () => {
   const ci = read("ci.yml");
+  const ui = read("e2e-ui.yml");
   const health = read("check-health.yml");
-  for (const command of ["npm run test:coverage", "node --test --test-reporter=spec", "python3 -m unittest discover", "node --test tools/help/*.test.mjs"]) {
+  for (const command of ["node --test --test-reporter=spec", "python3 -m unittest discover", "node --test tools/help/*.test.mjs"]) {
     assert.ok(health.includes(command), `Health must retain ${command}`);
     assert.ok(!ci.includes(command), `native compilation must not wait for ${command}`);
   }
+  assert.ok(ui.includes("name: Frontend unit tests and coverage"));
+  assert.ok(ui.includes("run: npm run test:coverage"));
+  assert.ok(!health.includes("run: npm run test:coverage"));
   assert.match(ci.split("  checks:\n")[1], /timeout-minutes: 90/);
-  assert.match(health, /name: Upload frontend coverage/);
-  assert.match(health, /files: frontend\/coverage\/lcov.info/);
+  assert.match(ui, /name: Upload frontend coverage/);
+  assert.match(ui, /files: frontend\/coverage\/lcov.info/);
 });
 
 test("one complete Linux frontend unit cohort owns coverage without duplicate OS execution", () => {
-  const health = read("check-health.yml");
-  const coverage = step(health, "Frontend unit tests and coverage");
+  const ui = read("e2e-ui.yml");
+  const lane = workflowJob(ui, "unit-coverage");
+  const coverage = step(lane, "Frontend unit tests and coverage");
   assert.ok(coverage, "the complete unit coverage cohort must exist");
-  assert.equal(health.split(/^      - /m).filter(value => value.startsWith("name: Frontend unit tests")).length, 1);
-  assert.match(coverage, /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && \(runner.os == 'Linux'\) \}\}$/m);
+  assert.equal(ui.split(/^      - /m).filter(value => value.startsWith("name: Frontend unit tests")).length, 1);
+  assert.match(lane, /runs-on: ubuntu-24\.04/);
+  assert.match(coverage, /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}$/m);
   assert.match(coverage, /^        run: npm run test:coverage$/m);
-  assert.match(coverage, /^        working-directory: frontend$/m);
   assert.doesNotMatch(coverage, /continue-on-error|timeout|--exclude|--testNamePattern/);
   const { scripts } = JSON.parse(readFileSync(new URL("../../frontend/package.json", import.meta.url), "utf8"));
   assert.equal(scripts.test, "vitest run");
   assert.equal(scripts["test:coverage"], `${scripts.test} --coverage`);
-  assert.match(step(health, "Seal browser unit line map from this run"), /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && \(runner.os == 'Linux'\) \}\}$/m);
+  assert.match(step(lane, "Seal browser unit line map from this run"), /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}$/m);
 });
 
 test("CI caches the workspace output and retains native lint and build coverage", () => {
@@ -437,7 +442,7 @@ test("CI caches the workspace output and retains native lint and build coverage"
 
 test("health owns fast checks without repeating Rust or browser suites", () => {
   const health = read("check-health.yml");
-  assert.doesNotMatch(health, /bash scripts\/check-health\.sh|cargo (?:build|clippy|test)|npx playwright|src-tauri\/target/);
+  assert.doesNotMatch(health, /bash scripts\/check-health\.sh|cargo (?:build|clippy|test)|npx playwright|src-tauri\/target|npm run test:coverage/);
   for (const command of ["npm run format:check", "npm run lint", "npm run typecheck", "npm run audit:ci", "cargo fmt --all -- --check", "cargo deny check", "cargo machete", "shellcheck", "actionlint", "typos"]) assert.ok(health.includes(command), command);
   assert.match(health, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
   const ci = read("ci.yml");
@@ -466,7 +471,7 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
   const ui = read("e2e-ui.yml");
   const coverage = ui.split("  coverage:\n")[1]?.split("  packs:\n")[0];
   assert.ok(coverage);
-  assert.match(coverage, /needs: \[linux, health, scope\]/);
+  assert.match(coverage, /needs: \[linux, unit-coverage, scope\]/);
   assert.match(coverage, /actions\/download-artifact@/);
   assert.match(coverage, /collect-ui-coverage.mjs/);
   assert.match(coverage, /merge-e2e-coverage.mjs/);
@@ -510,15 +515,16 @@ test("the protected Full Linux UI regression name remains a fail-closed check", 
 });
 
 
-test("UI coverage consumers share Health's same-run Linux unit coverage", () => {
+test("UI coverage consumers share unit coverage from the dedicated UI lane", () => {
   const ui = read("e2e-ui.yml"), health = read("check-health.yml");
-  assert.equal((ui.match(/run: npm run test:coverage/g) || []).length, 0);
+  assert.equal((ui.match(/run: npm run test:coverage/g) || []).length, 1);
   assert.match(ui, /uses: \.\/\.github\/workflows\/check-health\.yml/);
-  assert.match(health, /unit-coverage-artifact.mjs seal/);
-  assert.match(health, /name: ui-unit-coverage-\$\{\{ github.sha \}\}-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
+  assert.doesNotMatch(health, /unit-coverage-artifact\.mjs seal/);
+  assert.match(workflowJob(ui, "unit-coverage"), /unit-coverage-artifact\.mjs seal/);
+  assert.match(workflowJob(ui, "unit-coverage"), /name: ui-unit-coverage-\$\{\{ github.sha \}\}-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
   for (const job of ["coverage"]) {
     const consumer = ui.split(`  ${job}:\n`)[1].split(/^  [a-z][\w-]*:\n/m)[0];
-    assert.match(consumer, /needs:.*health/);
+    assert.match(consumer, /needs:.*unit-coverage/);
     assert.match(consumer, /unit-coverage-artifact.mjs restore/);
     assert.match(consumer, /actions\/download-artifact@/);
     assert.doesNotMatch(consumer, /run-id:|github-token:/);
@@ -898,8 +904,8 @@ test("Codecov receives the frontend and Rust coverage produced by CI", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const step = workflow.split(/^      - /m).find((value) => value.startsWith("name: Upload coverage to Codecov\n"));
   assert.ok(step, "the Codecov upload step must exist");
-  const health = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
-  assert.match(health, /files: frontend\/coverage\/lcov\.info/, "Health publishes current frontend coverage");
+  const ui = readFileSync(new URL("../../.github/workflows/e2e-ui.yml", import.meta.url), "utf8");
+  assert.match(ui, /files: frontend\/coverage\/lcov\.info/, "UI unit lane publishes current frontend coverage");
   assert.match(step, /files:.*linux-default-results-1\/coverage.lcov.*linux-default-results-2\/coverage.lcov.*backend-eval-results\/coverage.lcov/, "all three genuine Rust coverage cohorts must upload");
 });
 
