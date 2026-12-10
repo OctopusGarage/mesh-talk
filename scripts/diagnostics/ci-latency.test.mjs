@@ -1147,7 +1147,8 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
     assert.ok(step(linuxProducer, name).includes("needs.verified-workspace.outputs.linux_source == ''"), name);
   }
   const headless = step(linuxProducer, "Build headless node for current Linux measurements");
-  assert.ok(headless.includes("needs.verified-workspace.outputs.linux_source != ''"));
+  assert.ok(headless.includes("steps.scope.outputs.full == 'true'"));
+  assert.doesNotMatch(headless, /linux_source/u);
   assert.match(headless, /run: cargo build --workspace --locked --bin mesh-talk-node$/mu);
   for (const name of ["Measure Linux headless idle resources", "Preserve Linux resource benchmark", "Prepare and verify Linux native crash evidence", "Collect Linux native crash evidence and retire its storage"]) {
     assert.doesNotMatch(step(workflowJob(ci, "checks"), name), /linux_source/u);
