@@ -79,6 +79,16 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
+      - name: Restore Chromium shell cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~\AppData\Local\ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            playwright-chromium-shell-${{ runner.os }}-
       - name: Install Playwright browser
         run: npx playwright install --with-deps --only-shell chromium
       # Fresh browser contexts repeatedly load Vite's module graph. Windows'

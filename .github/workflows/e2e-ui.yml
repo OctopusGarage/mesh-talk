@@ -409,6 +409,16 @@ jobs:
       - name: Install dependencies
         timeout-minutes: 5
         run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Restore WebKit browser cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~\AppData\Local\ms-playwright
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            playwright-webkit-${{ runner.os }}-
       - name: Prepare pinned WebKit within its setup budget
         run: node ../scripts/ci/ui-runner.mjs --install-browser=webkit
       - name: Run real React portable workflows (mocked IPC boundary)
@@ -517,6 +527,16 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
+      - name: Restore Chromium browser cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~\AppData\Local\ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            playwright-chromium-${{ runner.os }}-
       - run: npx playwright install --with-deps chromium
       - name: Reserve Windows browser connection capacity
         if: runner.os == 'Windows'
@@ -571,6 +591,16 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" ../scripts/ci/ubuntu-apt-source.mjs
+      - name: Restore Firefox browser cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~\AppData\Local\ms-playwright
+          key: playwright-firefox-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            playwright-firefox-${{ runner.os }}-
       - run: npx playwright install --with-deps firefox
       - name: Run validated portable Firefox core
         run: node ../scripts/evals/portable-runner.mjs
