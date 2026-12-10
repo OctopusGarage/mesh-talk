@@ -122,7 +122,7 @@ export function AvatarGallery({
         }
       }}
     >
-      <DialogContent className="grid-rows-[auto_minmax(0,1fr)] h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden p-0 sm:max-w-[740px]">
+      <DialogContent className="grid-rows-[auto_minmax(0,1fr)] h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-clip p-0 sm:max-w-[740px]">
         <DialogHeader className="border-b px-5 pb-5 pt-6 pr-14 sm:px-7 sm:pr-16">
           <DialogTitle className="text-xl leading-7">
             {t("avatar.galleryTitle")}

@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { useState, useRef } from "react";
 import { Palette, Languages } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -31,8 +32,15 @@ export function AppearanceSettings({
   );
   const marketplace = useRef<HTMLDivElement>(null);
   const openMarketplace = (category: AppearanceMarketCategory) => {
-    setCategory(category);
-    marketplace.current?.querySelector("button")?.focus();
+    // Measure after the selected catalog expands. Only the settings pane should scroll.
+    flushSync(() => setCategory(category));
+    const section = marketplace.current;
+    const panel = section?.closest<HTMLElement>("#settings-category-panel");
+    section?.querySelector("button")?.focus({ preventScroll: true });
+    if (panel && section) {
+      panel.scrollTop +=
+        section.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    }
   };
   return (
     <>

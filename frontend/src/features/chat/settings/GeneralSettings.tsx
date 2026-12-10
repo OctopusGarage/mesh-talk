@@ -1,3 +1,4 @@
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { MinusSquare, Rocket } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
@@ -9,6 +10,7 @@ export function GeneralSettings({
   controller: SettingsController;
 }) {
   const { t } = useTranslation();
+  const appName = useAppDisplayName();
   const s = c.settings;
   return (
     <>
@@ -18,7 +20,7 @@ export function GeneralSettings({
             id="setting-launch-at-login"
             icon={<Rocket className="h-4 w-4" />}
             title={t("settings.launchAtLogin")}
-            desc={t("settings.launchAtLoginDesc")}
+            desc={t("settings.launchAtLoginDesc", { appName })}
             control={
               <Switch
                 id="setting-launch-at-login"

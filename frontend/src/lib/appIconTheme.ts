@@ -34,17 +34,24 @@ export const useAppBrand = create<{
   text: null,
 }));
 
+export function useAppDisplayName() {
+  return useAppBrand((state) => state.text ?? "Mesh-Talk");
+}
+
+function publishBrand(value: IconPresentation) {
+  useAppBrand.setState({
+    imageWait: value.imageWait ?? null,
+    png: value.brand ?? value.desktop,
+    text: value.brandText ?? null,
+  });
+}
+
 let revision = 0;
 
 export async function loadAppIconTheme() {
   const current = revision;
   const presentation = await invoke<IconPresentation>("get_app_icon_theme");
-  if (current === revision)
-    useAppBrand.setState({
-      imageWait: presentation.imageWait ?? null,
-      png: presentation.brand,
-      text: presentation.brandText ?? null,
-    });
+  if (current === revision) publishBrand(presentation);
   return presentation;
 }
 
@@ -58,11 +65,7 @@ export async function applyAppIconTheme(theme: IconTheme, shortcut: boolean) {
     shortcut,
   });
   revision += 1;
-  useAppBrand.setState({
-    imageWait: presentation.imageWait ?? null,
-    png: presentation.brand,
-    text: presentation.brandText ?? null,
-  });
+  publishBrand(presentation);
   return presentation;
 }
 
@@ -71,10 +74,6 @@ export async function selectDefaultAppIcon(preset: DefaultPreset) {
     preset,
   });
   revision += 1;
-  useAppBrand.setState({
-    png: value.brand,
-    text: value.brandText ?? null,
-    imageWait: value.imageWait ?? null,
-  });
+  publishBrand(value);
   return value;
 }

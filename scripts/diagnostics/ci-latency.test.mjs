@@ -94,7 +94,7 @@ test("documentation scope retains every required matrix identity and guards expe
           `${file}/${id}: work after scope verification must explicitly select full or docs`);
       }
       if (/matrix\.os/u.test(block)) {
-        assert.match(block, /runs-on: \$\{\{ .* == 'true' && matrix\.os \|\| 'ubuntu-latest' \}\}/u,
+        assert.match(block, /runs-on: \$\{\{ .* == 'true' && (?:\(matrix\.runner \|\| matrix\.os\)|matrix\.os) \|\| 'ubuntu-latest' \}\}/u,
           `${file}/${id}: docs retain names without admitting native runners`);
       }
     }
@@ -941,7 +941,7 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   for(const command of ["cargo test --workspace --doc --locked","cargo build --workspace --locked","cargo clippy --workspace --all-targets -- -D warnings","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
 });
 
-test("macOS browsers, Health and backend use Intel while Rust and native retain ARM", () => {
+test("macOS browsers, backend and portable Health use their available Intel runner", () => {
   const ui = read("e2e-ui.yml");
   const job = id => workflowJob(ui, id);
   const health = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
@@ -955,6 +955,8 @@ test("macOS browsers, Health and backend use Intel while Rust and native retain 
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
+  assert.match(health, /- os: macos-26-intel\n\s+runner: macos-26-intel/);
+  assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.runner \|\| matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])
     assert.match(workflowJob(rust, id), /runs-on: macos-latest/);
