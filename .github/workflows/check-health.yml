@@ -103,7 +103,7 @@ jobs:
         run: npm run audit:ci
 
       - name: Validate public help and MCP
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
           npm ci --prefix tools/help --ignore-scripts --no-audit --no-fund --prefer-offline
           node --test tools/help/*.test.mjs

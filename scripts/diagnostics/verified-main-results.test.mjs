@@ -218,7 +218,7 @@ test("native reuse requires the OS-specific execution and a live report for each
 
 test("portable health reuse leaves Linux coverage and current supply-chain checks with main", async () => {
   const jobs = ["windows-latest", "macos-26-intel"].map(os => job(`health / Portable checks (${os})`,
-    "Validate public help and MCP", "Diagnostic and release gate regressions (all platforms)",
+    "Diagnostic and release gate regressions (all platforms)",
     "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)", upload));
   const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
   const read = path => ({ total_count: 1, artifacts: [platformReport(path.split("?name=")[1])] });

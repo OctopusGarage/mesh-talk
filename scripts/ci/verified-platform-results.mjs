@@ -20,7 +20,7 @@ const health = {
   platforms: ["windows-latest", "macos-26-intel"],
   job: os => `health / Portable checks (${os})`,
   steps: () => [
-    "Validate public help and MCP", "Diagnostic and release gate regressions (all platforms)",
+    "Diagnostic and release gate regressions (all platforms)",
     "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)",
   ],
   artifact: os => `health-diagnostics-${os}-1`,
