@@ -93,6 +93,12 @@ test("Linux package setup preserves strict failures and bounds transient downloa
       assert.ok(native.includes("steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}"));
       assert.ok(debuggerOnly.includes("steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}"));
       assert.match(debuggerOnly, /^\s*sudo apt-get install -y -o Acquire::Retries=3 gdb$/mu);
+      const checksBlock = workflowJobBlock(filename, "checks");
+      const linuxIdleBuild = checksBlock.match(
+        /name: Build headless node for current Linux measurements[\s\S]*?if:\s*\$\{\{\s*([^}]+)\}\}/u,
+      );
+      assert.ok(linuxIdleBuild);
+      assert.equal(linuxIdleBuild[1].trim(), "steps.scope.outputs.full == 'true'");
     }
   }
 });

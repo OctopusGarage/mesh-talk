@@ -265,7 +265,7 @@ jobs:
         run: npm run build
 
       - name: Build headless node for current Linux measurements
-        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}
+        if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: src-tauri
         run: cargo build --workspace --locked --bin mesh-talk-node
 
