@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 
 const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
 const responsePaths = new Set(
-  ["ci", "e2e-backend", "sanitizers"].map(
+  ["ci"].map(
     (name) => `.github/workflows/${name}.yml`,
   ),
 );
@@ -16,8 +16,6 @@ const recoverableJobs = new Map([
     ".github/workflows/ci.yml",
     /^(Linux default tests \([12]\/2\) \/ execute|Linux ignored acceptance \/ execute|macOS remaining tests \([12]\/2\))$/,
   ],
-  [".github/workflows/e2e-backend.yml", /^Backend core \((windows-2022|macos-26-intel)\)$/],
-  [".github/workflows/sanitizers.yml", /^ASan core shard \([1-8]\/8\)$/],
 ]);
 const unsuccessful = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
 const positiveId = (id) => Number.isSafeInteger(id) && id > 0;
