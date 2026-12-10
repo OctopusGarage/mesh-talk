@@ -17,6 +17,13 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            tools/help/package-lock.json
       - id: scope
         uses: ./.github/actions/ci-scope
         with:
@@ -51,6 +58,17 @@ jobs:
           npm run build
           npm run check:build-syntax
           npm run audit:ci
+      - name: Restore Playwright browser cache
+        if: steps.scope.outputs.profile == 'frontend'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/Library/Caches/ms-playwright
+            ~\AppData\Local\ms-playwright
+          key: playwright-dependency-acceptance-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            playwright-dependency-acceptance-${{ runner.os }}-
       - name: Install representative browsers
         if: steps.scope.outputs.profile == 'frontend'
         working-directory: frontend

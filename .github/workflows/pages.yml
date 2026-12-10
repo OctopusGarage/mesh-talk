@@ -20,7 +20,8 @@ permissions:
 # One deploy at a time; let a newer push supersede an in-flight run.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  # Keep every main-branch commit fully published once it starts.
+  cancel-in-progress: false
 
 jobs:
   build:
