@@ -626,40 +626,48 @@ carry attachment contents. See [Backup and recovery](backup-recovery.md).
 
 ## Chunk-addressed file transfer protocol (v2)
 
-File transfers use a chunk-addressed protocol where each chunk is independently
-addressable by its index. The manifest (one event) carries all integrity
-information: `chunk_hashes[i]` (SHA-256 of plaintext chunk `i`), `checksum`
-(whole-file SHA-256), `chunk_count`, `chunk_size`, and a `TransferMode` field.
+The direct attachment protocol addresses file ranges by chunk index. The
+manifest records the whole-file checksum, chunk count, chunk size and
+transfer mode. Legacy Raw carries per-chunk hashes in the manifest. PlainTcp
+carries those digests in authenticated chunk headers so the manifest stays
+compact. Direct transfers keep payload bytes outside the event log.
 
-Chunks are transmitted outside the event log — no per-chunk SQLite writes. Only
-two events are recorded per transfer: the manifest and a completion confirmation.
-This keeps side-channel data at O(1) regardless of file size.
+The manifest binds the transfer mode:
 
-The `TransferMode` in the manifest controls the data path:
+- `Encrypted` is the default. Indexed AES-GCM protects the event payload, and
+  the existing encrypted delivery and opaque custody paths continue to apply.
+- `Raw` is the legacy direct mode. Its payload has no separate AES-GCM layer
+  and is still sent in Noise frames.
+- `PlainTcp` is an explicit direct-DM choice. Noise authenticates the peer and
+  carries the offer, requested indices, per-chunk digests and final receipt.
+  The file ranges between those frames are readable by anyone on the network
+  path. Older peers cannot decode this mode. The sender never attempts
+  plaintext for an encrypted or legacy Raw manifest.
 
-- `Encrypted` (default): each chunk is AES-256-GCM encrypted using the per-file
-  key and indexed nonce before transmission. Verified against `chunk_hashes[i]`
-  after decryption.
-- `Raw`: chunk data is transmitted without application-layer encryption. Noise
-  provides transport security. The relay sees plaintext chunk content in this
-  mode; users must accept this trade-off. Verified against `chunk_hashes[i]`
-  on arrival.
+PlainTcp uses the existing authenticated TCP connection. A matching, approved
+manifest determines each exact range length. Linux and macOS send ranges
+from a temporary source snapshot using `sendfile`. Windows uses overlapped
+`TransmitFile` with an exclusively owned snapshot cursor. It retires the
+outstanding request before releasing its native handles. Linux receives the ranges through a nonblocking pipe and `splice`.
+Windows and macOS receive directly into bounded, writable views of a
+preallocated part file. Those views remove the application staging buffer and
+separate file write, while the socket receive still copies into the mapped
+pages. Native kernel and filesystem behavior can also copy internally.
 
-Both modes share the same transfer protocol (`RawOffer` / `RawRequest` /
-`RawChunk` / `RawDone` frames over the existing Noise channel), enabling:
+The receiver keeps one mapping per active receive, covering at most 4 MiB
+plus one chunk at a window boundary. Linux also holds one pipe per receive.
+Each receive verifies authenticated chunk digests from the file-backed pages,
+flushes data, and advances the native profile's bitmap in batches of up to
+256 chunks. It hashes the completed part before publishing and returning
+completion. The sender
+retains up to four snapshots in the current runtime for retry and reclaims
+them after delivery or recall. A sender restart requires sending again. The
+core DM API exposes this mode. The desktop attachment picker uses encrypted
+delivery.
 
-- **Out-of-order receipt**: chunks addressed by index, `pwrite(index × chunk_size)`
-  directly to the target file after fallocate pre-allocation.
-- **Concurrent transfer**: multiple connections each requesting different index
-  ranges simultaneously.
-- **Resume and multi-source**: a bitmap tracks received chunks; missing indices
-  are requested from any available peer (group member or post-office) on reconnect.
-- **File-size-independent efficiency**: per-chunk cost is constant; no global
-  locks or accumulated state as file size grows.
-
-The existing encrypted event-log path (`linear_file.rs`) is retained for
-backward compatibility with older peers and offline/relay delivery. New peers
-negotiate the v2 protocol via a capability flag in the manifest. When a direct
-connection is unavailable, transfer falls back to the event-log path. See
-[attachment storage](ARCHITECTURE.md#device-local-attachment-exports) and
-[communication channels](communication-channels.md).
+The native profile owns the receive part and bitmap. Direct mode currently
+uses one receiver per node, and does not offer relay custody or multi-source
+assembly. Preparing the snapshot writes the full file once. Final verification
+reads the completed file-backed pages. Measure throughput on the relevant host
+and route.
+See [communication channels](communication-channels.md).

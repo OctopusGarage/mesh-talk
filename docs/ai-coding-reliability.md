@@ -344,6 +344,16 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+A native range operation can consult an implicit handle cursor even when it
+accepts an explicit offset. Reserve the cursor across submission and actual
+completion when the API can do this, and set the native position before each
+request. A cancelled overlapped operation still owns its handles and request
+storage until the operating system acknowledges cancellation. The Windows
+[direct attachment loopback](../crates/mesh-talk-core/tests/raw_file_transfer.rs)
+sends from a snapshot whose writer left the cursor at EOF, verifies transfer
+from offset zero, corrupts a later batch and then checks resumed offsets and
+exported bytes.
+
 When retirement joins graceful producers, their startup wait must also observe
 the shutdown signal. A rejected installation can start retirement while its
 caller still owns the readiness sender. The

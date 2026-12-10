@@ -299,8 +299,19 @@ impl Node {
                         .filter(|destination| destination.active)
                         .map(|destination| destination.binding.event_id)
                         .collect();
+                    let file_conversation = file.file_conversation;
                     for original in active {
                         delivery.retire_file_destination(target, original)?;
+                    }
+                    if let Some(source) = self
+                        .raw_sources
+                        .lock()
+                        .expect("raw_sources lock")
+                        .remove(&file_conversation)
+                    {
+                        source
+                            .revoked
+                            .store(true, std::sync::atomic::Ordering::Release);
                     }
                 }
             }

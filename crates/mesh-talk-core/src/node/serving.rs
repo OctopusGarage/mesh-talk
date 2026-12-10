@@ -1166,51 +1166,11 @@ impl Node {
         // sends one Request then stalls would pin this task (and its connection permit) forever.
         let mut range_state = super::session::range_sync::Service::default();
         let mut recent_state = super::session::recent_history::Service::default();
+        if first.starts_with(b"MRF1") {
+            let _ = self.serve_direct_attachment(&mut channel, &first).await;
+            return;
+        }
         let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-            // MRF1 Raw/Encrypted direct file transfer: the first frame is an Offer.
-            if first.starts_with(b"MRF1") {
-                let conv = super::session::raw_file::offer_conversation(&first);
-                if let Some(conv) = conv {
-                    let manifest = self
-                        .files
-                        .lock()
-                        .expect("files lock")
-                        .manifest(conv)
-                        .ok()
-                        .flatten();
-                    if let Some(manifest) = manifest {
-                        let raw_store =
-                            super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
-                                self.storage.clone(),
-                                manifest.clone(),
-                            );
-                        match super::session::raw_file::receive_preluded(
-                            &mut channel,
-                            &raw_store,
-                            conv,
-                            &first,
-                        )
-                        .await
-                        {
-                            Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
-                                let _ = raw_store.finalize();
-                                return Ok(super::session::Served::Handled(conv));
-                            }
-                            Ok(super::session::raw_file::ReceiveOutcome::AlreadyComplete) => {
-                                return Ok(super::session::Served::Handled(conv));
-                            }
-                            Ok(super::session::raw_file::ReceiveOutcome::Partial { .. })
-                            | Ok(super::session::raw_file::ReceiveOutcome::Fallback) => {
-                                return Ok(super::session::Served::Closed);
-                            }
-                            Err(_) => {
-                                raw_store.cleanup();
-                                return Ok(super::session::Served::Closed);
-                            }
-                        }
-                    }
-                }
-            }
             if let Some(result) = Box::pin(super::session::linear_file::serve(
                 &mut channel,
                 &store,
@@ -1265,57 +1225,18 @@ impl Node {
             }
             #[cfg(test)]
             let mut frame_tag = [0_u8; 4];
+            let Ok(Ok(bytes)) = tokio::time::timeout(SERVE_IDLE_TIMEOUT, channel.recv()).await
+            else {
+                break;
+            };
+            if bytes.starts_with(b"MRF1") {
+                let _ = self.serve_direct_attachment(&mut channel, &bytes).await;
+                break;
+            }
             let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                let bytes = match channel.recv().await {
-                    Ok(bytes) => bytes,
-                    Err(_) => return Ok(Served::Closed),
-                };
                 #[cfg(test)]
                 if let Some(tag) = bytes.get(..4) {
                     frame_tag.copy_from_slice(tag);
-                }
-                // MRF1 direct file transfer on a subsequent frame.
-                if bytes.starts_with(b"MRF1")
-                    && let Some(conv) = super::session::raw_file::offer_conversation(&bytes)
-                {
-                    let manifest = self
-                        .files
-                        .lock()
-                        .expect("files lock")
-                        .manifest(conv)
-                        .ok()
-                        .flatten();
-                    if let Some(manifest) = manifest {
-                        let raw_store =
-                            super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
-                                self.storage.clone(),
-                                manifest,
-                            );
-                        match super::session::raw_file::receive_preluded(
-                            &mut channel,
-                            &raw_store,
-                            conv,
-                            &bytes,
-                        )
-                        .await
-                        {
-                            Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
-                                let _ = raw_store.finalize();
-                                return Ok(super::session::Served::Handled(conv));
-                            }
-                            Ok(super::session::raw_file::ReceiveOutcome::AlreadyComplete) => {
-                                return Ok(super::session::Served::Handled(conv));
-                            }
-                            Ok(super::session::raw_file::ReceiveOutcome::Partial { .. })
-                            | Ok(super::session::raw_file::ReceiveOutcome::Fallback) => {
-                                return Ok(super::session::Served::Closed);
-                            }
-                            Err(_) => {
-                                raw_store.cleanup();
-                                return Ok(super::session::Served::Closed);
-                            }
-                        }
-                    }
                 }
                 if let Some(result) = Box::pin(super::session::linear_file::serve(
                     &mut channel,
@@ -1365,6 +1286,57 @@ impl Node {
         }
         range_state.retire(&store);
         recent_state.retire(&store);
+    }
+
+    async fn serve_direct_attachment(
+        &self,
+        channel: &mut SecureChannel<TcpStream>,
+        offer: &[u8],
+    ) -> Result<Served, super::session::SessionError> {
+        use super::session::raw_file::{self, ReceiveOutcome};
+        let Some(conv) = raw_file::offer_conversation(offer) else {
+            return Ok(Served::Closed);
+        };
+        let Ok(_receive) = self.raw_receive_gate.try_lock() else {
+            return Ok(Served::Closed);
+        };
+        let Some(manifest) = self.files.lock().expect("files lock").manifest(conv)? else {
+            return Ok(Served::Closed);
+        };
+        if manifest.transfer_mode().is_encrypted()
+            || manifest.protection().is_some()
+            || self.storage.participant_database().is_none()
+        {
+            return Ok(Served::Closed);
+        }
+        let author = channel.peer_identity().ed25519_pub;
+        let authorized = || {
+            self.attachment_chunk_author_allowed(conv, &author)
+                .unwrap_or(false)
+        };
+        let deadline = raw_file::exchange_timeout(manifest.chunk_count());
+        let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
+            self.storage.clone(),
+            manifest,
+        );
+        let outcome = tokio::time::timeout(
+            deadline,
+            raw_file::receive_preluded(channel, &store, conv, offer, authorized, || {
+                self.note_file_progress_change()
+            }),
+        )
+        .await;
+        let Ok(outcome) = outcome else {
+            return Ok(Served::Closed);
+        };
+        match outcome? {
+            ReceiveOutcome::Complete { .. } => {
+                self.note_file_progress_change();
+                Ok(Served::Handled(conv))
+            }
+            ReceiveOutcome::AlreadyComplete => Ok(Served::Handled(conv)),
+            ReceiveOutcome::Partial { .. } => Ok(Served::Closed),
+        }
     }
 
     pub(in crate::node) fn request_reception_scope<'a, 'node>(

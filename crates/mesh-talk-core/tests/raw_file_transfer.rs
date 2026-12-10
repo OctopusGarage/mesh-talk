@@ -1,11 +1,4 @@
-//! Integration test for Raw vs Encrypted file transfer over loopback.
-//!
-//! Compares throughput and correctness of 16 MiB file transfers using:
-//! - TransferMode::Encrypted (AES-256-GCM chunk encryption)
-//! - TransferMode::Raw (plaintext chunks over Noise channel)
-//!
-//! Both modes use the same MRF1 chunk-addressed protocol (out-of-order receipt,
-//! bitmap resume, concurrent connections).
+//! Loopback coverage for encrypted and explicitly plaintext direct attachments.
 
 use mesh_talk_core::{
     discovery::{Announce, Roster},
@@ -15,9 +8,16 @@ use mesh_talk_core::{
 };
 use std::{
     net::{IpAddr, Ipv4Addr},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
-use tokio::{net::TcpListener, sync::mpsc};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::mpsc,
+};
 
 /// Helper to create a roster with a single peer, seeded with its real listen port.
 fn seed_roster(peer: &DeviceIdentity, name: &str, port: u16, exclude: &str) -> Arc<Mutex<Roster>> {
@@ -32,7 +32,7 @@ fn seed_roster(peer: &DeviceIdentity, name: &str, port: u16, exclude: &str) -> A
 
 #[tokio::test]
 #[ignore = "raw file transfer loopback — run separately"]
-async fn raw_vs_encrypted_16mib_loopback() {
+async fn plain_tcp_and_encrypted_16mib_loopback() {
     // ===================================================================
     // 1. Setup: Two nodes (Alice sends, Bob receives)
     // ===================================================================
@@ -46,7 +46,58 @@ async fn raw_vs_encrypted_16mib_loopback() {
     let alice_addr = alice_listener.local_addr().unwrap();
     let bob_addr = bob_listener.local_addr().unwrap();
 
-    let alice_roster = seed_roster(&bob, "Bob", bob_addr.port(), &alice_user_id);
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_port = proxy.local_addr().unwrap().port();
+    let observed_plaintext = Arc::new(AtomicUsize::new(0));
+    let corrupt_at = 12 * 1024 * 1024 + 64 * 1024;
+    let observation = Arc::clone(&observed_plaintext);
+    let proxy_task = tokio::spawn(async move {
+        while let Ok((sender, _)) = proxy.accept().await {
+            let observation = Arc::clone(&observation);
+            tokio::spawn(async move {
+                let Ok(recipient) = TcpStream::connect(bob_addr).await else {
+                    return;
+                };
+                let (mut sender_read, mut sender_write) = sender.into_split();
+                let (mut recipient_read, mut recipient_write) = recipient.into_split();
+                let forward = async {
+                    let mut run = 0;
+                    let mut buffer = [0; 8192];
+                    loop {
+                        let count = sender_read.read(&mut buffer).await?;
+                        if count == 0 {
+                            return recipient_write.shutdown().await;
+                        }
+                        let mut observed = 0;
+                        let mut last_plaintext = None;
+                        for (index, &byte) in buffer[..count].iter().enumerate() {
+                            run = if byte == 0xAB { run + 1 } else { 0 };
+                            if run > 1024 {
+                                observed += 1;
+                                last_plaintext = Some(index);
+                            }
+                        }
+                        let previous = observation.fetch_add(observed, Ordering::AcqRel);
+                        if previous < corrupt_at
+                            && previous + observed >= corrupt_at
+                            && let Some(index) = last_plaintext
+                        {
+                            // Corrupt a chunk after the first committed batch.
+                            buffer[index] ^= 1;
+                        }
+                        recipient_write.write_all(&buffer[..count]).await?;
+                    }
+                };
+                let reverse = async {
+                    tokio::io::copy(&mut recipient_read, &mut sender_write).await?;
+                    sender_write.shutdown().await
+                };
+                let _ = tokio::try_join!(forward, reverse);
+            });
+        }
+    });
+
+    let alice_roster = seed_roster(&bob, "Bob", proxy_port, &alice_user_id);
     let bob_roster = seed_roster(&alice, "Alice", alice_addr.port(), &bob.public().user_id());
 
     let (a_dm, _a_dm_r) = mpsc::unbounded_channel();
@@ -156,12 +207,13 @@ async fn raw_vs_encrypted_16mib_loopback() {
     .expect("bob pulled and saved encrypted file within 300s");
 
     assert_eq!(std::fs::read(&dest_encrypted).unwrap(), payload);
+    assert_eq!(observed_plaintext.load(Ordering::Acquire), 0);
     eprintln!("[test] Encrypted file verified: SHA-256 matches");
 
     // ===================================================================
     // 4. Test 2: Raw mode
     // ===================================================================
-    eprintln!("\n[test] ==== Testing Raw mode ====");
+    eprintln!("\n[test] ==== Testing PlainTcp mode ====");
 
     let raw_start = std::time::Instant::now();
 
@@ -170,7 +222,7 @@ async fn raw_vs_encrypted_16mib_loopback() {
             &bob_uid,
             &src,
             FileKind::File,
-            mesh_talk_core::file::TransferMode::Raw,
+            mesh_talk_core::file::TransferMode::PlainTcp,
         )
         .await
         .unwrap();
@@ -203,69 +255,28 @@ async fn raw_vs_encrypted_16mib_loopback() {
     );
 
     tokio::time::timeout(std::time::Duration::from_secs(90), async {
-        loop {
-            bob_node.pull_pending_files().await;
-            if raw_storage_path.exists() {
-                break;
-            }
+        while !raw_storage_path.exists() {
+            alice_node.test_flush_file_by_conv(file_conv_raw).await;
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
     .await
-    .expect("raw file finalized within 300s");
+    .expect("PlainTcp transfer recovered and published");
 
-    // Check if the raw file exists and matches
-    if raw_storage_path.exists() {
-        let raw_content = std::fs::read(&raw_storage_path).unwrap();
-        assert_eq!(
-            raw_content.len(),
-            payload.len(),
-            "Raw file size should match"
-        );
-        assert_eq!(raw_content, payload, "Raw file content should match");
-        eprintln!(
-            "[test] ✓ Raw file verified: content matches at {}",
-            raw_storage_path.display()
-        );
-
-        // Also verify Bob can export the file using save_file
-        let dest_raw = dir.path().join("saved-raw.bin");
-        bob_node.save_file(file_conv_raw, &dest_raw).unwrap();
-        assert_eq!(std::fs::read(&dest_raw).unwrap(), payload);
-        eprintln!("[test] ✓ Raw file export via save_file() works");
-    } else {
-        eprintln!(
-            "[test] ✗ WARNING: Raw file not found at {}",
-            raw_storage_path.display()
-        );
-        eprintln!("[test] Directory contents:");
-        if let Ok(entries) = std::fs::read_dir(bob_storage_dir) {
-            for entry in entries.flatten() {
-                eprintln!("[test]   - {}", entry.path().display());
-            }
-        }
-        panic!("Raw mode test failed: .raw-{{conv}}.bin file not created");
-    }
-
-    // ===================================================================
-    // 5. Summary
-    // ===================================================================
-    eprintln!("\n[test] ==== Summary ====");
-    eprintln!("[test] Encrypted: {:?}", encrypted_elapsed);
-    eprintln!(
-        "[test] Encrypted throughput: {:.2} MiB/s",
-        16.0 / encrypted_elapsed.as_secs_f64()
+    let observed = observed_plaintext.load(Ordering::Acquire);
+    assert!(
+        observed > corrupt_at,
+        "expected the plaintext payload on TCP"
     );
-    eprintln!("[test] Raw: {:?}", raw_elapsed);
-    eprintln!(
-        "[test] Raw throughput: {:.2} MiB/s",
-        16.0 / raw_elapsed.as_secs_f64()
+    assert!(
+        observed < 25 * 1024 * 1024,
+        "committed ranges must not be sent again"
     );
+    assert!(bob_node.file_ready_to_save(file_conv_raw).unwrap());
+    assert_eq!(std::fs::read(&raw_storage_path).unwrap(), payload);
 
-    let speedup = encrypted_elapsed.as_secs_f64() / raw_elapsed.as_secs_f64();
-    eprintln!("[test] Raw mode speedup: {:.2}x", speedup);
-    eprintln!(
-        "[test] Raw mode latency improvement: {:.2}%",
-        (speedup - 1.0) * 100.0
-    );
+    let dest_raw = dir.path().join("saved-raw.bin");
+    bob_node.save_file(file_conv_raw, &dest_raw).unwrap();
+    assert_eq!(std::fs::read(&dest_raw).unwrap(), payload);
+    proxy_task.abort();
 }

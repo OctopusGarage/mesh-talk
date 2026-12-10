@@ -44,6 +44,13 @@ impl NodeRawReceiveStore {
         let base = self.base_path()?;
         Some(base.with_file_name(format!(".raw-recv-{}.part", hex::encode(conv.as_bytes()))))
     }
+
+    fn final_path(&self, conv: ConversationId) -> Option<PathBuf> {
+        Some(
+            self.base_path()?
+                .with_file_name(format!(".raw-{}.bin", hex::encode(conv.as_bytes()))),
+        )
+    }
 }
 
 impl RawReceiveStore for NodeRawReceiveStore {
@@ -70,13 +77,29 @@ impl RawReceiveStore for NodeRawReceiveStore {
         Ok(())
     }
 
-    fn manifest(&self, conv: ConversationId) -> Option<AnyManifest> {
-        // Manifests are held in the Node's in-memory IndexedFileBook.
-        // The store doesn't have direct access to it here, so we return None;
-        // the manifest is injected by the caller in delivery_runtime instead.
-        // See NodeRawReceiveStoreWithManifest below.
-        let _ = conv;
+    fn manifest(&self, _: ConversationId) -> Option<AnyManifest> {
         None
+    }
+
+    fn is_complete(&self, conv: ConversationId) -> bool {
+        self.final_path(conv).is_some_and(|path| path.is_file())
+    }
+
+    fn finalize(&self, conv: ConversationId) -> io::Result<()> {
+        let part = self
+            .part_path(conv)
+            .ok_or_else(|| io::Error::other("raw receive storage unavailable"))?;
+        let final_path = self
+            .final_path(conv)
+            .ok_or_else(|| io::Error::other("raw receive storage unavailable"))?;
+        if !final_path.is_file() {
+            std::fs::rename(part, &final_path)?;
+        }
+        super::media_store::sync_parent(&final_path)?;
+        if let Some(bitmap) = self.bitmap_path(conv) {
+            let _ = std::fs::remove_file(bitmap);
+        }
+        Ok(())
     }
 }
 
@@ -97,60 +120,6 @@ impl NodeRawReceiveStoreWithManifest {
             manifest,
             conv,
         }
-    }
-
-    /// Remove the bitmap and part files after a completed or cancelled transfer.
-    pub(in crate::node) fn cleanup(&self) {
-        if let Some(p) = self.inner.bitmap_path(self.conv) {
-            let _ = std::fs::remove_file(p);
-        }
-        if let Some(p) = self.inner.part_path(self.conv) {
-            let _ = std::fs::remove_file(p);
-        }
-    }
-
-    /// Finalize a completed receive: rename `.part` → `.raw-{conv}.bin` and
-    /// delete the bitmap. Returns the path of the finalized plaintext file.
-    ///
-    /// The finalized `.bin` file is the plaintext attachment content, owned
-    /// by this node's storage layer. Callers (e.g. the export system) can
-    /// move or copy it to the user's chosen destination.
-    pub(in crate::node) fn finalize(&self) -> std::io::Result<PathBuf> {
-        let part = self.inner.part_path(self.conv).ok_or_else(|| {
-            std::io::Error::other("storage not available for raw receive finalize")
-        })?;
-        let final_path = self
-            .inner
-            .base_path()
-            .ok_or_else(|| std::io::Error::other("storage not available for raw receive finalize"))?
-            .with_file_name(format!(".raw-{}.bin", hex::encode(self.conv.as_bytes())));
-        std::fs::rename(&part, &final_path)?;
-        // Remove bitmap after successful rename
-        if let Some(bmp) = self.inner.bitmap_path(self.conv) {
-            let _ = std::fs::remove_file(bmp);
-        }
-        Ok(final_path)
-    }
-
-    /// Return the `.part` path so the caller can rename it on completion.
-    #[allow(dead_code)]
-    pub(in crate::node) fn part_path(&self) -> PathBuf {
-        self.inner.target_path(self.conv)
-    }
-
-    /// Return the finalized `.bin` path (may not exist yet).
-    #[allow(dead_code)]
-    pub(in crate::node) fn final_path(&self) -> Option<PathBuf> {
-        Some(
-            self.inner
-                .base_path()?
-                .with_file_name(format!(".raw-{}.bin", hex::encode(self.conv.as_bytes()))),
-        )
-    }
-
-    /// Expose the bitmap path for callers that need to clean it up directly.
-    pub(in crate::node) fn inner_bitmap_path(&self) -> Option<PathBuf> {
-        self.inner.bitmap_path(self.conv)
     }
 }
 
@@ -173,5 +142,13 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest {
         } else {
             None
         }
+    }
+
+    fn is_complete(&self, conv: ConversationId) -> bool {
+        self.inner.is_complete(conv)
+    }
+
+    fn finalize(&self, conv: ConversationId) -> io::Result<()> {
+        self.inner.finalize(conv)
     }
 }

@@ -428,6 +428,50 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
 }
 
 impl SecureChannel<tokio::net::TcpStream> {
+    /// Read the exact payload length negotiated by the authenticated file protocol.
+    pub(crate) async fn read_plain_file_chunk<'a>(
+        &mut self,
+        receiver: &'a mut super::plain_file::ReceiveFile,
+        file: &std::fs::File,
+        offset: u64,
+        len: usize,
+    ) -> Result<&'a [u8], TransportError> {
+        if !self.io_admitted() {
+            return Err(TransportError::AdmissionDenied);
+        }
+        let bytes = receiver
+            .receive(&mut self.stream, file, offset, len)
+            .await?;
+        if !self.io_admitted() {
+            return Err(TransportError::AdmissionDenied);
+        }
+        Ok(bytes)
+    }
+
+    /// Send one negotiated file range. Like a Noise frame, this write holds
+    /// admission for only one bounded transfer unit.
+    pub(crate) async fn send_plain_file_chunk(
+        &mut self,
+        file: &std::fs::File,
+        offset: u64,
+        len: usize,
+    ) -> Result<(), TransportError> {
+        let admission = self.io_admission.clone();
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let _guard = match &admission {
+                Some(admission) => Some(admission.gate.read().await),
+                None => None,
+            };
+            if !self.io_admitted() {
+                return Err(TransportError::AdmissionDenied);
+            }
+            send_file_range(&mut self.stream, file, offset, len).await?;
+            Ok(())
+        })
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "file chunk write"))?
+    }
+
     #[cfg(test)]
     pub(crate) fn tcp_keepalive_enabled(&self) -> bool {
         socket2::SockRef::from(&self.stream).keepalive().unwrap()
@@ -454,6 +498,101 @@ impl SecureChannel<tokio::net::TcpStream> {
         let mut byte = [0u8; 1];
         matches!(self.stream.try_read(&mut byte), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
     }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+async fn send_file_range(
+    stream: &mut tokio::net::TcpStream,
+    file: &std::fs::File,
+    mut offset: u64,
+    mut len: usize,
+) -> std::io::Result<()> {
+    while len != 0 {
+        let written = stream
+            .async_io(tokio::io::Interest::WRITABLE, || {
+                loop {
+                    match kernel_send_file_range(stream, file, offset, len) {
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                        result => break result,
+                    }
+                }
+            })
+            .await?;
+        if written == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        offset += written as u64;
+        len -= written;
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn kernel_send_file_range(
+    stream: &tokio::net::TcpStream,
+    file: &std::fs::File,
+    offset: u64,
+    len: usize,
+) -> std::io::Result<usize> {
+    use std::os::fd::AsRawFd as _;
+    // Both descriptors remain open throughout the syscall. The offset and
+    // count are local, and the source is a read-only snapshot for this transfer.
+    #[cfg(target_os = "linux")]
+    {
+        let mut offset = offset as libc::off_t;
+        // SAFETY: the descriptors and offset pointer are valid for this call.
+        let result =
+            unsafe { libc::sendfile(stream.as_raw_fd(), file.as_raw_fd(), &mut offset, len) };
+        if result >= 0 {
+            return Ok(result as usize);
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut written = len as libc::off_t;
+        // SAFETY: the descriptors and length pointer are valid. No headers or trailers.
+        let result = unsafe {
+            libc::sendfile(
+                file.as_raw_fd(),
+                stream.as_raw_fd(),
+                offset as libc::off_t,
+                &mut written,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if result == 0 {
+            return Ok(written as usize);
+        }
+        let error = std::io::Error::last_os_error();
+        if written > 0
+            && matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+            )
+        {
+            return Ok(written as usize);
+        }
+        Err(error)
+    }
+    #[cfg(target_os = "linux")]
+    Err(std::io::Error::last_os_error())
+}
+
+#[cfg(windows)]
+use super::plain_file::transmit_file as send_file_range;
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+async fn send_file_range(
+    stream: &mut tokio::net::TcpStream,
+    file: &std::fs::File,
+    offset: u64,
+    len: usize,
+) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt as _;
+    let mut bytes = vec![0; len];
+    super::net::read_file_at(file, offset, &mut bytes)?;
+    stream.write_all(&bytes).await
 }
 
 /// Whether this side sends or receives its auth message first.

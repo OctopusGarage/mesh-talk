@@ -1675,6 +1675,23 @@ proof or keys remains available for retry.
 
 Consent/completion controls can travel in encrypted mailboxes without a direct client listener. Decisions persist independently so a sender restart before approval can recover. Invalid controls, stale revisions, failed durable writes and interrupted transfers must preserve correct pending state. File chunks share recipient-aware relay alternatives and must recheck current permission before continued transfer. Folder packaging and safe export paths retain the file subsystem's own limits.
 
+#### Opt-in direct plaintext attachments
+
+The direct-DM API can explicitly select `PlainTcp`. An authenticated Noise
+session carries consent-related controls, the manifest, ordered requests,
+chunk digests and completion. Exact-length file bytes between those frames
+are readable on the route. A receive writes only the ranges accepted under the
+bound manifest and publishes the file after whole-file SHA-256 verification.
+Linux uses `sendfile` and `splice` for payload I/O. macOS uses `sendfile`
+and Windows uses `TransmitFile`. On macOS and Windows, TCP fills a bounded
+file-backed view directly. Its socket-to-page copy remains. Chunk and final
+checksums read file-backed pages. Bitmap updates follow flush and data sync,
+and the final file is published before the completion reply.
+
+A reconnect requests missing ranges from the original sender while its
+snapshot is available. The mode uses direct TCP only. See the
+[transfer mode decision](decisions.md) for compatibility and storage ownership.
+
 ### F. Calls: live signaling and separate media
 
 ```mermaid

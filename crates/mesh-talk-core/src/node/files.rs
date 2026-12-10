@@ -66,6 +66,9 @@ pub(in crate::node) fn file_transfer_fingerprint(
     hash.update(b"mesh-talk/file-transfer-binding/v1\0");
     hash.update([version, protection]);
     hash.update(body);
+    if manifest.transfer_mode() == crate::file::TransferMode::PlainTcp {
+        hash.update(b"plain-tcp");
+    }
     Some(hash.finalize().into())
 }
 use crate::eventlog::LogError;
@@ -161,7 +164,8 @@ pub(in crate::node) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
         || manifest.chunk_count() == 0
         || (super::session::file_requires_range(manifest.chunk_count())
             && !matches!(manifest.unprotected(), AnyManifest::V4(m)
-                if m.v3.kind == FileKind::File && m.v3.v2.chunk_size as usize == CHUNK_SIZE))
+                if m.v3.kind == FileKind::File && m.v3.v2.chunk_size as usize == CHUNK_SIZE)
+            && manifest.transfer_mode() != crate::file::TransferMode::PlainTcp)
     {
         return None;
     }
@@ -488,8 +492,8 @@ impl Node {
             .await
     }
 
-    /// Send a file DM with an explicit TransferMode. Test-only API for exercising Raw mode.
-    #[doc(hidden)]
+    /// Send a file DM with an explicit transport mode. Selecting PlainTcp
+    /// exposes the attachment bytes to observers on the direct network path.
     pub async fn send_file_dm_with_mode(
         self: &Arc<Self>,
         recipient: &str,
@@ -550,21 +554,33 @@ impl Node {
                 Ok((id, file_conv))
             }
 
-            TransferMode::Raw => {
-                // Raw path: stage file without encryption (hash-only), wrap in V6,
-                // then save the original file path so the sender can read directly.
-                let (mut manifest, file_conv) = self
+            TransferMode::Raw | TransferMode::PlainTcp => {
+                let slot = Arc::clone(&self.raw_source_slots)
+                    .try_acquire_owned()
+                    .map_err(|_| NodeError::File("direct file staging capacity reached".into()))?;
+                // Snapshot the exact bytes described by the V6 manifest.
+                let (mut manifest, file_conv, snapshot) = self
                     .stage_file_raw_blocking(path, kind, on_progress)
                     .await?;
                 self.select_image_manifest(&mut manifest, std::slice::from_ref(&peer), None)
                     .await;
 
+                let hashes = if transfer_mode == TransferMode::PlainTcp {
+                    std::mem::take(&mut manifest.v2.chunk_hashes)
+                } else {
+                    if compact_manifest_needed(&self.identity, &manifest)? {
+                        return Err(NodeError::File(
+                            "legacy Raw manifest exceeds the frame budget".into(),
+                        ));
+                    }
+                    Vec::new()
+                };
                 let v6_manifest_bytes = {
                     use crate::file::FileManifestV6;
                     let inner_bytes = outgoing_manifest_bytes(&manifest);
                     let v6 = FileManifestV6 {
                         inner: inner_bytes,
-                        mode: TransferMode::Raw,
+                        mode: transfer_mode,
                     };
                     v6.encode()
                 };
@@ -578,13 +594,17 @@ impl Node {
                     &mut |commit| commit(),
                 )?;
 
-                // Store the original file path so send_raw_file_turn can read directly
-                // without touching the event log.
-                let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-                self.raw_source_paths
-                    .lock()
-                    .expect("raw_source_paths lock")
-                    .insert(file_conv, canonical);
+                self.raw_sources.lock().expect("raw_sources lock").insert(
+                    file_conv,
+                    Arc::new(super::session::raw_file::Source {
+                        file: snapshot,
+                        #[cfg(windows)]
+                        cursor: tokio::sync::Mutex::new(()),
+                        hashes,
+                        revoked: std::sync::atomic::AtomicBool::new(false),
+                        _slot: slot,
+                    }),
+                );
 
                 Ok((id, file_conv))
             }
@@ -1442,18 +1462,14 @@ impl Node {
             .into_inner()
     }
 
-    /// Raw mode staging: hash-only, no encryption, no event-log writes.
-    ///
-    /// Used by `enqueue_file_dm_with_mode` for `TransferMode::Raw`. Produces a
-    /// `FileManifestV3` whose per-chunk and whole-file hashes match the plaintext,
-    /// but which never stores ciphertext. The sender reads the original file
-    /// directly at delivery time (`send_from_file`).
+    /// Hash an anonymous snapshot for direct delivery. Retaining the snapshot
+    /// prevents later edits or replacement of the original path from being sent.
     pub(in crate::node) async fn stage_file_raw_blocking(
         self: &Arc<Self>,
         path: &Path,
         kind: FileKind,
         on_progress: impl FnMut(FileProgress) + Send + 'static,
-    ) -> Result<(FileManifestV3, ConversationId), NodeError> {
+    ) -> Result<(FileManifestV3, ConversationId, std::fs::File), NodeError> {
         let permit = self
             .runtime_work
             .admit()
@@ -1467,13 +1483,12 @@ impl Node {
             .into_inner()
     }
 
-    /// Hash-only staging for Raw mode. Never encrypts or persists chunk data.
     fn stage_file_raw(
         &self,
         path: &Path,
         kind: FileKind,
         mut on_progress: impl FnMut(FileProgress),
-    ) -> Result<(FileManifestV3, ConversationId), NodeError> {
+    ) -> Result<(FileManifestV3, ConversationId, std::fs::File), NodeError> {
         let file = std::fs::File::open(path).map_err(|e| NodeError::File(format!("open: {e}")))?;
         let size = file
             .metadata()
@@ -1493,7 +1508,10 @@ impl Node {
         let file_conv = crate::channel::new_channel_id();
         let chunk_count = chunk_count_for(size);
 
+        use std::io::Write as _;
         let mut reader = BufReader::new(file);
+        let mut snapshot =
+            tempfile::tempfile().map_err(|e| NodeError::File(format!("open snapshot: {e}")))?;
         let mut whole = Sha256::new();
         let mut chunk_hashes: Vec<[u8; 32]> = Vec::with_capacity(chunk_count as usize);
         let mut image_dimensions = None;
@@ -1517,6 +1535,9 @@ impl Node {
             {
                 image_dimensions = image_frame::display_dimensions(plain, &mime);
             }
+            snapshot
+                .write_all(plain)
+                .map_err(|e| NodeError::File(format!("write snapshot: {e}")))?;
             whole.update(plain);
             chunk_hashes.push(chunk_hash(plain));
             on_progress(FileProgress {
@@ -1552,7 +1573,7 @@ impl Node {
             },
             kind,
         };
-        Ok((manifest, file_conv))
+        Ok((manifest, file_conv, snapshot))
     }
 
     pub(in crate::node) async fn stage_file_for_host_blocking(
@@ -2086,6 +2107,23 @@ impl Node {
             return Ok(None);
         };
         let total = manifest.chunk_count();
+        if !manifest.transfer_mode().is_encrypted() {
+            use super::session::raw_file::RawReceiveStore as _;
+            let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
+            let done = if store.is_complete(file_conv) {
+                total
+            } else {
+                store
+                    .bitmap(file_conv)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|byte| byte.count_ones())
+                    .sum::<u32>()
+                    .min(total.saturating_sub(1))
+            };
+            return Ok(Some(FileProgress { done, total }));
+        }
+
         let have = {
             let log = self.log.lock().expect("log mutex not poisoned");
             log.count_kind(&file_conv, EventKind::Message)?
@@ -2277,7 +2315,7 @@ impl Node {
 
         // Check if this is a Raw mode file first
         // Raw mode files are saved directly as .raw-{conv}.bin
-        if manifest.transfer_mode() == crate::file::TransferMode::Raw {
+        if !manifest.transfer_mode().is_encrypted() {
             let storage_path = self
                 .storage
                 .participant_database()

@@ -11,9 +11,11 @@
 Mesh Talk now supports two file transfer modes:
 
 1. **Encrypted Mode** (default): AES-256-GCM chunk encryption, relay nodes see only ciphertext
-2. **Raw Mode**: Plaintext chunks over Noise transport, enables zero-copy delivery
+2. **Raw Mode**: Payload bytes are protected by Noise, with no separate AES-GCM layer
 
-Both modes use the same MRF1 chunk-addressed protocol with:
+The explicitly selected `PlainTcp` mode sends file payload outside Noise framing. See [the current network contract](network-design-reference.md#opt-in-direct-plaintext-attachments).
+
+The original design shared a chunk-addressed protocol with:
 - Out-of-order receipt
 - Bitmap-based resume
 - Concurrent connections support (future)
@@ -357,7 +359,7 @@ Before merge to main:
 **Raw Mode** accepts these risks for:
 - 2-3x faster transfers
 - Lower CPU usage
-- Zero-copy delivery path
+- PlainTcp native payload paths and verification are described in the [current network contract](network-design-reference.md#opt-in-direct-plaintext-attachments).
 - Simpler debugging
 
 ---

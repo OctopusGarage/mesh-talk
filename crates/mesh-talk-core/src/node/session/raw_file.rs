@@ -1,63 +1,15 @@
-//! Raw-channel file transfer sub-protocol (`MRF1`).
+//! Direct attachment transfer (MRF1).
 //!
-//! This module implements a chunk-addressed file transfer protocol that runs
-//! directly over a [`SecureChannel`] without writing chunk data to the event log.
-//! Only the manifest event and a completion event are logged; the chunk bytes
-//! never touch SQLite.
-//!
-//! # Protocol summary
-//!
-//! ```text
-//! Sender                           Receiver
-//!   |-- Offer(total, chunk_size) -->|
-//!   |<-- Request { missing } ------|   (or AlreadyComplete / Fallback)
-//!   |-- Chunk { index } + bytes -->|   (repeated for each missing index)
-//!   |<-- Done { file_hash } -------|
-//! ```
-//!
-//! # Design decisions
-//!
-//! * **Frame framing:** a fixed 4-byte magic prefix (`MRF1`) followed by
-//!   bincode-serialised `Frame` — identical discipline to `linear_file.rs`
-//!   (`MLF1`) so the two protocols can't be confused on the same channel.
-//!
-//! * **Chunk data is sent raw, outside the Frame enum:** the `Chunk` frame
-//!   carries only the index; the caller then sends the payload bytes in a
-//!   separate `channel.send()` call. This keeps the frame size bounded and
-//!   avoids duplicating large buffers inside the enum. The receiver knows the
-//!   expected payload length from the manifest's `chunk_size` and `total`.
-//!
-//! * **Encrypted mode uses `seal_chunk_indexed` / `open_chunk_indexed`:**
-//!   same deterministic-nonce AES-256-GCM as v2/v3 manifests. The nonce is
-//!   `file_nonce ‖ index (u32 BE)`, re-derived at the receiver from the
-//!   manifest, so no nonce is transmitted.
-//!
-//! * **Raw mode verifies SHA-256 of the plaintext against `chunk_hashes`:**
-//!   the Noise transport provides channel-level integrity; the per-chunk hash
-//!   provides end-to-end integrity independent of the relay path.
-//!
-//! * **Resume via bitmap:** the receiver queries `RawReceiveStore` for a
-//!   persisted bitmap. Only missing chunks are requested. `pwrite`-at-offset
-//!   allows concurrent gaps to be filled without reassembling out-of-order
-//!   data in memory.
-//!
-//! * **fallocate is approximated with `set_len`:** `fcntl(F_PREALLOCATE)` or
-//!   `fallocate(FALLOC_FL_KEEP_SIZE)` is not stable-Rust-portable. `set_len`
-//!   extends the file (zero-filled on most platforms) and is sufficient for
-//!   the resume use-case. No `unsafe` needed.
-//!
-//! * **`RawReceiveStore` is a trait, not a concrete type:** the session module
-//!   must remain free of storage-implementation knowledge. The concrete
-//!   implementation lives in the `node` layer and is injected at the call site.
+//! Offer, missing-chunk requests, indices and verified completion are Noise
+//! frames. Only PlainTcp replaces each payload frame with a fixed-length
+//! plaintext range on the same authenticated TCP connection.
 
 use super::*;
 use crate::file::AnyManifest;
-use crate::file::crypto::{
-    FileKey, chunk_hash, file_checksum, open_chunk_indexed, seal_chunk_indexed,
-};
+use crate::file::crypto::{FileKey, chunk_hash, open_chunk_indexed};
 use crate::file::manifest::TransferMode;
 use sha2::Digest;
-use std::io::{self, Seek, SeekFrom, Write};
+use std::io::{self, SeekFrom};
 
 // ---------------------------------------------------------------------------
 // Frame framing
@@ -65,11 +17,25 @@ use std::io::{self, Seek, SeekFrom, Write};
 
 const MAGIC: &[u8; 4] = b"MRF1";
 
-/// Maximum serialized frame size.  Chunk *data* is sent separately, so this
-/// only needs to hold the enum header + a Vec<u32> of missing indices.  A
-/// transfer of up to 65 536 chunks (3 GB at 48 KiB each) fits in ~256 KiB for
-/// the Request frame; we cap it conservatively below MAX_PLAINTEXT.
+/// Control frames stay within the Noise payload budget.
 const FRAME_LIMIT: u64 = 60 * 1024;
+const REQUEST_CHUNKS: usize = 256;
+const LEGACY_REQUEST_CHUNKS: usize = 14_000;
+
+pub(in crate::node) fn exchange_timeout(chunks: u32) -> std::time::Duration {
+    // Allow time for backpressure, disk writes, and the final full-file scan.
+    // The bounded bitmap lets the next attempt continue after this deadline.
+    std::time::Duration::from_secs(30 + u64::from(chunks).div_ceil(200))
+}
+
+pub(in crate::node) struct Source {
+    pub file: std::fs::File,
+    #[cfg(windows)]
+    pub cursor: tokio::sync::Mutex<()>,
+    pub hashes: Vec<[u8; 32]>,
+    pub revoked: std::sync::atomic::AtomicBool,
+    pub _slot: tokio::sync::OwnedSemaphorePermit,
+}
 
 #[derive(Serialize, Deserialize)]
 enum Frame {
@@ -93,6 +59,8 @@ enum Frame {
     Fallback,
     /// Receiver → sender: the file is already complete; nothing to do.
     AlreadyComplete,
+    /// Authenticated digest for the following plaintext range.
+    PlainChunk { index: u32, hash: [u8; 32] },
 }
 
 fn packet(frame: &Frame) -> Result<Vec<u8>, SessionError> {
@@ -139,12 +107,14 @@ pub(in crate::node) fn bitmap_set(bitmap: &mut Vec<u8>, index: u32) {
 }
 
 /// Returns the list of chunk indices in `0..total` that are NOT yet set.
-pub(in crate::node) fn bitmap_missing(bitmap: &[u8], total: u32) -> Vec<u32> {
+#[cfg(test)]
+fn bitmap_missing(bitmap: &[u8], total: u32) -> Vec<u32> {
     (0..total).filter(|&i| !bitmap_get(bitmap, i)).collect()
 }
 
 /// Returns true when every chunk in `0..total` is marked received.
-pub(in crate::node) fn bitmap_complete(bitmap: &[u8], total: u32) -> bool {
+#[cfg(test)]
+fn bitmap_complete(bitmap: &[u8], total: u32) -> bool {
     (0..total).all(|i| bitmap_get(bitmap, i))
 }
 
@@ -169,6 +139,8 @@ pub(in crate::node) trait RawReceiveStore: Send + Sync {
 
     /// Return the manifest for `conv` so chunk verification can be performed.
     fn manifest(&self, conv: ConversationId) -> Option<AnyManifest>;
+    fn is_complete(&self, conv: ConversationId) -> bool;
+    fn finalize(&self, conv: ConversationId) -> io::Result<()>;
 }
 
 // ---------------------------------------------------------------------------
@@ -187,8 +159,6 @@ pub(in crate::node) enum ReceiveOutcome {
         #[allow(dead_code)]
         received: u32,
     },
-    /// Sender requested fallback to the event-log path.
-    Fallback,
     /// File was already complete; no data was transferred.
     AlreadyComplete,
 }
@@ -215,17 +185,6 @@ fn manifest_key_nonce(manifest: &AnyManifest) -> Result<(FileKey, [u8; 8]), Sess
 }
 
 #[allow(dead_code)]
-fn encrypt_chunk(
-    manifest: &AnyManifest,
-    index: u32,
-    plaintext: &[u8],
-) -> Result<Vec<u8>, SessionError> {
-    let (key, file_nonce) = manifest_key_nonce(manifest)?;
-    seal_chunk_indexed(&key, &file_nonce, index, plaintext)
-        .map_err(|e| SessionError::Serialization(e.to_string()))
-}
-
-/// Decrypt one received ciphertext chunk and verify its plaintext hash.
 fn decrypt_chunk(
     manifest: &AnyManifest,
     index: u32,
@@ -236,11 +195,6 @@ fn decrypt_chunk(
         .map_err(|e| SessionError::Serialization(e.to_string()))?;
     verify_chunk_hash(manifest, index, &plaintext)?;
     Ok(plaintext)
-}
-
-/// Verify raw (plaintext) data against the per-chunk hash in the manifest.
-fn verify_raw_chunk(manifest: &AnyManifest, index: u32, data: &[u8]) -> Result<(), SessionError> {
-    verify_chunk_hash(manifest, index, data)
 }
 
 fn verify_chunk_hash(
@@ -308,326 +262,125 @@ fn pwrite_at(file: &mut std::fs::File, offset: u64, data: &[u8]) -> io::Result<(
 // Sender
 // ---------------------------------------------------------------------------
 
-/// Send a file over `channel` using the MRF1 sub-protocol.
-///
-/// `manifest` must be a V6 manifest (or a V2/V3/V4 manifest wrapped in V6).
-/// If the peer responds with [`Frame::Fallback`] this function returns `Ok(false)`,
-/// meaning the caller should retry using the event-log path.
-/// Returns `Ok(true)` when the receiver confirmed successful receipt.
-///
-/// `on_progress` is called after each chunk is sent with
-/// `(chunks_sent_this_session, total_chunks)`.
-#[allow(dead_code)]
-pub(in crate::node) async fn send<IO>(
-    channel: &mut SecureChannel<IO>,
-    file_path: &std::path::Path,
+/// Send from the snapshot used to build the manifest. Each PlainTcp request
+/// is a bounded batch; legacy receivers request one ordered set.
+pub(in crate::node) async fn send_from_file(
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
     manifest: &AnyManifest,
-    on_progress: &mut (dyn FnMut(u32, u32) + Send),
-) -> Result<bool, SessionError>
-where
-    IO: AsyncRead + AsyncWrite + Unpin,
-{
+    source: &Source,
+    mut authorized: impl FnMut() -> bool + Send,
+) -> Result<bool, SessionError> {
     let total = manifest.chunk_count();
     let chunk_size = manifest
         .chunk_size()
         .ok_or(SessionError::ResourceUnavailable)?;
     let mode = manifest.transfer_mode();
-    let file_conv = manifest.file_conv();
+    let revoked = || source.revoked.load(std::sync::atomic::Ordering::Acquire);
+    if revoked() || mode.is_encrypted() || !authorized() {
+        return Err(SessionError::UnexpectedMessage);
+    }
 
-    // ------------------------------------------------------------------ 1.
+    #[cfg(windows)]
+    let _cursor = source
+        .cursor
+        .try_lock()
+        .map_err(|_| SessionError::ResourceUnavailable)?;
+
     channel
         .send(&packet(&Frame::Offer {
-            file_conv,
+            file_conv: manifest.file_conv(),
             total,
             chunk_size,
             mode,
         })?)
         .await?;
 
-    // ------------------------------------------------------------------ 2.
-    // Wait for the receiver's intent.
-    let missing: Vec<u32> = match unpack(&channel.recv().await?)? {
-        Frame::Request { missing } => {
-            if missing.is_empty() {
-                // Receiver wants all chunks.
-                (0..total).collect()
-            } else {
-                // Validate: all indices must be in-range.
-                for &idx in &missing {
-                    if idx >= total {
-                        return Err(SessionError::UnexpectedMessage);
-                    }
-                }
+    let mut buffer = Vec::new();
+    let mut next_index = 0;
+    let mut requested = false;
+    loop {
+        let missing = match unpack(&channel.recv().await?)? {
+            Frame::Request { missing }
+                if if mode == TransferMode::PlainTcp {
+                    !missing.is_empty() && missing.len() <= REQUEST_CHUNKS
+                } else {
+                    !requested
+                } =>
+            {
                 missing
             }
-        }
-        Frame::AlreadyComplete => return Ok(true),
-        Frame::Fallback => return Ok(false),
-        _ => return Err(SessionError::UnexpectedMessage),
-    };
-
-    // Open the source file once for the whole session.
-    let file =
-        std::fs::File::open(file_path).map_err(|e| SessionError::Serialization(e.to_string()))?;
-    let file_size = manifest.size();
-
-    // ------------------------------------------------------------------ 3-4.
-    let mut sent: u32 = 0;
-    for &index in &missing {
-        let offset = u64::from(index) * u64::from(chunk_size);
-        // Actual byte count for this chunk (last chunk may be smaller).
-        let remaining = file_size.saturating_sub(offset);
-        let len = (remaining as usize).min(chunk_size as usize);
-
-        // Read plaintext chunk from disk.
-        let mut buf = vec![0u8; len];
-        {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::FileExt;
-                file.read_exact_at(&mut buf, offset)
-                    .map_err(|e| SessionError::Serialization(e.to_string()))?;
+            Frame::AlreadyComplete if !requested => return Ok(true),
+            Frame::Done { file_hash } if requested && file_hash == manifest.checksum() => {
+                return Ok(true);
             }
-            #[cfg(not(unix))]
-            {
-                use std::io::Read;
-                use std::io::Seek;
-                use std::io::Seek;
-                // Windows / other: open a fresh handle with its own cursor.
-                let mut fh = std::fs::File::open(file_path)
-                    .map_err(|e| SessionError::Serialization(e.to_string()))?;
-                fh.seek(SeekFrom::Start(offset))
-                    .map_err(|e| SessionError::Serialization(e.to_string()))?;
-                fh.read_exact(&mut buf)
-                    .map_err(|e| SessionError::Serialization(e.to_string()))?;
-            }
-        }
-
-        // Apply application-layer encryption if the manifest requests it.
-        let payload: Vec<u8> = match mode {
-            TransferMode::Encrypted => encrypt_chunk(manifest, index, &buf)?,
-            TransferMode::Raw => buf,
+            Frame::Fallback => return Ok(false),
+            _ => return Err(SessionError::UnexpectedMessage),
         };
+        if !authorized() {
+            return Err(SessionError::UnexpectedMessage);
+        }
+        requested = true;
 
-        // Send frame header first, then payload.
-        channel.send(&packet(&Frame::Chunk { index })?).await?;
-        channel.send(&payload).await?;
-
-        sent += 1;
-        on_progress(sent, total);
-    }
-
-    // ------------------------------------------------------------------ 5.
-    // Wait for the receiver's whole-file confirmation.
-    match unpack(&channel.recv().await?)? {
-        Frame::Done { file_hash } => {
-            // Optionally verify the hash matches what we know (the manifest's
-            // checksum is the whole-file SHA-256 of the plaintext).
-            let expected = manifest.checksum();
-            if file_hash != expected {
+        let legacy_all = 0..if missing.is_empty() { total } else { 0 };
+        for index in legacy_all.chain(missing) {
+            if revoked()
+                || index < next_index
+                || index >= total
+                || (index.is_multiple_of(REQUEST_CHUNKS as u32) && !authorized())
+            {
                 return Err(SessionError::UnexpectedMessage);
             }
-            Ok(true)
-        }
-        Frame::Fallback => Ok(false),
-        _ => Err(SessionError::UnexpectedMessage),
-    }
-}
-
-/// Send a file from an open std::fs::File handle using the MRF1 protocol.
-///
-/// **Raw mode optimization**: Reads chunks directly from the file, bypassing
-/// event-log staging and decryption. On Linux, uses `sendfile()` for zero-copy
-/// transmission when possible.
-///
-/// Returns `true` when the receiver confirmed receipt, `false` on partial progress
-/// or fallback.
-pub(in crate::node) async fn send_from_file<IO>(
-    channel: &mut SecureChannel<IO>,
-    manifest: &AnyManifest,
-    file_path: &std::path::Path,
-    on_progress: &mut (dyn FnMut(u32, u32) + Send),
-) -> Result<bool, SessionError>
-where
-    IO: AsyncRead + AsyncWrite + Unpin,
-{
-    let total = manifest.chunk_count();
-    let chunk_size = manifest
-        .chunk_size()
-        .ok_or(SessionError::ResourceUnavailable)? as usize;
-    let file_conv = manifest.file_conv();
-
-    // Open the source file. On unix we read by offset with `read_exact_at`
-    // (&self); on other platforms we reopen a fresh handle per chunk below.
-    #[cfg_attr(not(unix), allow(unused_variables))]
-    let file = std::fs::File::open(file_path)
-        .map_err(|e| SessionError::Serialization(format!("open source file: {e}")))?;
-
-    // 1. Send Offer (always advertise Raw mode for direct file sending)
-    channel
-        .send(&packet(&Frame::Offer {
-            file_conv,
-            total,
-            chunk_size: chunk_size as u32,
-            mode: TransferMode::Raw,
-        })?)
-        .await?;
-
-    // 2. Receive Request
-    let missing: Vec<u32> = match unpack(&channel.recv().await?)? {
-        Frame::Request { missing } => {
-            if missing.is_empty() {
-                (0..total).collect()
-            } else {
-                for &idx in &missing {
-                    if idx >= total {
-                        return Err(SessionError::UnexpectedMessage);
-                    }
+            next_index = index + 1;
+            let (offset, len) = chunk_range(manifest, index, chunk_size);
+            if mode == TransferMode::PlainTcp {
+                let hash = *source
+                    .hashes
+                    .get(index as usize)
+                    .ok_or(SessionError::ResourceUnavailable)?;
+                channel
+                    .send(&packet(&Frame::PlainChunk { index, hash })?)
+                    .await?;
+                if revoked() {
+                    return Err(SessionError::UnexpectedMessage);
                 }
-                missing
-            }
-        }
-        Frame::AlreadyComplete => return Ok(true),
-        Frame::Fallback => return Ok(false),
-        _ => return Err(SessionError::UnexpectedMessage),
-    };
-
-    // 3-4. Send each requested chunk directly from file
-    let mut sent: u32 = 0;
-    let mut buf = vec![0u8; chunk_size];
-
-    for &index in &missing {
-        // Calculate offset
-        let offset = (index as u64) * (chunk_size as u64);
-        let chunk_len = chunk_size.min((manifest.size() - offset) as usize);
-
-        // Read chunk from file
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::FileExt;
-            file.read_exact_at(&mut buf[..chunk_len], offset)
-                .map_err(|e| SessionError::Serialization(format!("read chunk {index}: {e}")))?;
-        }
-        #[cfg(not(unix))]
-        {
-            use std::io::{Read, Seek, SeekFrom};
-            let mut fh = std::fs::File::open(file_path)
-                .map_err(|e| SessionError::Serialization(format!("open chunk {index}: {e}")))?;
-            fh.seek(SeekFrom::Start(offset))
-                .map_err(|e| SessionError::Serialization(format!("seek chunk {index}: {e}")))?;
-            fh.read_exact(&mut buf[..chunk_len])
-                .map_err(|e| SessionError::Serialization(format!("read chunk {index}: {e}")))?;
-        }
-
-        // Send frame header + data
-        channel.send(&packet(&Frame::Chunk { index })?).await?;
-        channel.send(&buf[..chunk_len]).await?;
-
-        sent += 1;
-        on_progress(sent, total);
-    }
-
-    // 5. Wait for confirmation
-    match unpack(&channel.recv().await?)? {
-        Frame::Done { file_hash } => {
-            if file_hash != manifest.checksum() {
-                return Err(SessionError::UnexpectedMessage);
-            }
-            Ok(true)
-        }
-        Frame::Fallback => Ok(false),
-        _ => Err(SessionError::UnexpectedMessage),
-    }
-}
-
-/// Send pre-decrypted plaintext chunks over `channel` using the MRF1 sub-protocol.
-///
-/// **Legacy path**: Used when chunks have already been decrypted from the
-/// event-log `.pack` file. For Raw mode, prefer `send_from_file()` to avoid
-/// unnecessary encryption→decryption roundtrip.
-///
-/// `plaintext_chunks` must contain exactly `manifest.chunk_count()` items in order.
-///
-/// Returns `true` when the receiver confirmed receipt, `false` on partial progress
-/// or fallback.
-pub(in crate::node) async fn send_preloaded<IO>(
-    channel: &mut SecureChannel<IO>,
-    manifest: &AnyManifest,
-    plaintext_chunks: Vec<Vec<u8>>,
-    on_progress: &mut (dyn FnMut(u32, u32) + Send),
-) -> Result<bool, SessionError>
-where
-    IO: AsyncRead + AsyncWrite + Unpin,
-{
-    let total = manifest.chunk_count();
-    let chunk_size = manifest
-        .chunk_size()
-        .ok_or(SessionError::ResourceUnavailable)?;
-    let file_conv = manifest.file_conv();
-
-    if plaintext_chunks.len() != total as usize {
-        return Err(SessionError::ResourceUnavailable);
-    }
-
-    // 1. Offer — always advertise Raw since we send plaintext
-    channel
-        .send(&packet(&Frame::Offer {
-            file_conv,
-            total,
-            chunk_size,
-            mode: TransferMode::Raw,
-        })?)
-        .await?;
-
-    // 2. Wait for receiver's missing list
-    let missing: Vec<u32> = match unpack(&channel.recv().await?)? {
-        Frame::Request { missing } => {
-            if missing.is_empty() {
-                (0..total).collect()
+                channel
+                    .send_plain_file_chunk(&source.file, offset, len)
+                    .await?;
             } else {
-                for &idx in &missing {
-                    if idx >= total {
-                        return Err(SessionError::UnexpectedMessage);
-                    }
-                }
-                missing
+                buffer.resize(len, 0);
+                crate::transport::net::read_file_at(&source.file, offset, &mut buffer)
+                    .map_err(file_io)?;
+                channel.send(&packet(&Frame::Chunk { index })?).await?;
+                channel.send(&buffer).await?;
             }
         }
-        Frame::AlreadyComplete => return Ok(true),
-        Frame::Fallback => return Ok(false),
-        _ => return Err(SessionError::UnexpectedMessage),
-    };
-
-    // 3-4. Stream each requested chunk as plaintext
-    let mut sent: u32 = 0;
-    for &index in &missing {
-        let pt = plaintext_chunks
-            .get(index as usize)
-            .ok_or(SessionError::ResourceUnavailable)?;
-        channel.send(&packet(&Frame::Chunk { index })?).await?;
-        channel.send(pt).await?;
-        sent += 1;
-        on_progress(sent, total);
-    }
-
-    // 5. Wait for whole-file confirmation
-    match unpack(&channel.recv().await?)? {
-        Frame::Done { file_hash } => {
-            if file_hash != manifest.checksum() {
-                return Err(SessionError::UnexpectedMessage);
-            }
-            Ok(true)
-        }
-        Frame::Fallback => Ok(false),
-        _ => Err(SessionError::UnexpectedMessage),
     }
 }
 
-// ---------------------------------------------------------------------------
-// Receiver
-// ---------------------------------------------------------------------------
+fn chunk_range(manifest: &AnyManifest, index: u32, chunk_size: u32) -> (u64, usize) {
+    let offset = u64::from(index) * u64::from(chunk_size);
+    let len = (manifest.size() - offset).min(u64::from(chunk_size)) as usize;
+    (offset, len)
+}
 
-/// Extract the file conversation ID from an MRF1 Offer frame.
+const CHUNK_IDLE: std::time::Duration = std::time::Duration::from_secs(15);
+
+fn timeout_error(_: tokio::time::error::Elapsed) -> SessionError {
+    file_io(std::io::ErrorKind::TimedOut.into())
+}
+
+async fn read_control(
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
+) -> Result<Vec<u8>, SessionError> {
+    Ok(tokio::time::timeout(CHUNK_IDLE, channel.recv())
+        .await
+        .map_err(timeout_error)??)
+}
+
+fn file_io(error: io::Error) -> SessionError {
+    SessionError::Transport(error.into())
+}
+
 pub(in crate::node) fn offer_conversation(bytes: &[u8]) -> Option<ConversationId> {
     match unpack(bytes).ok()? {
         Frame::Offer { file_conv, .. } => Some(file_conv),
@@ -635,292 +388,194 @@ pub(in crate::node) fn offer_conversation(bytes: &[u8]) -> Option<ConversationId
     }
 }
 
-/// Receive a pre-read MRF1 Offer frame.
-///
-/// The serving layer has already consumed the first frame to detect which
-/// sub-protocol it belongs to. This function continues from that Offer.
-/// Returns `true` if the transfer was handled (regardless of outcome), plus
-/// the receive outcome.
-pub(in crate::node) async fn receive_preluded<IO>(
-    channel: &mut SecureChannel<IO>,
+pub(in crate::node) async fn receive_preluded(
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
     store: &dyn RawReceiveStore,
     expected_conv: ConversationId,
-    first_offer: &[u8],
-) -> Result<ReceiveOutcome, SessionError>
-where
-    IO: AsyncRead + AsyncWrite + Unpin,
-{
-    // Parse Offer from the pre-read frame.
-    let (total, chunk_size, mode) = match unpack(first_offer)? {
-        Frame::Offer {
-            file_conv,
-            total,
-            chunk_size,
-            mode,
-        } => {
-            if file_conv != expected_conv {
-                return Err(SessionError::UnexpectedMessage);
-            }
-            (total, chunk_size, mode)
-        }
-        _ => return Err(SessionError::UnexpectedMessage),
+    offer: &[u8],
+    mut authorized: impl FnMut() -> bool + Send,
+    mut progress: impl FnMut() + Send,
+) -> Result<ReceiveOutcome, SessionError> {
+    let Frame::Offer {
+        file_conv,
+        total,
+        chunk_size,
+        mode,
+    } = unpack(offer)?
+    else {
+        return Err(SessionError::UnexpectedMessage);
     };
-
     let manifest = store
         .manifest(expected_conv)
         .ok_or(SessionError::ResourceUnavailable)?;
-
-    // Pre-allocate and persist bitmap (same logic as receive()).
-    let saved_bitmap = store.bitmap(expected_conv);
-    let mut bitmap: Vec<u8> = saved_bitmap.unwrap_or_default();
-
-    if bitmap_complete(&bitmap, total) {
-        channel.send(&packet(&Frame::AlreadyComplete)?).await?;
-        return Ok(ReceiveOutcome::AlreadyComplete);
-    }
-
-    let missing = bitmap_missing(&bitmap, total);
-    channel
-        .send(&packet(&Frame::Request {
-            missing: missing.clone(),
-        })?)
-        .await?;
-
-    // Pre-allocate target file.
-    let target_path = store.target_path(expected_conv);
-    let file_size = manifest.size();
-    let total_bytes = u64::from(total - 1) * u64::from(chunk_size) + {
-        let last_offset = u64::from(total - 1) * u64::from(chunk_size);
-        file_size.saturating_sub(last_offset)
-    };
-
-    let mut target_file = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&target_path)
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-
-    if target_file.metadata().map(|m| m.len()).unwrap_or(0) < total_bytes {
-        target_file
-            .set_len(total_bytes)
-            .map_err(|e| SessionError::Serialization(e.to_string()))?;
-    }
-
-    let missing_set: std::collections::HashSet<u32> = missing.iter().copied().collect();
-    let mut received_this_session: u32 = 0;
-    while received_this_session < missing.len() as u32 {
-        let frame = unpack(&channel.recv().await?)?;
-        let index = match frame {
-            Frame::Chunk { index } => index,
-            Frame::Fallback => {
-                return Ok(ReceiveOutcome::Partial {
-                    received: received_this_session,
-                });
-            }
-            _ => return Err(SessionError::UnexpectedMessage),
-        };
-
-        if !missing_set.contains(&index) || index >= total {
-            return Err(SessionError::UnexpectedMessage);
-        }
-
-        let raw_bytes = channel.recv().await?;
-        let plaintext: Vec<u8> = match mode {
-            TransferMode::Encrypted => decrypt_chunk(&manifest, index, &raw_bytes)?,
-            TransferMode::Raw => {
-                verify_raw_chunk(&manifest, index, &raw_bytes)?;
-                raw_bytes
-            }
-        };
-
-        let offset = u64::from(index) * u64::from(chunk_size);
-        pwrite_at(&mut target_file, offset, &plaintext)
-            .map_err(|e| SessionError::Serialization(e.to_string()))?;
-
-        bitmap_set(&mut bitmap, index);
-        store
-            .save_bitmap(expected_conv, &bitmap)
-            .map_err(|e| SessionError::Serialization(e.to_string()))?;
-        received_this_session += 1;
-    }
-
-    target_file
-        .flush()
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-
-    // Compute whole-file hash.
-    target_file
-        .seek(SeekFrom::Start(0))
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-    let mut hasher = sha2::Sha256::new();
-    std::io::copy(&mut target_file, &mut hasher)
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-    let file_hash: [u8; 32] = hasher.finalize().into();
-
-    let expected = manifest.checksum();
-    if file_hash != expected {
+    let expected_count = manifest
+        .size()
+        .div_ceil(u64::from(chunk_size.max(1)))
+        .max(1);
+    if file_conv != expected_conv
+        || manifest.size() > crate::file::MAX_TRANSFER_BYTES
+        || total != manifest.chunk_count()
+        || u64::from(total) != expected_count
+        || manifest.chunk_size() != Some(chunk_size)
+        || chunk_size == 0
+        || chunk_size as usize > crate::file::CHUNK_SIZE
+        || mode != manifest.transfer_mode()
+        || !authorized()
+    {
         return Err(SessionError::UnexpectedMessage);
     }
-
-    channel.send(&packet(&Frame::Done { file_hash })?).await?;
-
-    Ok(ReceiveOutcome::Complete { file_hash })
-}
-
-/// Receive a file over `channel` using the MRF1 sub-protocol.
-///
-/// `store` provides access to the target path, prior progress bitmap, and
-/// the manifest for chunk verification.  `expected_conv` is the
-/// [`ConversationId`] the caller is expecting; an Offer for a different conv
-/// is treated as a protocol error.
-pub(in crate::node) async fn receive<IO>(
-    channel: &mut SecureChannel<IO>,
-    store: &dyn RawReceiveStore,
-    expected_conv: ConversationId,
-) -> Result<ReceiveOutcome, SessionError>
-where
-    IO: AsyncRead + AsyncWrite + Unpin,
-{
-    // ------------------------------------------------------------------ 1.
-    let (total, chunk_size, mode) = match unpack(&channel.recv().await?)? {
-        Frame::Offer {
-            file_conv,
-            total,
-            chunk_size,
-            mode,
-        } => {
-            if file_conv != expected_conv {
-                // Wrong conversation — not our file.
-                channel.send(&packet(&Frame::Fallback)?).await?;
-                return Ok(ReceiveOutcome::Fallback);
-            }
-            (total, chunk_size, mode)
-        }
-        Frame::Fallback => return Ok(ReceiveOutcome::Fallback),
-        _ => return Err(SessionError::UnexpectedMessage),
-    };
-
-    // Retrieve the manifest so we can verify chunks.
-    let manifest = store
-        .manifest(expected_conv)
-        .ok_or(SessionError::ResourceUnavailable)?;
-
-    // ------------------------------------------------------------------ 2.
-    // Determine which chunks are still needed.
-    let saved_bitmap = store.bitmap(expected_conv);
-    let mut bitmap: Vec<u8> = saved_bitmap.unwrap_or_default();
-
-    // ------------------------------------------------------------------ 3.
-    if bitmap_complete(&bitmap, total) {
+    if store.is_complete(expected_conv) {
+        store.finalize(expected_conv).map_err(file_io)?;
         channel.send(&packet(&Frame::AlreadyComplete)?).await?;
         return Ok(ReceiveOutcome::AlreadyComplete);
     }
 
-    let missing = bitmap_missing(&bitmap, total);
-
-    // ------------------------------------------------------------------ 4.
-    channel
-        .send(&packet(&Frame::Request {
-            missing: missing.clone(),
-        })?)
-        .await?;
-
-    // Pre-allocate the target file if it does not yet have the right size.
     let target_path = store.target_path(expected_conv);
-    let total_bytes = u64::from(total - 1) * u64::from(chunk_size) + {
-        // Last chunk size = file size - offset_of_last_chunk
-        let file_size = manifest.size();
-        let last_offset = u64::from(total - 1) * u64::from(chunk_size);
-        file_size.saturating_sub(last_offset)
-    };
-
-    // Open (or create) the target file once and keep it open for all pwrite calls.
-    let mut target_file = std::fs::OpenOptions::new()
+    let mut bitmap = store.bitmap(expected_conv).unwrap_or_default();
+    let mut target = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&target_path)
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-
-    // Pre-allocate: extend to the expected size so pwrite can fill any position.
-    if target_file.metadata().map(|m| m.len()).unwrap_or(0) < total_bytes {
-        target_file
-            .set_len(total_bytes)
-            .map_err(|e| SessionError::Serialization(e.to_string()))?;
+        .open(target_path)
+        .map_err(file_io)?;
+    if target.metadata().map_err(file_io)?.len() != manifest.size() {
+        bitmap.clear();
+        store.save_bitmap(expected_conv, &bitmap).map_err(file_io)?;
+        if mode == TransferMode::PlainTcp {
+            crate::transport::plain_file::ReceiveFile::resize(&target, manifest.size())
+                .map_err(file_io)?;
+        } else {
+            target.set_len(manifest.size()).map_err(file_io)?;
+        }
     }
 
-    // ------------------------------------------------------------------ 5.
-    let missing_set: std::collections::HashSet<u32> = missing.iter().copied().collect();
-    let mut received_this_session: u32 = 0;
-    while received_this_session < missing.len() as u32 {
-        let frame = unpack(&channel.recv().await?)?;
-        let index = match frame {
-            Frame::Chunk { index } => index,
-            Frame::Fallback => {
-                return Ok(ReceiveOutcome::Partial {
-                    received: received_this_session,
-                });
-            }
-            _ => return Err(SessionError::UnexpectedMessage),
+    let mut direct = (mode == TransferMode::PlainTcp)
+        .then(|| crate::transport::plain_file::ReceiveFile::new(manifest.size()))
+        .transpose()
+        .map_err(file_io)?;
+    let mut received = 0;
+    let mut next_index = 0;
+    loop {
+        let limit = if mode == TransferMode::PlainTcp {
+            REQUEST_CHUNKS
+        } else {
+            LEGACY_REQUEST_CHUNKS + 1
         };
+        let missing: Vec<_> = (next_index..total)
+            .filter(|&index| !bitmap_get(&bitmap, index))
+            .take(limit)
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        let legacy_all = mode != TransferMode::PlainTcp && missing.len() == limit;
+        let indices = if legacy_all { 0..total } else { 0..0 };
+        channel
+            .send(&packet(&Frame::Request {
+                missing: if legacy_all {
+                    Vec::new()
+                } else {
+                    missing.clone()
+                },
+            })?)
+            .await?;
 
-        // Guard against unsolicited indices.
-        if !missing_set.contains(&index) || index >= total {
+        if !authorized() {
             return Err(SessionError::UnexpectedMessage);
         }
-
-        // Receive the chunk payload bytes.
-        let raw_bytes = channel.recv().await?;
-
-        // Determine the plaintext: decrypt if Encrypted mode, verify hash if Raw.
-        let plaintext: Vec<u8> = match mode {
-            TransferMode::Encrypted => decrypt_chunk(&manifest, index, &raw_bytes)?,
-            TransferMode::Raw => {
-                verify_raw_chunk(&manifest, index, &raw_bytes)?;
-                raw_bytes
+        for expected_index in indices.chain(missing.into_iter().filter(|_| !legacy_all)) {
+            let (offset, len) = chunk_range(&manifest, expected_index, chunk_size);
+            match unpack(&read_control(channel).await?)? {
+                Frame::PlainChunk { index, hash }
+                    if mode == TransferMode::PlainTcp && index == expected_index =>
+                {
+                    let receiver = direct.as_mut().ok_or(SessionError::UnexpectedMessage)?;
+                    let bytes = tokio::time::timeout(
+                        CHUNK_IDLE,
+                        channel.read_plain_file_chunk(receiver, &target, offset, len),
+                    )
+                    .await
+                    .map_err(timeout_error)??;
+                    if chunk_hash(bytes) != hash {
+                        return Err(SessionError::UnexpectedMessage);
+                    }
+                }
+                Frame::Chunk { index }
+                    if mode != TransferMode::PlainTcp && index == expected_index =>
+                {
+                    let bytes = read_control(channel).await?;
+                    let plaintext = if mode.is_encrypted() {
+                        decrypt_chunk(&manifest, expected_index, &bytes)?
+                    } else {
+                        verify_chunk_hash(&manifest, expected_index, &bytes)?;
+                        bytes
+                    };
+                    if plaintext.len() != len || !channel.io_admitted() {
+                        return Err(SessionError::UnexpectedMessage);
+                    }
+                    pwrite_at(&mut target, offset, &plaintext).map_err(file_io)?;
+                }
+                Frame::Fallback => return Ok(ReceiveOutcome::Partial { received }),
+                _ => return Err(SessionError::UnexpectedMessage),
             }
-        };
-
-        // pwrite into the pre-allocated target file.
-        let offset = u64::from(index) * u64::from(chunk_size);
-        pwrite_at(&mut target_file, offset, &plaintext)
-            .map_err(|e| SessionError::Serialization(e.to_string()))?;
-
-        // Update in-memory bitmap and persist it.
-        bitmap_set(&mut bitmap, index);
-        store
-            .save_bitmap(expected_conv, &bitmap)
-            .map_err(|e| SessionError::Serialization(e.to_string()))?;
-
-        received_this_session += 1;
+            bitmap_set(&mut bitmap, expected_index);
+            next_index = expected_index + 1;
+            received += 1;
+            if mode != TransferMode::PlainTcp && received % REQUEST_CHUNKS as u32 == 0 {
+                target.sync_data().map_err(file_io)?;
+                store.save_bitmap(expected_conv, &bitmap).map_err(file_io)?;
+                progress();
+            }
+        }
+        if let Some(receiver) = &mut direct {
+            receiver.flush().map_err(file_io)?;
+        }
+        target.sync_data().map_err(file_io)?;
+        store.save_bitmap(expected_conv, &bitmap).map_err(file_io)?;
+        progress();
     }
 
-    // ------------------------------------------------------------------ 6.
-    // All missing chunks received.  Compute the whole-file SHA-256 by reading
-    // back through the target file, then send Done.
-    target_file
-        .flush()
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-    target_file
-        .seek(SeekFrom::Start(0))
-        .map_err(|e| SessionError::Serialization(e.to_string()))?;
-    let mut all_bytes = Vec::with_capacity(total_bytes as usize);
-    {
-        use std::io::Read;
-        target_file
-            .read_to_end(&mut all_bytes)
-            .map_err(|e| SessionError::Serialization(e.to_string()))?;
+    let file_hash = if let Some(mut receiver) = direct {
+        receiver.checksum(&target).await.map_err(file_io)?
+    } else {
+        // Legacy Raw retains the bounded read-based verification path.
+        use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
+        let mut reader = tokio::fs::File::from_std(target.try_clone().map_err(file_io)?);
+        reader.seek(SeekFrom::Start(0)).await.map_err(file_io)?;
+        let mut hasher = sha2::Sha256::new();
+        let mut buffer = vec![0; chunk_size as usize];
+        loop {
+            let count = reader.read(&mut buffer).await.map_err(file_io)?;
+            if count == 0 {
+                break;
+            }
+            hasher.update(&buffer[..count]);
+        }
+        hasher.finalize().into()
+    };
+    if file_hash != manifest.checksum() {
+        store.save_bitmap(expected_conv, &[]).map_err(file_io)?;
+        return Err(SessionError::UnexpectedMessage);
     }
-    // Truncate to the actual file size declared by the manifest (the last
-    // chunk slot may have been zero-padded by set_len).
-    all_bytes.truncate(manifest.size() as usize);
-    let file_hash = file_checksum(&all_bytes);
-
-    channel.send(&packet(&Frame::Done { file_hash })?).await?;
-
+    if !authorized() || !channel.io_admitted() {
+        return Err(SessionError::UnexpectedMessage);
+    }
+    tokio::fs::File::from_std(target)
+        .sync_data()
+        .await
+        .map_err(file_io)?;
+    if !authorized() || !channel.io_admitted() {
+        return Err(SessionError::UnexpectedMessage);
+    }
+    store.finalize(expected_conv).map_err(file_io)?;
+    progress();
+    let reply = if received == 0 {
+        Frame::AlreadyComplete
+    } else {
+        Frame::Done { file_hash }
+    };
+    channel.send(&packet(&reply)?).await?;
     Ok(ReceiveOutcome::Complete { file_hash })
 }
 
@@ -1108,7 +763,10 @@ mod tests {
         };
         let bytes = packet(&frame).unwrap();
         assert!(bytes.starts_with(MAGIC));
-        matches!(unpack(&bytes).unwrap(), Frame::Offer { total: 42, .. });
+        assert!(matches!(
+            unpack(&bytes).unwrap(),
+            Frame::Offer { total: 42, .. }
+        ));
     }
 
     #[test]

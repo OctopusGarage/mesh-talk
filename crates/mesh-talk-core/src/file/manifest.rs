@@ -233,10 +233,11 @@ pub enum TransferMode {
     /// never see plaintext content.
     #[default]
     Encrypted,
-    /// No application-layer encryption. Chunk bytes transit as plaintext over
-    /// the Noise channel. Enables zero-copy delivery on the receiver. Relay
-    /// nodes and local storage see plaintext content.
+    /// Legacy direct mode. Noise protects the payload on the wire.
     Raw,
+    /// Direct-only, opt-in plaintext payload. Noise protects the control frames.
+    /// Any observer on the network path can read the file contents.
+    PlainTcp,
 }
 
 impl TransferMode {

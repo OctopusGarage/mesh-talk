@@ -898,13 +898,7 @@ impl FileDeliveryScheduler {
         self.running_sockets.remove(&key);
         let mut failed = matches!(completion.outcome, FileStepOutcome::Failed);
         if completion.outcome.complete() {
-            if node
-                .delivery
-                .lock()
-                .expect("delivery lock not poisoned")
-                .retire_file_destination(key.0, key.1)
-                .is_err()
-            {
+            if node.retire_delivered_file(key.0, key.1).is_err() {
                 diagnostic.warn_if_due();
                 failed = true;
             } else {
@@ -4601,8 +4595,12 @@ impl Node {
             FilePhase::RelayCustody => "file-relay-custody",
             FilePhase::RelayHeld => "file-relay-held",
         });
-        let outcome =
-            tokio::time::timeout(FILE_EXCHANGE_TIMEOUT, self.advance_file_transfer(transfer)).await;
+        let timeout = if matches!(transfer.phase, FilePhase::RawChunks) {
+            super::session::raw_file::exchange_timeout(transfer.file.chunk_count)
+        } else {
+            FILE_EXCHANGE_TIMEOUT
+        };
+        let outcome = tokio::time::timeout(timeout, self.advance_file_transfer(transfer)).await;
         #[cfg(test)]
         let phase = transfer.phase;
         #[cfg(test)]
@@ -4725,7 +4723,9 @@ impl Node {
             {
                 candidates.push((false, peer));
             }
-            if self.file_relay_custody_current(file, destination) {
+            if file.transfer_mode.is_encrypted()
+                && self.file_relay_custody_current(file, destination)
+            {
                 let relays = {
                     let roster = self.roster.lock().expect("roster lock not poisoned");
                     self.post_office_candidates_for(&roster, &binding.device)
@@ -4794,7 +4794,7 @@ impl Node {
         // (it goes straight to RawChunks). Fall back to the manifest event id.
         let final_chunk = match file.final_chunk {
             Some(id) => id,
-            None if file.transfer_mode == crate::file::TransferMode::Raw => binding.event_id,
+            None if !file.transfer_mode.is_encrypted() => binding.event_id,
             None => return Err(SessionError::UnexpectedMessage),
         };
         match transfer.phase {
@@ -4971,13 +4971,8 @@ impl Node {
                 transfer.phase = FilePhase::Chunks;
             }
             FilePhase::Chunks => {
-                // Raw mode bypasses the event-log path and streams bytes directly.
-                if file.transfer_mode == crate::file::TransferMode::Raw {
-                    let done = self.send_raw_file_turn(channel, file).await?;
-                    if done {
-                        transfer.phase = FilePhase::FinalCustody;
-                        return Ok(self.file_destination_current(file, destination));
-                    }
+                if !file.transfer_mode.is_encrypted() {
+                    transfer.phase = FilePhase::RawChunks;
                     return Ok(false);
                 }
                 if super::session::file_requires_range(file.chunk_count) {
@@ -5019,99 +5014,7 @@ impl Node {
                 }
             }
             FilePhase::RawChunks => {
-                // Chunk-addressed v2 transfer protocol (MRF1). The local node
-                // acts as the RECEIVER here: the sender (remote) has the file
-                // and streams chunks over the existing Noise channel.
-                //
-                // The manifest was stored in FileCard.transfer_mode when the
-                // file offer was admitted. We recover it from the in-memory
-                // filebook and inject it into the NodeRawReceiveStoreWithManifest
-                // so the session layer can verify each chunk.
-                let manifest = {
-                    self.files
-                        .lock()
-                        .expect("files lock")
-                        .manifest(file.file_conversation)
-                        .ok()
-                        .flatten()
-                };
-                let Some(manifest) = manifest else {
-                    // Manifest not yet admitted — treat as not ready, retry later.
-                    return Ok(false);
-                };
-                let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
-                    self.storage.clone(),
-                    manifest.clone(),
-                );
-                let outcome =
-                    super::session::raw_file::receive(channel, &store, file.file_conversation)
-                        .await;
-                match outcome {
-                    Ok(super::session::raw_file::ReceiveOutcome::Complete { .. }) => {
-                        // Rename .part → .raw-{conv}.bin and remove bitmap.
-                        match store.finalize() {
-                            Ok(final_path) => {
-                                log::debug!(
-                                    "raw file receive complete: {} bytes at {}",
-                                    manifest.size(),
-                                    final_path.display()
-                                );
-                            }
-                            Err(e) => {
-                                log::warn!("raw file finalize failed: {e}; cleaning up");
-                                store.cleanup();
-                                return Err(SessionError::Serialization(e.to_string()));
-                            }
-                        }
-                        // Notify the file-incoming channel so the UI can surface
-                        // the completed attachment (same path as event-log completions).
-                        let _ = self.file_incoming.send(super::filebook::ReceivedFile {
-                            image_dimensions: manifest.image_dimensions(),
-                            received_via: None,
-                            protection: manifest.protection(),
-                            expires_at_ms: None,
-                            conv: file.conversation,
-                            is_channel: false,
-                            from: binding.account.clone().unwrap_or_default(),
-                            name: manifest.name().to_owned(),
-                            size: manifest.size(),
-                            mime: manifest.mime().to_owned(),
-                            file_conv: file.file_conversation,
-                            media: manifest
-                                .kind()
-                                .is_some_and(|k| k == crate::file::FileKind::Media),
-                            event_id: file.id,
-                            authored_at: file.wall_clock,
-                            received_at: file.wall_clock,
-                            arrival_kind: "raw-transfer",
-                            own_device: false,
-                            batch_id: None,
-                            batch_complete: true,
-                            batch_size: 1,
-                        });
-                        return Ok(self.file_destination_current(file, destination));
-                    }
-                    Ok(super::session::raw_file::ReceiveOutcome::AlreadyComplete) => {
-                        // .bin already exists from a prior session — bitmap cleanup only.
-                        if let Some(p) = store.inner_bitmap_path() {
-                            let _ = std::fs::remove_file(p);
-                        }
-                        return Ok(self.file_destination_current(file, destination));
-                    }
-                    Ok(super::session::raw_file::ReceiveOutcome::Partial { .. }) => {
-                        // Progress made; disconnect and retry to get remaining chunks.
-                        return Ok(false);
-                    }
-                    Ok(super::session::raw_file::ReceiveOutcome::Fallback) => {
-                        // Remote wants to fall back to event-log path.
-                        transfer.channel = None;
-                        transfer.legacy = true;
-                        transfer.sync = super::session::SyncProgress::default();
-                        transfer.phase = FilePhase::Dial;
-                        return Ok(false);
-                    }
-                    Err(error) => return Err(error),
-                }
+                return self.send_raw_file_turn(channel, file, destination).await;
             }
             FilePhase::FinalCustody => {
                 if super::session::request_durable_have(
@@ -5137,99 +5040,51 @@ impl Node {
         Ok(false)
     }
 
-    /// Send a file over the raw (MRF1) chunk protocol.
-    ///
-    /// Reads staged ciphertext from the event log, decrypts each chunk using
-    /// the per-file key/nonce from the manifest, and streams plaintext to the
-    /// receiver via [`super::session::raw_file::send`].
-    ///
-    /// Returns `true` when the receiver confirmed successful receipt of all
-    /// chunks, `false` when partial progress was made or fallback was requested.
-    async fn send_raw_file_turn<IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    async fn send_raw_file_turn(
         &self,
-        channel: &mut crate::transport::SecureChannel<IO>,
+        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
         file: &super::delivery_store::FileCard,
-    ) -> Result<bool, super::session::SessionError> {
-        // Recover manifest from filebook
+        destination: &super::delivery_store::FileDestination,
+    ) -> Result<bool, SessionError> {
         let manifest = self
             .files
             .lock()
             .expect("files lock")
-            .manifest(file.file_conversation)
-            .ok()
-            .flatten();
-        let Some(manifest) = manifest else {
-            return Ok(false);
-        };
-
-        // Raw mode fast path: if we still hold the original source file path,
-        // read chunks directly from it — no event-log staging, no decryption.
-        let source_path = self
-            .raw_source_paths
+            .manifest(file.file_conversation)?;
+        let source = self
+            .raw_sources
             .lock()
-            .expect("raw_source_paths lock")
+            .expect("raw_sources lock")
             .get(&file.file_conversation)
             .cloned();
-
-        if let Some(source_path) = source_path {
-            let mut sent = 0u32;
-            let result = super::session::raw_file::send_from_file(
-                channel,
-                &manifest,
-                &source_path,
-                &mut |s, _t| {
-                    sent = s;
-                },
-            )
-            .await?;
-            if result {
-                // Transfer complete — drop the retained path.
-                self.raw_source_paths
-                    .lock()
-                    .expect("raw_source_paths lock")
-                    .remove(&file.file_conversation);
-            }
-            return Ok(result);
-        }
-
-        // Fallback: no retained source path (e.g. resumed after restart). Recover
-        // plaintext from the event-log staging path via send_preloaded.
-        use crate::file::open_chunk_for;
-
-        let ciphertexts: Result<Vec<Vec<u8>>, _> = {
-            let log = self.log.lock().expect("log lock not poisoned");
-            log.project_events(&file.file_conversation, |event| event.ciphertext.clone())
+        let (Some(manifest), Some(source)) = (manifest, source) else {
+            return Err(SessionError::ResourceUnavailable);
         };
-        let ciphertexts = ciphertexts.map_err(|e: crate::eventlog::LogError| {
-            super::session::SessionError::Serialization(e.to_string())
-        })?;
-
-        if ciphertexts.len() != file.chunk_count as usize {
-            // Staging not complete yet — retry later
-            return Ok(false);
+        let current = || self.file_destination_current(file, destination);
+        let done =
+            super::session::raw_file::send_from_file(channel, &manifest, &source, current).await?;
+        if !done {
+            return Err(SessionError::NoProgress);
         }
+        Ok(current())
+    }
 
-        let mut plaintext_chunks: Vec<Vec<u8>> = Vec::with_capacity(ciphertexts.len());
-        for (index, ct) in ciphertexts.iter().enumerate() {
-            let pt = open_chunk_for(&manifest, index as u32, ct).map_err(|e| {
-                super::session::SessionError::Serialization(format!(
-                    "raw send decrypt chunk {index}: {e}"
-                ))
-            })?;
-            plaintext_chunks.push(pt);
+    fn retire_delivered_file(&self, id: EventId, original: EventId) -> Result<(), LogError> {
+        let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
+        delivery.retire_file_destination(id, original)?;
+        if let Some(file) = delivery.file_card(id)
+            && !file.transfer_mode.is_encrypted()
+            && !file
+                .destinations
+                .iter()
+                .any(|destination| destination.active)
+        {
+            self.raw_sources
+                .lock()
+                .expect("raw_sources lock")
+                .remove(&file.file_conversation);
         }
-
-        let mut sent = 0u32;
-        let _total = file.chunk_count;
-        super::session::raw_file::send_preloaded(
-            channel,
-            &manifest,
-            plaintext_chunks,
-            &mut |s, _t| {
-                sent = s;
-            },
-        )
-        .await
+        Ok(())
     }
 
     async fn advance_relay_file_transfer(
@@ -5411,7 +5266,7 @@ impl Node {
         if direct && let Some(peer) = self.routing_peer(&binding.device.user_id()) {
             candidates.push((false, peer));
         }
-        if self.file_relay_custody_current(file, destination) {
+        if file.transfer_mode.is_encrypted() && self.file_relay_custody_current(file, destination) {
             let roster = self.roster.lock().expect("roster lock not poisoned");
             candidates.extend(
                 self.post_office_candidates_for(&roster, &binding.device)
@@ -5427,7 +5282,12 @@ impl Node {
             }
             #[cfg(test)]
             let phase = std::sync::atomic::AtomicU8::new(0);
-            let outcome = tokio::time::timeout(FILE_EXCHANGE_TIMEOUT, async {
+            let timeout = if file.transfer_mode.is_encrypted() {
+                FILE_EXCHANGE_TIMEOUT
+            } else {
+                super::session::raw_file::exchange_timeout(file.chunk_count)
+            };
+            let outcome = tokio::time::timeout(timeout, async {
                 let Ok(mut channel) = self.privacy_dial(peer.addr, &peer.public).await else {
                     return false;
                 };
@@ -5561,46 +5421,11 @@ impl Node {
                         }
                     }
                 }
-                // Raw mode: no chunk events exist in the event log, so the
-                // chunk-scope probes and `final_chunk` below do not apply. Drive
-                // the MRF1 direct-from-file transfer over this channel instead.
-                if file.transfer_mode == crate::file::TransferMode::Raw {
-                    let source_path = self
-                        .raw_source_paths
-                        .lock()
-                        .expect("raw_source_paths lock")
-                        .get(&file.file_conversation)
-                        .cloned();
-                    let Some(source_path) = source_path else {
-                        // Source path lost (e.g. resumed after restart). Cannot
-                        // send Raw chunks; leave for retry / manual intervention.
-                        return false;
-                    };
-                    let manifest = self
-                        .files
-                        .lock()
-                        .expect("files lock")
-                        .manifest(file.file_conversation)
-                        .ok()
-                        .flatten();
-                    let Some(manifest) = manifest else {
-                        return false;
-                    };
-                    let sent = super::session::raw_file::send_from_file(
-                        &mut channel,
-                        &manifest,
-                        &source_path,
-                        &mut |_, _| {},
-                    )
-                    .await
-                    .unwrap_or(false);
-                    if sent {
-                        self.raw_source_paths
-                            .lock()
-                            .expect("raw_source_paths lock")
-                            .remove(&file.file_conversation);
-                    }
-                    return sent && current();
+                if !file.transfer_mode.is_encrypted() {
+                    return self
+                        .send_raw_file_turn(&mut channel, file, destination)
+                        .await
+                        .unwrap_or(false);
                 }
                 let Some(final_chunk) = file.final_chunk else {
                     return false;
@@ -5730,10 +5555,7 @@ impl Node {
             if destination.active
                 && self.retry_file_destination(&file, destination).await
                 && self
-                    .delivery
-                    .lock()
-                    .expect("delivery lock not poisoned")
-                    .retire_file_destination(file.id, destination.binding.event_id)
+                    .retire_delivered_file(file.id, destination.binding.event_id)
                     .is_ok()
             {
                 self.outgoing_file_acks

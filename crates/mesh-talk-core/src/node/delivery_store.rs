@@ -1852,7 +1852,7 @@ impl DeliveryStore {
                 if received.from != author.user_id() {
                     return Err(invalid("invalid outgoing manifest recovery author"));
                 }
-                if file.transfer_mode != crate::file::TransferMode::Raw {
+                if file.transfer_mode.is_encrypted() {
                     self.validate_staged_file(file, log, &author)?;
                 }
                 for destination in &message.destinations {
@@ -2524,7 +2524,7 @@ impl DeliveryStore {
         };
         // Raw mode keeps chunk data in the original source file, not the event log,
         // so there is no staged chunk ancestry to validate here.
-        if file.transfer_mode != crate::file::TransferMode::Raw {
+        if file.transfer_mode.is_encrypted() {
             self.validate_staged_file(&file, log, &author)?;
         }
         let received = Box::new(ReceivedEntry {
@@ -3870,7 +3870,7 @@ impl DeliveryStore {
                     || file.destinations.len() > self.limits.destinations
                     || (!file.destinations.is_empty()
                         && file.final_chunk.is_none()
-                        && file.transfer_mode != crate::file::TransferMode::Raw)
+                        && file.transfer_mode.is_encrypted())
                     || file.destinations.iter().any(|d| {
                         !ids.insert(d.binding.event_id)
                             || !devices.insert(d.binding.device.ed25519_pub)

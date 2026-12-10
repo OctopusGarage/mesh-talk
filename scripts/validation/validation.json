@@ -2,6 +2,35 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "direct-attachment-payload",
+      "paths": [
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/src/transport/plain_file.rs",
+        "crates/mesh-talk-core/src/transport/plain_file/",
+        "crates/mesh-talk-core/src/node/raw_receive_store.rs",
+        "crates/mesh-talk-core/tests/raw_file_transfer.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["node::session::raw_file::"]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver opt-in direct attachments with authenticated control frames and exact plaintext payload ranges.",
+        "guide": "docs/network-design-reference.md",
+        "invariants": [
+          {
+            "name": "Plaintext requires the matching explicit manifest and authorized peer. Verify ranges before recording progress and verify the whole file before acknowledgment.",
+            "reference": "docs/network-design-reference.md#opt-in-direct-plaintext-attachments"
+          }
+        ]
+      },
+      "escalation": [
+        "Run the raw_file_transfer loopback through the production DM entry point. Verify Linux sendfile/splice, macOS sendfile/mapped reception and Windows TransmitFile/mapped reception natively, including interrupted transfer and export."
+      ]
+    },
+    {
       "id": "message-forwarding",
       "paths": [
         "crates/mesh-talk-core/src/node/forwarding.rs",
