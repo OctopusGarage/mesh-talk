@@ -128,3 +128,43 @@ it("clears a pending probe when its controlled dialog closes externally", async 
     await act(async () => root.unmount());
   }
 });
+
+it("reveals hotspot guidance and can trigger shared-network actions", async () => {
+  mocks.rescan.mockResolvedValue(undefined);
+  const onOpenChange = vi.fn();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(OfflineConnectDialog, {
+          open: true,
+          includeSharedNetwork: true,
+          onOpenChange,
+        }),
+      ),
+    );
+    expect(container.textContent).toContain("redesign.noSharedNetwork");
+    expect(container.textContent).not.toContain("offlineConnect.hostTitle");
+    const toggle = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "offlineConnect.trigger",
+    );
+    expect(toggle).toBeDefined();
+    await act(async () => toggle!.click());
+    expect(container.textContent).toContain("offlineConnect.hostTitle");
+    const announce = container.querySelector<HTMLButtonElement>(
+      '[data-testid="connect-announce"]',
+    );
+    expect(announce).not.toBeNull();
+    await act(async () => announce!.click());
+    expect(mocks.rescan).toHaveBeenCalledTimes(1);
+    const close = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent === "offlineConnect.gotIt",
+    );
+    expect(close).toBeDefined();
+    await act(async () => close!.click());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

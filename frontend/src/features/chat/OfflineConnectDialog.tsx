@@ -140,171 +140,164 @@ export function OfflineConnectDialog({
       setShowHotspot(false);
     }
   }, [open, resetAnnounce, resetProbe]);
+  if (!open) return <Dialog open={open} onOpenChange={onOpenChange} />;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      {open && (
-        <DialogContent
-          className="max-w-lg"
-          data-testid="offline-connect-dialog"
-        >
-          <DialogHeader>
-            <DialogTitle>
-              {t(
-                includeSharedNetwork
-                  ? "redesign.connectToSomeone"
-                  : "offlineConnect.title",
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {includeSharedNetwork
-                ? t("redesign.connectIntro")
-                : noNetwork
-                  ? t("offlineConnect.introNoNetwork")
-                  : t("offlineConnect.intro")}
-            </DialogDescription>
-          </DialogHeader>
+      <DialogContent className="max-w-lg" data-testid="offline-connect-dialog">
+        <DialogHeader>
+          <DialogTitle>
+            {t(
+              includeSharedNetwork
+                ? "redesign.connectToSomeone"
+                : "offlineConnect.title",
+            )}
+          </DialogTitle>
+          <DialogDescription>
+            {includeSharedNetwork
+              ? t("redesign.connectIntro")
+              : noNetwork
+                ? t("offlineConnect.introNoNetwork")
+                : t("offlineConnect.intro")}
+          </DialogDescription>
+        </DialogHeader>
 
-          {!includeSharedNetwork && <DirectLinkGlyph />}
+        {!includeSharedNetwork && <DirectLinkGlyph />}
 
-          <div className="space-y-3">
-            <section className="space-y-2 rounded-lg border p-3">
-              <p className="text-sm font-semibold">
-                {t("offlineConnect.manualTitle")}
-              </p>
-              <p className="text-sm text-muted-foreground">
-                {t("offlineConnect.manualBody")}
-              </p>
-              <form
-                className="flex gap-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void probeFeedback.run(() =>
-                    diag.probeEndpoint(endpoint.trim()),
-                  );
+        <div className="space-y-3">
+          <section className="space-y-2 rounded-lg border p-3">
+            <p className="text-sm font-semibold">
+              {t("offlineConnect.manualTitle")}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {t("offlineConnect.manualBody")}
+            </p>
+            <form
+              className="flex gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void probeFeedback.run(() =>
+                  diag.probeEndpoint(endpoint.trim()),
+                );
+              }}
+            >
+              <Input
+                aria-label={t("offlineConnect.manualAddress")}
+                placeholder={t("offlineConnect.manualPlaceholder")}
+                value={endpoint}
+                onChange={(event) => {
+                  setEndpoint(event.target.value);
+                  probeFeedback.reset();
                 }}
+              />
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={!endpoint.trim() || probeFeedback.busy}
               >
-                <Input
-                  aria-label={t("offlineConnect.manualAddress")}
-                  placeholder={t("offlineConnect.manualPlaceholder")}
-                  value={endpoint}
-                  onChange={(event) => {
-                    setEndpoint(event.target.value);
-                    probeFeedback.reset();
-                  }}
-                />
-                <Button
-                  type="submit"
-                  variant="outline"
-                  disabled={!endpoint.trim() || probeFeedback.busy}
-                >
-                  {probeFeedback.busy
-                    ? t("common.loading")
-                    : t("offlineConnect.manualProbe")}
-                </Button>
-              </form>
-              {probeFeedback.succeeded && (
+                {probeFeedback.busy
+                  ? t("common.loading")
+                  : t("offlineConnect.manualProbe")}
+              </Button>
+            </form>
+            {probeFeedback.succeeded && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("offlineConnect.manualSent")}
+              </p>
+            )}
+            {probeFeedback.error && (
+              <p role="alert" className="break-words text-xs text-destructive">
+                {probeFeedback.error}
+              </p>
+            )}
+          </section>
+          {includeSharedNetwork && (
+            <section className="space-y-2 rounded-lg border p-3">
+              <p className="flex items-center gap-2 text-sm font-semibold">
+                <Wifi className="h-4 w-4 text-signal" aria-hidden="true" />
+                {t("redesign.sameNetworkTitle")}
+              </p>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {t("redesign.sameNetworkBody")}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                data-testid="connect-announce"
+                disabled={announceFeedback.busy}
+                onClick={() => void announceFeedback.run(() => diag.rescan())}
+              >
+                {announceFeedback.busy
+                  ? t("common.loading")
+                  : announceFeedback.succeeded
+                    ? t("diagnostics.rescanned")
+                    : t("diagnostics.rescan")}
+              </Button>
+              {announceFeedback.succeeded && (
                 <p role="status" className="text-xs text-muted-foreground">
-                  {t("offlineConnect.manualSent")}
+                  {t("redesign.announceFeedback")}
                 </p>
               )}
-              {probeFeedback.error && (
+              {announceFeedback.error && (
                 <p
                   role="alert"
                   className="break-words text-xs text-destructive"
                 >
-                  {probeFeedback.error}
+                  {t("diagnostics.actionFailed", {
+                    error: announceFeedback.error,
+                  })}
                 </p>
               )}
             </section>
-            {includeSharedNetwork && (
-              <section className="space-y-2 rounded-lg border p-3">
-                <p className="flex items-center gap-2 text-sm font-semibold">
-                  <Wifi className="h-4 w-4 text-signal" aria-hidden="true" />
-                  {t("redesign.sameNetworkTitle")}
-                </p>
-                <p className="text-sm leading-relaxed text-muted-foreground">
-                  {t("redesign.sameNetworkBody")}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="connect-announce"
-                  disabled={announceFeedback.busy}
-                  onClick={() => void announceFeedback.run(() => diag.rescan())}
-                >
-                  {announceFeedback.busy
-                    ? t("common.loading")
-                    : announceFeedback.succeeded
-                      ? t("diagnostics.rescanned")
-                      : t("diagnostics.rescan")}
-                </Button>
-                {announceFeedback.succeeded && (
-                  <p role="status" className="text-xs text-muted-foreground">
-                    {t("redesign.announceFeedback")}
-                  </p>
-                )}
-                {announceFeedback.error && (
-                  <p
-                    role="alert"
-                    className="break-words text-xs text-destructive"
-                  >
-                    {t("diagnostics.actionFailed", {
-                      error: announceFeedback.error,
-                    })}
-                  </p>
-                )}
-              </section>
-            )}
-            {includeSharedNetwork && (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <p className="text-xs text-muted-foreground">
-                  {t("redesign.noSharedNetwork")}
-                </p>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-expanded={showHotspot}
-                  onClick={() => setShowHotspot((visible) => !visible)}
-                >
-                  {t("offlineConnect.trigger")}
-                </Button>
-              </div>
-            )}
-            {(!includeSharedNetwork || showHotspot) && (
-              <div className="space-y-3">
-                <Step
-                  n={1}
-                  icon={<Wifi className="h-4 w-4" />}
-                  title={t("offlineConnect.hostTitle")}
-                >
-                  <p>{t("offlineConnect.hostMac")}</p>
-                  <p>{t("offlineConnect.hostWin")}</p>
-                  <p>{t("offlineConnect.hostLinux")}</p>
-                </Step>
-                <Step
-                  n={2}
-                  icon={<Radar className="h-4 w-4" />}
-                  title={t("offlineConnect.joinTitle")}
-                >
-                  <p>{t("offlineConnect.joinBody")}</p>
-                </Step>
-                <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground">
-                  <Cable className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal" />
-                  {t("offlineConnect.wiredNote")}
-                </p>
-              </div>
-            )}
-          </div>
+          )}
+          {includeSharedNetwork && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <p className="text-xs text-muted-foreground">
+                {t("redesign.noSharedNetwork")}
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={showHotspot}
+                onClick={() => setShowHotspot((visible) => !visible)}
+              >
+                {t("offlineConnect.trigger")}
+              </Button>
+            </div>
+          )}
+          {(!includeSharedNetwork || showHotspot) && (
+            <div className="space-y-3">
+              <Step
+                n={1}
+                icon={<Wifi className="h-4 w-4" />}
+                title={t("offlineConnect.hostTitle")}
+              >
+                <p>{t("offlineConnect.hostMac")}</p>
+                <p>{t("offlineConnect.hostWin")}</p>
+                <p>{t("offlineConnect.hostLinux")}</p>
+              </Step>
+              <Step
+                n={2}
+                icon={<Radar className="h-4 w-4" />}
+                title={t("offlineConnect.joinTitle")}
+              >
+                <p>{t("offlineConnect.joinBody")}</p>
+              </Step>
+              <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground">
+                <Cable className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal" />
+                {t("offlineConnect.wiredNote")}
+              </p>
+            </div>
+          )}
+        </div>
 
-          <div className="flex justify-end">
-            <Button onClick={() => onOpenChange(false)}>
-              {t("offlineConnect.gotIt")}
-            </Button>
-          </div>
-        </DialogContent>
-      )}
+        <div className="flex justify-end">
+          <Button onClick={() => onOpenChange(false)}>
+            {t("offlineConnect.gotIt")}
+          </Button>
+        </div>
+      </DialogContent>
     </Dialog>
   );
 }
