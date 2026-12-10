@@ -107,8 +107,8 @@ jobs:
     uses: ./.github/workflows/ui-shards.yml
     with:
       operating_systems: '["macos-26-intel"]'
-      shards: '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]'
-      shard_total: 16
+      shards: '[1,2,3,4,5,6,7,8]'
+      shard_total: 8
       # Hosted free-tier macOS capacity is shared across all workflows/jobs.
       # Reserve room for concurrent CI macOS required lanes plus WebKit/Health,
       # so this fan-out does not monopolize the shared five-runner quota.
