@@ -54,14 +54,12 @@ test("one reusable shard implementation retains platform-sized runners and all e
   assert.match(job("linux"), /operating_systems: '\["ubuntu-24.04"\]'/);
   assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8\]'\n      shard_total: 8/);
   assert.match(job("desktop"), /runner_overrides: '\{"macos-26-intel":"ubuntu-24.04"\}'/);
-  assert.match(job("desktop"), /shard_runner_overrides: '\{"1":"macos-26-intel","2":"macos-26-intel","3":"macos-26-intel"\}'/);
   assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
   assert.equal((root().match(/uses: \.\/\.github\/workflows\/ui-shards.yml/g) ?? []).length, 3);
   assert.ok(!root().includes("name: Run UI E2E"));
   assert.match(reusable, /playwright install --with-deps --only-shell chromium/u);
   assert.match(reusable, /runner_overrides:\n        type: string\n        default: '\{\}'/u);
-  assert.match(reusable, /shard_runner_overrides:\n        type: string\n        default: '\{\}'/u);
-  assert.match(reusable, /runs-on: \$\{\{ fromJSON\(inputs.shard_runner_overrides \|\| '\{\}'\)\[format\('\{0\}', matrix.shard\)\] \|\| fromJSON\(inputs.runner_overrides \|\| '\{\}'\)\[matrix.os\] \|\| matrix.os \}\}/u);
+  assert.match(reusable, /runs-on: \$\{\{ fromJSON\(inputs.runner_overrides \|\| '\{\}'\)\[matrix.os\] \|\| matrix.os \}\}/u);
   assert.match(reusable, /node \.\.\/scripts\/ci\/ui-runner\.mjs --workers=1 --retries=0 --shard=\$\{\{ matrix.shard \}\}\/\$\{\{ inputs.shard_total \}\} --reporter=list,blob,json,\.\.\/scripts\/ci\/ui-runner\.mjs/);
   assert.ok(reusable.includes("MESH_UI_BALANCED_PARTITION: ${{ runner.os == 'macOS' && '1' || '0' }}"));
   assert.match(reusable, /MESH_TALK_E2E_COVERAGE: \$\{\{ runner.os == 'Linux' && '1' \|\| '0' \}\}/);

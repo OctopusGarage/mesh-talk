@@ -112,11 +112,8 @@ jobs:
       shards: '[1,2,3,4,5,6,7,8]'
       shard_total: 8
       runner_overrides: '{"macos-26-intel":"ubuntu-24.04"}'
-      # Keep three desktop shards on real macOS so scarce mac slots stay busy
-      # while the remaining shards use Ubuntu to avoid a single-pool bottleneck.
-      # This balances the shared 20-runner pool with the 5-mac hosted ceiling.
-      shard_runner_overrides: '{"1":"macos-26-intel","2":"macos-26-intel","3":"macos-26-intel"}'
-      # Admission remains tunable per organization load without code edits.
+      # Keep this lane off scarce macOS runners so native-only mac jobs finish
+      # earlier on the critical path.
       max_parallel: ${{ vars.UI_DESKTOP_MAX_PARALLEL != '' && fromJSON(vars.UI_DESKTOP_MAX_PARALLEL) || 8 }}
 
   desktop-windows:
