@@ -120,6 +120,8 @@ jobs:
         run: node ../scripts/evals/chromium-evidence.mjs extract full-results.json eval-results/chromium-shard
         env:
           CHROMIUM_SHARD: ${{ matrix.shard }}
+          CHROMIUM_OS: ${{ matrix.os }}
+          CHROMIUM_TOTAL: ${{ inputs.shard_total }}
       - name: Upload portable shard evidence
         uses: actions/upload-artifact@v7
         with:
