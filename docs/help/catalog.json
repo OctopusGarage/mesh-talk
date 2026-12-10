@@ -25,6 +25,21 @@
       "document": "topics/about-mesh-talk.md"
     },
     {
+      "id": "offline-office",
+      "title": "Keep office group chat working without internet",
+      "summary": "Set up end-to-end encrypted office group chat and file sharing on a reachable LAN across Windows, macOS and Linux without a central messaging server.",
+      "category": "getting-started",
+      "keywords": [
+        "office internet outage",
+        "offline LAN group chat",
+        "private group channels",
+        "mixed desktop platforms",
+        "serverless messenger"
+      ],
+      "platforms": ["macos", "windows", "linux"],
+      "document": "topics/offline-office.md"
+    },
+    {
       "id": "first-run",
       "title": "Start using Mesh-Talk",
       "summary": "Create a local identity, find someone nearby, and send your first message.",

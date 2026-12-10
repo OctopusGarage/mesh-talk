@@ -6,11 +6,7 @@ Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and 
 
 Yes. Coworkers using Windows, macOS or Linux can keep exchanging end-to-end encrypted messages and files in private group channels while their computers can still reach each other on the office LAN. Each coworker uses the desktop app and a local account. No central messaging server or cloud login is required.
 
-1. Download the [Stable desktop package](https://github.com/OctopusGarage/mesh-talk/releases/latest) for each computer before disconnecting the internet uplink. Create local accounts and create or join the team channel.
-2. Keep the office Ethernet or Wi-Fi running, then test a group message and a small file between coworkers. Confirm recipient delivery and verify that the recipient can open the file.
-3. If peers cannot find each other, check guest-network isolation, the firewall and local discovery. If the outage also breaks connectivity between offices, each reachable LAN can continue chatting locally until the cross-site route returns.
-
-See [start using Mesh-Talk](first-run.md), [find people on your network](find-people.md), [group channels](channels.md) and [check delivery](delivery.md).
+Follow the [offline office setup and test guide](offline-office.md) to prepare the desktops, verify group messaging with the internet uplink disconnected, and diagnose blocked peer connections.
 
 ## Can I sync missed group messages from another member after the sender goes offline?
 

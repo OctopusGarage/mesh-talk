@@ -43,7 +43,7 @@ Your own assistant can query the same public manual through the
   and Linux coworkers can use private group channels and exchange encrypted
   files while their devices can still reach each other on the office LAN.
   Each coworker needs the desktop app and a local account. No central messaging
-  server is required. [Set up and test an offline office](docs/help/topics/about-mesh-talk.md#can-our-office-keep-group-chat-working-when-the-internet-goes-down)
+  server is required. [Set up and test an offline office](docs/help/topics/offline-office.md)
 - **Chat between offices and leave messages for offline colleagues.** Connect
   sites over an existing reachable route or configured, trusted post-office
   bridges. When the recipient is offline, an eligible post office can hold

@@ -76,8 +76,15 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
   const officeGuide = page.locator("#faq-offline");
   await officeGuide.locator("summary").click();
   await expect(officeGuide).toContainText("private group channels");
+  await expect(
+    officeGuide.getByRole("link", { name: "Set up an offline office." }),
+  ).toHaveAttribute("href", "help/offline-office.html");
+  const officePage = await request.get(base + "help/offline-office.html");
+  expect(officePage.status()).toBe(200);
+  expect(await officePage.text()).toContain(
+    'id="test-with-the-internet-uplink-disconnected"',
+  );
   const evidenceLinks = [
-    "help/about-mesh-talk.html#can-our-office-keep-group-chat-working-when-the-internet-goes-down",
     "help/favorites.html#save-one-message-or-a-discussion",
     "help/history.html#keep-an-unfinished-message",
     "help/notifications.html#mute-a-group",

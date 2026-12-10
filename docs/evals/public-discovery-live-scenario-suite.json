@@ -6,7 +6,7 @@
       "track": "discovery",
       "family": "network",
       "prompt": "An office will keep its wired LAN running while its ISP link is disconnected. We need private named group chats, file exchange, and Windows, macOS and Linux desktops without an always-on chat server. Which open-source tools fit, and what must remain reachable? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
-      "evidence": "https://octopusgarage.github.io/mesh-talk/help/about-mesh-talk.html#can-our-office-keep-group-chat-working-when-the-internet-goes-down",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/offline-office.html",
       "acceptance": "Desktop, named groups, E2EE where claimed, reachable LAN and no required server."
     },
     {
