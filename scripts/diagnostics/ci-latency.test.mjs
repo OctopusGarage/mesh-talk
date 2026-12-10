@@ -894,8 +894,8 @@ test("pure source gates are canonical while real checker portability stays on ev
   const ui = read("e2e-ui.yml");
   assert.match(workflowJob(ui, "health"), /needs: \[scope, verified-health\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
   const { releaseSourceChecks, releaseSourceWorkflows } = await import("../ci/required-checks.mjs");
-  assert.ok(releaseSourceChecks.includes("health / Portable checks (ubuntu-latest)"));
-  assert.equal(releaseSourceWorkflows["health / Portable checks (ubuntu-latest)"], ".github/workflows/e2e-ui.yml");
+  assert.ok(releaseSourceChecks.includes("health / Portable checks (portable-a)"));
+  assert.equal(releaseSourceWorkflows["health / Portable checks (portable-a)"], ".github/workflows/e2e-ui.yml");
 });
 
 test("Codecov receives the frontend and Rust coverage produced by CI", () => {
@@ -963,14 +963,14 @@ test("portable labels stay stable while their execution shifts off scarce macOS 
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
-  assert.match(health, /- os: macos-26-intel\n\s+runner: ubuntu-latest/);
+  assert.match(health, /- os: macos-26-intel\n\s+lane: portable-b\n\s+runner: ubuntu-latest/);
   assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.runner \|\| matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])
     assert.match(workflowJob(rust, id), /runs-on: macos-latest/);
   assert.match(workflowJob(rust, "checks-macos"), /runs-on: ubuntu-latest/);
-  assert.match(native, /- os: macos-latest\n\s+runner: ubuntu-24.04/);
-  assert.match(workflowJob(read("e2e-backend.yml"), "backend-platform"), /- os: macos-26-intel\n\s+runner: ubuntu-latest/);
+  assert.match(native, /- os: macos-latest\n\s+lane: native-c\n\s+runner: ubuntu-24.04/);
+  assert.match(workflowJob(read("e2e-backend.yml"), "backend-platform"), /- os: macos-26-intel\n\s+lane: backend-b\n\s+runner: ubuntu-latest/);
 });
 
 

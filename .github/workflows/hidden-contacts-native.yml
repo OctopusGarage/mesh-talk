@@ -20,16 +20,19 @@ permissions:
 jobs:
   native:
     if: ${{ !cancelled() }}
-    name: Real native UI (${{ matrix.runner && matrix.runner != matrix.os && format('{0} via {1}', matrix.os, matrix.runner) || matrix.os }})
+    name: Native UI checks (${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-24.04
+            lane: native-a
             runner: ubuntu-24.04
           - os: windows-2022
+            lane: native-b
             runner: windows-2022
           - os: macos-latest
+            lane: native-c
             runner: ubuntu-24.04
     env:
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}

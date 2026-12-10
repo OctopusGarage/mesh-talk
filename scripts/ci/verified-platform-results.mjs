@@ -3,8 +3,14 @@ import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { candidateEvidence, githubReader, requireJob } from "./verified-main-results.mjs";
 
-const nativeJobName = os => `native-core / Real native UI (${os}${os === "macos-latest" ? " via ubuntu-24.04" : ""})`;
-const healthJobName = os => `health / Portable checks (${os}${os === "macos-26-intel" ? " via ubuntu-latest" : ""})`;
+const nativeJobName = os => {
+  const lanes = { "ubuntu-24.04": "native-a", "windows-2022": "native-b", "macos-latest": "native-c" };
+  return `native-core / Native UI checks (${lanes[os]})`;
+};
+const healthJobName = os => {
+  const lanes = { "windows-latest": "portable-c", "macos-26-intel": "portable-b" };
+  return `health / Portable checks (${lanes[os]})`;
+};
 
 const native = {
   file: "e2e-backend.yml", gate: "Full backend candidate", label: "backend",

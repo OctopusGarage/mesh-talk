@@ -32,7 +32,7 @@ env:
 jobs:
   platform:
     if: ${{ !cancelled() }}
-    name: Portable checks (${{ matrix.runner && matrix.runner != matrix.os && format('{0} via {1}', matrix.os, matrix.runner) || matrix.os }})
+    name: Portable checks (${{ matrix.lane }})
     env:
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
     runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && (matrix.runner || matrix.os) || 'ubuntu-latest' }}
@@ -44,8 +44,13 @@ jobs:
         # Keep the required check name/evidence key on macos-26-intel while
         # running this portable lane on Ubuntu to free scarce macOS capacity.
         include:
+          - os: ubuntu-latest
+            lane: portable-a
           - os: macos-26-intel
+            lane: portable-b
             runner: ubuntu-latest
+          - os: windows-latest
+            lane: portable-c
     defaults:
       run:
         shell: bash

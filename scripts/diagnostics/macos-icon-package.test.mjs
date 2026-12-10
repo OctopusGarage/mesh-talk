@@ -34,10 +34,10 @@ test("the shared Stable and Nightly workflow prepares the macOS image renderer",
 
 test("portable Health keeps macOS evidence labels while running that lane on Ubuntu", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
-  assert.match(workflow, /name: Portable checks \(\$\{\{ matrix\.runner && matrix\.runner != matrix\.os && format\('\{0\} via \{1\}', matrix\.os, matrix\.runner\) \|\| matrix\.os \}\}\)/);
+  assert.match(workflow, /name: Portable checks \(\$\{\{ matrix\.lane \}\}\)/);
   assert.match(workflow, /runs-on: \$\{\{ .*matrix\.runner \|\| matrix\.os.*\}\}/);
   assert.match(workflow, /VERIFIED_SOURCE: .*\[matrix\.os\]/);
   assert.match(workflow, /name: health-diagnostics-\$\{\{ matrix\.os \}\}-\$\{\{ github\.run_attempt \}\}/);
-  assert.match(workflow, /- os: macos-26-intel\n\s+runner: ubuntu-latest/);
+  assert.match(workflow, /- os: macos-26-intel\n\s+lane: portable-b\n\s+runner: ubuntu-latest/);
   assert.doesNotMatch(workflow, /brew install librsvg/);
 });

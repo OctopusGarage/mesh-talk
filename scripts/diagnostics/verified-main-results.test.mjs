@@ -28,8 +28,8 @@ function fixture(profile) {
   const gate = job(backend ? "Full backend candidate" : "Full Rust CI candidate", `Verified ${profile} for PR 19 at ${candidate}`);
   const cases = ["Run multi-process E2E", "Run large-folder enqueue regression", "Preserve backend evaluation evidence"];
   const lanes = backend ? [
-    job("Backend core (windows-2022)", ...cases),
-    job("Backend core (macos-26-intel via ubuntu-latest)", ...cases),
+    job("Backend core (backend-a)", ...cases),
+    job("Backend core (backend-b)", ...cases),
   ] : [
     job("macOS remaining archive", "Produce sealed remaining workspace archive"),
     ...macShards.map((shard) =>
@@ -202,7 +202,7 @@ const platformReport = (name, expired = false) => ({ name, expired, id: 123, dig
 
 test("native reuse requires the OS-specific execution and a live report for each source", async () => {
   const linux = "ubuntu-24.04", windows = "windows-2022", mac = "macos-latest";
-  const names = new Map([[linux, `native-core / Real native UI (${linux})`], [windows, `native-core / Real native UI (${windows})`], [mac, `native-core / Real native UI (${mac} via ubuntu-24.04)`]]);
+  const names = new Map([[linux, "native-core / Native UI checks (native-a)"], [windows, "native-core / Native UI checks (native-b)"], [mac, "native-core / Native UI checks (native-c)"]]);
   const jobs = [linux, windows, mac].map(os => job(names.get(os),
     "Verify fail-closed evidence validator", "Build source-pinned frontend, production app, CLI and native driver",
     os === linux ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
@@ -222,10 +222,10 @@ test("native reuse requires the OS-specific execution and a live report for each
 
 test("portable health reuse leaves Linux coverage and current supply-chain checks with main", async () => {
   const jobs = [
-    job("health / Portable checks (windows-latest)",
+    job("health / Portable checks (portable-c)",
       "Diagnostic and release gate regressions (all platforms)",
       "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)", upload),
-    job("health / Portable checks (macos-26-intel via ubuntu-latest)",
+    job("health / Portable checks (portable-b)",
       "Diagnostic and release gate regressions (all platforms)",
       "Preserve diagnostic execution evidence", "Build retention safeguards (all platforms)", upload),
   ];

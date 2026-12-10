@@ -80,14 +80,16 @@ jobs:
   backend-platform:
     if: ${{ !cancelled() }}
     needs: [scope, verified-backend]
-    name: Backend core (${{ matrix.runner && matrix.runner != matrix.os && format('{0} via {1}', matrix.os, matrix.runner) || matrix.os }})
+    name: Backend core (${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2022
+            lane: backend-a
             runner: windows-2022
           - os: macos-26-intel
+            lane: backend-b
             runner: ubuntu-latest
     runs-on: ${{ needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.runner || 'ubuntu-latest' }}
     env:
