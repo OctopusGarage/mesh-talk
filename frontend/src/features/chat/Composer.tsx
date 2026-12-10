@@ -14,6 +14,7 @@ import {
   X,
   CornerUpLeft,
   Paperclip,
+  LockOpen,
   FolderUp,
   Smile,
   Sticker as StickerIcon,
@@ -140,6 +141,7 @@ export function Composer({
   onProtectionChange,
   onDraftChange,
   onAttach,
+  onAttachPlain,
   onCamera,
   onVoice,
   onAttachDirectory,
@@ -177,6 +179,7 @@ export function Composer({
   onCamera?: () => void;
   onVoice?: () => void;
   onAttach?: () => void;
+  onAttachPlain?: () => void;
   onAttachDirectory?: () => void;
   /** Send copied files after the user presses Enter or Send. */
   onPasteFiles?: (files: File[]) => Promise<void>;
@@ -952,6 +955,7 @@ export function Composer({
             </Button>
           )}
           {(onAttach ||
+            onAttachPlain ||
             onImage ||
             onCamera ||
             onVoice ||
@@ -1001,6 +1005,13 @@ export function Composer({
                     icon: Paperclip,
                     label: t("composer.attach"),
                     id: "composer-attach",
+                    blocked: !!protection,
+                  },
+                  {
+                    action: onAttachPlain,
+                    icon: LockOpen,
+                    label: t("composer.attachPlainFile"),
+                    id: "composer-attach-plain",
                     blocked: !!protection,
                   },
                   {

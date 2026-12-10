@@ -1377,7 +1377,23 @@ impl DeliveryStore {
             tx.body(),
             log,
             |file, author, count| self.staged_chain_current(log, file, author, count),
-        )
+        )?;
+        if witness.payload.native_asset_fingerprint().is_some() {
+            let descriptor = witness
+                .payload
+                .descriptor
+                .as_ref()
+                .ok_or_else(|| invalid("file preparation missing"))?;
+            let manifest = super::files::validated_manifest(&descriptor.manifest)
+                .ok_or_else(|| invalid("native file manifest missing"))?;
+            let directory = self
+                .journal_path
+                .parent()
+                .ok_or_else(|| invalid("native file profile directory missing"))?;
+            super::raw_receive_store::NodeRawReceiveStore::open_replica_in(directory, &manifest)
+                .map_err(LogError::from)?;
+        }
+        Ok(())
     }
 
     pub(in crate::node) fn preflight_group_file_transaction(

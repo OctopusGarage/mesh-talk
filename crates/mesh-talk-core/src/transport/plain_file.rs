@@ -28,6 +28,15 @@ impl ReceiveFile {
     }
 
     pub(crate) fn resize(file: &File, size: u64) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if size != 0 {
+            use std::os::fd::AsRawFd as _;
+            // SAFETY: the descriptor is live and the validated length fits off_t.
+            let result = unsafe { libc::posix_fallocate(file.as_raw_fd(), 0, size as libc::off_t) };
+            if result != 0 {
+                return Err(io::Error::from_raw_os_error(result));
+            }
+        }
         #[cfg(target_os = "macos")]
         if size != 0 {
             use std::os::fd::AsRawFd as _;
@@ -97,6 +106,10 @@ impl ReceiveFile {
         }
         let start = (offset - self.base) as usize;
         Ok(&mut self.view.as_mut().unwrap()[start..start + len])
+    }
+
+    pub(crate) fn inspect(&mut self, file: &File, offset: u64, len: usize) -> io::Result<&[u8]> {
+        self.range(file, offset, len).map(|bytes| &*bytes)
     }
 
     pub(crate) fn flush(&mut self) -> io::Result<()> {

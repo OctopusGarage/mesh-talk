@@ -1,4 +1,5 @@
 export type MessageProtection = "click" | "authenticate";
+export type AttachmentTransferMode = "encrypted" | "plainTcp";
 
 // TypeScript mirrors of the Rust IPC structs (serde serializes field names as-is,
 // so these are snake_case). Keep in sync with src-tauri/src/chat_commands.rs + events.rs.

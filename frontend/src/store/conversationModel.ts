@@ -88,6 +88,7 @@ export type SendPayload =
       media: boolean;
       /** Selected sticker bytes retain their display metadata before manifest hydration. */
       stickerMedia?: { name: string; size: number; mime: string };
+      transferMode?: import("@/lib/types").AttachmentTransferMode;
       expiresAtMs?: number | null;
       protection?: import("@/lib/types").MessageProtection | null;
     };

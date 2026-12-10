@@ -1942,27 +1942,32 @@ async fn group_file_cancelled_exchange_retains_launch_deadline_and_fair_cursor()
         }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let relay = DeviceIdentity::generate();
-    let proof = Announce::new_post_office(
-        &relay,
-        "Stalled relay",
-        listener.local_addr().unwrap().port(),
-    );
-    node.roster
-        .lock()
-        .unwrap()
-        .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+    let other_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    for candidate in [&listener, &other_listener] {
+        let relay = DeviceIdentity::generate();
+        let proof = Announce::new_post_office(
+            &relay,
+            "Stalled relay",
+            candidate.local_addr().unwrap().port(),
+        );
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+    }
     let retry_node = Arc::clone(node);
     let task = tokio::spawn(async move {
         retry_node.retry_group_file_delivery().await;
     });
-    let (_socket, _) = tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
+    let (_socket, _other_socket) = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        tokio::try_join!(listener.accept(), other_listener.accept())
+    })
+    .await
+    .expect("each recipient starts on a different relay while both handshakes are stalled")
+    .unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    assert!(publications.load(Ordering::SeqCst) > 0);
+    assert_eq!(publications.load(Ordering::SeqCst), 2);
     let key = node.group_file_delivery.cursor.lock().unwrap().unwrap();
     let jobs = node.group_file_delivery.jobs.lock().unwrap();
     assert!(

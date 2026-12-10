@@ -1190,7 +1190,7 @@ fn private_create_new(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-pub(in crate::node) fn sync_parent(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_parent(path: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     #[cfg(unix)]

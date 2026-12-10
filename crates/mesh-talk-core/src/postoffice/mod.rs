@@ -37,6 +37,7 @@ pub mod federation;
 pub mod gateway;
 pub mod network;
 pub mod opaque;
+pub(crate) mod plain_custody;
 
 pub use election::{elect, is_post_office};
 

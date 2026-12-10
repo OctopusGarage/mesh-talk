@@ -11,28 +11,141 @@ use crate::eventlog::ConversationId;
 use crate::file::AnyManifest;
 use crate::node::session::raw_file::RawReceiveStore;
 use crate::storage::profile::context::ProfileStorage;
-use std::io;
+use std::collections::HashMap;
+use std::io::{self, Seek as _, SeekFrom, Write as _};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+
+const MAX_ACTIVE_RECEIVES: usize = 4;
+pub(in crate::node) type RawReceiveClaims = Mutex<HashMap<ConversationId, bool>>;
+
+pub(in crate::node) struct RawReceiveTurn<'a> {
+    claims: &'a RawReceiveClaims,
+    store: &'a NodeRawReceiveStore,
+    file: ConversationId,
+}
+
+impl<'a> RawReceiveTurn<'a> {
+    pub(in crate::node) fn try_acquire(
+        claims: &'a RawReceiveClaims,
+        store: &'a NodeRawReceiveStore,
+        file: ConversationId,
+    ) -> Option<Self> {
+        let mut active = claims.lock().expect("direct receive claims lock");
+        if active.len() >= MAX_ACTIVE_RECEIVES || active.contains_key(&file) {
+            return None;
+        }
+        active.insert(file, false);
+        Some(Self {
+            claims,
+            store,
+            file,
+        })
+    }
+}
+
+impl Drop for RawReceiveTurn<'_> {
+    fn drop(&mut self) {
+        let mut active = self.claims.lock().expect("direct receive claims lock");
+        if active.remove(&self.file) == Some(true) && self.store.remove(self.file).is_err() {
+            log::warn!("local direct attachment cleanup failed");
+        }
+    }
+}
 
 /// Node-layer implementation of [`RawReceiveStore`].
 ///
-/// Wraps an [`Arc<ProfileStorage>`] so it can be constructed cheaply and
-/// passed into the async session layer without holding any locks.
-pub(in crate::node) struct NodeRawReceiveStore {
-    storage: Arc<ProfileStorage>,
+/// Uses the directory selected by the owning participant or relay profile.
+pub(crate) struct NodeRawReceiveStore {
+    anchor: Option<PathBuf>,
+}
+
+pub(crate) struct RawPartialReplica {
+    pub body: std::fs::File,
+    pub index: std::fs::File,
+    pub available: Vec<u8>,
+}
+
+pub(in crate::node) struct PreparedRawReplica {
+    body: tempfile::NamedTempFile,
+    index: tempfile::NamedTempFile,
+}
+
+impl PreparedRawReplica {
+    pub(in crate::node) fn split(
+        mut snapshot: tempfile::NamedTempFile,
+        body_len: u64,
+    ) -> io::Result<Self> {
+        let parent = snapshot
+            .path()
+            .parent()
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let mut index = tempfile::Builder::new()
+            .prefix("prepare-")
+            .tempfile_in(parent)?;
+        snapshot.seek(SeekFrom::Start(body_len))?;
+        io::copy(&mut snapshot, &mut index)?;
+        index.as_file().sync_all()?;
+        snapshot.as_file().set_len(body_len)?;
+        snapshot.as_file().sync_all()?;
+        Ok(Self {
+            body: snapshot,
+            index,
+        })
+    }
 }
 
 impl NodeRawReceiveStore {
     pub(in crate::node) fn new(storage: Arc<ProfileStorage>) -> Self {
-        Self { storage }
+        Self {
+            anchor: storage
+                .participant_database()
+                .map(|db| db.storage_path().to_path_buf()),
+        }
+    }
+
+    pub(in crate::node) fn remove_unreferenced(
+        &self,
+        claims: &RawReceiveClaims,
+        file: ConversationId,
+    ) -> io::Result<()> {
+        let mut active = claims.lock().expect("direct receive claims lock");
+        if let Some(cancelled) = active.get_mut(&file) {
+            *cancelled = true;
+            return Ok(());
+        }
+        self.remove(file)
+    }
+
+    fn remove(&self, file: ConversationId) -> io::Result<()> {
+        let bitmap = self.bitmap_path(file);
+        let paths = [
+            self.final_path(file),
+            self.part_path(file),
+            self.index_path(file),
+            bitmap
+                .as_ref()
+                .map(|path| path.with_extension("bitmap.tmp")),
+            bitmap,
+        ];
+        let mut removed = None;
+        for path in paths.into_iter().flatten() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => removed = Some(path),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(path) = removed {
+            super::media_store::sync_parent(&path)?;
+        }
+        Ok(())
     }
 
     fn base_path(&self) -> Option<PathBuf> {
         // The participant database path doubles as a directory anchor.
         // e.g. /home/user/.meshtalk/profile.db  → /home/user/.meshtalk/
-        let db = self.storage.participant_database()?;
-        Some(db.storage_path().to_path_buf())
+        self.anchor.clone()
     }
 
     fn bitmap_path(&self, conv: ConversationId) -> Option<PathBuf> {
@@ -45,20 +158,109 @@ impl NodeRawReceiveStore {
         Some(base.with_file_name(format!(".raw-recv-{}.part", hex::encode(conv.as_bytes()))))
     }
 
+    fn index_path(&self, conv: ConversationId) -> Option<PathBuf> {
+        let base = self.base_path()?;
+        Some(base.with_file_name(format!(".raw-recv-{}.index", hex::encode(conv.as_bytes()))))
+    }
+
     fn final_path(&self, conv: ConversationId) -> Option<PathBuf> {
         Some(
             self.base_path()?
                 .with_file_name(format!(".raw-{}.bin", hex::encode(conv.as_bytes()))),
         )
     }
+
+    pub(in crate::node) fn open_replica(
+        &self,
+        manifest: &AnyManifest,
+    ) -> io::Result<(std::fs::File, std::fs::File)> {
+        let anchor = self.base_path().ok_or(io::ErrorKind::NotFound)?;
+        let directory = anchor.parent().ok_or(io::ErrorKind::NotFound)?;
+        Self::open_replica_in(directory, manifest)
+    }
+
+    pub(crate) fn open_replica_in(
+        directory: &std::path::Path,
+        manifest: &AnyManifest,
+    ) -> io::Result<(std::fs::File, std::fs::File)> {
+        let conv = manifest.file_conv();
+        let binding = crate::file::verified_ranges::Binding::from_manifest(manifest)
+            .filter(|_| manifest.uses_verified_ranges())
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let name = hex::encode(conv.as_bytes());
+        let body = std::fs::File::open(directory.join(format!(".raw-{name}.bin")))?;
+        let index = std::fs::File::open(directory.join(format!(".raw-recv-{name}.index")))?;
+        if body.metadata()?.len() != manifest.size()
+            || index.metadata()?.len() != binding.index_bytes()
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok((body, index))
+    }
+
+    pub(crate) fn open_partial_in(
+        directory: &std::path::Path,
+        manifest: &AnyManifest,
+    ) -> io::Result<RawPartialReplica> {
+        let store = Self {
+            anchor: Some(directory.join("custody")),
+        };
+        store.open_partial(manifest)
+    }
+
+    pub(in crate::node) fn open_partial(
+        &self,
+        manifest: &AnyManifest,
+    ) -> io::Result<RawPartialReplica> {
+        let conv = manifest.file_conv();
+        let binding = crate::file::verified_ranges::Binding::from_manifest(manifest)
+            .filter(|_| manifest.uses_verified_ranges())
+            .ok_or(io::ErrorKind::InvalidData)?;
+        let limit = u64::from(manifest.chunk_count()).div_ceil(8);
+        let bitmap_file =
+            std::fs::File::open(self.bitmap_path(conv).ok_or(io::ErrorKind::NotFound)?)?;
+        let mut available = Vec::new();
+        io::Read::read_to_end(&mut io::Read::take(bitmap_file, limit + 1), &mut available)?;
+        if available.len() as u64 > limit || available.iter().all(|&byte| byte == 0) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let body = std::fs::File::open(self.part_path(conv).ok_or(io::ErrorKind::NotFound)?)?;
+        let index = std::fs::File::open(self.index_path(conv).ok_or(io::ErrorKind::NotFound)?)?;
+        if body.metadata()?.len() != manifest.size()
+            || index.metadata()?.len() != binding.index_bytes()
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(RawPartialReplica {
+            body,
+            index,
+            available,
+        })
+    }
+
+    pub(in crate::node) fn publish_replica(
+        &self,
+        conv: ConversationId,
+        replica: PreparedRawReplica,
+    ) -> io::Result<()> {
+        let path = self.final_path(conv).ok_or(io::ErrorKind::NotFound)?;
+        let index = self.index_path(conv).ok_or(io::ErrorKind::NotFound)?;
+        replica
+            .index
+            .persist_noclobber(&index)
+            .map_err(|error| error.error)?;
+        if let Err(error) = replica.body.persist_noclobber(&path) {
+            let _ = std::fs::remove_file(index);
+            return Err(error.error);
+        }
+        super::media_store::sync_parent(&path)
+    }
 }
 
 impl RawReceiveStore for NodeRawReceiveStore {
-    fn target_path(&self, conv: ConversationId) -> PathBuf {
-        // Return the .part path; callers rename to the final destination.
-        self.part_path(conv).unwrap_or_else(|| {
-            PathBuf::from(format!("/tmp/.raw-recv-{}", hex::encode(conv.as_bytes())))
-        })
+    fn target_path(&self, conv: ConversationId) -> io::Result<PathBuf> {
+        self.part_path(conv)
+            .ok_or_else(|| io::Error::other("direct attachment profile storage unavailable"))
     }
 
     fn bitmap(&self, conv: ConversationId) -> Option<Vec<u8>> {
@@ -70,11 +272,27 @@ impl RawReceiveStore for NodeRawReceiveStore {
         let path = self
             .bitmap_path(conv)
             .ok_or_else(|| io::Error::other("storage not available for bitmap"))?;
-        // Atomic-ish write: write to a tmp file then rename.
-        let tmp = path.with_extension("bitmap.tmp");
-        std::fs::write(&tmp, bitmap)?;
-        std::fs::rename(&tmp, &path)?;
-        Ok(())
+        let temporary = path.with_extension("bitmap.tmp");
+        let mut checkpoint = std::fs::File::create(&temporary)?;
+        checkpoint.write_all(bitmap)?;
+        checkpoint.sync_all()?;
+        drop(checkpoint);
+        std::fs::rename(temporary, &path)?;
+        super::media_store::sync_parent(&path)
+    }
+
+    fn open_range_index(&self, conv: ConversationId) -> io::Result<std::fs::File> {
+        let path = self
+            .index_path(conv)
+            .ok_or_else(|| io::Error::other("direct attachment profile storage unavailable"))?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        options.open(path)
     }
 
     fn manifest(&self, _: ConversationId) -> Option<AnyManifest> {
@@ -106,25 +324,60 @@ impl RawReceiveStore for NodeRawReceiveStore {
 /// Wraps [`NodeRawReceiveStore`] with an injected manifest for the duration
 /// of a single transfer session. The delivery runtime constructs one of these
 /// per `RawChunks` attempt.
-pub(in crate::node) struct NodeRawReceiveStoreWithManifest {
+type Commit<'a> = dyn Fn(&NodeRawReceiveStore, ConversationId) -> io::Result<()> + Send + Sync + 'a;
+
+pub(crate) struct NodeRawReceiveStoreWithManifest<'a> {
     inner: NodeRawReceiveStore,
     manifest: AnyManifest,
     conv: ConversationId,
+    commit: Option<&'a Commit<'a>>,
+    publication: Option<&'a RawReceiveClaims>,
 }
 
-impl NodeRawReceiveStoreWithManifest {
+impl<'a> NodeRawReceiveStoreWithManifest<'a> {
     pub(in crate::node) fn new(storage: Arc<ProfileStorage>, manifest: AnyManifest) -> Self {
         let conv = manifest.file_conv();
         Self {
             inner: NodeRawReceiveStore::new(storage),
             manifest,
             conv,
+            commit: None,
+            publication: None,
         }
+    }
+
+    pub(crate) fn in_directory(directory: &std::path::Path, manifest: AnyManifest) -> Self {
+        Self {
+            conv: manifest.file_conv(),
+            inner: NodeRawReceiveStore {
+                anchor: Some(directory.join("custody")),
+            },
+            manifest,
+            commit: None,
+            publication: None,
+        }
+    }
+
+    pub(crate) fn with_commit(mut self, commit: &'a Commit<'a>) -> Self {
+        self.commit = Some(commit);
+        self
+    }
+
+    pub(in crate::node) fn with_publication_guard(mut self, claims: &'a RawReceiveClaims) -> Self {
+        self.publication = Some(claims);
+        self
+    }
+
+    pub(in crate::node) fn claim<'store>(
+        &'store self,
+        claims: &'store RawReceiveClaims,
+    ) -> Option<RawReceiveTurn<'store>> {
+        RawReceiveTurn::try_acquire(claims, &self.inner, self.conv)
     }
 }
 
-impl RawReceiveStore for NodeRawReceiveStoreWithManifest {
-    fn target_path(&self, conv: ConversationId) -> PathBuf {
+impl RawReceiveStore for NodeRawReceiveStoreWithManifest<'_> {
+    fn target_path(&self, conv: ConversationId) -> io::Result<PathBuf> {
         self.inner.target_path(conv)
     }
 
@@ -134,6 +387,10 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest {
 
     fn save_bitmap(&self, conv: ConversationId, bitmap: &[u8]) -> io::Result<()> {
         self.inner.save_bitmap(conv, bitmap)
+    }
+
+    fn open_range_index(&self, conv: ConversationId) -> io::Result<std::fs::File> {
+        self.inner.open_range_index(conv)
     }
 
     fn manifest(&self, conv: ConversationId) -> Option<AnyManifest> {
@@ -149,6 +406,20 @@ impl RawReceiveStore for NodeRawReceiveStoreWithManifest {
     }
 
     fn finalize(&self, conv: ConversationId) -> io::Result<()> {
-        self.inner.finalize(conv)
+        match self.commit {
+            Some(commit) => commit(&self.inner, conv),
+            None => {
+                let active = self
+                    .publication
+                    .map(|claims| claims.lock().expect("direct receive claims lock"));
+                if active
+                    .as_ref()
+                    .is_some_and(|claims| claims.get(&conv) != Some(&false))
+                {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                self.inner.finalize(conv)
+            }
+        }
     }
 }

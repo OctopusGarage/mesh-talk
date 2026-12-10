@@ -163,6 +163,11 @@ pub(super) fn validate_parent_view(
             ));
         }
     }
+    if witness.payload.native_asset_fingerprint().is_some() {
+        // The enclosing delivery owner validates the native replica on its
+        // profile volume. This format has no staged ciphertext event chain.
+        return Ok(());
+    }
     let receipt = &witness.ready;
     if log.fingerprint_and_len(&receipt.file_conv)?
         != (receipt.fingerprint, receipt.event_count as usize)

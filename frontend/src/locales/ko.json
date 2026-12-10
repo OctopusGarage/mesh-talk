@@ -500,6 +500,7 @@
     "send": "보내기",
     "notQueued": "메시지가 전송 대기열에 추가되지 않았습니다. 연결 또는 전송 대기 항목을 확인한 후 다시 시도하세요.",
     "attach": "파일 첨부",
+    "attachPlainFile": "암호화하지 않고 전송",
     "attachDirectory": "폴더 첨부",
     "image": "사진 보내기",
     "emoji": "이모지",

@@ -1430,7 +1430,13 @@ impl SyncStore for GuardedSyncStore<'_> {
                 .attachment_consent_for_peer(*file, *manifest, &self.peer)?
             {
                 super::attachment_consent::ReceiveDecision::Pending => FileConsentStatus::Pending,
-                super::attachment_consent::ReceiveDecision::Accepted => FileConsentStatus::Accepted,
+                super::attachment_consent::ReceiveDecision::Accepted => {
+                    if self.node.encrypted_attachment_receive_available(*file)? {
+                        FileConsentStatus::Accepted
+                    } else {
+                        FileConsentStatus::Pending
+                    }
+                }
                 super::attachment_consent::ReceiveDecision::Declined => FileConsentStatus::Declined,
             },
         )
@@ -1440,8 +1446,19 @@ impl SyncStore for GuardedSyncStore<'_> {
         file: &ConversationId,
         manifest: &EventId,
     ) -> Result<Option<crate::eventlog::Event>, LogError> {
-        self.node
-            .direct_file_consent_control(&self.peer, *file, *manifest)
+        let response = self
+            .node
+            .direct_file_consent_control(&self.peer, *file, *manifest)?;
+        if response.is_some()
+            && self
+                .node
+                .attachment_consent_for_peer(*file, *manifest, &self.peer)?
+                == super::attachment_consent::ReceiveDecision::Accepted
+            && !self.node.encrypted_attachment_receive_available(*file)?
+        {
+            return Ok(None);
+        }
+        Ok(response)
     }
     fn file_message_identity(
         &self,

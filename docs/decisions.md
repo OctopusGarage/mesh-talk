@@ -629,8 +629,11 @@ carry attachment contents. See [Backup and recovery](backup-recovery.md).
 The direct attachment protocol addresses file ranges by chunk index. The
 manifest records the whole-file checksum, chunk count, chunk size and
 transfer mode. Legacy Raw carries per-chunk hashes in the manifest. PlainTcp
-carries those digests in authenticated chunk headers so the manifest stays
-compact. Direct transfers keep payload bytes outside the event log.
+keeps its manifest compact. New MFM7 offers require author-signed digest pages
+bound to the file version, layout and page index.
+Legacy MFM6 PlainTcp uses the original author’s authenticated channel to carry
+the digest with each chunk. Direct transfers keep payload bytes outside the
+event log.
 
 The manifest binds the transfer mode:
 
@@ -638,7 +641,7 @@ The manifest binds the transfer mode:
   the existing encrypted delivery and opaque custody paths continue to apply.
 - `Raw` is the legacy direct mode. Its payload has no separate AES-GCM layer
   and is still sent in Noise frames.
-- `PlainTcp` is an explicit direct-DM choice. Noise authenticates the peer and
+- `PlainTcp` is an explicit private or group attachment choice. Noise authenticates the peer and
   carries the offer, requested indices, per-chunk digests and final receipt.
   The file ranges between those frames are readable by anyone on the network
   path. Older peers cannot decode this mode. The sender never attempts
@@ -646,28 +649,50 @@ The manifest binds the transfer mode:
 
 PlainTcp uses the existing authenticated TCP connection. A matching, approved
 manifest determines each exact range length. Linux and macOS send ranges
-from a temporary source snapshot using `sendfile`. Windows uses overlapped
-`TransmitFile` with an exclusively owned snapshot cursor. It retires the
-outstanding request before releasing its native handles. Linux receives the ranges through a nonblocking pipe and `splice`.
+from a profile-owned source snapshot using `sendfile`. Windows uses overlapped
+`TransmitFile` with an independently opened snapshot handle per send turn.
+It retires outstanding requests before releasing their native handles. Linux
+receives the ranges through a nonblocking pipe and `splice`.
 Windows and macOS receive directly into bounded, writable views of a
 preallocated part file. Those views remove the application staging buffer and
 separate file write, while the socket receive still copies into the mapped
 pages. Native kernel and filesystem behavior can also copy internally.
 
-The receiver keeps one mapping per active receive, covering at most 4 MiB
-plus one chunk at a window boundary. Linux also holds one pipe per receive.
+The receiver keeps one mapping per active lane, covering at most 4 MiB
+plus one chunk at a window boundary. Linux also holds one pipe per lane.
 Each receive verifies authenticated chunk digests from the file-backed pages,
 flushes data, and advances the native profile's bitmap in batches of up to
-256 chunks. It hashes the completed part before publishing and returning
-completion. The sender
-retains up to four snapshots in the current runtime for retry and reclaims
-them after delivery or recall. A sender restart requires sending again. The
-core DM API exposes this mode. The desktop attachment picker uses encrypted
-delivery.
+256 chunks. PlainTcp adapts the batch size within its wire ceiling using the
+time to receive, verify and sync a full batch. It hashes the completed part
+before publishing and returning completion. The sender can publish up to four
+pending snapshots. It syncs
+the payload and its appended digest index before committing the outgoing
+delivery intent. The journal owns retained snapshots, and a reopened profile
+loads the source only when pending delivery needs it. Completion, recall and
+local erasure retire the source when no active destination needs it. Profile
+open reconciles orphaned preparations against the recovered journal.
 
-The native profile owns the receive part and bitmap. Direct mode currently
-uses one receiver per node, and does not offer relay custody or multi-source
-assembly. Preparing the snapshot writes the full file once. Final verification
-reads the completed file-backed pages. Measure throughput on the relevant host
-and route.
+The native profile owns the part, bitmap and receive digest index. Each
+receive reserves space before requesting bytes. A bitmap checkpoint follows
+the data and proof sync. Up to four different files can have native receive work.
+Each multi-source download leases disjoint digest pages to up to four authenticated
+lanes. A failed lane returns its unfinished page for reassignment. Each active
+lane adapts its requested batch size. A shared bitmap owner records only synced
+chunks. Final verification reads the completed mapped pages once before publication.
+
+Sources include the signed author, eligible group replicas and authorized post offices.
+Certified devices on the same account use the established attachment exchange with the
+original signed index. The attachment menu offers plaintext as a one-send choice in
+private and group conversations. Group operations bind the selected mode to their
+signed manifest and preserve it across execution and retry.
+
+An indexed post office records signed, per-recipient custody grants in its encrypted
+profile. The grant binds the exact manifest, publisher, recipient device, relay,
+and expiry. Plaintext bodies and signed indexes stay in native files. One relay can
+share the retained body across multiple grants for the same publisher and manifest,
+with a bounded count of grants and charged disk bytes. The relay physically reserves
+the payload before requesting it. It can resume unfinished uploads after reopening
+and serves retained ranges to the authenticated recipient. A custody acknowledgment
+means the relay verified and synced the body. The recipient's signed completion uses
+the existing file-consent control path after the receiver has published verified bytes.
 See [communication channels](communication-channels.md).

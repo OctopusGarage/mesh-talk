@@ -484,10 +484,45 @@ impl IndexedRelayEndpoint {
     ) -> Result<(), IndexedRelayError> {
         let started = Instant::now();
         let deadline = tokio::time::Instant::from_std(started + ROUND_TIMEOUT);
-        let mut first = tokio::time::timeout_at(deadline, channel.recv())
+        let first = tokio::time::timeout_at(deadline, channel.recv())
             .await
             .map_err(|_| "relay first-frame deadline exceeded".to_string())?
             .map_err(IndexedRelayError::from)?;
+        self.serve_prefaced(channel, first, origin_signer, started)
+            .await
+    }
+
+    /// TCP ingress can switch to native file I/O after the authenticated preface.
+    pub async fn serve_tcp_connection_checked(
+        &self,
+        mut channel: SecureChannel<TcpStream>,
+        identity: &DeviceIdentity,
+    ) -> Result<(), IndexedRelayError> {
+        let started = Instant::now();
+        let first = tokio::time::timeout(ROUND_TIMEOUT, channel.recv())
+            .await
+            .map_err(|_| "relay first-frame deadline exceeded".to_string())??;
+        if mesh_talk_protocol::plain_custody::is_custody_control(&first) {
+            return super::super::plain_custody::serve(
+                &self.office,
+                &mut channel,
+                identity,
+                &first,
+            )
+            .await;
+        }
+        self.serve_prefaced(channel, first, Some(identity), started)
+            .await
+    }
+
+    async fn serve_prefaced<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        mut channel: SecureChannel<IO>,
+        mut first: Vec<u8>,
+        origin_signer: Option<&DeviceIdentity>,
+        started: Instant,
+    ) -> Result<(), IndexedRelayError> {
+        let deadline = tokio::time::Instant::from_std(started + ROUND_TIMEOUT);
         let mut network_authorized = false;
         if super::super::network::RelayNetwork::is_membership_request(&first) {
             let Some(IndexedRelayTrust::Network(network)) = &self.trust else {

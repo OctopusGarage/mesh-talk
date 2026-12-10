@@ -5,6 +5,7 @@ import type {
   AccountGroupOperationStatus,
   PersonalConversationState,
   PendingStickerSourcesPage,
+  AttachmentTransferMode,
 } from "../types";
 import { invokeSensitive } from "./sensitiveInvoke";
 
@@ -278,6 +279,7 @@ export const chat = {
     progressKey?: string,
     expiresAtMs?: number | null,
     protection?: import("../types").MessageProtection | null,
+    transferMode?: AttachmentTransferMode,
   ) =>
     invoke<{ id: string; fileConv: string }>("owner_enqueue_file", {
       owner,
@@ -287,6 +289,7 @@ export const chat = {
       expiresAtMs,
       ...(progressKey ? { progressKey } : {}),
       ...(protection ? { protection } : {}),
+      ...(transferMode ? { transferMode } : {}),
     }),
   newAccountGroupOperationId: (owner: string, expectedAccount: string) =>
     invoke<string>("owner_new_account_group_operation_id", {
@@ -337,6 +340,7 @@ export const chat = {
     progressKey: string,
     expiresAtMs?: number | null,
     protection?: import("../types").MessageProtection | null,
+    transferMode?: AttachmentTransferMode,
   ) =>
     invoke<AccountGroupOperationStatus>("owner_submit_account_group_file", {
       owner,
@@ -348,6 +352,7 @@ export const chat = {
       progressKey,
       expiresAtMs,
       protection,
+      ...(transferMode ? { transferMode } : {}),
     }),
   submitAccountGroupSticker: (
     owner: string,

@@ -1,9 +1,18 @@
 //! File intents retain one identity through preparation, delivery and retries.
 use super::*;
-use crate::file::FileKind;
+use crate::file::{FileKind, TransferMode};
 
 #[tokio::test]
 async fn physical_member_file_intent_is_id_bound_and_uses_the_real_manifest_sender() {
+    exercise_physical_member_file_intent(TransferMode::Encrypted).await;
+}
+
+#[tokio::test]
+async fn physical_member_plain_file_intent_binds_its_mode_and_native_source() {
+    exercise_physical_member_file_intent(TransferMode::PlainTcp).await;
+}
+
+async fn exercise_physical_member_file_intent(mode: TransferMode) {
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
     let source = node(&dir.path().join("source"), &account);
@@ -22,14 +31,14 @@ async fn physical_member_file_intent_is_id_bound_and_uses_the_real_manifest_send
         .new_account_group_operation_id(&account.account_id())
         .unwrap();
     let admitted = source
-        .submit_account_group_file_if(
+        .submit_account_group_file_with_mode_if(
             &account.account_id(),
             id,
             group,
             &path,
             FileKind::File,
             None,
-            None,
+            (None, mode),
             |_| {},
             |commit| commit(),
         )
@@ -63,6 +72,13 @@ async fn physical_member_file_intent_is_id_bound_and_uses_the_real_manifest_send
         .unwrap()
         .unwrap();
     let manifest = crate::node::files::validated_manifest(&row.plaintext).unwrap();
+    assert_eq!(manifest.transfer_mode(), mode);
+    if mode == TransferMode::PlainTcp {
+        assert_eq!(
+            manifest.range_author(),
+            Some(source.identity.public().ed25519_pub)
+        );
+    }
     let file = manifest.file_conv();
     let before = source
         .log
@@ -75,14 +91,14 @@ async fn physical_member_file_intent_is_id_bound_and_uses_the_real_manifest_send
     assert_eq!(std::fs::read(&saved).unwrap(), bytes);
     assert_eq!(
         source
-            .submit_account_group_file_if(
+            .submit_account_group_file_with_mode_if(
                 &account.account_id(),
                 id,
                 group,
                 &path,
                 FileKind::File,
                 None,
-                None,
+                (None, mode),
                 |_| {},
                 |commit| commit()
             )
@@ -103,14 +119,14 @@ async fn physical_member_file_intent_is_id_bound_and_uses_the_real_manifest_send
     std::fs::write(&path, b"changed raw input").unwrap();
     assert!(
         source
-            .submit_account_group_file_if(
+            .submit_account_group_file_with_mode_if(
                 &account.account_id(),
                 id,
                 group,
                 &path,
                 FileKind::File,
                 None,
-                None,
+                (None, mode),
                 |_| {},
                 |commit| commit()
             )

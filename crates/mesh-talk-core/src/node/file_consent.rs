@@ -11,6 +11,14 @@ use sha2::{Digest, Sha256};
 const FRAME: &[u8] = b"mesh-talk-file-consent-control-v1\0\0\0\0\0\0\0\0";
 const MAX_BYTES: usize = 1024;
 
+fn plain_completion(file: ConversationId, offer: EventId) -> EventId {
+    let mut hash = Sha256::new();
+    hash.update(b"mesh-talk/plain-file-completion/v1\0");
+    hash.update(file.as_bytes());
+    hash.update(offer.as_bytes());
+    EventId::new(hash.finalize().into())
+}
+
 #[cfg(test)]
 pub(super) mod signature_observations {
     thread_local! {
@@ -279,6 +287,14 @@ impl Node {
             else {
                 continue;
             };
+            let parsed = self.files.lock().expect("files lock").manifest(file)?;
+            let plain_ready = parsed
+                .filter(|value| value.uses_verified_ranges())
+                .is_some_and(|value| {
+                    super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                        .open_replica(&value)
+                        .is_ok()
+                });
             let delivery = self.delivery.lock().expect("delivery lock not poisoned");
             if self
                 .delivery_suspended
@@ -311,15 +327,20 @@ impl Node {
                 if delivery.manifest_event_erased(manifest) {
                     continue;
                 }
-                let completion = delivery
-                    .file_card(manifest)
-                    .and_then(|card| card.completion_binding.as_ref())
-                    .filter(|binding| {
+                let card = delivery.file_card(manifest).filter(|card| {
+                    card.completion_binding.as_ref().is_some_and(|binding| {
                         binding.owner_account == self.account_id()
                             && binding.source == *sender
                             && binding.certificate == proof.account_cert
                     })
-                    .and_then(|_| delivery.file_completion(manifest));
+                });
+                let completion = if card
+                    .is_some_and(|card| card.transfer_mode == crate::file::TransferMode::PlainTcp)
+                {
+                    plain_ready.then(|| plain_completion(file, manifest))
+                } else {
+                    card.and_then(|_| delivery.file_completion(manifest))
+                };
                 let payload = Decision {
                     file,
                     manifest,
@@ -400,11 +421,18 @@ impl Node {
         }
         if let Some((original, row)) = group_offer {
             let invalid_completion = if let Some(id) = payload.completion {
-                let log = self.log.lock().expect("log lock");
-                let (count, last) = log.count_and_last_id(&payload.file)?;
-                let expected = super::files::validated_manifest(&row.plaintext)
-                    .map(|m| u64::from(m.chunk_count()));
-                Some(count) != expected || last != Some(id)
+                let expected = super::files::validated_manifest(&row.plaintext);
+                if expected
+                    .as_ref()
+                    .is_some_and(|value| value.uses_verified_ranges())
+                {
+                    id != plain_completion(payload.file, payload.manifest)
+                } else {
+                    let log = self.log.lock().expect("log lock");
+                    let (count, last) = log.count_and_last_id(&payload.file)?;
+                    Some(count) != expected.map(|manifest| u64::from(manifest.chunk_count()))
+                        || last != Some(id)
+                }
             } else {
                 false
             };
@@ -457,9 +485,14 @@ impl Node {
                 })
             })
             .filter(|card| {
-                payload
-                    .completion
-                    .is_none_or(|chunk| card.final_chunk == Some(chunk))
+                payload.completion.is_none_or(|chunk| {
+                    let expected = if card.transfer_mode == crate::file::TransferMode::PlainTcp {
+                        Some(plain_completion(payload.file, payload.manifest))
+                    } else {
+                        card.final_chunk
+                    };
+                    expected == Some(chunk)
+                })
             })
             .map(|card| card.id);
         let Some(card) = card else { return Ok(true) };
@@ -613,7 +646,12 @@ impl Node {
                     .as_ref()
                     .is_none_or(|id| id == &payload.recipient_account)
                 && payload.completion.is_some()
-                && payload.completion == file.final_chunk
+                && payload.completion
+                    == if file.transfer_mode == crate::file::TransferMode::PlainTcp {
+                        Some(plain_completion(file.file_conversation, binding.event_id))
+                    } else {
+                        file.final_chunk
+                    }
         }))
     }
 }

@@ -22,6 +22,33 @@ const MAX_AUTHORIZATION_VIEWS: usize = 4;
 const AUTHORIZATION_REPAIR: std::time::Duration = std::time::Duration::from_secs(300);
 type AuthorizationKey = ([u8; 32], [u8; 32], [u8; 32]);
 
+struct RelayClaim<'a> {
+    active: &'a Mutex<BTreeSet<[u8; 32]>>,
+    author: [u8; 32],
+}
+
+impl<'a> RelayClaim<'a> {
+    fn try_acquire(active: &'a Mutex<BTreeSet<[u8; 32]>>, author: [u8; 32]) -> Option<Self> {
+        let inserted = active
+            .lock()
+            .expect("group relay claims lock")
+            .insert(author);
+        if !inserted {
+            return None;
+        }
+        Some(Self { active, author })
+    }
+}
+
+impl Drop for RelayClaim<'_> {
+    fn drop(&mut self) {
+        self.active
+            .lock()
+            .expect("group relay claims lock")
+            .remove(&self.author);
+    }
+}
+
 struct AuthorizationView {
     upload: super::privacy_sync::HistoryUpload,
     stamp: Option<super::privacy_sync::HistorySyncStamp>,
@@ -134,6 +161,115 @@ pub(super) struct GroupFileDelivery {
 }
 
 impl Node {
+    pub(in crate::node) async fn serve_plain_channel_file_fetch(
+        &self,
+        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
+        manifest: &crate::file::AnyManifest,
+    ) -> Result<bool, super::session::SessionError> {
+        use super::session::raw_file;
+        let own = self.identity.public().ed25519_pub;
+        if !manifest.uses_verified_ranges() {
+            return Ok(false);
+        }
+        let file = manifest.file_conv();
+        let recipient = channel.peer_identity().clone();
+        let offers = self
+            .files
+            .lock()
+            .expect("file book lock")
+            .offers(Some(file), None);
+        for offered in offers {
+            let event = offered?.event;
+            let Some(retained) =
+                self.group_file_offer_with_attempt(file, event, &recipient, None, true)?
+            else {
+                continue;
+            };
+            let is_replica = retained.event.author.ed25519_pub() != &own;
+            let sharing = || {
+                !is_replica
+                    || (!self.group_file_sharing_status().paused
+                        && self
+                            .plain_group_replica_current(
+                                retained.event.conversation_id,
+                                &self.identity.public(),
+                            )
+                            .unwrap_or(false))
+            };
+            if !sharing() {
+                continue;
+            }
+            let job = GroupFileUpload {
+                channel: retained.event.conversation_id,
+                waiting_dependency: false,
+                file,
+                manifest: event,
+                recipient: recipient.clone(),
+                retry_after: None,
+                retry_delay: std::time::Duration::from_secs(3),
+                demand: None,
+                authorization_stamp: Arc::new(Mutex::new(None)),
+            };
+            let offer = Mutex::new(None);
+            match self.group_file_manifest_authorization(&job, Some(&offer), true)? {
+                AuthorizationProbe::Allowed => {}
+                AuthorizationProbe::Preparing => {
+                    self.group_file_notify.notify_one();
+                    continue;
+                }
+                AuthorizationProbe::Denied | AuthorizationProbe::Cooling(_) => continue,
+            }
+            let current = || {
+                !self.runtime_work.is_closed()
+                    && sharing()
+                    && self
+                        .group_file_manifest_authorization(&job, Some(&offer), true)
+                        .and_then(AuthorizationProbe::ready)
+                        .unwrap_or(false)
+                    && self
+                        .group_file_custody_consent(file, event, &recipient)
+                        .is_ok_and(|consent| consent != CustodyConsent::Closed)
+            };
+            if !current() {
+                continue;
+            }
+            let Some(_turn) = raw_file::FileTurn::try_acquire(
+                &self.raw_send_claims,
+                (file, recipient.ed25519_pub),
+                super::delivery_runtime::MAX_FILE_TRANSFERS,
+            ) else {
+                return Ok(false);
+            };
+            let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
+            return tokio::time::timeout(
+                raw_file::exchange_timeout(manifest.chunk_count()),
+                async {
+                    if let Ok((body, index)) = store.open_replica(manifest) {
+                        return raw_file::send_from_replica(
+                            channel, manifest, &body, &index, current,
+                        )
+                        .await;
+                    }
+                    let Ok(partial) = store.open_partial(manifest) else {
+                        return Ok(false);
+                    };
+                    raw_file::send_partial_replica(
+                        channel,
+                        manifest,
+                        &partial.body,
+                        &partial.index,
+                        &partial.available,
+                        current,
+                    )
+                    .await
+                },
+            )
+            .await
+            .map_err(|_| super::session::SessionError::NoProgress)?;
+        }
+        Ok(false)
+    }
+
     /// Authority is bound to this exact retained offer, never merely a shared group.
     pub(super) fn group_file_offer(
         &self,
@@ -174,7 +310,7 @@ impl Node {
             return Ok(None);
         }
         Ok(self
-            .group_file_offer_with_attempt(file, manifest, peer, None)?
+            .group_file_offer_with_attempt(file, manifest, peer, None, false)?
             .map(|offer| {
                 let offer = Arc::unwrap_or_clone(offer);
                 (offer.event, offer.row)
@@ -187,6 +323,7 @@ impl Node {
         manifest: EventId,
         peer: &PublicIdentity,
         attempt: Option<&AttemptOffer>,
+        allow_replica: bool,
     ) -> Result<Option<Arc<IntrinsicOffer>>, LogError> {
         if self.delivery_suspended.load(Ordering::Acquire) {
             return Ok(None);
@@ -264,7 +401,8 @@ impl Node {
         if offer.file != file || self.recipient_expired(&row.plaintext, manifest, row.wall_clock) {
             return Ok(None);
         }
-        if event.author.ed25519_pub() != &self.identity.public().ed25519_pub
+        if !allow_replica
+            && event.author.ed25519_pub() != &self.identity.public().ed25519_pub
             && event.author.ed25519_pub() != &peer.ed25519_pub
         {
             return Ok(None);
@@ -681,7 +819,7 @@ impl Node {
             };
             // Source and recipient consent were checked for this admission pass.
             // Queued work rechecks both before it can open a network exchange.
-            match self.group_file_manifest_authorization(&job, Some(&offer))? {
+            match self.group_file_manifest_authorization(&job, Some(&offer), false)? {
                 AuthorizationProbe::Allowed => {}
                 AuthorizationProbe::Denied => continue,
                 AuthorizationProbe::Preparing => return Ok(GroupFileQueueProgress::Preparing),
@@ -906,6 +1044,14 @@ impl Node {
     }
 
     fn has_group_file_custody_source(&self, file: ConversationId) -> Result<bool, LogError> {
+        let manifest = self.files.lock().expect("files lock").manifest(file)?;
+        if let Some(manifest) = manifest.filter(|manifest| manifest.uses_verified_ranges()) {
+            return Ok(
+                super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                    .open_replica(&manifest)
+                    .is_ok(),
+            );
+        }
         let Some(retention) = self.files.lock().expect("files lock").retention_for(file)? else {
             return Ok(false);
         };
@@ -941,21 +1087,27 @@ impl Node {
         {
             return Ok(AuthorizationProbe::Denied);
         }
-        self.group_file_manifest_authorization(job, attempt)
+        self.group_file_manifest_authorization(job, attempt, false)
     }
 
     fn group_file_manifest_authorization(
         &self,
         job: &GroupFileUpload,
         attempt: Option<&AttemptOffer>,
+        allow_replica: bool,
     ) -> Result<AuthorizationProbe, LogError> {
-        let Some(offer) =
-            self.group_file_offer_with_attempt(job.file, job.manifest, &job.recipient, attempt)?
+        let Some(offer) = self.group_file_offer_with_attempt(
+            job.file,
+            job.manifest,
+            &job.recipient,
+            attempt,
+            allow_replica,
+        )?
         else {
             return Ok(AuthorizationProbe::Denied);
         };
         let original = &offer.event;
-        if original.author.ed25519_pub() != &self.identity.public().ed25519_pub
+        if (!allow_replica && original.author.ed25519_pub() != &self.identity.public().ed25519_pub)
             || self.expired_received_file(job.file)?
         {
             return Ok(AuthorizationProbe::Denied);
@@ -1386,21 +1538,29 @@ impl Node {
                 .map(|(key, job)| (*key, job.clone()))
                 .collect::<Vec<_>>()
         };
-        // Advancing at launch gives canceled/stalled work a fair next turn.
-        let _ = tokio::time::timeout(super::delivery_runtime::FILE_EXCHANGE_TIMEOUT, async {
-            for (key, job) in selected {
-                *self
-                    .group_file_delivery
-                    .cursor
-                    .lock()
-                    .expect("group file cursor lock") = Some(key);
+        let Some((last, _)) = selected.last() else {
+            return;
+        };
+        // Reserve the whole turn before launching so a slow first destination
+        // cannot own the cursor or prevent another admitted recipient working.
+        *self
+            .group_file_delivery
+            .cursor
+            .lock()
+            .expect("group file cursor lock") = Some(*last);
+        // Share the existing two relay slots across destinations.
+        let relays_per_job = 2 / selected.len();
+        let active_relays = Mutex::new(BTreeSet::new());
+        let work = stream::iter(selected).for_each_concurrent(2, |(key, job)| {
+            let active_relays = &active_relays;
+            async move {
                 // Publish before any authorization/network await: cancellation,
                 // unavailable relays and failures must retain bounded backoff.
                 let retry_delay = {
                     let mut jobs = self.group_file_delivery.jobs.lock().expect("group file jobs lock");
-                    let Some(pending) = jobs.get_mut(&key) else { continue; };
+                    let Some(pending) = jobs.get_mut(&key) else { return; };
                     if pending.recipient != job.recipient || pending.file != job.file
-                        || pending.demand != job.demand { continue; }
+                        || pending.demand != job.demand { return; }
                     let delay = pending.retry_delay;
                     // Register before probing: a concurrent dependency publication
                     // can clear this deadline without losing its wake afterwards.
@@ -1411,33 +1571,33 @@ impl Node {
                 };
                 let consent = match self.group_file_custody_consent(job.file, job.manifest, &job.recipient) {
                     Ok(consent) => consent,
-                    Err(error) => { log::warn!("Group file demand observation deferred: {error}"); continue; }
+                    Err(error) => { log::warn!("Group file demand observation deferred: {error}"); return; }
                 };
                 if consent == CustodyConsent::Closed {
                     self.retire_group_file_dispatch(&key, &job);
-                    continue;
+                    return;
                 }
                 let demand = consent.demand();
                 {
                     let mut jobs = self.group_file_delivery.jobs.lock().expect("group file jobs lock");
-                    let Some(pending) = jobs.get_mut(&key) else { continue; };
+                    let Some(pending) = jobs.get_mut(&key) else { return; };
                     if pending.recipient != job.recipient || pending.file != job.file
-                        || pending.demand != job.demand { continue; }
+                        || pending.demand != job.demand { return; }
                     pending.demand = demand;
                 }
                 let job = GroupFileUpload { demand, ..job };
                 let settled = self.files.lock().expect("files lock")
                     .group_custody_settled(job.file, job.manifest, &job.recipient, demand);
                 match settled {
-                    Ok(true) => { self.retire_group_file_dispatch(&key, &job); continue; }
+                    Ok(true) => { self.retire_group_file_dispatch(&key, &job); return; }
                     Ok(false) => {}
-                    Err(error) => { log::warn!("Group file dispatch observation deferred: {error}"); continue; }
+                    Err(error) => { log::warn!("Group file dispatch observation deferred: {error}"); return; }
                 }
                 #[cfg(test)]
                 self.trace_account_client(&job.recipient, || "group_file_dependency_registered".into());
                 let offer = AttemptOffer::new(None);
                 let authorization = self.has_group_file_custody_source(job.file).and_then(|present| {
-                    if present { self.group_file_manifest_authorization(&job, Some(&offer)) }
+                    if present { self.group_file_manifest_authorization(&job, Some(&offer), false) }
                     else { Ok(AuthorizationProbe::Denied) }
                 });
                 let allowed = match authorization {
@@ -1461,7 +1621,7 @@ impl Node {
                             pending.waiting_dependency = held;
                             pending.retry_after = held.then_some(at);
                         }
-                        continue;
+                        return;
                     }
                     Ok(AuthorizationProbe::Preparing) => {
                         self.observe_mailbox_work(super::work_observation::reason::FILE_PREPARING, None);
@@ -1471,13 +1631,13 @@ impl Node {
                             pending.retry_after = None;
                             pending.retry_delay = std::time::Duration::from_secs(3);
                         }
-                        continue;
+                        return;
                     }
                     Err(LogError::StaleCursor) => {
                         self.observe_mailbox_work(super::work_observation::reason::FILE_WAITING, None);
-                        continue;
+                        return;
                     }
-                    Err(error) => { log::warn!("Group file retry deferred after storage failure: {error}"); continue; }
+                    Err(error) => { log::warn!("Group file retry deferred after storage failure: {error}"); return; }
                 };
                 if let Some(pending) = self.group_file_delivery.jobs.lock().expect("group file jobs lock").get_mut(&key)
                     .filter(|pending| pending.recipient == job.recipient && pending.file == job.file && pending.demand == job.demand) {
@@ -1490,30 +1650,57 @@ impl Node {
                 }
                 if !allowed {
                     self.retire_group_file_dispatch(&key, &job);
-                    continue;
+                    return;
                 }
                 let candidates = {
                     let roster = self.roster.lock().expect("roster lock");
                     self.post_office_candidates_for(&roster, &job.recipient)
                 };
                 let candidates = self.relay_candidate_batch("group-file:relays", candidates);
+                let candidate_count = candidates.len();
                 let held = std::sync::atomic::AtomicBool::new(false);
-                stream::iter(candidates)
-                    .for_each_concurrent(2, |relay| {
+                let plain = offer.lock().expect("group offer attempt lock").clone().and_then(|offer| {
+                    let manifest = super::files::validated_manifest(&offer.row.plaintext)?;
+                    manifest.uses_verified_ranges().then_some((offer, manifest))
+                });
+                stream::iter(candidates.into_iter().enumerate())
+                    .for_each_concurrent(relays_per_job, |(index, relay)| {
                         let job = &job;
                         let held = &held;
                         let offer = &offer;
+                        let plain = &plain;
                         async move {
-                            let _ = tokio::time::timeout(
+                            let deadline = plain.as_ref().map_or(
                                 super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
+                                |(_, manifest)| super::session::raw_file::exchange_timeout(manifest.chunk_count()),
+                            );
+                            let _ = tokio::time::timeout(
+                                deadline,
                                 async {
                                     if !self.relay_send_allowed(&relay.public)
                                         || !self.group_file_custody_current(job, offer)
                                     {
                                         return;
                                     }
+                                    // A stalled authentication occupies the
+                                    // peer's gate. Try another eligible relay
+                                    // instead of queueing the second job there.
+                                    let Some(_claim) = RelayClaim::try_acquire(active_relays, relay.public.ed25519_pub) else {
+                                        return;
+                                    };
                                     #[cfg(test)]
                                     self.trace_account_client(&job.recipient, || "group_file_relay_attempt".into());
+                                    if let Some((intrinsic, manifest)) = plain {
+                                        if self.upload_plain_group_relay(job, offer, &relay, intrinsic, manifest).await.unwrap_or(false) {
+                                            held.store(true, Ordering::Relaxed);
+                                        }
+                                        return;
+                                    }
+                                    if self.encrypted_relay_backpressured(&relay, job.file).await
+                                        && index + 1 < candidate_count
+                                    {
+                                        return;
+                                    }
                                     let Ok(mut channel) =
                                         self.privacy_sync_dial(relay.addr, &relay.public).await
                                     else {
@@ -1636,7 +1823,7 @@ impl Node {
                     let settled = self.files.lock().expect("files lock")
                         .settle_group_custody(job.file, job.manifest, &job.recipient, demand);
                     match settled {
-                        Ok(true) => { self.retire_group_file_dispatch(&key, &job); continue; }
+                        Ok(true) => { self.retire_group_file_dispatch(&key, &job); return; }
                         Ok(false) => {}
                         Err(error) => log::warn!("Group file dispatch settlement deferred: {error}"),
                     }
@@ -1649,8 +1836,53 @@ impl Node {
                     pending.retry_after = Some(std::time::Instant::now() + retry_delay);
                 }
             }
-        })
-        .await;
+        });
+        let _ = tokio::time::timeout(super::delivery_runtime::FILE_EXCHANGE_TIMEOUT, work).await;
+    }
+
+    async fn upload_plain_group_relay(
+        &self,
+        job: &GroupFileUpload,
+        offer: &AttemptOffer,
+        relay: &crate::discovery::PeerRecord,
+        intrinsic: &IntrinsicOffer,
+        manifest: &crate::file::AnyManifest,
+    ) -> Result<bool, super::session::SessionError> {
+        use super::session::{SessionError, raw_file};
+        use mesh_talk_protocol::plain_custody::Frame;
+        let mut channel = self.privacy_dial(relay.addr, &relay.public).await?;
+        let current = || {
+            self.relay_send_allowed(&relay.public)
+                && self.group_file_custody_current(job, offer)
+                && self
+                    .roster
+                    .lock()
+                    .expect("roster lock")
+                    .get(&relay.public.user_id())
+                    .is_some_and(|peer| peer.post_office && peer.public == relay.public)
+        };
+        if !current() {
+            return Ok(false);
+        }
+        let grant = raw_file::custody_grant(
+            &self.identity,
+            job.recipient.clone(),
+            relay.public.clone(),
+            job.file,
+            &intrinsic.row.plaintext,
+            intrinsic.event.wall_clock,
+        )?;
+        let (body, index) =
+            super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                .open_replica(manifest)
+                .map_err(|error| SessionError::Transport(error.into()))?;
+        match raw_file::request_custody(&mut channel, &Frame::Reserve(Box::new(grant))).await? {
+            Frame::Held => Ok(current()),
+            Frame::Admitted => {
+                raw_file::send_from_replica(&mut channel, manifest, &body, &index, current).await
+            }
+            _ => Ok(false),
+        }
     }
 }
 

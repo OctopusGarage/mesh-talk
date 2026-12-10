@@ -17,6 +17,7 @@
 //! * **v5** — carries display width and height around an unmodified v3 or v4
 //!   image manifest when the sending node has confirmed peer support.
 //! * **v6 [`FileManifestV6`]** — wraps v3 or v4 and adds a [`TransferMode`] field.
+//! * **v7** — adds the public identity that signed the plaintext range index.
 //!   `Encrypted` (default) keeps the existing AES-256-GCM chunk path. `Raw` skips
 //!   application-layer encryption so chunks transit as plaintext over the Noise
 //!   channel, enabling true zero-copy delivery on the receiver side. Both modes
@@ -216,17 +217,7 @@ impl FileManifestV4 {
     }
 }
 
-/// Controls whether chunk data is encrypted at the application layer.
-///
-/// Both variants use the same chunk-addressed v2 transfer protocol (out-of-order
-/// receipt, concurrent connections, bitmap resume, multi-source). The difference
-/// is whether AES-256-GCM is applied to each chunk before it enters the Noise
-/// channel.
-///
-/// # Security note
-/// `Raw` transfers are only protected by the Noise transport session. Any
-/// post-office relay node on the path can read the chunk content. Local storage
-/// also holds plaintext. Users must acknowledge this trade-off before sending.
+/// Selects the attachment payload protection and direct wire format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum TransferMode {
     /// AES-256-GCM chunk encryption (default). Relay nodes and local storage
@@ -248,8 +239,8 @@ impl TransferMode {
 
 /// V6 manifest: wraps a v3 or v4 manifest and adds [`TransferMode`].
 ///
-/// Old peers that do not recognise `MFM6` receive the inner v3/v4 bytes and
-/// fall back to the event-log transfer path transparently.
+/// Mode wrappers require peer support for their declared version. Unknown
+/// modes never fall back to an unnegotiated plaintext transfer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileManifestV6 {
     /// The inner manifest (v3 or v4). Serialized as the raw MFM3/MFM4 bytes so
@@ -261,34 +252,52 @@ pub struct FileManifestV6 {
 
 impl FileManifestV6 {
     pub fn encode(&self) -> Vec<u8> {
-        let body = bincode::DefaultOptions::new()
+        self.encode_with_magic(b"MFM6")
+    }
+
+    /// MFM7 PlainTcp requires independently author-signed digest pages.
+    pub(crate) fn encode_verified_ranges(&self, author: &[u8; 32]) -> Vec<u8> {
+        debug_assert_eq!(self.mode, TransferMode::PlainTcp);
+        let mut encoded = b"MFM7".to_vec();
+        encoded.extend_from_slice(author);
+        self.encode_body(&mut encoded);
+        encoded
+    }
+
+    fn encode_with_magic(&self, magic: &[u8; 4]) -> Vec<u8> {
+        let mut encoded = magic.to_vec();
+        self.encode_body(&mut encoded);
+        encoded
+    }
+
+    fn encode_body(&self, encoded: &mut Vec<u8>) {
+        bincode::DefaultOptions::new()
             .with_fixint_encoding()
-            .serialize(self)
-            .expect("file manifest v6 serializes");
-        let mut out = Vec::with_capacity(4 + body.len());
-        out.extend_from_slice(b"MFM6");
-        out.extend_from_slice(&body);
-        out
+            .serialize_into(encoded, self)
+            .expect("file manifest mode wrapper serializes");
     }
 
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let body = bytes.strip_prefix(b"MFM6")?;
-        let decoded: Self = bincode::DefaultOptions::new()
-            .with_fixint_encoding()
-            .reject_trailing_bytes()
-            .deserialize(body)
-            .ok()?;
-        // inner must be a valid v3 or v4 manifest
-        if !decoded.inner.starts_with(b"MFM3") && !decoded.inner.starts_with(b"MFM4") {
-            return None;
-        }
-        Some(decoded)
+        decode_mode_manifest(bytes.strip_prefix(b"MFM6")?)
     }
 
     /// Decode and return the inner manifest.
     pub fn inner_manifest(&self) -> Option<AnyManifest> {
         decode_manifest(&self.inner)
     }
+}
+
+fn decode_mode_manifest(body: &[u8]) -> Option<FileManifestV6> {
+    let decoded: FileManifestV6 = bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .reject_trailing_bytes()
+        .deserialize(body)
+        .ok()?;
+    // inner must be a valid v3 or v4 manifest
+    if !decoded.inner.starts_with(b"MFM3") && !decoded.inner.starts_with(b"MFM4") {
+        return None;
+    }
+    Some(decoded)
 }
 
 /// A decoded manifest of any version. The node layer matches on this so v1/v2 history
@@ -299,10 +308,11 @@ pub enum AnyManifest {
     V2(FileManifestV2),
     V3(FileManifestV3),
     V4(FileManifestV4),
-    /// V6 wraps a v3/v4 inner manifest with an explicit [`TransferMode`].
+    /// Mode wrapper around a v3/v4 manifest, with or without signed ranges.
     V6 {
         inner: Box<AnyManifest>,
         mode: TransferMode,
+        range_author: Option<[u8; 32]>,
     },
     Protected {
         protection: crate::protection::MessageProtection,
@@ -382,12 +392,23 @@ pub fn decode_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     if bytes.starts_with(b"MFP") {
         return None;
     }
-    // V6: TransferMode wrapper around an inner v3/v4 manifest.
-    if let Some(v6) = FileManifestV6::decode(bytes) {
-        let inner = decode_manifest(&v6.inner)?;
+    if let Some(body) = bytes.strip_prefix(b"MFM7") {
+        let (author, body) = body.split_first_chunk::<32>()?;
+        let manifest = decode_mode_manifest(body)?;
+        if manifest.mode != TransferMode::PlainTcp {
+            return None;
+        }
         return Some(AnyManifest::V6 {
-            inner: Box::new(inner),
-            mode: v6.mode,
+            inner: Box::new(manifest.inner_manifest()?),
+            mode: manifest.mode,
+            range_author: Some(*author),
+        });
+    }
+    if let Some(manifest) = FileManifestV6::decode(bytes) {
+        return Some(AnyManifest::V6 {
+            inner: Box::new(manifest.inner_manifest()?),
+            mode: manifest.mode,
+            range_author: None,
         });
     }
     let (dimensions, bytes) = split_image_frame(bytes)?;
@@ -450,6 +471,25 @@ impl AnyManifest {
         match self {
             Self::V6 { mode, .. } => *mode,
             _ => TransferMode::Encrypted,
+        }
+    }
+
+    pub(crate) fn uses_verified_ranges(&self) -> bool {
+        self.range_author().is_some()
+    }
+
+    pub(crate) fn range_author(&self) -> Option<[u8; 32]> {
+        match self {
+            Self::V6 { range_author, .. } => *range_author,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn chunk_size_limit(&self) -> usize {
+        if self.uses_verified_ranges() {
+            super::verified_ranges::MAX_CHUNK_BYTES
+        } else {
+            super::CHUNK_SIZE
         }
     }
 
@@ -560,7 +600,7 @@ pub fn open_chunk_for(
 ) -> Result<Vec<u8>, FileError> {
     match manifest {
         AnyManifest::Protected { inner, .. } => open_chunk_for(inner, index, ciphertext),
-        AnyManifest::V6 { inner, mode } => {
+        AnyManifest::V6 { inner, mode, .. } => {
             if mode.is_encrypted() {
                 open_chunk_for(inner, index, ciphertext)
             } else {
@@ -707,6 +747,29 @@ mod tests {
             chunk_hashes,
         };
         (manifest, chunks)
+    }
+
+    #[test]
+    fn verified_range_manifest_binds_an_author_and_preserves_legacy_mode_decode() {
+        let (mut v2, _) = seal_file_v2(b"file body");
+        v2.chunk_hashes.clear();
+        let v6 = FileManifestV6 {
+            inner: FileManifestV4 {
+                v3: FileManifestV3 {
+                    image_dimensions: None,
+                    v2,
+                    kind: FileKind::File,
+                },
+            }
+            .encode(),
+            mode: TransferMode::PlainTcp,
+        };
+        let legacy = decode_manifest(&v6.encode()).unwrap();
+        let verified = decode_manifest(&v6.encode_verified_ranges(&[42; 32])).unwrap();
+        assert_eq!(legacy.transfer_mode(), verified.transfer_mode());
+        assert_eq!(legacy.file_conv(), verified.file_conv());
+        assert_eq!(legacy.range_author(), None);
+        assert_eq!(verified.range_author(), Some([42; 32]));
     }
 
     #[test]

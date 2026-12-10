@@ -47,6 +47,7 @@ struct ArrivalState {
 
 type FederationPeerKey = ([u8; 32], [u8; 32]);
 pub(crate) struct IndexedRelayState {
+    pub(in crate::postoffice) plain: super::super::plain_custody::PlainCustody,
     profile: Arc<ProfileStorage>,
     repository: EventRepository,
     admission: RelayAdmission,
@@ -69,6 +70,7 @@ impl IndexedRelayState {
         profile.database().read(|c| require_ready(c).map(|_| ()))?;
         let repository = profile.events()?;
         Ok(Self {
+            plain: super::super::plain_custody::PlainCustody::open(profile.clone())?,
             profile,
             repository,
             admission,
@@ -170,6 +172,10 @@ impl IndexedRelayState {
     }
     pub(crate) fn subscribe_work(&self) -> tokio::sync::watch::Receiver<u64> {
         self.work_changes.subscribe()
+    }
+    pub(in crate::postoffice) fn notify_plain_custody_work(&self) {
+        self.work_changes
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
     pub(crate) fn profile(&self) -> &Arc<ProfileStorage> {
         &self.profile

@@ -23,7 +23,7 @@ pub(in crate::node) mod linear_file;
 pub(crate) mod mailbox;
 pub(crate) mod mailbox_watch;
 pub(in crate::node) mod range_sync;
-pub(in crate::node) mod raw_file;
+pub(crate) mod raw_file;
 pub(in crate::node) mod recent_history;
 use backend::*;
 use bincode::Options;
@@ -468,12 +468,23 @@ pub(in crate::node) fn durable_have_response_for_test(
 
 /// Pull one signed attachment block and pass it to the normal sync admission
 /// path. The caller checks consent before the request and again before ingest.
+#[cfg(test)]
 pub(super) async fn request_signed_chunk<IO: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut SecureChannel<IO>,
     file: ConversationId,
     author: crate::eventlog::Author,
     index: u32,
 ) -> Result<Option<crate::eventlog::Event>, SessionError> {
+    send_signed_chunk_request(channel, file, author, index).await?;
+    read_signed_chunk_response(channel, file, author, index).await
+}
+
+pub(super) async fn send_signed_chunk_request<IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+    file: ConversationId,
+    author: crate::eventlog::Author,
+    index: u32,
+) -> Result<(), SessionError> {
     channel
         .send(&encode_attachment(&AttachmentWire::SignedChunkRequest {
             file,
@@ -481,6 +492,15 @@ pub(super) async fn request_signed_chunk<IO: AsyncRead + AsyncWrite + Unpin>(
             index,
         })?)
         .await?;
+    Ok(())
+}
+
+pub(super) async fn read_signed_chunk_response<IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+    file: ConversationId,
+    author: crate::eventlog::Author,
+    index: u32,
+) -> Result<Option<crate::eventlog::Event>, SessionError> {
     match decode_attachment(&channel.recv().await?)? {
         AttachmentWire::SignedChunkResponse {
             file: actual,

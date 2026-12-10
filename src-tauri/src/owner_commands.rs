@@ -529,6 +529,22 @@ pub struct AcceptedFile {
     file_conv: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttachmentTransferMode {
+    Encrypted,
+    PlainTcp,
+}
+
+impl From<AttachmentTransferMode> for mesh_talk_core::file::TransferMode {
+    fn from(mode: AttachmentTransferMode) -> Self {
+        match mode {
+            AttachmentTransferMode::Encrypted => Self::Encrypted,
+            AttachmentTransferMode::PlainTcp => Self::PlainTcp,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn owner_enqueue_file<R: tauri::Runtime>(
     owner: String,
@@ -538,12 +554,19 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
     progress_key: Option<String>,
     expires_at_ms: Option<u64>,
     protection: Option<mesh_talk_core::node::MessageProtection>,
+    transfer_mode: Option<AttachmentTransferMode>,
     handle: tauri::AppHandle<R>,
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<AcceptedFile, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     validate_account(&account)?;
+    let plaintext = transfer_mode == Some(AttachmentTransferMode::PlainTcp);
+    if plaintext && protection.is_some() {
+        return Err(CommandError::InvalidInput(
+            "protected attachments use encrypted transfer".into(),
+        ));
+    }
     let cleanup_handle = handle.clone();
     let mut progress = crate::events::ProgressThrottle::new(
         handle,
@@ -580,6 +603,17 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
                             on_progress,
                             expires_at_ms,
                             protection,
+                            |accept| admission.authorize_accept(runtime, accept),
+                        )
+                        .await
+                } else if plaintext {
+                    handle
+                        .enqueue_plain_file_to_account_progress_expiring_if(
+                            &account,
+                            std::path::Path::new(&path),
+                            kind,
+                            on_progress,
+                            expires_at_ms,
                             |accept| admission.authorize_accept(runtime, accept),
                         )
                         .await
@@ -3557,6 +3591,33 @@ mod tests {
     }
 
     #[test]
+    fn registered_plain_file_selection_stages_the_explicit_payload_mode() {
+        let fixture = Fixture::new();
+        let account = fixture.offline_peer();
+        let source = fixture.root.path().join("plain.bin");
+        let payload = b"one explicitly unencrypted attachment";
+        std::fs::write(&source, payload).unwrap();
+        let mut args = serde_json::json!({
+            "owner": "alice",
+            "account": account,
+            "path": source,
+            "media": false,
+            "transferMode": "plainTcp"
+        });
+        args["protection"] = "authenticate".into();
+        assert!(fixture.invoke("owner_enqueue_file", args.clone()).is_err());
+        args.as_object_mut().unwrap().remove("protection");
+        let accepted = fixture.invoke("owner_enqueue_file", args).unwrap();
+        let file = accepted["fileConv"].as_str().unwrap();
+        let snapshot = fixture
+            .root
+            .path()
+            .join("accounts/alice/profile.direct-files")
+            .join(format!("source-{file}"));
+        assert!(std::fs::read(snapshot).unwrap().starts_with(payload));
+    }
+
+    #[test]
     fn registered_manual_exports_record_explicit_and_derived_destinations() {
         // A child owns the configured native data root for the full IPC flow.
         // Other host tests can run concurrently without changing that root.
@@ -6311,6 +6372,7 @@ mod tests {
                 target,
                 path.to_string_lossy().into_owned(),
                 false,
+                None,
                 None,
                 None,
                 None,

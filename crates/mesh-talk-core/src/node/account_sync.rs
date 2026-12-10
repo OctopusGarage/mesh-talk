@@ -1699,7 +1699,13 @@ impl Node {
         };
         // An admitted sibling gets one uniform negative for absent, erased,
         // unshared, or unavailable copies. It learns no existence distinction.
-        let available = if let Some(manifest) = manifest.as_ref() {
+        let available = if let Some(manifest) = manifest.as_ref()
+            && manifest.uses_verified_ranges()
+        {
+            super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                .open_replica(manifest)
+                .is_ok()
+        } else if let Some(manifest) = manifest.as_ref() {
             let progress = match self.file_progress(file_conv) {
                 Ok(progress) => progress,
                 Err(error) => {
@@ -1785,6 +1791,44 @@ impl Node {
             return false;
         }
         let controls = self.private_dm_control_revision();
+        let native = self
+            .files
+            .lock()
+            .expect("files lock")
+            .manifest(file_conv)
+            .is_ok_and(|manifest| manifest.is_some_and(|manifest| manifest.uses_verified_ranges()));
+        if native {
+            let Ok(Some(selected)) = self.select_attachment_for_sibling(file_conv, &peer, None)
+            else {
+                return false;
+            };
+            let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
+            let Ok((body, index)) = store.open_replica(&selected.manifest) else {
+                return false;
+            };
+            let Some(_turn) = super::session::raw_file::FileTurn::try_acquire(
+                &self.raw_send_claims,
+                (file_conv, peer.ed25519_pub),
+                super::delivery_runtime::MAX_FILE_TRANSFERS,
+            ) else {
+                return false;
+            };
+            return super::session::raw_file::send_from_replica(
+                channel,
+                &selected.manifest,
+                &body,
+                &index,
+                || {
+                    self.device_sync_policy_snapshot().1 == revision
+                        && self.private_dm_control_revision() == controls
+                        && self
+                            .select_attachment_for_sibling(file_conv, &peer, Some(&selected))
+                            .is_ok_and(|selected| selected.is_some())
+                },
+            )
+            .await
+            .is_ok_and(|done| done);
+        }
         let staging = self
             .account_blocking(move |node| {
                 let selected = node
@@ -1985,6 +2029,62 @@ impl Node {
                 .await
                 .map_err(|_| NodeError::File("attachment read timed out".into()))?
                 .map_err(transport)?;
+            if staging.is_none()
+                && manifest.uses_verified_ranges()
+                && super::session::raw_file::offer_conversation(&bytes) == Some(file_conv)
+            {
+                use super::session::raw_file::{self, RawReceiveStore as _, ReceiveOutcome};
+                let commit = |store: &super::raw_receive_store::NodeRawReceiveStore, file| {
+                    self.publish_account_attachment_if(
+                        file,
+                        revision,
+                        controls,
+                        &personal_cut,
+                        || {
+                            store
+                                .finalize(file)
+                                .map_err(|error| NodeError::Log(error.into()))
+                        },
+                    )
+                    .map_err(std::io::Error::other)
+                };
+                let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
+                    self.storage.clone(),
+                    manifest.clone(),
+                )
+                .with_commit(&commit);
+                let _receive = store
+                    .claim(&self.raw_receive_claims)
+                    .ok_or_else(|| NodeError::File("attachment receive capacity reached".into()))?;
+                let current = || {
+                    self.device_sync_policy_snapshot().1 == revision
+                        && self.private_dm_control_revision() == controls
+                        && self.certified_sibling(&peer.public)
+                        && self
+                            .personal_attachment_allowed(file_conv, &personal_cut)
+                            .unwrap_or(false)
+                };
+                let outcome = tokio::time::timeout(
+                    raw_file::exchange_timeout(manifest.chunk_count()),
+                    Box::pin(raw_file::receive_preluded(
+                        &mut channel,
+                        &store,
+                        file_conv,
+                        &bytes,
+                        current,
+                        || self.note_file_progress_change(),
+                    )),
+                )
+                .await
+                .map_err(|_| NodeError::File("attachment read timed out".into()))?
+                .map_err(|error| NodeError::File(error.to_string()))?;
+                return match outcome {
+                    ReceiveOutcome::Complete { .. } | ReceiveOutcome::AlreadyComplete => {
+                        Ok(AttachmentOutcome::Complete)
+                    }
+                    ReceiveOutcome::Partial { .. } => Ok(AttachmentOutcome::Unavailable),
+                };
+            }
             let (response_version, frame) = AccountHistoryFrame::decode_versioned(&bytes)
                 .ok_or_else(|| NodeError::File("invalid attachment frame".into()))?;
             if response_version != version {
@@ -2014,6 +2114,7 @@ impl Node {
                     size,
                     sha256,
                 } if staging.is_none()
+                    && !manifest.uses_verified_ranges()
                     && claimed == *file_conv.as_bytes()
                     && name == manifest.name()
                     && size == manifest.size()
@@ -2112,11 +2213,31 @@ impl Node {
                 },
             )
             .map_err(|error| NodeError::File(format!("attachment preparation: {error}")))?;
+        self.publish_account_attachment_if(file_conv, revision, controls, personal_cut, || {
+            self.media
+                .publish_prepared(prepared)
+                .map_err(|e| NodeError::File(format!("attachment save: {e}")))?;
+            Ok(())
+        })
+    }
+
+    fn publish_account_attachment_if(
+        &self,
+        file_conv: ConversationId,
+        revision: u64,
+        controls: (u64, [u8; 32]),
+        personal_cut: &super::account_documents::personal::PersonalHistoryCut,
+        publish: impl FnOnce() -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
         let _commit = self
             .account_sync_commit
             .lock()
             .expect("account sync commit mutex not poisoned");
-        if !current()
+        if self.runtime_work.is_closed()
+            || self
+                .delivery_suspended
+                .load(std::sync::atomic::Ordering::Acquire)
+            || self.device_sync_policy_snapshot().1 != revision
             || !self.personal_attachment_allowed(file_conv, personal_cut)?
             || self.private_dm_control_revision() != controls
             || self.account_file_recalled(file_conv)?
@@ -2140,9 +2261,7 @@ impl Node {
         }
         // Publish only after rechecking the exact policy and live file-card
         // lifetime. Deletion or recall during preparation cannot revive bytes.
-        self.media
-            .publish_prepared(prepared)
-            .map_err(|e| NodeError::File(format!("attachment save: {e}")))?;
+        publish()?;
         self.note_account_history_change();
         Ok(())
     }
@@ -2168,6 +2287,13 @@ impl Node {
             .expect("files mutex not poisoned")
             .manifest(file_conv)?
             .ok_or_else(|| NodeError::File("unknown attachment".into()))?;
+        if manifest.uses_verified_ranges() {
+            return Ok(
+                super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                    .open_replica(&manifest)
+                    .is_ok(),
+            );
+        }
         let controls = self.private_dm_control_revision();
         let personal_cut = self.capture_personal_history_cut(&self.identity.public());
         let staging =

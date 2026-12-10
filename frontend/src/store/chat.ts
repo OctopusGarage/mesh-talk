@@ -537,6 +537,7 @@ export interface ChatState
     media: boolean,
     expiresAtMs?: number | null,
     localPreview?: Blob,
+    transferMode?: import("@/lib/types").AttachmentTransferMode,
   ) => Promise<void>;
   admitImage: (
     path: string,
@@ -2263,7 +2264,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     // Local transfer gives the bubble sole retry ownership, including native failure.
     return (await admission) ? "accepted" : "failed";
   },
-  sendFile: async (path, media, expiresAtMs, localPreview) => {
+  sendFile: async (path, media, expiresAtMs, localPreview, transferMode) => {
     const lease = captureChat(get);
     if (!lease.current()) return;
     const c = get().active;
@@ -2284,6 +2285,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         media,
         imageDimensions,
         expiresAtMs,
+        transferMode,
       },
       { localPreview },
     );

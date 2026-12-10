@@ -500,6 +500,7 @@
     "send": "Enviar",
     "notQueued": "A mensagem não entrou na fila. Verifique a conexão ou os envios pendentes e tente novamente.",
     "attach": "Anexar um arquivo",
+    "attachPlainFile": "Sem criptografia",
     "attachDirectory": "Anexar uma pasta",
     "image": "Enviar uma imagem",
     "emoji": "Emoji",

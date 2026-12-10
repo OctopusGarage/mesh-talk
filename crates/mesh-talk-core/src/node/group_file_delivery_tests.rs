@@ -390,6 +390,142 @@ async fn ordinary_group_file_crosses_federation_after_consent_and_client_restart
 }
 
 #[tokio::test]
+async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut f = GroupRelayFixture::new().await;
+        let payload = vec![0xAB; 256 * 1024];
+        let source = f.directory.path().join("plain-channel.bin");
+        std::fs::write(&source, &payload).unwrap();
+        let (offer, file) =
+            f.a.enqueue_plain_file_channel_progress_expiring_if(
+                f.group,
+                &source,
+                crate::file::FileKind::File,
+                |_| {},
+                None,
+                |accept| accept(),
+            )
+            .await
+            .unwrap();
+        f.a.flush_channel_file_record(f.group, file, offer).await;
+        f.federate().await;
+        f.b.drain_from_post_office().await;
+        settle_group_files(&f.b, f.group).await;
+        assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
+        assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
+        f.b.decide_attachment(file, true).unwrap();
+        f.return_controls().await;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let current = Announce::new_with_account(
+            &f.a.identity,
+            &f.a.account,
+            "Plain source",
+            listener.local_addr().unwrap().port(),
+        );
+        f.b.roster
+            .lock()
+            .unwrap()
+            .update(&current, "127.0.0.1".parse().unwrap(), &f.b.user_id());
+        f.tasks
+            .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
+        while !f.b.file_ready_to_save(file).unwrap() {
+            f.b.pull_pending_files_direct().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let staged = f.directory.path().join("plain-channel-export.bin");
+        f.b.save_file(file, &staged).unwrap();
+        assert_eq!(std::fs::read(staged).unwrap(), payload);
+    })
+    .await
+    .expect("a group member with the exact signed offer can pull the native file");
+}
+
+#[tokio::test]
+async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm_access() {
+    use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
+    use crate::storage::profile::ProfileStorageLease;
+    use crate::transport::SecureChannel;
+
+    tokio::time::timeout(Duration::from_secs(45), async {
+        let mut fixture = GroupRelayFixture::new().await;
+        let profile = fixture.directory.path().join("indexed-native-relay");
+        std::fs::create_dir(&profile).unwrap();
+        let relay = Arc::new(DeviceIdentity::generate());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(&profile).unwrap(),
+            &profile.join("events.log"),
+            "pw",
+            duplicate(&relay),
+        ).unwrap();
+        let endpoint = Arc::new(IndexedRelayEndpoint::new(office, None, None));
+        let proof = Announce::new_post_office(&relay, "Native file relay", address.port());
+        let relay_id = relay.public().user_id();
+        for member in [&fixture.a, &fixture.b] {
+            member.roster.lock().unwrap().update(&proof, address.ip(), &member.user_id());
+            member.set_bridge_hub_id(Some(&relay_id)).unwrap();
+        }
+        fixture.tasks.push(tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    connection = listener.accept() => {
+                        let (socket, _) = connection.unwrap();
+                        let relay = relay.clone();
+                        let endpoint = endpoint.clone();
+                        sessions.spawn(async move {
+                            if let Ok(channel) = SecureChannel::accept(socket, &relay).await {
+                                let _ = endpoint.serve_tcp_connection_checked(channel, &relay).await;
+                            }
+                        });
+                    }
+                    _ = sessions.join_next(), if !sessions.is_empty() => {}
+                }
+            }
+        }));
+        let payload = vec![0xAB; 512 * 1024 + 17];
+        let source = fixture.directory.path().join("group-offline.bin");
+        std::fs::write(&source, &payload).unwrap();
+        let (offer, file) = fixture.a.enqueue_plain_file_channel_progress_expiring_if(
+            fixture.group, &source, crate::file::FileKind::File, |_| {}, None, |commit| commit(),
+        ).await.unwrap();
+        fixture.a.await_channel_metadata(fixture.group).await.unwrap();
+        fixture.a.flush_channel_file_record(fixture.group, file, offer).await;
+        let body = format!(".raw-{}.bin", hex::encode(file.as_bytes()));
+        loop {
+            fixture.a.pull_pending_files().await;
+            let retained = std::fs::read_dir(&profile).unwrap().flatten()
+                .find(|entry| entry.path().extension().is_some_and(|part| part == "plain-custody"))
+                .into_iter().flat_map(|entry| std::fs::read_dir(entry.path()).into_iter().flatten().flatten())
+                .map(|entry| entry.path().join(&body)).find(|path| path.is_file());
+            if let Some(retained) = retained {
+                assert_eq!(std::fs::read(retained).unwrap(), payload);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        // The sender never opens a direct listener. Its post-office job is
+        // done before the recipient reconciles the group history and approves.
+        while fixture.b.file_progress(file).unwrap().is_none() {
+            fixture.b.drain_from_post_office().await;
+            settle_group_files(&fixture.b, fixture.group).await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(fixture.b.file_progress(file).unwrap().unwrap().done, 0);
+        fixture.b.decide_attachment(file, true).unwrap();
+        while !fixture.b.file_ready_to_save(file).unwrap() {
+            fixture.b.pull_pending_files_direct().await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let target = fixture.directory.path().join("group-offline-export.bin");
+        fixture.b.save_file(file, &target).unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), payload);
+    }).await.expect("eligible group members can recover a plain attachment from its post office");
+}
+
+#[tokio::test]
 async fn accepted_group_download_after_restart_pulls_direct_without_new_demand() {
     tokio::time::timeout(Duration::from_secs(20), async {
         let mut f = GroupRelayFixture::new().await;

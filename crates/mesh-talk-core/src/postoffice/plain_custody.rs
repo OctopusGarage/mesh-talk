@@ -1,0 +1,555 @@
+//! Durable plaintext reservations owned by the indexed post office.
+//! Authorization and quota metadata stay in the encrypted relay profile.
+use crate::eventlog::LogError;
+use crate::file::{AnyManifest, verified_ranges::Binding};
+use crate::identity::device::DeviceIdentity;
+use crate::node::{
+    raw_receive_store::{NodeRawReceiveStore, NodeRawReceiveStoreWithManifest},
+    session::raw_file::{self, RawReceiveStore},
+};
+use crate::storage::profile::context::ProfileStorage;
+use crate::transport::SecureChannel;
+use mesh_talk_protocol::plain_custody::{Frame, Grant};
+use rusqlite::{OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::net::TcpStream;
+
+use super::{IndexedPostOffice, federation::IndexedRelayError};
+
+const SCHEMA: &str = "
+CREATE TABLE relay_plain_custody(id BLOB PRIMARY KEY CHECK(length(id)=32), body BLOB NOT NULL REFERENCES relay_plain_custody_bodies(id), file BLOB NOT NULL CHECK(length(file)=32), manifest_digest BLOB NOT NULL CHECK(length(manifest_digest)=32), recipient BLOB NOT NULL CHECK(length(recipient)=32), expiry INTEGER NOT NULL, grant BLOB NOT NULL) WITHOUT ROWID;
+CREATE INDEX relay_plain_custody_expiry ON relay_plain_custody(expiry,id);
+CREATE INDEX relay_plain_custody_recipient ON relay_plain_custody(file,recipient,manifest_digest,expiry,id);
+CREATE TABLE relay_plain_custody_bodies(id BLOB PRIMARY KEY CHECK(length(id)=32), cost INTEGER NOT NULL CHECK(cost>=0), ready INTEGER NOT NULL CHECK(ready IN (0,1)), refs INTEGER NOT NULL CHECK(refs>0)) WITHOUT ROWID;
+CREATE TABLE relay_plain_custody_usage(singleton INTEGER PRIMARY KEY CHECK(singleton=1), reserved INTEGER NOT NULL CHECK(reserved>=0), leases INTEGER NOT NULL CHECK(leases>=0));
+";
+const EXPIRED_PAGE: i64 = 16;
+const MAX_LEASES: i64 = 1024;
+const MAX_BYTES: i64 = super::MAX_RELAY_BYTES as i64;
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const MAX_AGE_MS: u64 = super::MAX_RELAY_AGE.as_secs() * 1000;
+
+pub(super) fn unix_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
+}
+
+pub(super) struct PlainCustody {
+    profile: Arc<ProfileStorage>,
+    active: Mutex<HashMap<[u8; 32], ActiveBody>>,
+}
+
+#[derive(Default)]
+struct ActiveBody {
+    writing: bool,
+    readers: usize,
+}
+
+pub(super) struct FileLease<'a> {
+    owner: &'a PlainCustody,
+    id: [u8; 32],
+    uploading: bool,
+}
+
+impl Drop for FileLease<'_> {
+    fn drop(&mut self) {
+        let mut active = self.owner.active.lock().expect("plain custody claims lock");
+        let state = active.get_mut(&self.id).expect("existing custody claim");
+        if self.uploading {
+            state.writing = false;
+        } else {
+            state.readers -= 1;
+        }
+        if !state.writing && state.readers == 0 {
+            active.remove(&self.id);
+        }
+    }
+}
+
+impl PlainCustody {
+    pub(super) fn open(profile: Arc<ProfileStorage>) -> Result<Self, LogError> {
+        let db = profile.database();
+        let initialized: bool = db.read(|connection| {
+            Ok(connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='relay_plain_custody')",
+                [],
+                |r| r.get(0),
+            )?)
+        })?;
+        if !initialized {
+            db.transaction(|connection| {
+                connection.execute_batch(SCHEMA)?;
+                connection.execute("INSERT INTO relay_plain_custody_usage VALUES(1,0,0)", [])?;
+                Ok(())
+            })?;
+        }
+        db.read(|connection| crate::storage::profile::manifest::validate_ddl(connection, SCHEMA))?;
+        Ok(Self {
+            profile,
+            active: Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub(super) fn directory(&self, grant: &Grant) -> PathBuf {
+        self.body_directory(&body_id(grant))
+    }
+
+    fn body_directory(&self, id: &[u8; 32]) -> PathBuf {
+        self.profile
+            .database()
+            .storage_path()
+            .with_extension("plain-custody")
+            .join(hex::encode(id))
+    }
+
+    pub(crate) fn reserved_on(connection: &rusqlite::Connection) -> Result<u64, LogError> {
+        let reserved: i64 = connection
+            .prepare_cached("SELECT reserved FROM relay_plain_custody_usage WHERE singleton=1")?
+            .query_row([], |row| row.get(0))?;
+        u64::try_from(reserved).map_err(|_| LogError::RelayMailboxUnavailable)
+    }
+
+    pub(super) fn reserve(&self, grant: &Grant, cost: u64) -> Result<bool, LogError> {
+        let cost = i64::try_from(cost).map_err(|_| LogError::RelayEventTooLarge)?;
+        let expiry =
+            i64::try_from(grant.expires_at_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
+        let id = grant.id();
+        let body = body_id(grant);
+        let grant_bytes =
+            mesh_talk_protocol::plain_custody::encode(&Frame::Reserve(Box::new(grant.clone())))
+                .ok_or(LogError::RelayEventTooLarge)?;
+        let repository = self.profile.events()?;
+        self.profile.database().transaction(|connection| {
+            if let Some((encoded, ready)) = connection.query_row(
+                "SELECT g.grant,b.ready FROM relay_plain_custody g JOIN relay_plain_custody_bodies b ON b.id=g.body WHERE g.id=?1",
+                [id.as_slice()],
+                |row| Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, bool>(1)?)),
+            ).optional()? {
+                if encoded != grant_bytes {
+                    return Err(LogError::RelayMailboxUnavailable);
+                }
+                return Ok(ready);
+            }
+            let existing = connection.query_row(
+                "SELECT cost,ready FROM relay_plain_custody_bodies WHERE id=?1",
+                [body.as_slice()],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
+            ).optional()?;
+            if existing.is_some_and(|(stored, _)| stored != cost) {
+                return Err(LogError::RelayMailboxUnavailable);
+            }
+            let additional = if existing.is_some() { 0 } else { cost };
+            let ciphertext = repository.domain_charge_on(connection)?.estimated_bytes;
+            let budget = MAX_BYTES.saturating_sub(i64::try_from(ciphertext).unwrap_or(i64::MAX));
+            let admitted = connection.execute(
+                "UPDATE relay_plain_custody_usage SET reserved=reserved+?1,leases=leases+1 WHERE singleton=1 AND (?1=0 OR reserved<=?2) AND leases<?3",
+                params![additional, budget.saturating_sub(additional), MAX_LEASES],
+            )?;
+            if admitted == 0 {
+                return Err(LogError::RelayCapacityUnavailable);
+            }
+            connection.execute(
+                "INSERT INTO relay_plain_custody_bodies VALUES(?1,?2,0,1) ON CONFLICT(id) DO UPDATE SET refs=refs+1",
+                params![body.as_slice(), cost],
+            )?;
+            connection.execute(
+                "INSERT INTO relay_plain_custody(id,body,file,manifest_digest,recipient,expiry,grant) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![id.as_slice(), body.as_slice(), grant.file.as_slice(), grant.manifest_digest().as_slice(), grant.recipient.ed25519_pub.as_slice(), expiry, grant_bytes],
+            )?;
+            Ok(existing.is_some_and(|(_, ready)| ready))
+        })
+    }
+
+    pub(super) fn claim(&self, grant: &Grant, uploading: bool) -> Option<FileLease<'_>> {
+        let id = body_id(grant);
+        let mut active = self.active.lock().expect("plain custody claims lock");
+        let lanes = active
+            .values()
+            .map(|state| state.readers + usize::from(state.writing))
+            .sum::<usize>();
+        if lanes >= 8 {
+            return None;
+        }
+        let state = active.entry(id).or_default();
+        if uploading && state.writing {
+            return None;
+        }
+        if uploading {
+            state.writing = true;
+        } else {
+            state.readers += 1;
+        }
+        Some(FileLease {
+            owner: self,
+            id,
+            uploading,
+        })
+    }
+
+    pub(super) fn mark_ready(&self, grant: &Grant, now_ms: u64) -> Result<(), LogError> {
+        let now = i64::try_from(now_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
+        self.profile.database().transaction(|connection| {
+            let updated = connection.execute(
+                "UPDATE relay_plain_custody_bodies SET ready=1 WHERE id=(SELECT body FROM relay_plain_custody WHERE id=?1 AND expiry>?2)",
+                params![grant.id().as_slice(), now],
+            )?;
+            if updated != 1 {
+                return Err(LogError::RelayMailboxUnavailable);
+            }
+            Ok(())
+        })
+    }
+
+    pub(super) fn lookup(
+        &self,
+        file: [u8; 32],
+        manifest_digest: [u8; 32],
+        reader: &[u8; 32],
+        now_ms: u64,
+    ) -> Result<Option<Grant>, LogError> {
+        let now = i64::try_from(now_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
+        self.profile.database().read(|connection| {
+            let encoded: Option<Vec<u8>> = connection.query_row(
+                "SELECT g.grant FROM relay_plain_custody g JOIN relay_plain_custody_bodies b ON b.id=g.body WHERE g.file=?1 AND g.recipient=?2 AND g.manifest_digest=?3 AND g.expiry>?4 ORDER BY b.ready DESC,g.expiry DESC,g.id LIMIT 1",
+                params![file.as_slice(), reader.as_slice(), manifest_digest.as_slice(), now],
+                |row| row.get(0),
+            ).optional()?;
+            match encoded.as_deref().map(mesh_talk_protocol::plain_custody::decode) {
+                None => Ok(None),
+                Some(Some(Frame::Reserve(grant))) => Ok(Some(*grant)),
+                _ => Err(LogError::RelayMailboxUnavailable),
+            }
+        })
+    }
+
+    pub(super) fn maintain(&self, now_ms: u64) -> Result<Option<u64>, LogError> {
+        let now = i64::try_from(now_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
+        let expired = self.profile.database().read(|connection| {
+            let mut query = connection.prepare_cached(
+                "SELECT id,body FROM relay_plain_custody WHERE expiry<=?1 ORDER BY expiry,id LIMIT ?2",
+            )?;
+            let rows = query.query_map(params![now, EXPIRED_PAGE], |row| {
+                Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })?;
+        for (id, body) in expired {
+            let body: [u8; 32] = body
+                .try_into()
+                .map_err(|_| LogError::RelayMailboxUnavailable)?;
+            let active = self.active.lock().expect("plain custody claims lock");
+            if active.contains_key(&body) {
+                continue;
+            }
+            self.profile.database().transaction(|connection| {
+                if connection.execute("DELETE FROM relay_plain_custody WHERE id=?1", [id.as_slice()])? != 1 {
+                    return Ok(());
+                }
+                let (cost, refs): (i64, i64) = connection.query_row(
+                    "SELECT cost,refs FROM relay_plain_custody_bodies WHERE id=?1",
+                    [body.as_slice()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+                let refund = if refs == 1 {
+                    match std::fs::remove_dir_all(self.body_directory(&body)) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.into()),
+                    }
+                    connection.execute("DELETE FROM relay_plain_custody_bodies WHERE id=?1", [body.as_slice()])?;
+                    cost
+                } else {
+                    connection.execute("UPDATE relay_plain_custody_bodies SET refs=refs-1 WHERE id=?1", [body.as_slice()])?;
+                    0
+                };
+                connection.execute(
+                    "UPDATE relay_plain_custody_usage SET reserved=reserved-?1,leases=leases-1 WHERE singleton=1",
+                    [refund],
+                )?;
+                Ok(())
+            })?;
+        }
+        self.profile.database().read(|connection| {
+            let deadline: Option<i64> = connection
+                .query_row(
+                    "SELECT expiry FROM relay_plain_custody ORDER BY expiry,id LIMIT 1",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            // An expiring upload can still own its file handles during cancellation.
+            deadline
+                .map(|expiry| {
+                    u64::try_from(expiry)
+                        .map(|expiry| expiry.max(now_ms.saturating_add(1000)))
+                        .map_err(|_| LogError::RelayMailboxUnavailable)
+                })
+                .transpose()
+        })
+    }
+}
+
+fn body_id(grant: &Grant) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(b"mesh-talk/post-office/plain-body/v1\0");
+    hash.update(grant.publisher.ed25519_pub);
+    hash.update(grant.publisher.x25519_pub);
+    hash.update(grant.file);
+    hash.update(&grant.manifest);
+    hash.finalize().into()
+}
+
+pub(super) async fn serve(
+    office: &IndexedPostOffice,
+    channel: &mut SecureChannel<TcpStream>,
+    identity: &DeviceIdentity,
+    first: &[u8],
+) -> Result<(), IndexedRelayError> {
+    use mesh_talk_protocol::plain_custody::decode;
+    let custody = &office.state.plain;
+    let relay = identity.public();
+    let peer = channel.peer_identity().clone();
+    let now = unix_ms();
+    let request = decode(first).ok_or_else(|| "invalid plaintext custody control".to_string())?;
+    let (grant, uploading) = match request {
+        Frame::Reserve(grant) if grant.publisher == peer => (*grant, true),
+        Frame::Fetch {
+            file,
+            manifest_digest,
+        } => {
+            let Some(grant) = custody.lookup(file, manifest_digest, &peer.ed25519_pub, now)? else {
+                return send(channel, &Frame::Unavailable).await;
+            };
+            if grant.recipient != peer {
+                return send(channel, &Frame::Unavailable).await;
+            }
+            (grant, false)
+        }
+        _ => return send(channel, &Frame::Unavailable).await,
+    };
+    let Some((manifest, cost)) =
+        manifest_for(&grant).filter(|_| grant.verify(&relay, now, MAX_AGE_MS))
+    else {
+        return send(channel, &Frame::Unavailable).await;
+    };
+    let Some(_claim) = custody.claim(&grant, uploading) else {
+        return send(channel, &Frame::Unavailable).await;
+    };
+    let directory = custody.directory(&grant);
+    let current = || unix_ms() < grant.expires_at_ms;
+    if !uploading {
+        tokio::time::timeout(raw_file::exchange_timeout(manifest.chunk_count()), async {
+            if let Ok((body, index)) = NodeRawReceiveStore::open_replica_in(&directory, &manifest) {
+                send(channel, &Frame::Admitted).await?;
+                raw_file::send_from_replica(channel, &manifest, &body, &index, current).await?;
+            } else if let Ok(partial) = NodeRawReceiveStore::open_partial_in(&directory, &manifest)
+            {
+                send(channel, &Frame::Admitted).await?;
+                raw_file::send_partial_replica(
+                    channel,
+                    &manifest,
+                    &partial.body,
+                    &partial.index,
+                    &partial.available,
+                    current,
+                )
+                .await?;
+            } else {
+                send(channel, &Frame::Unavailable).await?;
+            }
+            Ok::<_, IndexedRelayError>(())
+        })
+        .await
+        .map_err(|_| "plaintext custody fetch deadline exceeded".to_string())??;
+        return Ok(());
+    }
+    match custody.reserve(&grant, cost) {
+        Ok(true) => {
+            office.state.notify_plain_custody_work();
+            let frame = if NodeRawReceiveStore::open_replica_in(&directory, &manifest).is_ok() {
+                Frame::Held
+            } else {
+                Frame::Unavailable
+            };
+            return send(channel, &frame).await;
+        }
+        Ok(false) => office.state.notify_plain_custody_work(),
+        Err(LogError::RelayCapacityUnavailable | LogError::RelayEventTooLarge) => {
+            return send(channel, &Frame::Unavailable).await;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    std::fs::create_dir_all(&directory).map_err(LogError::from)?;
+    crate::node::media_store::sync_parent(&directory).map_err(LogError::from)?;
+    if let Some(parent) = directory.parent() {
+        crate::node::media_store::sync_parent(parent).map_err(LogError::from)?;
+    }
+    send(channel, &Frame::Admitted).await?;
+    let preface = tokio::time::timeout(CONTROL_TIMEOUT, channel.recv())
+        .await
+        .map_err(|_| "plaintext custody offer deadline exceeded".to_string())??;
+    let file = manifest.file_conv();
+    let timeout = raw_file::exchange_timeout(manifest.chunk_count());
+    let commit = |store: &NodeRawReceiveStore, file| {
+        if !current() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        store.finalize(file)?;
+        custody
+            .mark_ready(&grant, unix_ms())
+            .map_err(io::Error::other)
+    };
+    let store =
+        NodeRawReceiveStoreWithManifest::in_directory(&directory, manifest).with_commit(&commit);
+    tokio::time::timeout(
+        timeout,
+        raw_file::receive_preluded(channel, &store, file, &preface, current, || {}),
+    )
+    .await
+    .map_err(|_| "plaintext custody upload deadline exceeded".to_string())??;
+    Ok(())
+}
+
+fn manifest_for(grant: &Grant) -> Option<(AnyManifest, u64)> {
+    let manifest = crate::node::files::validated_manifest(&grant.manifest)?;
+    if !manifest.uses_verified_ranges()
+        || manifest.file_conv().as_bytes() != &grant.file
+        || manifest.protection().is_some()
+    {
+        return None;
+    }
+    let index = Binding::from_manifest(&manifest)?;
+    let expires_at_ms = crate::expiry::split(&grant.manifest)?.0;
+    if expires_at_ms.is_some_and(|expiry| grant.expires_at_ms > expiry) {
+        return None;
+    }
+    let cost = manifest.size().checked_add(index.index_bytes())?;
+    Some((manifest, cost))
+}
+
+async fn send(
+    channel: &mut SecureChannel<TcpStream>,
+    frame: &Frame,
+) -> Result<(), IndexedRelayError> {
+    let bytes = mesh_talk_protocol::plain_custody::encode(frame)
+        .ok_or_else(|| "plaintext custody control encoding failed".to_string())?;
+    tokio::time::timeout(CONTROL_TIMEOUT, channel.send(&bytes))
+        .await
+        .map_err(|_| "plaintext custody control deadline exceeded".to_string())??;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::postoffice::storage::role::{IndexedRelayState, RelayAdmission};
+    use crate::storage::profile::ProfileStorageLease;
+    use mesh_talk_protocol::mailbox::capacity::FileCapacity;
+
+    #[test]
+    fn custody_shares_capacity_but_checks_each_recipient_and_lifetime() {
+        let directory = tempfile::tempdir().unwrap();
+        let relay = DeviceIdentity::generate();
+        let profile = ProfileStorage::open_relay(
+            ProfileStorageLease::acquire(directory.path()).unwrap(),
+            &relay.public(),
+            &directory.path().join("relay.log"),
+            "pw",
+            1,
+        )
+        .unwrap();
+        let custody = PlainCustody::open(profile.clone()).unwrap();
+        let relay_state =
+            IndexedRelayState::from_profile(profile, RelayAdmission::OpaqueOnly).unwrap();
+        let publisher = DeviceIdentity::generate();
+        let first = DeviceIdentity::generate().public();
+        let second = DeviceIdentity::generate().public();
+        let file = [7; 32];
+        let issue = |recipient, expiry| {
+            Grant::issue(&publisher, recipient, relay.public(), file, vec![8], expiry).unwrap()
+        };
+        let grant = issue(first.clone(), 100);
+        let other = issue(second.clone(), 200);
+        let cost = MAX_BYTES as u64;
+        assert_eq!(
+            relay_state.file_capacity(cost + 1).unwrap(),
+            FileCapacity::Partial
+        );
+        assert!(!custody.reserve(&grant, cost).unwrap());
+        assert_eq!(
+            relay_state.file_capacity(1).unwrap(),
+            FileCapacity::Unavailable
+        );
+        assert!(
+            custody
+                .lookup(file, grant.manifest_digest(), &first.ed25519_pub, 90)
+                .unwrap()
+                .is_some()
+        );
+        assert!(!custody.directory(&grant).exists());
+        custody.mark_ready(&grant, 90).unwrap();
+        assert!(custody.reserve(&other, cost).unwrap());
+        assert_eq!(custody.directory(&grant), custody.directory(&other));
+        assert_eq!(
+            custody
+                .lookup(file, grant.manifest_digest(), &first.ed25519_pub, 90)
+                .unwrap(),
+            Some(grant.clone())
+        );
+        assert_eq!(
+            custody
+                .lookup(file, other.manifest_digest(), &second.ed25519_pub, 90)
+                .unwrap(),
+            Some(other.clone())
+        );
+        assert!(
+            custody
+                .lookup(file, [0; 32], &second.ed25519_pub, 90)
+                .unwrap()
+                .is_none()
+        );
+        let distinct = Grant::issue(
+            &publisher,
+            first.clone(),
+            relay.public(),
+            [70; 32],
+            vec![9],
+            300,
+        )
+        .unwrap();
+        assert!(matches!(
+            custody.reserve(&distinct, 1),
+            Err(LogError::RelayCapacityUnavailable)
+        ));
+        let held = custody.claim(&other, false).unwrap();
+        assert!(custody.claim(&grant, false).is_some());
+        let writer = custody.claim(&grant, true).unwrap();
+        assert!(custody.claim(&other, true).is_none());
+        custody.maintain(110).unwrap();
+        assert!(
+            custody
+                .lookup(file, grant.manifest_digest(), &first.ed25519_pub, 110)
+                .unwrap()
+                .is_none()
+        );
+        drop(held);
+        drop(writer);
+        custody.maintain(120).unwrap();
+        assert!(matches!(
+            custody.reserve(&distinct, 1),
+            Err(LogError::RelayCapacityUnavailable)
+        ));
+        custody.maintain(210).unwrap();
+        assert!(!custody.reserve(&distinct, cost).unwrap());
+        assert!(custody.claim(&distinct, true).is_some());
+    }
+}

@@ -50,6 +50,13 @@ pub(crate) async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
     budget: &RemoteHaveBudget,
     authorized: &mut Option<ConversationId>,
 ) -> Result<Served, SessionError> {
+    if let Some(bytes) = mesh_talk_protocol::mailbox::capacity::encrypted_file_capacity(bytes) {
+        let _permit = budget.try_admit()?;
+        let office = store.lock().expect("relay store lock not poisoned").clone();
+        let answer = office.state.file_capacity(bytes)?;
+        channel.send(&answer.encode()).await?;
+        return Ok(Served::Closed);
+    }
     if is_mailbox_frame(bytes) {
         let _permit = budget.try_admit()?;
         let reply =

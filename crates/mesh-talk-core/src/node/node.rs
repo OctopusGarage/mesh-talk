@@ -488,11 +488,10 @@ pub struct Node {
     pub(in crate::node) dm_ratchet: Mutex<DmRatchet>,
     /// Serializes every DM ratchet consumer and ordered recovery.
     pub(in crate::node) delivery: Mutex<super::delivery_store::DeliveryStore>,
-    /// Source file paths for in-flight Raw mode outgoing transfers.
-    /// Keyed by file_conversation; populated at staging, removed at completion/failure.
-    /// Not persisted: raw transfers that survive restart fall back to the event-log path.
+    /// Limits concurrent snapshot preparation. The profile owns accepted snapshots.
     pub(in crate::node) raw_source_slots: Arc<tokio::sync::Semaphore>,
-    pub(in crate::node) raw_receive_gate: tokio::sync::Mutex<()>,
+    pub(in crate::node) raw_receive_claims: super::raw_receive_store::RawReceiveClaims,
+    pub(in crate::node) raw_send_claims: Mutex<HashSet<(ConversationId, [u8; 32])>>,
     pub(in crate::node) raw_sources:
         Mutex<HashMap<ConversationId, Arc<super::session::raw_file::Source>>>,
     pub(in crate::node) delivery_observations:
@@ -1492,8 +1491,11 @@ impl Node {
             sticker_sources: Mutex::new(Default::default()),
             dm_ratchet: Mutex::new(dm_ratchet),
             delivery: Mutex::new(delivery),
-            raw_source_slots: Arc::new(tokio::sync::Semaphore::new(4)),
-            raw_receive_gate: tokio::sync::Mutex::new(()),
+            raw_source_slots: Arc::new(tokio::sync::Semaphore::new(
+                super::raw_source_store::MAX_SNAPSHOTS,
+            )),
+            raw_receive_claims: Default::default(),
+            raw_send_claims: Mutex::new(HashSet::new()),
             raw_sources: Mutex::new(HashMap::new()),
             delivery_observations: Mutex::new(Default::default()),
             outgoing_file_acks: Mutex::new(HashMap::new()),
@@ -1637,6 +1639,7 @@ impl Node {
         node.bootstrap_private_dm_controls().map_err(|error| {
             LogError::CorruptFile(format!("account control projection: {error}"))
         })?;
+        node.recover_raw_sources()?;
         observe_phase("business_node_ready");
         Ok(Arc::new(node))
     }
