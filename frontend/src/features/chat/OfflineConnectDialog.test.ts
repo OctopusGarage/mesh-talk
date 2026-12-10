@@ -9,6 +9,7 @@ afterEach(() => vi.unstubAllGlobals());
 const mocks = vi.hoisted(() => ({
   probe: vi.fn(),
   rescan: vi.fn(),
+  t: vi.fn((key: string) => key),
 }));
 let changeEndpoint:
   ((event: ChangeEvent<HTMLInputElement>) => void) | undefined;
@@ -17,7 +18,7 @@ vi.mock("@/lib/api", () => ({
 }));
 vi.mock("@/lib/motion", () => ({ useMotionOK: () => false }));
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: mocks.t }),
 }));
 vi.mock("@/components/ui/dialog", async () => {
   const { createElement } = await import("react");
@@ -65,6 +66,25 @@ vi.mock("@/components/ui/input", async () => {
 });
 
 import { OfflineConnectDialog } from "./OfflineConnectDialog";
+
+it("does not evaluate translation keys while the dialog is closed", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  mocks.t.mockClear();
+  try {
+    await act(async () =>
+      root.render(
+        createElement(OfflineConnectDialog, {
+          open: false,
+          onOpenChange: () => {},
+        }),
+      ),
+    );
+    expect(mocks.t).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 it("clears a pending probe when its controlled dialog closes externally", async () => {
   let finish!: () => void;
