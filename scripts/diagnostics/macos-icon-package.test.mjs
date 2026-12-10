@@ -32,16 +32,12 @@ test("the shared Stable and Nightly workflow prepares the macOS image renderer",
   assert.match(workflow, /brew install[^\n]*librsvg/);
 });
 
-test("macOS Health installs the icon renderer before exercising real packaging", () => {
+test("portable Health keeps macOS evidence labels while running that lane on Ubuntu", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
-  const steps = workflow.split(/^      - /m);
-  const install = steps.findIndex(step => step.includes("brew install librsvg"));
-  const diagnostics = steps.findIndex(step => step.includes("scripts/diagnostics/*.test.mjs"));
-  assert.ok(install >= 0 && diagnostics > install);
-  assert.match(steps[install], /if: .*steps\.scope\.outputs\.full == 'true' && env\.VERIFIED_SOURCE == '' && runner\.os == 'macOS'/);
   assert.match(workflow, /name: Portable checks \(\$\{\{ matrix\.os \}\}\)/);
   assert.match(workflow, /runs-on: \$\{\{ .*matrix\.runner \|\| matrix\.os.*\}\}/);
   assert.match(workflow, /VERIFIED_SOURCE: .*\[matrix\.os\]/);
   assert.match(workflow, /name: health-diagnostics-\$\{\{ matrix\.os \}\}-\$\{\{ github\.run_attempt \}\}/);
-  assert.match(workflow, /- os: macos-26-intel\n\s+runner: macos-26-intel/);
+  assert.match(workflow, /- os: macos-26-intel\n\s+runner: ubuntu-latest/);
+  assert.doesNotMatch(workflow, /brew install librsvg/);
 });

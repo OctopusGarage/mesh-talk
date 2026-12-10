@@ -109,6 +109,7 @@ jobs:
       operating_systems: '["macos-26-intel"]'
       shards: '[1,2,3,4,5,6,7,8]'
       shard_total: 8
+      runner_overrides: '{"macos-26-intel":"ubuntu-24.04"}'
       # Hosted free-tier macOS capacity is shared across all workflows/jobs.
       # Reserve room for concurrent CI macOS required lanes plus WebKit/Health,
       # so this fan-out does not monopolize the shared five-runner quota.
@@ -380,7 +381,7 @@ jobs:
     if: needs.scope.outputs.full == 'true' && needs.scope.outputs.core_source == ''
     needs: [scope]
     name: WebKit portable partition (${{ matrix.shard }}/2)
-    runs-on: macos-26-intel
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false

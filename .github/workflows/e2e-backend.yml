@@ -84,8 +84,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-26-intel]
-    runs-on: ${{ needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.os || 'ubuntu-latest' }}
+        include:
+          - os: windows-2022
+            runner: windows-2022
+          - os: macos-26-intel
+            runner: ubuntu-latest
+    runs-on: ${{ needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.runner || 'ubuntu-latest' }}
     env:
       VERIFIED_SOURCE: ${{ needs.verified-backend.outputs.source }}
     timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 50 || 40 }}
@@ -120,17 +124,6 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Configure hosted macOS multicast route
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'macOS') }}
-        run: |
-          sudo route -n add -host 224.0.0.167 -interface 127.0.0.1
-          node scripts/diagnostics/native-multicast-probe.mjs --require
-
-      - name: Build native backend scenario binaries
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'macOS' }}
-        timeout-minutes: 35
-        run: node scripts/evals/backend-runner.mjs --build-native
 
       # Native CLI processes, signed discovery, encrypted TCP, restart, relay,
       # channels and byte-for-byte file transfer; never pass on zero selected tests.

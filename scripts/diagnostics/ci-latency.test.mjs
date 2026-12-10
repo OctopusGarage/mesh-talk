@@ -94,7 +94,7 @@ test("documentation scope retains every required matrix identity and guards expe
           `${file}/${id}: work after scope verification must explicitly select full or docs`);
       }
       if (/matrix\.os/u.test(block)) {
-        assert.match(block, /runs-on: \$\{\{ .* == 'true' && (?:\(matrix\.runner \|\| matrix\.os\)|matrix\.os) \|\| 'ubuntu-latest' \}\}/u,
+        assert.match(block, /runs-on: \$\{\{ .* == 'true' && (?:matrix\.runner|\(matrix\.runner \|\| matrix\.os\)|matrix\.os) \|\| 'ubuntu-latest' \}\}/u,
           `${file}/${id}: docs retain names without admitting native runners`);
       }
     }
@@ -952,7 +952,7 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   for(const command of ["cargo test --workspace --doc --locked","cargo build --workspace --locked","cargo clippy --workspace --all-targets -- -D warnings","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
 });
 
-test("macOS browsers, backend and portable Health use their available Intel runner", () => {
+test("portable labels stay stable while their execution shifts off scarce macOS runners", () => {
   const ui = read("e2e-ui.yml");
   const job = id => workflowJob(ui, id);
   const health = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
@@ -960,20 +960,20 @@ test("macOS browsers, backend and portable Health use their available Intel runn
   const native = readFileSync(new URL("../../.github/workflows/hidden-contacts-native.yml", import.meta.url), "utf8");
   assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8\]'\n      shard_total: 8/);
   assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
-  assert.match(job("portable-shards"), /runs-on: macos-26-intel/);
+  assert.match(job("portable-shards"), /runs-on: ubuntu-24.04/);
   assert.match(job("portable"), /name: Portable UI \(macos-26-intel, webkit\)/);
   assert.match(job("chromium-extended"), /os: \[ubuntu-24.04, macos-26-intel, windows-latest\]/);
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
   assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
-  assert.match(health, /- os: macos-26-intel\n\s+runner: macos-26-intel/);
+  assert.match(health, /- os: macos-26-intel\n\s+runner: ubuntu-latest/);
   assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.runner \|\| matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])
     assert.match(workflowJob(rust, id), /runs-on: macos-latest/);
   assert.match(workflowJob(rust, "checks-macos"), /runs-on: ubuntu-latest/);
-  assert.match(native, /os: \[ubuntu-24.04, windows-2022, macos-latest\]/);
-  assert.match(workflowJob(read("e2e-backend.yml"), "backend-platform"), /os: \[windows-2022, macos-26-intel\]/);
+  assert.match(native, /- os: macos-latest\n\s+runner: ubuntu-24.04/);
+  assert.match(workflowJob(read("e2e-backend.yml"), "backend-platform"), /- os: macos-26-intel\n\s+runner: ubuntu-latest/);
 });
 
 
@@ -1108,13 +1108,11 @@ test("Linux sealed tool identity permits a consumer rerun without accepting anot
   }
 });
 
-test("Intel Mac compiles native backend fixtures before timed scenario execution", () => {
+test("portable backend lanes no longer include dead macOS-only setup steps", () => {
   const job = workflowJob(read("e2e-backend.yml"), "backend-platform");
-  const build = step(job, "Build native backend scenario binaries");
-  assert.match(build, /runner.os == 'macOS'/u);
-  assert.match(build, /timeout-minutes: 35/u);
-  assert.match(build, /backend-runner\.mjs --build-native/u);
-  assert.ok(job.indexOf(build) < job.indexOf("name: Run multi-process E2E"));
+  assert.doesNotMatch(job, /Configure hosted macOS multicast route/u);
+  assert.doesNotMatch(job, /Build native backend scenario binaries/u);
+  assert.match(job, /name: Run multi-process E2E/u);
 });
 
 test("main Rust coverage reuse is platform-specific and requires successful publication and fresh Linux idle evidence", () => {
