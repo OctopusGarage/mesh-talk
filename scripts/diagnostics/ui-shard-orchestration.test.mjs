@@ -100,8 +100,8 @@ test("desktop browser burst starts independently and keeps bounded admission whi
   assert.match(job("desktop"), /needs: \[scope\]/);
   assert.match(job("desktop-windows"), /needs: \[scope\]/);
   assert.doesNotMatch(job("desktop-windows"), /portable/);
-  assert.match(job("desktop"), /max_parallel: \$\{\{ vars.UI_DESKTOP_MAX_PARALLEL != '' && fromJSON\(vars.UI_DESKTOP_MAX_PARALLEL\) \|\| 8 \}\}/, "desktop admission is load-tunable via variable with a high-throughput default");
-  assert.match(job("desktop-windows"), /max_parallel: \$\{\{ vars.UI_WINDOWS_MAX_PARALLEL != '' && fromJSON\(vars.UI_WINDOWS_MAX_PARALLEL\) \|\| 4 \}\}/, "desktop-windows admission stays bounded but is tunable via variable");
+  assert.match(job("desktop"), /max_parallel: \$\{\{ vars.UI_DESKTOP_MAX_PARALLEL != '' && fromJSON\(vars.UI_DESKTOP_MAX_PARALLEL\) \|\| 4 \}\}/, "desktop admission is load-tunable via variable with a bounded default that leaves global hosted capacity for native lanes");
+  assert.match(job("desktop-windows"), /max_parallel: \$\{\{ vars.UI_WINDOWS_MAX_PARALLEL != '' && fromJSON\(vars.UI_WINDOWS_MAX_PARALLEL\) \|\| 3 \}\}/, "desktop-windows admission stays bounded but is tunable via variable");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
   assert.match(job("linux"), /max_parallel: \$\{\{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 4 \}\}/, "linux shard admission is tunable via variable");

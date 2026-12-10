@@ -113,8 +113,9 @@ jobs:
       shard_total: 8
       runner_overrides: '{"macos-26-intel":"ubuntu-24.04"}'
       # Keep this lane off scarce macOS runners so native-only mac jobs finish
-      # earlier on the critical path.
-      max_parallel: ${{ vars.UI_DESKTOP_MAX_PARALLEL != '' && fromJSON(vars.UI_DESKTOP_MAX_PARALLEL) || 8 }}
+      # earlier on the critical path. Also avoid saturating the global hosted
+      # pool with remapped desktop shards so true macOS jobs can start sooner.
+      max_parallel: ${{ vars.UI_DESKTOP_MAX_PARALLEL != '' && fromJSON(vars.UI_DESKTOP_MAX_PARALLEL) || 4 }}
 
   desktop-windows:
     if: >-
@@ -129,7 +130,7 @@ jobs:
       # Shared hosted Windows capacity is also used by backend/native checks.
       # Keep one lane free so companion required checks can start instead of
       # being starved behind the Chromium fan-out.
-      max_parallel: ${{ vars.UI_WINDOWS_MAX_PARALLEL != '' && fromJSON(vars.UI_WINDOWS_MAX_PARALLEL) || 4 }}
+      max_parallel: ${{ vars.UI_WINDOWS_MAX_PARALLEL != '' && fromJSON(vars.UI_WINDOWS_MAX_PARALLEL) || 3 }}
 
   coverage:
     # This existing name is required by branch protection. It now certifies
