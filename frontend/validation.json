@@ -255,12 +255,14 @@
       "paths": [
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
+        "frontend/src/lib/desktopScroll.ts",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",
         "frontend/src/components/ui/focus-restoration.ts",
         "frontend/e2e/context-menu-focus.spec.ts",
         "frontend/e2e/helpers/ui-audit.ts",
         "frontend/e2e/helpers/sidebar-actions.ts",
+        "frontend/e2e/ui-audit-dialogs.spec.ts",
         "frontend/e2e/minimum-window.spec.ts"
       ],
       "frontend": [
@@ -1080,6 +1082,7 @@
       "paths": [
         "frontend/src/App.tsx",
         "frontend/src/main.tsx",
+        "frontend/src/lib/desktopScroll.ts",
         "frontend/src/index.css",
         "frontend/src/vite-env.d.ts",
         "frontend/src/components/ErrorBoundary.tsx",
@@ -3269,6 +3272,7 @@
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/e2e/helpers/sidebar-actions.ts",
+        "frontend/e2e/ui-audit-dialogs.spec.ts",
         "frontend/e2e/minimum-window.spec.ts"
       ],
       "browser": [

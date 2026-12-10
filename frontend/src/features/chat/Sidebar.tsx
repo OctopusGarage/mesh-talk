@@ -37,6 +37,7 @@ import {
   sidebarPeopleCounts,
 } from "./sidebar/conversationList";
 import { ConversationSection } from "./sidebar/ConversationSection";
+import { PANE_OVERSCROLL } from "../../lib/desktopScroll";
 import { SidebarUtilities } from "./sidebar/SidebarUtilities";
 import {
   MIN_WIDTH,
@@ -286,7 +287,7 @@ export function Sidebar() {
         aria-label={t("conversation.list")}
         onKeyDown={onNavKeyDown}
         onPointerDownCapture={cancelPendingFocus}
-        className="flex-1 overflow-y-auto px-2 pb-3"
+        className={`flex-1 overflow-y-auto ${PANE_OVERSCROLL} px-2 pb-3`}
       >
         {pinnedRows.length > 0 && (
           <>
