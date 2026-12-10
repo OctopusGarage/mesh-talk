@@ -145,8 +145,6 @@
   "Frequently asked questions": "常見問題",
   "Open the user guide": "開啟用戶指南",
   "Does it work without the internet?": "冇互聯網都用到？",
-  "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.": "用到。同一局域網入面可以連線嘅節點，唔需要互聯網或者中央伺服器，都可以互相探索同交換加密訊息。你嘅網絡必須允許本地探索同節點間連線。",
-  "Read the connection guide.": "閱讀連接指南。",
   "Link to this answer": "此回答的連結",
   "Can Mesh-Talk work across different LANs?": "Mesh-Talk 可唔可以跨區域網絡用？",
   "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "可以。用 Tailscale 或 EasyTier 等現有路由，或者喺可達路徑上設定可信任嘅郵局橋接。同事離線嘅時候，合資格嘅郵局可以喺容量同保存期限內暫存加密訊息，等對方遲啲攞返。",
@@ -302,7 +300,12 @@
   "Preview couldn’t load. Choose it again to retry.": "預覽載入唔到，請再揀一次重試。",
   "Loading preview…": "正在載入預覽…",
   "More ways to use Mesh-Talk": "Mesh-Talk 嘅其他用法",
-  "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.": "功能指南介紹語音留言、實驗性語音同視像通話、程式碼片段、螢幕截圖、可以搜尋嘅收藏同受保護嘅訊息。",
   "Decentralized LAN messenger": "去中心化區域網絡通訊",
-  "Explore cross-site connections.": "探索跨地點連接。"
+  "Explore cross-site connections.": "探索跨地點連接。",
+  "Save searchable discussions": "收藏可以搜尋嘅討論",
+  "Continue a draft on another device": "喺另一部裝置繼續寫草稿",
+  "Mute a group and keep mentions": "將群組靜音同保留提及通知",
+  "Sketch during experimental voice and video calls": "喺實驗性語音同視像通話入面畫圖",
+  "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "可以。外網中斷嗰陣，用 Windows、macOS 同 Linux 嘅同事仍然可以喺私人群組頻道傾偈同分享加密檔案。電腦之間要仍然可以經辦公室區域網絡互通，唔需要中央伺服器。",
+  "Set up an offline office.": "睇吓辦公室斷網點用。"
 }

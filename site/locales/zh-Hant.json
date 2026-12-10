@@ -145,8 +145,6 @@
   "Frequently asked questions": "常見問題",
   "Open the user guide": "開啟使用者指南",
   "Does it work without the internet?": "沒有網際網路也能使用嗎？",
-  "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.": "可以。同一區域網路內可達的節點無需網際網路或中心伺服器，即可互相發現並交換加密訊息。網路必須允許本地發現和節點間連接。",
-  "Read the connection guide.": "閱讀連接指南。",
   "Link to this answer": "此回答的連結",
   "Can Mesh-Talk work across different LANs?": "Mesh-Talk 可以跨區域網路使用嗎？",
   "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "可以。使用 Tailscale 或 EasyTier 等既有路由，或在可達路徑上設定受信任的郵局橋接。同事離線時，符合資格的郵局可在容量及保留期限內暫存加密訊息，供對方稍後領取。",
@@ -302,7 +300,12 @@
   "Preview couldn’t load. Choose it again to retry.": "預覽載入失敗，請再次選擇以重試。",
   "Loading preview…": "正在載入預覽…",
   "More ways to use Mesh-Talk": "Mesh-Talk 的更多用法",
-  "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.": "功能指南介紹了語音留言、實驗性語音與視訊通話、程式碼片段、螢幕截圖、可搜尋的收藏與受保護的訊息。",
   "Decentralized LAN messenger": "去中心化區域網路通訊",
-  "Explore cross-site connections.": "探索跨地點連接。"
+  "Explore cross-site connections.": "探索跨地點連接。",
+  "Save searchable discussions": "收藏可搜尋的討論",
+  "Continue a draft on another device": "在另一部裝置繼續編輯草稿",
+  "Mute a group and keep mentions": "將群組靜音並保留提及提醒",
+  "Sketch during experimental voice and video calls": "在實驗性語音和視訊通話中繪圖",
+  "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "可以。網際網路中斷時，使用 Windows、macOS 和 Linux 的同事仍可在私人群組頻道聊天、分享加密檔案。電腦之間必須仍能透過辦公室區域網路互通，無須中央伺服器。",
+  "Set up an offline office.": "查看辦公室離線使用指南。"
 }

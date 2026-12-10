@@ -145,8 +145,6 @@
   "Frequently asked questions": "Preguntas frecuentes",
   "Open the user guide": "Abrir la guía de uso",
   "Does it work without the internet?": "¿Funciona sin internet?",
-  "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.": "Sí. Los dispositivos accesibles en la misma LAN pueden descubrirse e intercambiar mensajes cifrados sin acceso a internet ni servidor central. Tu red debe permitir el descubrimiento local y las conexiones entre dispositivos.",
-  "Read the connection guide.": "Leer la guía de conexión.",
   "Link to this answer": "Enlace a esta respuesta",
   "Can Mesh-Talk work across different LANs?": "¿Funciona Mesh-Talk entre distintas redes locales?",
   "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "Sí. Usa una ruta existente, como Tailscale o EasyTier, o un puente de oficinas de correo de confianza con una ruta accesible. Si un colega está desconectado, una oficina de correo apta puede guardar temporalmente los mensajes cifrados dentro de sus límites de capacidad y retención.",
@@ -302,7 +300,12 @@
   "Preview couldn’t load. Choose it again to retry.": "No se pudo cargar la vista previa. Vuelve a seleccionarla para reintentar.",
   "Loading preview…": "Cargando vista previa…",
   "More ways to use Mesh-Talk": "Más formas de usar Mesh-Talk",
-  "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.": "La guía de funciones explica cómo usar notas de voz, llamadas experimentales de voz y vídeo, fragmentos de código, capturas de pantalla, favoritos con búsqueda y mensajes protegidos.",
   "Decentralized LAN messenger": "Mensajería descentralizada para redes locales",
-  "Explore cross-site connections.": "Explorar las conexiones entre sedes."
+  "Explore cross-site connections.": "Explorar las conexiones entre sedes.",
+  "Save searchable discussions": "Guardar conversaciones con búsqueda",
+  "Continue a draft on another device": "Continuar un borrador en otro dispositivo",
+  "Mute a group and keep mentions": "Silenciar un grupo y conservar las menciones",
+  "Sketch during experimental voice and video calls": "Dibujar durante llamadas experimentales de voz y vídeo",
+  "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "Sí. Los compañeros que usan Windows, macOS y Linux pueden seguir usando canales de grupo privados y compartiendo archivos cifrados si se corta Internet. Sus equipos deben poder comunicarse entre sí en la red local de la oficina. No se necesita un servidor central.",
+  "Set up an offline office.": "Configura una oficina sin Internet."
 }

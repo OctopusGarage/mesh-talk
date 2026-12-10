@@ -145,8 +145,6 @@
   "Frequently asked questions": "자주 묻는 질문",
   "Open the user guide": "사용자 가이드 열기",
   "Does it work without the internet?": "인터넷 없이도 작동하나요?",
-  "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.": "네. 같은 LAN에서 도달 가능한 피어끼리는 인터넷이나 중앙 서버 없이 서로를 찾고 암호화된 메시지를 주고받을 수 있습니다. 네트워크가 로컬 검색과 피어 연결을 허용해야 합니다.",
-  "Read the connection guide.": "연결 가이드를 읽어보세요.",
   "Link to this answer": "이 답변 링크",
   "Can Mesh-Talk work across different LANs?": "서로 다른 LAN에서도 Mesh-Talk를 사용할 수 있나요?",
   "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "예. Tailscale이나 EasyTier 같은 기존 경로 또는 연결 가능한 경로에 구성한 신뢰할 수 있는 우체국 브리지를 사용하세요. 상대가 오프라인이면 조건을 충족한 우체국이 용량과 보관 기간 한도 내에서 암호화된 메시지를 임시 보관할 수 있습니다.",
@@ -302,7 +300,12 @@
   "Preview couldn’t load. Choose it again to retry.": "미리보기를 불러올 수 없습니다. 다시 선택해 재시도하세요.",
   "Loading preview…": "미리보기 불러오는 중…",
   "More ways to use Mesh-Talk": "Mesh-Talk의 다른 활용 방법",
-  "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.": "기능 가이드에서 음성 메모, 실험적 음성·영상 통화, 코드 스니펫, 스크린샷, 검색 가능한 즐겨찾기, 보호 메시지를 살펴보세요.",
   "Decentralized LAN messenger": "분산형 LAN 메신저",
-  "Explore cross-site connections.": "거점 간 연결을 살펴보세요."
+  "Explore cross-site connections.": "거점 간 연결을 살펴보세요.",
+  "Save searchable discussions": "검색할 수 있게 대화 저장",
+  "Continue a draft on another device": "다른 기기에서 초안 이어 쓰기",
+  "Mute a group and keep mentions": "그룹 알림을 끄고 멘션은 받기",
+  "Sketch during experimental voice and video calls": "실험용 음성 및 영상 통화 중 함께 그리기",
+  "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "네. 인터넷이 끊겨도 Windows, macOS, Linux를 사용하는 동료는 비공개 그룹 채널에서 대화하고 암호화된 파일을 공유할 수 있습니다. 사무실 LAN에서 기기끼리 통신할 수 있어야 합니다. 중앙 서버는 필요하지 않습니다.",
+  "Set up an offline office.": "인터넷 없이 사무실에서 사용하는 방법을 알아보세요."
 }

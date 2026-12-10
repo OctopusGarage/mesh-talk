@@ -145,8 +145,6 @@
   "Frequently asked questions": "よくある質問",
   "Open the user guide": "ユーザーガイドを開く",
   "Does it work without the internet?": "インターネットなしでも使えますか？",
-  "Yes. Reachable peers on the same LAN can discover each other and exchange encrypted messages without internet access or a central server. Your network must allow local discovery and peer connections.": "はい。同じLAN内で到達可能な端末は、インターネットや中央サーバーなしで互いを見つけ、暗号化メッセージを交換できます。ネットワーク側でローカル探索と端末間接続が許可されている必要があります。",
-  "Read the connection guide.": "接続ガイドを読む。",
   "Link to this answer": "この回答へのリンク",
   "Can Mesh-Talk work across different LANs?": "異なる LAN 間で Mesh-Talk を使えますか？",
   "Yes. Use an existing route, such as Tailscale or EasyTier, or a trusted post-office bridge over a reachable path. If a colleague is offline, an eligible post office can hold encrypted messages for later pickup within its capacity and retention limits.": "はい。Tailscale や EasyTier などの既存経路か、到達可能な経路上に設定した信頼済みのポストオフィス間ブリッジを使います。相手がオフラインの場合は、利用条件を満たすポストオフィスが、容量と保持期間の範囲内で暗号化メッセージを一時保管できます。",
@@ -302,7 +300,12 @@
   "Preview couldn’t load. Choose it again to retry.": "プレビューを読み込めませんでした。もう一度選択してください。",
   "Loading preview…": "プレビューを読み込み中…",
   "More ways to use Mesh-Talk": "Mesh-Talk のその他の使い方",
-  "Explore voice notes, experimental voice and video calls, code snippets, screenshots, searchable favorites and protected messages in the feature guide.": "音声メモ、試験的な音声・ビデオ通話、コードスニペット、スクリーンショット、検索できるお気に入り、保護付きメッセージについて、機能ガイドをご覧ください。",
   "Decentralized LAN messenger": "分散型 LAN メッセンジャー",
-  "Explore cross-site connections.": "拠点間接続を見る。"
+  "Explore cross-site connections.": "拠点間接続を見る。",
+  "Save searchable discussions": "検索できる形で議論を保存",
+  "Continue a draft on another device": "別の端末で下書きを続ける",
+  "Mute a group and keep mentions": "グループをミュートしてメンションを受け取る",
+  "Sketch during experimental voice and video calls": "試験提供の音声・ビデオ通話中に一緒に描く",
+  "Yes. Windows, macOS and Linux coworkers can use private group channels and share encrypted files during an internet outage. Their computers must still be able to reach each other on the office LAN. No central server is required.": "はい。インターネットが切断されても、Windows、macOS、Linux を使う同僚はプライベートなグループチャンネルで会話し、暗号化されたファイルを共有できます。オフィスの LAN 上で端末同士が通信できる必要があります。中央サーバーは不要です。",
+  "Set up an offline office.": "インターネットなしで使うための設定を確認する。"
 }

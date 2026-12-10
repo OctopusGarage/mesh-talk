@@ -39,8 +39,11 @@ Your own assistant can query the same public manual through the
 
 ## Communication without a central dependency
 
-- **Start on the LAN.** Signed discovery finds nearby devices. Authenticated,
-  encrypted peer connections work without a vendor-operated service.
+- **Keep office group chat working during an internet outage.** Windows, macOS
+  and Linux coworkers can use private group channels and exchange encrypted
+  files while their devices can still reach each other on the office LAN.
+  Each coworker needs the desktop app and a local account. No central messaging
+  server is required. [Set up and test an offline office](docs/help/topics/about-mesh-talk.md#can-our-office-keep-group-chat-working-when-the-internet-goes-down)
 - **Chat between offices and leave messages for offline colleagues.** Connect
   sites over an existing reachable route or configured, trusted post-office
   bridges. When the recipient is offline, an eligible post office can hold
@@ -65,12 +68,17 @@ support replies, reactions, mentions and local search. Send a short
 [encrypted voice note](docs/help/topics/send-files.md#send-a-voice-message)
 when a live call is inconvenient. On macOS, [extract text from a chat
 image](docs/help/topics/send-files.md#copy-text-from-an-image) using Apple Vision.
+Collect a discussion in [searchable Favorites](docs/help/topics/favorites.md#save-one-message-or-a-discussion),
+[continue a text draft on a linked device](docs/help/topics/history.md#keep-an-unfinished-message),
+or [mute a group while keeping personal mentions eligible for alerts](docs/help/topics/notifications.md#mute-a-group).
 For sensitive text or images, [require verification to reveal the
 message](docs/help/topics/privacy.md#send-a-message-with-concealed-content).
 [Experimental calls](docs/help/topics/calls.md) support direct voice and video calls
 and [LAN group voice meetings](docs/help/topics/calls.md#group-voice-meetings)
-for up to four participating devices. Calls require live signaling and media paths. [Bots and local agents](docs/bot-integrations.md) use explicitly scoped
-local permissions. These features share the same communication and trust boundaries.
+for up to four participating devices. Calls require live signaling and media paths.
+During a connected direct call, [invite a coworker to a whiteboard and export a PNG](docs/help/topics/calls.md#sketch-together-on-a-whiteboard).
+[Bots and local agents](docs/bot-integrations.md) can send to explicitly approved
+conversations without chat-history access.
 
 <table>
   <tr>
