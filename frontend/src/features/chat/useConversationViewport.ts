@@ -305,12 +305,19 @@ export function useConversationViewport(
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver((entries) => {
+            const settleReaderAnchor =
+              !pendingScrollIntent.current &&
+              performance.now() >= userInteractionUntil.current;
             const onlyListChanged =
               entries.length > 0 &&
               entries.every((entry) => entry.target === observedList);
             // The virtualizer owns compensation during a wheel/touch gesture.
             // Retain our stationary anchor only after that input window ends.
-            if (!onlyListChanged || stationaryMediaAnchor.current)
+            if (
+              !onlyListChanged ||
+              stationaryMediaAnchor.current ||
+              settleReaderAnchor
+            )
               restoreVisibleAnchor();
             check();
           });

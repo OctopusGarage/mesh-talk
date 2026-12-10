@@ -976,6 +976,70 @@ it("does not apply a resize correction before pending user scroll input is consu
   expect(scroller.scrollTop).toBe(100);
 });
 
+it("restores the reader anchor after list-only resize settles beyond the gesture window", async () => {
+  let now = 1000;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const callbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    await render("account:images");
+    const scroller = container.firstElementChild as HTMLElement;
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 1500, configurable: true },
+      clientHeight: { value: 300, configurable: true },
+    });
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
+    const list = document.createElement("div");
+    list.setAttribute("data-testid", "virtuoso-item-list");
+    let rowDocumentTop = 280;
+    const row = document.createElement("div");
+    row.dataset.messageId = "target";
+    row.getBoundingClientRect = () =>
+      ({
+        top: rowDocumentTop - scroller.scrollTop,
+        bottom: rowDocumentTop + 300 - scroller.scrollTop,
+      }) as DOMRect;
+    row.append(document.createElement("article"));
+    list.append(row);
+    await act(async () => {
+      scroller.append(list);
+    });
+    await nextAnimationFrame();
+    viewport.stopRestoring();
+    scroller.scrollTop = 100;
+    await act(async () =>
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>),
+    );
+    expect(row.getBoundingClientRect().top).toBe(180);
+
+    now += 320;
+    rowDocumentTop += 2;
+    await act(async () => {
+      callbacks[0](
+        [{ target: list } as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    });
+    await nextAnimationFrame();
+    expect(scroller.scrollTop).toBe(102);
+    expect(row.getBoundingClientRect().top).toBe(180);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it("retains a reading target when row geometry arrives after the frame budget", async () => {
   await render("account:alice");
   const scroller = container.firstElementChild as HTMLElement;
