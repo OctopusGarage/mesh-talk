@@ -10,6 +10,7 @@
         "crates/mesh-talk-core/src/transport/plain_file/",
         "crates/mesh-talk-core/src/node/raw_receive_store.rs",
         "crates/mesh-talk-core/src/node/raw_source_store.rs",
+        "crates/mesh-talk-core/src/node/recall/indexed.rs",
         "crates/mesh-talk-core/src/file/verified_ranges.rs",
         "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
         "crates/mesh-talk-core/src/storage/space.rs",
@@ -44,7 +45,7 @@
         ]
       },
       "escalation": [
-        "Run the raw_file_transfer loopback through the production DM entry point. Verify Linux sendfile/splice, macOS sendfile/mapped reception and Windows TransmitFile/mapped reception natively, including interrupted transfer, bilateral profile reopen, recipient-initiated recovery, and export."
+        "Run the raw_file_transfer loopback through the production DM entry point. Verify Linux sendfile/splice, macOS sendfile/mapped reception and Windows TransmitFile/mapped reception natively, including interrupted transfer, bilateral profile reopen, recipient-initiated recovery, export, and withdrawal after an offline relay restarts."
       ]
     },
     {

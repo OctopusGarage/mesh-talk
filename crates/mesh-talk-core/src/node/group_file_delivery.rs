@@ -1865,7 +1865,7 @@ impl Node {
             return Ok(false);
         }
         let grant = raw_file::custody_grant(
-            &self.identity,
+            (&self.identity, &self.account),
             job.recipient.clone(),
             relay.public.clone(),
             job.file,

@@ -388,10 +388,84 @@ impl Node {
         self.recalls
             .lock()
             .expect("recalls mutex not poisoned")
-            .record(conv, target, wall_clock)
+            .record_owned(conv, target, wall_clock)
             .map_err(NodeError::Log)?;
+        self.file_pull_notify.notify_one();
         self.note_ui_change();
         Ok(())
+    }
+
+    pub(super) async fn flush_plain_custody_withdrawals(&self) {
+        use futures_util::stream::{self, StreamExt};
+        use mesh_talk_protocol::plain_custody::{Frame, Withdrawal};
+        let now = now_millis();
+        if self
+            .recalls
+            .lock()
+            .expect("recall lock")
+            .expire_withdrawals(now)
+            .is_err()
+        {
+            return;
+        }
+        let mut relays = {
+            let roster = self.roster.lock().expect("roster lock");
+            self.post_office_candidates(&roster)
+        };
+        if !relays.is_empty() {
+            let cursor = self
+                .file_pull_cursor
+                .load(std::sync::atomic::Ordering::Relaxed)
+                / 8;
+            let offset = cursor % relays.len();
+            relays.rotate_left(offset);
+        }
+        stream::iter(
+            relays
+                .into_iter()
+                .filter(|relay| self.relay_send_allowed(&relay.public))
+                .take(3),
+        )
+        .for_each_concurrent(2, |relay| async move {
+            let peer = relay.public.ed25519_pub;
+            let pending = self
+                .recalls
+                .lock()
+                .expect("recall lock")
+                .withdrawals_for(&peer, now);
+            let Ok(pending) = pending else {
+                return;
+            };
+            for (file, expiry) in pending {
+                let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    let mut channel = self.privacy_dial(relay.addr, &relay.public).await.ok()?;
+                    if !self.relay_send_allowed(&relay.public) || expiry <= now_millis() {
+                        return None;
+                    }
+                    let notice = Withdrawal::issue(&self.account, *file.as_bytes(), expiry);
+                    super::session::raw_file::request_custody(
+                        &mut channel,
+                        &Frame::Withdraw(Box::new(notice)),
+                    )
+                    .await
+                    .ok()
+                })
+                .await;
+                if !matches!(result, Ok(Some(Frame::Withdrawn))) {
+                    break;
+                }
+                if self
+                    .recalls
+                    .lock()
+                    .expect("recall lock")
+                    .acknowledge_withdrawal(file, &peer)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .await;
     }
 
     /// Selected-row visibility. The caller supplies the author from its already

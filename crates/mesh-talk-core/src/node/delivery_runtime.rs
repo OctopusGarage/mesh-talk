@@ -5334,7 +5334,7 @@ impl Node {
             return Err(SessionError::ResourceUnavailable);
         }
         let grant = raw_file::custody_grant(
-            &self.identity,
+            (&self.identity, &self.account),
             destination.binding.device.clone(),
             channel.peer_identity().clone(),
             file.file_conversation,

@@ -9,13 +9,16 @@ use crate::node::{
 };
 use crate::storage::profile::context::ProfileStorage;
 use crate::transport::SecureChannel;
-use mesh_talk_protocol::plain_custody::{Frame, Grant};
+use mesh_talk_protocol::plain_custody::{Frame, Grant, Withdrawal};
 use rusqlite::{OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex, Weak,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpStream;
 
@@ -27,6 +30,12 @@ CREATE INDEX relay_plain_custody_expiry ON relay_plain_custody(expiry,id);
 CREATE INDEX relay_plain_custody_recipient ON relay_plain_custody(file,recipient,manifest_digest,expiry,id);
 CREATE TABLE relay_plain_custody_bodies(id BLOB PRIMARY KEY CHECK(length(id)=32), cost INTEGER NOT NULL CHECK(cost>=0), ready INTEGER NOT NULL CHECK(ready IN (0,1)), refs INTEGER NOT NULL CHECK(refs>0)) WITHOUT ROWID;
 CREATE TABLE relay_plain_custody_usage(singleton INTEGER PRIMARY KEY CHECK(singleton=1), reserved INTEGER NOT NULL CHECK(reserved>=0), leases INTEGER NOT NULL CHECK(leases>=0));
+";
+const WITHDRAWALS: &str = "
+CREATE TABLE relay_plain_custody_revokers(grant_id BLOB PRIMARY KEY REFERENCES relay_plain_custody(id) ON DELETE CASCADE, account BLOB NOT NULL CHECK(length(account)=32), file BLOB NOT NULL CHECK(length(file)=32)) WITHOUT ROWID;
+CREATE INDEX relay_plain_custody_revoker ON relay_plain_custody_revokers(account,file,grant_id);
+CREATE TABLE relay_plain_withdrawals(account BLOB NOT NULL CHECK(length(account)=32), file BLOB NOT NULL CHECK(length(file)=32), expiry INTEGER NOT NULL, PRIMARY KEY(account,file)) WITHOUT ROWID;
+CREATE INDEX relay_plain_withdrawal_expiry ON relay_plain_withdrawals(expiry,account,file);
 ";
 const EXPIRED_PAGE: i64 = 16;
 const MAX_LEASES: i64 = 1024;
@@ -52,12 +61,16 @@ pub(super) struct PlainCustody {
 struct ActiveBody {
     writing: bool,
     readers: usize,
+    scopes: HashMap<WithdrawalScope, Weak<AtomicBool>>,
 }
+
+type WithdrawalScope = ([u8; 32], [u8; 32]);
 
 pub(super) struct FileLease<'a> {
     owner: &'a PlainCustody,
     id: [u8; 32],
     uploading: bool,
+    cancelled: Arc<AtomicBool>,
 }
 
 impl Drop for FileLease<'_> {
@@ -92,7 +105,18 @@ impl PlainCustody {
                 Ok(())
             })?;
         }
-        db.read(|connection| crate::storage::profile::manifest::validate_ddl(connection, SCHEMA))?;
+        db.transaction(|connection| {
+            let known: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='relay_plain_withdrawals')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !known {
+                connection.execute_batch(WITHDRAWALS)?;
+            }
+            crate::storage::profile::manifest::validate_ddl(connection, SCHEMA)?;
+            crate::storage::profile::manifest::validate_ddl(connection, WITHDRAWALS)
+        })?;
         Ok(Self {
             profile,
             active: Mutex::new(HashMap::new()),
@@ -118,7 +142,7 @@ impl PlainCustody {
         u64::try_from(reserved).map_err(|_| LogError::RelayMailboxUnavailable)
     }
 
-    pub(super) fn reserve(&self, grant: &Grant, cost: u64) -> Result<bool, LogError> {
+    pub(super) fn reserve(&self, grant: &Grant, cost: u64, now: u64) -> Result<bool, LogError> {
         let cost = i64::try_from(cost).map_err(|_| LogError::RelayEventTooLarge)?;
         let expiry =
             i64::try_from(grant.expires_at_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
@@ -129,6 +153,9 @@ impl PlainCustody {
                 .ok_or(LogError::RelayEventTooLarge)?;
         let repository = self.profile.events()?;
         self.profile.database().transaction(|connection| {
+            if Self::revoked_on(connection, grant, now)? {
+                return Err(LogError::RelayMailboxUnavailable);
+            }
             if let Some((encoded, ready)) = connection.query_row(
                 "SELECT g.grant,b.ready FROM relay_plain_custody g JOIN relay_plain_custody_bodies b ON b.id=g.body WHERE g.id=?1",
                 [id.as_slice()],
@@ -165,8 +192,69 @@ impl PlainCustody {
                 "INSERT INTO relay_plain_custody(id,body,file,manifest_digest,recipient,expiry,grant) VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![id.as_slice(), body.as_slice(), grant.file.as_slice(), grant.manifest_digest().as_slice(), grant.recipient.ed25519_pub.as_slice(), expiry, grant_bytes],
             )?;
+            connection.execute(
+                "INSERT INTO relay_plain_custody_revokers VALUES(?1,?2,?3)",
+                params![id.as_slice(), grant.revoker.as_slice(), grant.file.as_slice()],
+            )?;
             Ok(existing.is_some_and(|(_, ready)| ready))
         })
+    }
+
+    fn revoked_on(
+        connection: &rusqlite::Connection,
+        grant: &Grant,
+        now: u64,
+    ) -> Result<bool, LogError> {
+        let now = i64::try_from(now).map_err(|_| LogError::RelayMailboxUnavailable)?;
+        Ok(connection.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM relay_plain_withdrawals WHERE account=?1 AND file=?2 AND expiry>?3)",
+        )?.query_row(params![grant.revoker.as_slice(), grant.file.as_slice(), now], |row| row.get(0))?)
+    }
+
+    fn withdraw(&self, notice: &Withdrawal, now: u64) -> Result<(), LogError> {
+        let expires =
+            i64::try_from(notice.expires_at_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
+        let now = i64::try_from(now).map_err(|_| LogError::RelayMailboxUnavailable)?;
+        self.profile.database().transaction(|connection| {
+            let last_grant: Option<i64> = connection.prepare_cached(
+                "SELECT max(g.expiry) FROM relay_plain_custody_revokers r JOIN relay_plain_custody g ON r.grant_id=g.id WHERE r.account=?1 AND r.file=?2",
+            )?.query_row(params![notice.account.as_slice(), notice.file.as_slice()], |row| row.get(0))?;
+            let retain_until = last_grant.map_or(expires, |expiry| expiry.max(expires));
+            let updated = connection.execute(
+                "INSERT INTO relay_plain_withdrawals(account,file,expiry) SELECT ?1,?2,?3 WHERE EXISTS(SELECT 1 FROM relay_plain_withdrawals WHERE account=?1 AND file=?2) OR (SELECT count(*) FROM relay_plain_withdrawals)< ?4 ON CONFLICT(account,file) DO UPDATE SET expiry=max(expiry,excluded.expiry)",
+                params![notice.account.as_slice(), notice.file.as_slice(), retain_until, MAX_LEASES],
+            )?;
+            if updated == 0 {
+                return Err(LogError::RelayCapacityUnavailable);
+            }
+            connection.execute(
+                "UPDATE relay_plain_custody SET expiry=?3 WHERE id IN (SELECT grant_id FROM relay_plain_custody_revokers WHERE account=?1 AND file=?2) AND expiry>?3",
+                params![notice.account.as_slice(), notice.file.as_slice(), now],
+            )?;
+            Ok(())
+        })?;
+        let scope = (notice.account, notice.file);
+        for body in self
+            .active
+            .lock()
+            .expect("plain custody claims lock")
+            .values()
+        {
+            if let Some(cancelled) = body.scopes.get(&scope).and_then(Weak::upgrade) {
+                cancelled.store(true, Ordering::Release);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_current(&self, grant: &Grant) -> bool {
+        let now = unix_ms();
+        now < grant.expires_at_ms
+            && self
+                .profile
+                .database()
+                .read(|connection| Self::revoked_on(connection, grant, now))
+                .is_ok_and(|revoked| !revoked)
     }
 
     pub(super) fn claim(&self, grant: &Grant, uploading: bool) -> Option<FileLease<'_>> {
@@ -188,10 +276,22 @@ impl PlainCustody {
         } else {
             state.readers += 1;
         }
+        let scope = (grant.revoker, grant.file);
+        state.scopes.retain(|_, flag| flag.strong_count() != 0);
+        let cancelled = state
+            .scopes
+            .get(&scope)
+            .and_then(Weak::upgrade)
+            .unwrap_or_else(|| {
+                let flag = Arc::new(AtomicBool::new(false));
+                state.scopes.insert(scope, Arc::downgrade(&flag));
+                flag
+            });
         Some(FileLease {
             owner: self,
             id,
             uploading,
+            cancelled,
         })
     }
 
@@ -219,7 +319,7 @@ impl PlainCustody {
         let now = i64::try_from(now_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
         self.profile.database().read(|connection| {
             let encoded: Option<Vec<u8>> = connection.query_row(
-                "SELECT g.grant FROM relay_plain_custody g JOIN relay_plain_custody_bodies b ON b.id=g.body WHERE g.file=?1 AND g.recipient=?2 AND g.manifest_digest=?3 AND g.expiry>?4 ORDER BY b.ready DESC,g.expiry DESC,g.id LIMIT 1",
+                "SELECT g.grant FROM relay_plain_custody g JOIN relay_plain_custody_bodies b ON b.id=g.body JOIN relay_plain_custody_revokers r ON r.grant_id=g.id WHERE g.file=?1 AND g.recipient=?2 AND g.manifest_digest=?3 AND g.expiry>?4 ORDER BY b.ready DESC,g.expiry DESC,g.id LIMIT 1",
                 params![file.as_slice(), reader.as_slice(), manifest_digest.as_slice(), now],
                 |row| row.get(0),
             ).optional()?;
@@ -278,6 +378,21 @@ impl PlainCustody {
                 Ok(())
             })?;
         }
+        let next_withdrawal: Option<i64> = self.profile.database().read(|connection| {
+            Ok(connection.query_row(
+                "SELECT expiry FROM relay_plain_withdrawals ORDER BY expiry,account,file LIMIT 1",
+                [], |row| row.get(0),
+            ).optional()?)
+        })?;
+        if next_withdrawal.is_some_and(|deadline| deadline <= now) {
+            self.profile.database().transaction(|connection| {
+                connection.execute(
+                    "DELETE FROM relay_plain_withdrawals WHERE (account,file) IN (SELECT account,file FROM relay_plain_withdrawals WHERE expiry<=?1 ORDER BY expiry,account,file LIMIT ?2)",
+                    params![now, EXPIRED_PAGE],
+                )?;
+                Ok(())
+            })?;
+        }
         self.profile.database().read(|connection| {
             let deadline: Option<i64> = connection
                 .query_row(
@@ -287,7 +402,10 @@ impl PlainCustody {
                 )
                 .optional()?;
             // An expiring upload can still own its file handles during cancellation.
-            deadline
+            [deadline, next_withdrawal]
+                .into_iter()
+                .flatten()
+                .min()
                 .map(|expiry| {
                     u64::try_from(expiry)
                         .map(|expiry| expiry.max(now_ms.saturating_add(1000)))
@@ -320,6 +438,14 @@ pub(super) async fn serve(
     let peer = channel.peer_identity().clone();
     let now = unix_ms();
     let request = decode(first).ok_or_else(|| "invalid plaintext custody control".to_string())?;
+    if let Frame::Withdraw(notice) = &request {
+        if !notice.verify(now, MAX_AGE_MS) {
+            return send(channel, &Frame::Unavailable).await;
+        }
+        custody.withdraw(notice, now)?;
+        office.state.notify_plain_custody_work();
+        return send(channel, &Frame::Withdrawn).await;
+    }
     let (grant, uploading) = match request {
         Frame::Reserve(grant) if grant.publisher == peer => (*grant, true),
         Frame::Fetch {
@@ -345,7 +471,16 @@ pub(super) async fn serve(
         return send(channel, &Frame::Unavailable).await;
     };
     let directory = custody.directory(&grant);
-    let current = || unix_ms() < grant.expires_at_ms;
+    if !custody.is_current(&grant) {
+        return send(channel, &Frame::Unavailable).await;
+    }
+    let cancelled = _claim.cancelled.clone();
+    let expiry = grant.expires_at_ms;
+    channel.set_io_admission(
+        Arc::new(tokio::sync::RwLock::new(())),
+        Arc::new(move || unix_ms() < expiry && !cancelled.load(Ordering::Acquire)),
+    );
+    let current = || unix_ms() < expiry && !_claim.cancelled.load(Ordering::Acquire);
     if !uploading {
         tokio::time::timeout(raw_file::exchange_timeout(manifest.chunk_count()), async {
             if let Ok((body, index)) = NodeRawReceiveStore::open_replica_in(&directory, &manifest) {
@@ -372,7 +507,7 @@ pub(super) async fn serve(
         .map_err(|_| "plaintext custody fetch deadline exceeded".to_string())??;
         return Ok(());
     }
-    match custody.reserve(&grant, cost) {
+    match custody.reserve(&grant, cost, now) {
         Ok(true) => {
             office.state.notify_plain_custody_work();
             let frame = if NodeRawReceiveStore::open_replica_in(&directory, &manifest).is_ok() {
@@ -383,7 +518,11 @@ pub(super) async fn serve(
             return send(channel, &frame).await;
         }
         Ok(false) => office.state.notify_plain_custody_work(),
-        Err(LogError::RelayCapacityUnavailable | LogError::RelayEventTooLarge) => {
+        Err(
+            LogError::RelayCapacityUnavailable
+            | LogError::RelayEventTooLarge
+            | LogError::RelayMailboxUnavailable,
+        ) => {
             return send(channel, &Frame::Unavailable).await;
         }
         Err(error) => return Err(error.into()),
@@ -471,11 +610,21 @@ mod tests {
         let relay_state =
             IndexedRelayState::from_profile(profile, RelayAdmission::OpaqueOnly).unwrap();
         let publisher = DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
         let first = DeviceIdentity::generate().public();
         let second = DeviceIdentity::generate().public();
         let file = [7; 32];
         let issue = |recipient, expiry| {
-            Grant::issue(&publisher, recipient, relay.public(), file, vec![8], expiry).unwrap()
+            Grant::issue(
+                &publisher,
+                &account,
+                recipient,
+                relay.public(),
+                file,
+                vec![8],
+                expiry,
+            )
+            .unwrap()
         };
         let grant = issue(first.clone(), 100);
         let other = issue(second.clone(), 200);
@@ -484,7 +633,7 @@ mod tests {
             relay_state.file_capacity(cost + 1).unwrap(),
             FileCapacity::Partial
         );
-        assert!(!custody.reserve(&grant, cost).unwrap());
+        assert!(!custody.reserve(&grant, cost, 90).unwrap());
         assert_eq!(
             relay_state.file_capacity(1).unwrap(),
             FileCapacity::Unavailable
@@ -497,7 +646,7 @@ mod tests {
         );
         assert!(!custody.directory(&grant).exists());
         custody.mark_ready(&grant, 90).unwrap();
-        assert!(custody.reserve(&other, cost).unwrap());
+        assert!(custody.reserve(&other, cost, 90).unwrap());
         assert_eq!(custody.directory(&grant), custody.directory(&other));
         assert_eq!(
             custody
@@ -519,6 +668,7 @@ mod tests {
         );
         let distinct = Grant::issue(
             &publisher,
+            &account,
             first.clone(),
             relay.public(),
             [70; 32],
@@ -527,7 +677,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            custody.reserve(&distinct, 1),
+            custody.reserve(&distinct, 1, 90),
             Err(LogError::RelayCapacityUnavailable)
         ));
         let held = custody.claim(&other, false).unwrap();
@@ -545,11 +695,45 @@ mod tests {
         drop(writer);
         custody.maintain(120).unwrap();
         assert!(matches!(
-            custody.reserve(&distinct, 1),
+            custody.reserve(&distinct, 1, 120),
             Err(LogError::RelayCapacityUnavailable)
         ));
         custody.maintain(210).unwrap();
-        assert!(!custody.reserve(&distinct, cost).unwrap());
+        assert!(!custody.reserve(&distinct, cost, 210).unwrap());
         assert!(custody.claim(&distinct, true).is_some());
+        custody.mark_ready(&distinct, 210).unwrap();
+        let active = custody.claim(&distinct, false).unwrap();
+        let unrelated = crate::identity::account::Account::generate();
+        let wrong_authority = Withdrawal::issue(&unrelated, distinct.file, distinct.expires_at_ms);
+        custody.withdraw(&wrong_authority, 219).unwrap();
+        assert_eq!(
+            custody
+                .lookup(
+                    distinct.file,
+                    distinct.manifest_digest(),
+                    &first.ed25519_pub,
+                    219
+                )
+                .unwrap(),
+            Some(distinct.clone()),
+        );
+        let notice = Withdrawal::issue(&account, distinct.file, distinct.expires_at_ms);
+        custody.withdraw(&notice, 220).unwrap();
+        assert!(active.cancelled.load(Ordering::Acquire));
+        assert!(
+            custody
+                .lookup(
+                    distinct.file,
+                    distinct.manifest_digest(),
+                    &first.ed25519_pub,
+                    221
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            custody.reserve(&distinct, cost, 221),
+            Err(LogError::RelayMailboxUnavailable)
+        ));
     }
 }

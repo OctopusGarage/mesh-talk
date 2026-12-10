@@ -1674,8 +1674,10 @@ impl Node {
         );
     }
     pub(super) async fn pull_pending_files_direct(&self) {
-        self.pull_pending_files_with_inventory_limit(super::session::MAX_HAVE_IDS_TOTAL)
-            .await;
+        tokio::join!(
+            self.pull_pending_files_with_inventory_limit(super::session::MAX_HAVE_IDS_TOTAL),
+            self.flush_plain_custody_withdrawals(),
+        );
     }
 
     async fn pull_direct_file(

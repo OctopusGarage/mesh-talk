@@ -185,7 +185,10 @@ pub(in crate::node) async fn request_custody(
 }
 
 pub(in crate::node) fn custody_grant(
-    publisher: &crate::identity::device::DeviceIdentity,
+    publisher: (
+        &crate::identity::device::DeviceIdentity,
+        &crate::identity::account::Account,
+    ),
     recipient: crate::identity::device::PublicIdentity,
     relay: crate::identity::device::PublicIdentity,
     file: ConversationId,
@@ -201,7 +204,8 @@ pub(in crate::node) fn custody_grant(
         return Err(SessionError::ResourceUnavailable);
     }
     mesh_talk_protocol::plain_custody::Grant::issue(
-        publisher,
+        publisher.0,
+        publisher.1,
         recipient,
         relay,
         *file.as_bytes(),

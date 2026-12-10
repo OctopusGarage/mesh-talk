@@ -59,6 +59,30 @@ fn open_profile(
     .unwrap()
 }
 
+async fn await_private_manifest(
+    recipient: &Arc<Node>,
+    source: &str,
+    file: mesh_talk_core::eventlog::ConversationId,
+) {
+    let mut last_error = None;
+    let ready = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        loop {
+            if recipient.file_progress(file).unwrap().is_some() {
+                return;
+            }
+            if let Err(error) = recipient.test_sync_dm_manifest_by_user_id(source).await {
+                last_error = Some(error);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await;
+    assert!(
+        ready.is_ok(),
+        "signed manifest was not installed, last exchange error {last_error:?}"
+    );
+}
+
 #[tokio::test]
 #[ignore = "native plaintext custody loopback — run separately"]
 async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
@@ -86,9 +110,13 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
             DeviceIdentity::from_secret_bytes(ed, transport),
         )
         .unwrap();
-        let endpoint = Arc::new(IndexedRelayEndpoint::new(office, None, None));
+        let endpoint = Arc::new(IndexedRelayEndpoint::new(office.clone(), None, None));
         let (stop, mut stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
+            let (maintenance_stop, retirement) = tokio::sync::watch::channel(false);
+            let maintenance = tokio::spawn(async move {
+                office.run_maintenance(retirement).await.unwrap();
+            });
             let mut sessions = JoinSet::new();
             loop {
                 tokio::select! {
@@ -110,6 +138,8 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
                     }
                 }
             }
+            maintenance_stop.send(true).unwrap();
+            maintenance.await.unwrap();
         });
         (stop, task)
     }
@@ -126,6 +156,7 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
     // Advertise an address where neither participant is accepting connections.
     drop(closed);
     let sender = DeviceIdentity::generate();
+    let sender_keys = sender.secret_bytes();
     let sender_fingerprint = sender.public().user_id();
     let mut capacity = SecureChannel::connect(
         TcpStream::connect(relay_addr).await.unwrap(),
@@ -146,6 +177,7 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
     drop(capacity);
     let recipient = DeviceIdentity::generate();
     let sender_account = Account::generate();
+    let sender_account_key = sender_account.secret_bytes();
     let recipient_account = Account::generate();
     let sender_roster = seed_roster(
         &recipient,
@@ -173,7 +205,12 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
     std::fs::create_dir(&sender_profile).unwrap();
     std::fs::create_dir(&recipient_profile).unwrap();
     let account_id = recipient_account.account_id();
-    let sender = open_profile(sender, sender_account, sender_roster, &sender_profile);
+    let sender = open_profile(
+        sender,
+        sender_account,
+        sender_roster.clone(),
+        &sender_profile,
+    );
     sender.set_post_office_enabled(true);
     let payload = vec![0xA9; 6 * 1024 * 1024 + 231];
     let source = root.path().join("source.bin");
@@ -190,42 +227,84 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
         .await
         .unwrap();
     sender.flush_delivery(offer).await;
-    let filename = format!(".raw-{}.bin", hex::encode(file.as_bytes()));
-    tokio::time::timeout(Duration::from_secs(60), async {
-        loop {
-            sender.test_flush_file_by_conv(file).await;
-            let retained = std::fs::read_dir(&relay_profile)
-                .unwrap()
-                .flatten()
-                .find(|entry| {
-                    entry
-                        .path()
-                        .extension()
-                        .is_some_and(|part| part == "plain-custody")
-                })
-                .into_iter()
-                .flat_map(|entry| {
-                    std::fs::read_dir(entry.path())
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                })
-                .map(|entry| entry.path().join(&filename))
-                .find(|path| path.is_file());
-            if let Some(retained) = retained {
-                assert_eq!(std::fs::read(retained).unwrap(), payload);
-                break;
+    async fn wait_for_custody(
+        sender: &Arc<Node>,
+        relay_profile: &std::path::Path,
+        file: mesh_talk_core::eventlog::ConversationId,
+    ) -> std::path::PathBuf {
+        let filename = format!(".raw-{}.bin", hex::encode(file.as_bytes()));
+        tokio::time::timeout(Duration::from_secs(60), async {
+            loop {
+                sender.test_flush_file_by_conv(file).await;
+                let retained = std::fs::read_dir(relay_profile)
+                    .unwrap()
+                    .flatten()
+                    .find(|entry| {
+                        entry
+                            .path()
+                            .extension()
+                            .is_some_and(|part| part == "plain-custody")
+                    })
+                    .into_iter()
+                    .flat_map(|entry| {
+                        std::fs::read_dir(entry.path())
+                            .into_iter()
+                            .flatten()
+                            .flatten()
+                    })
+                    .map(|entry| entry.path().join(&filename))
+                    .find(|path| path.is_file());
+                if let Some(retained) = retained {
+                    return retained;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("relay retained the exact plaintext attachment");
-    drop(sender);
+        })
+        .await
+        .expect("relay retained the exact plaintext attachment")
+    }
+    let keep = wait_for_custody(&sender, &relay_profile, file).await;
+    assert_eq!(std::fs::read(&keep).unwrap(), payload);
+    let (recalled, wrong_file) = sender
+        .enqueue_plain_file_to_account_progress_expiring_if(
+            &account_id,
+            &source,
+            FileKind::File,
+            |_| {},
+            None,
+            |accept| accept(),
+        )
+        .await
+        .unwrap();
+    let remove = wait_for_custody(&sender, &relay_profile, wrong_file).await;
     stop.send(()).unwrap();
     relay_task.await.unwrap();
+    sender.recall_account(&account_id, recalled).await.unwrap();
+    assert!(
+        remove.is_file(),
+        "remotely stored bytes still exist while the post office is offline"
+    );
+    drop(sender);
     let listener = TcpListener::bind(relay_addr).await.unwrap();
     let (stop, relay_task) = start_relay(listener, relay, &relay_profile);
+    let sender = open_profile(
+        DeviceIdentity::from_secret_bytes(sender_keys.0, sender_keys.1),
+        Account::from_secret_bytes(sender_account_key),
+        sender_roster,
+        &sender_profile,
+    );
+    sender.set_post_office_enabled(true);
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while remove.exists() {
+            sender.pull_pending_files().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }).await.expect("the reopened sender withdrew the original relay grants and the post office reclaimed the data");
+    assert!(
+        keep.is_file(),
+        "withdrawal did not affect another attachment"
+    );
+    drop(sender);
     let recipient = open_profile(
         recipient,
         recipient_account,
@@ -402,10 +481,7 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
         file_conv_encrypted
     );
 
-    bob_node
-        .test_sync_dm_manifest_by_user_id(&alice_user_id)
-        .await
-        .expect("bob synced alice DM manifest");
+    await_private_manifest(&bob_node, &alice_user_id, file_conv_encrypted).await;
 
     let encrypted_elapsed = encrypted_start.elapsed();
 
@@ -469,10 +545,7 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
 
     eprintln!("[test] Raw file sent, file_conv={:?}", file_conv_raw);
 
-    bob_node
-        .test_sync_dm_manifest_by_user_id(&alice_user_id)
-        .await
-        .expect("bob synced alice Raw manifest");
+    await_private_manifest(&bob_node, &alice_user_id, file_conv_raw).await;
 
     let raw_elapsed = raw_start.elapsed();
 
@@ -601,10 +674,7 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
         )
         .await
         .unwrap();
-    bob_node
-        .test_sync_dm_manifest_by_user_id(&alice_user_id)
-        .await
-        .unwrap();
+    await_private_manifest(&bob_node, &alice_user_id, pull_file).await;
     let proxy_before_pull = observed_plaintext.load(Ordering::Acquire);
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while !bob_node.file_ready_to_save(pull_file).unwrap() {
@@ -683,10 +753,7 @@ async fn plain_tcp_larger_integrity_chunks_use_bounded_native_turns() {
         )
         .await
         .unwrap();
-    bob_node
-        .test_sync_dm_manifest_by_user_id(&alice_uid)
-        .await
-        .unwrap();
+    await_private_manifest(&bob_node, &alice_uid, file).await;
     let chunks = bob_node.file_progress(file).unwrap().unwrap().total;
     assert_eq!(u64::from(chunks), size.div_ceil(64 * 1024));
     let started = std::time::Instant::now();

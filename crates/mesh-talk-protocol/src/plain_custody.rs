@@ -1,11 +1,13 @@
 //! Plain attachment custody control frames. Payload bytes use the native file protocol.
+use crate::account::Account;
 use crate::device::{DeviceIdentity, PublicIdentity};
 use bincode::Options;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const MAGIC: &[u8; 4] = b"MPC1";
+const MAGIC: &[u8; 4] = b"MPC2";
 const DOMAIN: &[u8] = b"mesh-talk/plain-attachment-custody/v1\0";
+const WITHDRAWAL_DOMAIN: &[u8] = b"mesh-talk/plain-attachment-withdrawal/v1\0";
 const MAX_CONTROL_BYTES: usize = 40 * 1024;
 const MAX_MANIFEST_BYTES: usize = 32 * 1024;
 
@@ -16,6 +18,7 @@ pub struct Grant {
     pub file: [u8; 32],
     pub manifest: Vec<u8>,
     pub publisher: PublicIdentity,
+    pub revoker: [u8; 32],
     pub recipient: PublicIdentity,
     pub relay: PublicIdentity,
     pub expires_at_ms: u64,
@@ -25,6 +28,7 @@ pub struct Grant {
 impl Grant {
     pub fn issue(
         publisher: &DeviceIdentity,
+        account: &Account,
         recipient: PublicIdentity,
         relay: PublicIdentity,
         file: [u8; 32],
@@ -35,6 +39,7 @@ impl Grant {
             file,
             manifest,
             publisher: publisher.public(),
+            revoker: account.public().ed25519_pub,
             recipient,
             relay,
             expires_at_ms,
@@ -57,6 +62,7 @@ impl Grant {
                     self.file,
                     &self.manifest,
                     &self.publisher,
+                    self.revoker,
                     &self.recipient,
                     &self.relay,
                     self.expires_at_ms,
@@ -90,6 +96,46 @@ impl Grant {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Withdrawal {
+    pub account: [u8; 32],
+    pub file: [u8; 32],
+    pub expires_at_ms: u64,
+    signature: Vec<u8>,
+}
+
+impl Withdrawal {
+    pub fn issue(account: &Account, file: [u8; 32], expires_at_ms: u64) -> Self {
+        let mut withdrawal = Self {
+            account: account.public().ed25519_pub,
+            file,
+            expires_at_ms,
+            signature: Vec::new(),
+        };
+        withdrawal.signature = account.sign(&withdrawal.signable()).to_vec();
+        withdrawal
+    }
+
+    fn signable(&self) -> Vec<u8> {
+        [
+            WITHDRAWAL_DOMAIN,
+            &self.account,
+            &self.file,
+            &self.expires_at_ms.to_be_bytes(),
+        ]
+        .concat()
+    }
+
+    pub fn verify(&self, now_ms: u64, max_age_ms: u64) -> bool {
+        let Ok(signature) = self.signature.as_slice().try_into() else {
+            return false;
+        };
+        self.expires_at_ms > now_ms
+            && self.expires_at_ms <= now_ms.saturating_add(max_age_ms)
+            && DeviceIdentity::verify(&self.account, &self.signable(), signature)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Frame {
     Reserve(Box<Grant>),
@@ -100,6 +146,8 @@ pub enum Frame {
     Admitted,
     Unavailable,
     Held,
+    Withdraw(Box<Withdrawal>),
+    Withdrawn,
 }
 
 pub fn is_custody_control(bytes: &[u8]) -> bool {
@@ -137,8 +185,17 @@ mod tests {
         let publisher = DeviceIdentity::generate();
         let recipient = DeviceIdentity::generate().public();
         let relay = DeviceIdentity::generate().public();
-        let mut grant =
-            Grant::issue(&publisher, recipient, relay.clone(), [1; 32], vec![2], 200).unwrap();
+        let account = Account::generate();
+        let mut grant = Grant::issue(
+            &publisher,
+            &account,
+            recipient,
+            relay.clone(),
+            [1; 32],
+            vec![2],
+            200,
+        )
+        .unwrap();
         assert!(grant.verify(&relay, 100, 100));
         assert!(!grant.verify(&relay, 100, 99));
         assert!(!grant.verify(&relay, 200, 100));
@@ -150,5 +207,10 @@ mod tests {
         assert_eq!(*decoded, grant);
         grant.recipient.ed25519_pub[0] ^= 1;
         assert!(!grant.verify(&relay, 100, 100));
+        let mut withdrawal = Withdrawal::issue(&account, grant.file, 200);
+        assert_eq!(withdrawal.account, grant.revoker);
+        assert!(withdrawal.verify(100, 100));
+        withdrawal.file[0] ^= 1;
+        assert!(!withdrawal.verify(100, 100));
     }
 }

@@ -695,4 +695,9 @@ the payload before requesting it. It can resume unfinished uploads after reopeni
 and serves retained ranges to the authenticated recipient. A custody acknowledgment
 means the relay verified and synced the body. The recipient's signed completion uses
 the existing file-consent control path after the receiver has published verified bytes.
+The grant names an account signing key for withdrawal. A committed sender recall
+queues the exact file scope in the encrypted recall store. Linked devices can sign
+withdrawal, and the attachment worker retries known relays after route recovery or
+profile reopen. A relay preserves the withdrawal through the grant lifetime to
+prevent replay, denies further ranges, and reclaims the bytes when no grant remains.
 See [communication channels](communication-channels.md).
