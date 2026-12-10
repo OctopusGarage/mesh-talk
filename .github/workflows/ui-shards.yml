@@ -27,6 +27,10 @@ on:
         type: string
         default: '{}'
         description: Optional JSON object mapping OS labels to runner labels
+      shard_runner_overrides:
+        type: string
+        default: '{}'
+        description: Optional JSON object mapping shard numbers to runner labels
 
 permissions:
   contents: read
@@ -40,7 +44,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.operating_systems) }}
         shard: ${{ fromJSON(inputs.shards) }}
-    runs-on: ${{ fromJSON(inputs.runner_overrides || '{}')[matrix.os] || matrix.os }}
+    runs-on: ${{ fromJSON(inputs.shard_runner_overrides || '{}')[format('{0}', matrix.shard)] || fromJSON(inputs.runner_overrides || '{}')[matrix.os] || matrix.os }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     defaults:
       run:
