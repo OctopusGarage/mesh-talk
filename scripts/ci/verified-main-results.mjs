@@ -109,7 +109,7 @@ const profiles = {
   },
   backend: {
     file: "e2e-backend.yml", gate: "Full backend candidate", label: "backend",
-    jobs: ["Backend core (windows-2022)", "Backend core (macos-26-intel)"].flatMap(name =>
+    jobs: ["Backend core (windows-2022)", "Backend core (macos-26-intel via ubuntu-latest)"].flatMap(name =>
       ["Run multi-process E2E", "Run large-folder enqueue regression", "Preserve backend evaluation evidence"].map(step => [name, step])),
   },
 };

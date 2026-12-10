@@ -7,9 +7,15 @@ import { windowsPartitions as nativePartitions } from "./windows-coverage.mjs";
 const windowsPartitions = nativePartitions.map(shard => `windows / Windows workspace tests (${shard}/${nativePartitions.length})`);
 const windows = ["windows / Windows workspace build", ...windowsPartitions];
 const workspace = [...["ubuntu-latest", "macos-latest"].map(os => `checks (${os})`), ...windows];
-const health = ["health / Source and supply-chain checks", ...["ubuntu-latest", "macos-26-intel", "windows-latest"].map(os => `health / Portable checks (${os})`)];
-const backend = ["windows-2022", "macos-26-intel"].map(os => `Backend core (${os})`);
-const native = ["ubuntu-24.04", "windows-2022", "macos-latest"].map(os => `native-core / Real native UI (${os})`);
+const portableHealthName = os => `health / Portable checks (${os}${os === "macos-26-intel" ? " via ubuntu-latest" : ""})`;
+const backendCoreName = os => `Backend core (${os}${os === "macos-26-intel" ? " via ubuntu-latest" : ""})`;
+const nativeUiName = os => `native-core / Real native UI (${os}${os === "macos-latest" ? " via ubuntu-24.04" : ""})`;
+const healthPortable = Object.freeze([
+  ...["ubuntu-latest", "macos-26-intel", "windows-latest"].map(portableHealthName),
+]);
+const health = ["health / Source and supply-chain checks", ...healthPortable];
+const backend = Object.freeze(["windows-2022", "macos-26-intel"].map(backendCoreName));
+const native = ["ubuntu-24.04", "windows-2022", "macos-latest"].map(nativeUiName);
 
 export const releaseSourceChecks = Object.freeze([
   ...workspace, ...health, ...backend, ...native,
@@ -57,13 +63,16 @@ const replacements = new Map([
   ["checks (windows-latest)", windows],
   ...[1, 2].map(shard => [`windows / Windows workspace tests (${shard}/2)`, windowsPartitions]),
   ...[1, 2, 3, 4].map(shard => [`windows / Windows workspace tests (${shard}/4)`, windowsPartitions]),
-  ["health / Portable checks (macos-latest)", ["health / Portable checks (macos-26-intel)"]],
-  ["Backend core (macos-latest)", ["Backend core (macos-26-intel)"]],
+  ["health / Portable checks (macos-latest)", [portableHealthName("macos-26-intel")]],
+  ["health / Portable checks (macos-26-intel)", [portableHealthName("macos-26-intel")]],
+  ["Backend core (macos-latest)", [backendCoreName("macos-26-intel")]],
+  ["Backend core (macos-26-intel)", [backendCoreName("macos-26-intel")]],
+  ["native-core / Real native UI (macos-latest)", [nativeUiName("macos-latest")]],
   ["Portable UI (macos-latest, webkit)", ["Portable UI (macos-26-intel, webkit)"]],
   ["Backend core (ubuntu-24.04)", ["checks (ubuntu-latest)"]],
   ["Multi-process E2E", ["checks (ubuntu-latest)", ...backend, ...native]],
   ...["ubuntu-latest", "macos-latest", "windows-latest"].map(os => [`Code Quality and Health Check (${os})`, health]),
-  ...["ubuntu-24.04", "windows-2022", "macos-latest"].map(os => [`native-core / Runner multicast diagnostic (${os})`, [`native-core / Real native UI (${os})`]]),
+  ...["ubuntu-24.04", "windows-2022", "macos-latest"].map(os => [`native-core / Runner multicast diagnostic (${os})`, [nativeUiName(os)]]),
   ...["ubuntu-24.04", "windows-2022", "macos-latest"].map(os => [`Portable UI (${os}, chromium)`, ["Chromium portable evidence"]]),
 ]);
 

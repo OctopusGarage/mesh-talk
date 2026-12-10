@@ -80,7 +80,7 @@ jobs:
   backend-platform:
     if: ${{ !cancelled() }}
     needs: [scope, verified-backend]
-    name: Backend core (${{ matrix.os }})
+    name: Backend core (${{ matrix.runner && matrix.runner != matrix.os && format('{0} via {1}', matrix.os, matrix.runner) || matrix.os }})
     strategy:
       fail-fast: false
       matrix:

@@ -32,7 +32,7 @@ env:
 jobs:
   platform:
     if: ${{ !cancelled() }}
-    name: Portable checks (${{ matrix.os }})
+    name: Portable checks (${{ matrix.runner && matrix.runner != matrix.os && format('{0} via {1}', matrix.os, matrix.runner) || matrix.os }})
     env:
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
     runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && (matrix.runner || matrix.os) || 'ubuntu-latest' }}
