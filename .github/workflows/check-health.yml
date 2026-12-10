@@ -84,7 +84,7 @@ jobs:
       - name: Install frontend dependencies
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         working-directory: frontend
-        run: npm ci
+        run: npm ci --no-audit --no-fund --prefer-offline
       - name: Check full-source standards and hygiene
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
@@ -105,7 +105,7 @@ jobs:
       - name: Validate public help and MCP
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: |
-          npm ci --prefix tools/help --ignore-scripts
+          npm ci --prefix tools/help --ignore-scripts --no-audit --no-fund --prefer-offline
           node --test tools/help/*.test.mjs
 
       - name: Audit help dependencies
