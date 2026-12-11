@@ -1759,11 +1759,14 @@ impl Node {
             .expect("log lock")
             .event_conversation(&offer)
             .map_err(|_| NativePullFailure::LocalStorage)?;
+        let group_seed_page = parent.map_or(0, |channel| {
+            self.plain_group_seed_page(channel, &source, manifest.chunk_count())
+        });
         use mesh_talk_protocol::plain_custody::Frame;
         let original = self
             .routing_peer(&source.user_id())
             .filter(|peer| peer.public == source);
-        let (replicas, failure) = match self.file_recovery_sources(file, cursor) {
+        let (replicas, failure) = match self.file_recovery_sources(file, cursor, None) {
             Ok(replicas) => (replicas, None),
             Err(_) => (Vec::new(), Some(NativePullFailure::LocalStorage)),
         };
@@ -1860,7 +1863,7 @@ impl Node {
         let mut failure = failure;
         let first = loop {
             match attempts.next().await {
-                Some(Ok(Some(peer))) => break peer,
+                Some(Ok(Some(peer))) => break peer.with_group_seed_page(group_seed_page),
                 Some(Ok(None)) => continue,
                 Some(Err(error)) => failure = failure.max(Some(error)),
                 None => return failure.map_or(Ok(false), Err),
@@ -1918,6 +1921,43 @@ impl Node {
             && state.is_accepted_member(&user)
             && state.members().contains(replica)
             && book.replica_enabled(channel, &user))
+    }
+
+    /// Preferred verified page for this group recipient. The allocator still
+    /// claims every missing page and immediately falls back when a source
+    /// lacks the preferred one. No assignments need to survive a restart.
+    fn plain_group_seed_page(
+        &self,
+        channel: ConversationId,
+        original: &crate::identity::device::PublicIdentity,
+        chunks: u32,
+    ) -> usize {
+        use crate::file::verified_ranges::PAGE_CHUNKS;
+        let pages = chunks.div_ceil(PAGE_CHUNKS) as usize;
+        if pages < 2 || self.group_file_sharing_status().paused {
+            return 0;
+        }
+        let own = self.identity.public();
+        let book = self.channels.lock().expect("channels lock");
+        let Some(state) = book.state(&channel) else {
+            return 0;
+        };
+        if !state.is_accepted_member(&own.user_id())
+            || !book.replica_enabled(channel, &own.user_id())
+        {
+            return 0;
+        }
+        state
+            .members()
+            .iter()
+            .filter(|member| {
+                *member != original
+                    && member.ed25519_pub < own.ed25519_pub
+                    && state.is_accepted_member(&member.user_id())
+                    && book.replica_enabled(channel, &member.user_id())
+            })
+            .count()
+            % pages
     }
 
     /// Wake both the receive producer and an in-flight pass after the durable
@@ -2231,7 +2271,9 @@ impl Node {
         if self.file_progress(fc)?.is_none_or(|p| p.done < p.total)
             && self.encrypted_attachment_receive_available(fc)?
         {
-            let candidates = match self.file_recovery_sources(fc, cursor) {
+            let offer = self.incoming_offer(fc, None, None)?;
+            let original = offer.as_ref().map(|(_, _, _, original)| original);
+            let candidates = match self.file_recovery_sources(fc, cursor, original) {
                 Ok(candidates) => candidates,
                 Err(error) => {
                     log::warn!("file recovery deferred: {error}");
@@ -2245,7 +2287,6 @@ impl Node {
             let mut received = progress.map(|progress| progress.done);
             // A replica can hold the original author's signed
             // blocks even though it did not issue its own offer.
-            let offer = self.incoming_offer(fc, None, None)?;
             let signed_author = offer
                 .as_ref()
                 .map(|(_, _, _, source)| Author::from_ed25519(source.ed25519_pub));
@@ -2810,6 +2851,7 @@ impl Node {
         &self,
         file: ConversationId,
         cursor: usize,
+        original: Option<&crate::identity::device::PublicIdentity>,
     ) -> Result<Vec<PeerRecord>, NodeError> {
         let files = self.files.lock().expect("files lock").clone();
         // Only routing-peer metadata is retained. Scope pages remain bounded
@@ -2847,8 +2889,25 @@ impl Node {
         peers.sort_unstable_by_key(|peer| peer.public.user_id());
         peers.dedup_by_key(|peer| peer.public.user_id());
         if !peers.is_empty() {
-            let offset = cursor % peers.len();
+            // Independent group receivers spread their first replica probe.
+            // The retry cursor still rotates over every permitted route.
+            let group_offset = if channel_bound {
+                let key = self.identity.public().ed25519_pub;
+                usize::from(u16::from_be_bytes([key[0], key[1]]))
+            } else {
+                0
+            };
+            let offset = cursor.wrapping_add(group_offset) % peers.len();
             peers.rotate_left(offset);
+        }
+        if let Some(original) = original
+            && let Some(index) = peers.iter().position(|peer| peer.public == *original)
+            && index > 1
+        {
+            // Keep one author lane for a missing parent or sparse replica,
+            // while the other lane rotates among currently eligible holders.
+            let author = peers.remove(index);
+            peers.insert(1, author);
         }
         peers.truncate(3);
         Ok(peers)
@@ -5068,7 +5127,7 @@ mod file_recovery_tests {
         OFFER_PAGE_QUERIES.with(|count| count.set(0));
         SCOPE_PAGE_QUERIES.with(|count| count.set(0));
         let writes = b.storage.database().successful_write_commits();
-        let sources = b.file_recovery_sources(file, 0).unwrap();
+        let sources = b.file_recovery_sources(file, 0, None).unwrap();
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].public, ap.public());
         assert_eq!(
@@ -5094,7 +5153,7 @@ mod file_recovery_tests {
                     Ok(())
                 })
                 .unwrap();
-            let failed = b.file_recovery_sources(file, 0);
+            let failed = b.file_recovery_sources(file, 0, None);
             b.storage
                 .database()
                 .transaction(|c| {
@@ -5105,7 +5164,7 @@ mod file_recovery_tests {
                 })
                 .unwrap();
             assert!(failed.is_err(), "{table} read failure must propagate");
-            let restored = b.file_recovery_sources(file, 0).unwrap();
+            let restored = b.file_recovery_sources(file, 0, None).unwrap();
             assert_eq!(restored.len(), 1);
             assert_eq!(restored[0].public, ap.public());
         }
@@ -5150,10 +5209,12 @@ mod file_recovery_tests {
             .unwrap();
         let mut expected: Vec<_> = identities.iter().map(DeviceIdentity::public).collect();
         expected.sort_unstable_by_key(|peer| peer.user_id());
+        let key = node.identity.public().ed25519_pub;
+        let group_offset = usize::from(u16::from_be_bytes([key[0], key[1]]));
         let expected_three = |all: &[crate::identity::device::PublicIdentity], cursor: usize| {
             let mut order = all.to_vec();
             if !order.is_empty() {
-                let offset = cursor % order.len();
+                let offset = cursor.wrapping_add(group_offset) % order.len();
                 order.rotate_left(offset);
             }
             order.truncate(3);
@@ -5161,12 +5222,22 @@ mod file_recovery_tests {
         };
         for cursor in [0, 2, 7] {
             let actual: Vec<_> = node
-                .file_recovery_sources(file, cursor)
+                .file_recovery_sources(file, cursor, None)
                 .unwrap()
                 .into_iter()
                 .map(|peer| peer.public)
                 .collect();
             assert_eq!(actual, expected_three(&expected, cursor));
+            let original = &expected[4];
+            let candidates = node
+                .file_recovery_sources(file, cursor, Some(original))
+                .unwrap();
+            assert!(
+                candidates
+                    .iter()
+                    .take(2)
+                    .any(|peer| &peer.public == original)
+            );
         }
         // Publish an actual member-signed replica opt-out and install it through
         // the canonical metadata owner before asking for recovery sources again.
@@ -5200,7 +5271,7 @@ mod file_recovery_tests {
         );
         expected.retain(|public| public != &peer.public());
         let actual: Vec<_> = node
-            .file_recovery_sources(file, 0)
+            .file_recovery_sources(file, 0, None)
             .unwrap()
             .into_iter()
             .map(|peer| peer.public)
@@ -5211,7 +5282,7 @@ mod file_recovery_tests {
             .unwrap();
         expected.retain(|public| public != &identities[1].public());
         let actual: Vec<_> = node
-            .file_recovery_sources(file, 0)
+            .file_recovery_sources(file, 0, None)
             .unwrap()
             .into_iter()
             .map(|peer| peer.public)
@@ -5253,7 +5324,7 @@ mod file_recovery_tests {
             .clone();
         b.log.lock().unwrap().append_durable(event.clone()).unwrap();
         b.process_file_events(event.conversation_id);
-        let sources = b.file_recovery_sources(file, 0).unwrap();
+        let sources = b.file_recovery_sources(file, 0, None).unwrap();
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].public, ap.public());
     }

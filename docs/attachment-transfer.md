@@ -70,20 +70,34 @@ Raw manifests never fall back to sending plaintext on the wire.
 | Optional offline custody | The sender schedules custody for the destination. It synchronizes encrypted mailbox records or offers a plaintext grant so the post office can request missing ranges. The recipient retrieves the contents when ready. |
 
 Each destination assembles its own complete copy. An authorized group member
-can serve ranges it already holds while other members download. There is no
-group-wide fragment assignment or gossip scheduler for attachment payloads.
+can serve ranges it already holds while other members download. For PlainTcp,
+replica-enabled recipients prefer different starting digest pages based on their
+position in the current group, excluding the author. Each recipient can claim
+any missing page when its preferred page is unavailable. The page preference
+does not require a coordinator or a live post office. Encrypted recovery
+spreads replica probes across eligible devices and reserves an active author
+lane when that author is eligible. Encrypted records still commit in signed
+parent order. Neither mode uses unsolicited payload broadcasting or a global
+partition lease.
 Direct LAN delivery works without a post office. If no authorized source is
 reachable, the transfer waits and can resume when one returns.
 
 The originating group sender can open a bounded page of signed recipient-device
 receipts for the exact retained offer. Opening a page reads retained controls
 and asks reachable group member devices over authenticated connections, up to
-16 devices with at most four concurrent queries. Timeouts leave retained
-receipts intact. No periodic receipt query is scheduled. An acceptance grants
+16 devices with at most four concurrent queries. A compatible device may
+report its durably retained chunk count in the same encrypted reply. The
+sender shows the live sample only beside the matching retained acceptance.
+The visible expanded page refreshes every three seconds while a device is
+pending or reporting live progress. An empty page or one with accepted devices
+whose progress is unavailable checks every ten seconds so a returning device
+can start reporting. Closing the page or hiding the desktop stops
+that refresh. Timeouts leave retained receipts intact. Older devices can answer the original signed
+receipt request. An acceptance grants
 consent. Completion requires the device's verified durable receive
 acknowledgment. For ordinary encrypted files, saving verifies the full file
-and records that evidence. Incremental byte progress stays on the receiving
-device.
+and records that evidence. Progress samples do not substitute for that signed
+completion.
 
 ## Source selection and assembly
 
@@ -215,7 +229,10 @@ can publish the payload for that recipient job. Alternatives stop when custody
 is confirmed.
 One slow relay cannot delay settling a successful alternative. Encrypted
 attachments use recipient-encrypted mailbox admission and retrieval under the
-same aggregate storage budget.
+same aggregate storage budget. An encrypted group upload that ends its turn
+after a durable acknowledgment of newly submitted mailbox records resumes
+at the initial three-second interval. Attempts without such progress retain
+the existing exponential backoff.
 
 Both private and group attachments above 64 MiB have three days of eligible
 post-office custody from the signed file offer. An earlier message expiry

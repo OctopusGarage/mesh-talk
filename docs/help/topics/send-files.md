@@ -32,9 +32,11 @@ A recent relay reply can report insufficient space, missing short-custody
 support, or an unspecified plaintext rejection. An alternate source may
 remain available while this notice is visible.
 
-On a sent group attachment, expand **Member device receipts** to read retained
-receipts and check reachable group devices. **Received** means that device
-confirmed it has the complete attachment. Reopen the section to check again.
+On a sent group attachment, expand **Member device receipts** to check
+reachable group devices and see their latest signed receipts. Compatible
+devices show download progress while they report it. **Received** means the
+device has verified the complete attachment. An offline device can still show
+its most recent signed receipt.
 
 ## Attach a folder
 

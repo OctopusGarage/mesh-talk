@@ -721,6 +721,12 @@ pub(super) enum Mode {
     Legacy,
     Active(Box<State>),
 }
+impl OpaqueMailboxProgress {
+    pub(in crate::node) fn acknowledged_new_upload(&self) -> bool {
+        matches!(&self.incremental, Mode::Active(state) if state.wrote)
+    }
+}
+
 pub(super) struct QuietControlProof(controls::ControlScope);
 pub(super) struct State {
     key: Vec<u8>,

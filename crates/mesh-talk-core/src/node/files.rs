@@ -413,7 +413,7 @@ pub(in crate::node) fn import_file_book(
 
 /// Progress of a file transfer: `done`/`total` chunks. The terminal callback always
 /// has `done == total`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct FileProgress {
     pub done: u32,
     pub total: u32,
@@ -2467,7 +2467,7 @@ impl Node {
         Ok(Some((count as u32, last)))
     }
 
-    fn retained_attachment_progress(
+    pub(super) fn retained_attachment_progress(
         &self,
         manifest: &AnyManifest,
     ) -> Result<FileProgress, LogError> {

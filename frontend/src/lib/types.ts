@@ -624,6 +624,7 @@ export interface GroupAttachmentReceiptPage {
   entries: Array<{
     device_id: string;
     state: "pending" | "accepted" | "declined" | "completed";
+    progress?: { done: number; total: number };
   }>;
   next_cursor: string | null;
 }

@@ -3090,6 +3090,7 @@
         "crates/mesh-talk-core/src/node/files/chunks.rs",
         "crates/mesh-talk-core/src/node/files/channel_receive.rs",
         "crates/mesh-talk-core/src/node/opaque_relay.rs",
+        "crates/mesh-talk-core/src/node/opaque_relay/incremental.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/file/mod.rs",
         "crates/mesh-talk-core/src/node/session/raw_file.rs",
@@ -3112,6 +3113,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::group_file_delivery_tests::",
+            "signed_attachment_frames_preserve_the_app_wire_tags",
             "count_and_last_id_matches_clock_order_without_body_reads",
             "node::serving::file_recovery_tests::",
             "node::session::raw_file::parallel::tests::",
@@ -3195,6 +3197,10 @@
           {
             "name": "Refusal, removal, expiry, recall and runtime retirement stop further custody publication; bounded rotating jobs keep old controls from starving new work. Cancellation reserves retry deadlines, failed routes and unchanged dependencies retain backoff, actual paid preparation remains runnable, and scoped checkpoint/selection completion wakes matching registered waiters without granting authority. Cooling jobs avoid authorization work, and unchanged discovery rests without discarding periodic eligibility repair or independent progress after scan failures.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
+          },
+          {
+            "name": "An encrypted group custody turn with durably acknowledged new uploads resumes at the initial interval. A turn without newly acknowledged records retains the reserved exponential backoff. The long two-relay fixture preserves its 600-second watchdog and verifies exact bytes after sender shutdown and explicit receiver consent.",
+            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
             "name": "Four heavy authorization views retain and advance finite pending work; failed preparation retains a nonrenewing five-minute repair hold, lets healthy scopes advance and resumes on matching checkpoint publication without lost wakes. Discovery and queued jobs retain held deadlines. Bounded job qualifications compare current nonmissing authority versions before unchanged retries, without replacing fresh offer, consent or exact custody checks. Consent discovery coalesces replayable cursor checkpoints while preserving bounded fair rotation, restart progress and exact owner fencing. Indexed ordinary-message, group-control and group-file custody publication has an explicit outgoing intent and local checkpoint namespace: it performs no incoming ID processing, pending repair or unrelated consent sweep, preserves old duplex receipt bytes, retains the exact private-file identity supplement on file dispatch, avoids unrelated private identities on group-file dispatch, and renews group-file custody after a fresh signed receiver request following remote replacement, and consumes approvals/refusals from independent runtime drains. Legacy duplex fallback and global receive policy remain unchanged.",

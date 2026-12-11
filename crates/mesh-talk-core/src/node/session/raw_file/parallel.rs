@@ -21,6 +21,7 @@ pub(in crate::node) struct RangePeer<'a> {
     feedback: bool,
     requested: bool,
     advertised: u32,
+    group_seed_page: usize,
 }
 
 impl<'a> RangePeer<'a> {
@@ -37,11 +38,17 @@ impl<'a> RangePeer<'a> {
             feedback: false,
             requested: false,
             advertised: 0,
+            group_seed_page: 0,
         }
     }
 
     pub(in crate::node) fn with_feedback(mut self, feedback: bool) -> Self {
         self.feedback = feedback;
+        self
+    }
+
+    pub(in crate::node) fn with_group_seed_page(mut self, page: usize) -> Self {
+        self.group_seed_page = page;
         self
     }
 }
@@ -61,6 +68,15 @@ enum PageTurn {
 }
 
 impl Allocation {
+    fn pending_pages(total: u32, seed_page: usize) -> VecDeque<u32> {
+        let mut pages: VecDeque<_> = (0..total).step_by(PAGE_CHUNKS as usize).collect();
+        if !pages.is_empty() {
+            let first = seed_page % pages.len();
+            pages.rotate_left(first);
+        }
+        pages
+    }
+
     fn claim(&mut self, available: Option<&[u8]>) -> PageTurn {
         for _ in 0..self.pending.len() {
             let first = self.pending.pop_front().expect("pending page");
@@ -288,7 +304,11 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     if !current() {
         return Err(NativePullFailure::AuthorizationChanged);
     }
-    if sources.size_hint().1 == Some(0) && first.available.is_none() && !first.feedback {
+    if sources.size_hint().1 == Some(0)
+        && first.available.is_none()
+        && !first.feedback
+        && first.group_seed_page == 0
+    {
         let result = receive_preluded_classified(
             &mut first.channel,
             store,
@@ -337,7 +357,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
         state: Mutex::new(Allocation {
             bitmap,
             confirmed,
-            pending: (0..total).step_by(PAGE_CHUNKS as usize).collect(),
+            pending: Allocation::pending_pages(total, first.group_seed_page),
             active: 0,
             total,
         }),
@@ -566,6 +586,37 @@ async fn send_one(peer: &mut RangePeer<'_>, frame: Frame) -> Result<(), SessionE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preferred_group_page_keeps_every_missing_page_reachable() {
+        let total = 3 * PAGE_CHUNKS + 1;
+        let pending = Allocation::pending_pages(total, 2);
+        assert_eq!(
+            pending,
+            VecDeque::from([2 * PAGE_CHUNKS, 3 * PAGE_CHUNKS, 0, PAGE_CHUNKS])
+        );
+        let mut allocation = Allocation {
+            bitmap: vec![0; (total as usize).div_ceil(8)],
+            confirmed: 0,
+            pending,
+            active: 0,
+            total,
+        };
+        let mut available = allocation.bitmap.clone();
+        bitmap_set(&mut available, 0);
+        let PageTurn::Work { first, missing } = allocation.claim(Some(&available)) else {
+            panic!("an available fallback page must not wait for the preferred page");
+        };
+        assert_eq!((first, missing), (0, vec![0]));
+        let PageTurn::Work { first, .. } = allocation.claim(None) else {
+            panic!("a full source can still claim the preferred page");
+        };
+        assert_eq!(first, PAGE_CHUNKS);
+        assert_eq!(
+            allocation.pending,
+            VecDeque::from([2 * PAGE_CHUNKS, 3 * PAGE_CHUNKS])
+        );
+    }
     use crate::file::{FileKind, FileManifestV2, FileManifestV3, FileManifestV4, FileManifestV6};
     use crate::identity::device::DeviceIdentity;
     use crate::node::raw_receive_store::{

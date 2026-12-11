@@ -662,8 +662,13 @@ The manifest binds the transfer mode:
   plaintext for an encrypted or legacy Raw manifest.
 
 Sender-side group attachment receipts reuse signed consent across both payload
-modes. An explicit page read can refresh reachable devices directly, so LAN
-receipts do not depend on a post office or periodic polling. See
+modes. An explicit page read can refresh reachable devices directly on LAN.
+Live progress stays transient and bound to the exact accepted receipt; the
+expanded, foreground page owns its bounded refresh. A signed completion is
+still required to confirm delivery. For PlainTcp, group recipients use a
+preferred first digest page to spread initial payload acquisition without
+durable group assignments. Encrypted recovery retains signed-parent order and
+spreads replica probes while preserving a lane for an eligible author. See
 [attachment receipt evidence](attachment-transfer.md#push-pull-and-destination-selection).
 
 PlainTcp uses the existing authenticated TCP connection. A matching, approved

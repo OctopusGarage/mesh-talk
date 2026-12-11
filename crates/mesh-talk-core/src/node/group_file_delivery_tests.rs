@@ -524,6 +524,7 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                     declined.entries[0].decision,
                     super::ReceiveDecision::Declined
                 );
+                assert!(declined.entries[0].progress.is_none());
                 f.a.roster.lock().unwrap().forget(&b_proof.public());
                 let unavailable =
                     f.a.refresh_group_attachment_receipts(file, offer, None, || true)
@@ -551,6 +552,15 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                 super::ReceiveDecision::Accepted
             );
             assert!(!accepted.entries[0].completed);
+            let live = accepted.entries[0].progress.unwrap();
+            assert_eq!((live.done, live.total), (0, 70));
+            let unrelated = f.p.public();
+            assert!(
+                f.b.direct_group_file_progress(file, offer, &unrelated)
+                    .unwrap()
+                    .is_none()
+            );
+
             for _ in 0..12 {
                 f.b.pull_pending_files_direct().await;
                 if f.b.file_ready_to_save(file).unwrap() {
@@ -1051,9 +1061,15 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
         opaque::RelayMailbox,
     };
     use crate::storage::profile::ProfileStorageLease;
-    use crate::transport::SecureChannel;
-
     let phase = std::cell::Cell::new("prepare the encrypted offer");
+    let received = std::cell::Cell::new(None);
+    let started = std::time::Instant::now();
+    let next_phase = |next| {
+        if size as u64 > crate::postoffice::LARGE_ATTACHMENT_BYTES {
+            eprintln!("elapsed {:?}: {}", started.elapsed(), phase.get());
+        }
+        phase.set(next);
+    };
     tokio::time::timeout(watchdog, Box::pin(async {
         let mut f = GroupRelayFixture::new().await;
         let indexed = if size as u64 > crate::postoffice::LARGE_ATTACHMENT_BYTES {
@@ -1103,7 +1119,7 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
                                 let signer = signer.clone();
                                 let server = server.clone();
                                 sessions.spawn(async move {
-                                    if let Ok(channel) = SecureChannel::accept(stream, &signer).await {
+                                    if let Ok(channel) = super::transport::secure_accept(stream, &signer).await {
                                         let _ = server.serve_tcp_connection_checked(channel, &signer).await;
                                     }
                                 });
@@ -1174,7 +1190,7 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
                 f.qs.lock().unwrap().has(&outer)
             }
         };
-        phase.set("deposit the encrypted body");
+        next_phase("deposit the encrypted body");
         loop {
             f.a.pull_pending_files().await;
             if has(true) && f.a.attachment_card_status(file).unwrap().unwrap().custody_confirmed {
@@ -1199,7 +1215,7 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
         // owner as well, so subsequent progress can only come from the relays.
         let stopped_sender = std::mem::replace(&mut f.a, f.b.clone());
         drop(stopped_sender);
-        phase.set("replicate to the recipient's post office");
+        next_phase("replicate to the recipient's post office");
         if let Some((p, q, _, _, endpoint, addr)) = &indexed {
             while !has(false) {
                 let _ = endpoint.sync_with_relay_checked(*addr, p, &q.public()).await;
@@ -1209,7 +1225,7 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
             f.federate().await;
         }
         assert!(has(false));
-        phase.set("receive the file card");
+        next_phase("receive the file card");
         while f.b.file_progress(file).unwrap().is_none() {
             f.b.drain_from_post_office().await;
             settle_group_files(&f.b, f.group).await;
@@ -1230,8 +1246,9 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
         assert!(f.b.save_file(file, &saved).is_err());
         assert!(!saved.exists());
         f.b.decide_attachment(file, true).unwrap();
-        phase.set("receive and verify the body after consent");
+        next_phase("receive and verify the body after consent");
         while !f.b.file_ready_to_save(file).unwrap() {
+            received.set(f.b.file_progress(file).unwrap().map(|p| (p.done, p.total)));
             if expiry.is_some() {
                 f.b.pull_pending_files().await;
             } else {
@@ -1240,13 +1257,19 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
             settle_group_files(&f.b, f.group).await;
             tokio::task::yield_now().await;
         }
-        phase.set("export the recovered file to disk");
+        next_phase("export the recovered file to disk");
         f.b.save_file(file, &saved)
             .expect("a later approval must recover retained ciphertext without waking the sender");
         assert_eq!(std::fs::read(saved).unwrap(), payload);
     }))
     .await
-    .unwrap_or_else(|_| panic!("offline group file watchdog expired while trying to {}", phase.get()));
+    .unwrap_or_else(|_| {
+        panic!(
+            "offline group file watchdog expired while trying to {}; durable chunks: {:?}",
+            phase.get(),
+            received.get(),
+        )
+    });
 }
 
 #[tokio::test]

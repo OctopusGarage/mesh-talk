@@ -1,7 +1,7 @@
 //! Consent-gated group attachments over the existing recipient-encrypted mailboxes.
 #[cfg(test)]
 use super::file_consent::Decision;
-use super::{Node, ReceiveDecision, delivery_store::FileCard};
+use super::{FileProgress, Node, ReceiveDecision, delivery_store::FileCard};
 use crate::{
     discovery::Announce,
     eventlog::{ConversationId, Event, EventId, EventKind, LogError},
@@ -24,12 +24,37 @@ pub struct GroupAttachmentReceipts {
 
 pub struct GroupAttachmentReceipt {
     device_key: [u8; 32],
+    control_id: EventId,
     pub device_id: String,
     pub decision: ReceiveDecision,
     pub completed: bool,
+    pub progress: Option<FileProgress>,
 }
 
 impl Node {
+    /// A live read of the recipient's durable state for the original sender.
+    /// It carries no completion authority and is never published through a relay.
+    pub(in crate::node) fn direct_group_file_progress(
+        &self,
+        file: ConversationId,
+        manifest: EventId,
+        sender: &PublicIdentity,
+    ) -> Result<Option<FileProgress>, LogError> {
+        let Some((event, row)) = self.group_file_offer(file, manifest, sender)? else {
+            return Ok(None);
+        };
+        if event.author.ed25519_pub() != &sender.ed25519_pub
+            || self.attachment_consent_for_peer(file, manifest, sender)?
+                != ReceiveDecision::Accepted
+        {
+            return Ok(None);
+        }
+        let Some(manifest) = super::files::validated_manifest(&row.plaintext) else {
+            return Ok(None);
+        };
+        self.retained_attachment_progress(&manifest).map(Some)
+    }
+
     fn authored_group_attachment(
         &self,
         file: ConversationId,
@@ -66,6 +91,12 @@ impl Node {
             return Ok(GroupAttachmentReceipts::default());
         };
         let local = self.group_attachment_receipts(file, manifest, after)?;
+        let chunks = self
+            .files
+            .lock()
+            .expect("files lock")
+            .manifest(file)?
+            .map(|manifest| manifest.chunk_count());
         let mut routes = self.roster.lock().expect("roster lock").peers();
         routes.retain(|peer| {
             !peer.post_office
@@ -91,10 +122,12 @@ impl Node {
             .then(|| routes[DEVICES_PER_PAGE - 1].public.ed25519_pub);
         routes.truncate(DEVICES_PER_PAGE);
         let offer = Mutex::new(None);
+        let live = Mutex::new(BTreeMap::new());
         stream::iter(routes)
             .for_each_concurrent(DIRECT_QUERIES, |peer| {
                 let offer = &offer;
                 let current = &current;
+                let live = &live;
                 async move {
                     if !current()
                         || !matches!(
@@ -112,12 +145,31 @@ impl Node {
                     }
                     let _ = tokio::time::timeout(DIRECT_TIMEOUT, async {
                         let mut channel = self.privacy_sync_dial(peer.addr, &peer.public).await?;
-                        let control = super::session::request_signed_file_consent(
+                        let (control, progress) = match super::session::request_group_file_receipt(
                             &mut channel,
                             file,
                             manifest,
                         )
-                        .await?;
+                        .await
+                        {
+                            Ok(reply) => reply,
+                            Err(_) if current() => {
+                                // Older peers close on the appended receipt request.
+                                // Continue reading their signed milestones on a fresh session.
+                                drop(channel);
+                                channel = self.privacy_dial(peer.addr, &peer.public).await?;
+                                (
+                                    super::session::request_signed_file_consent(
+                                        &mut channel,
+                                        file,
+                                        manifest,
+                                    )
+                                    .await?,
+                                    None,
+                                )
+                            }
+                            Err(error) => return Err(error),
+                        };
                         if let Some(control) = control
                             && current()
                         {
@@ -127,6 +179,13 @@ impl Node {
                                 file,
                                 manifest,
                             )?;
+                            if let Some(progress) = progress.filter(|progress| {
+                                Some(progress.total) == chunks && progress.done <= progress.total
+                            }) {
+                                live.lock()
+                                    .expect("receipt samples lock")
+                                    .insert(peer.public.ed25519_pub, (control.id, progress));
+                            }
                         }
                         self.recycle_sync_channel(channel);
                         Ok::<_, super::session::SessionError>(())
@@ -141,6 +200,18 @@ impl Node {
         {
             page.entries.retain(|entry| entry.device_key <= cutoff);
             page.next = Some(cutoff);
+        }
+        let live = live.into_inner().expect("receipt samples lock");
+        if !live.is_empty() && current() {
+            for entry in &mut page.entries {
+                if entry.decision == ReceiveDecision::Accepted
+                    && !entry.completed
+                    && let Some((sampled_control, sample)) = live.get(&entry.device_key)
+                    && entry.control_id == *sampled_control
+                {
+                    entry.progress = Some(*sample);
+                }
+            }
         }
         Ok(page)
     }
@@ -163,13 +234,18 @@ impl Node {
             .received_decisions_page(manifest, after)?;
         let entries = decisions
             .into_iter()
-            .filter(|decision| decision.file == file && decision.sender == sender)
-            .map(|decision| GroupAttachmentReceipt {
-                device_key: decision.recipient.ed25519_pub,
-                device_id: decision.recipient.user_id(),
-                decision: decision.decision,
-                completed: decision.decision == ReceiveDecision::Accepted
-                    && decision.completion.is_some(),
+            .filter(|row| row.decision.file == file && row.decision.sender == sender)
+            .map(|row| {
+                let decision = row.decision;
+                GroupAttachmentReceipt {
+                    control_id: row.event,
+                    device_key: decision.recipient.ed25519_pub,
+                    device_id: decision.recipient.user_id(),
+                    decision: decision.decision,
+                    completed: decision.decision == ReceiveDecision::Accepted
+                        && decision.completion.is_some(),
+                    progress: None,
+                }
             })
             .collect();
         Ok(GroupAttachmentReceipts { entries, next })
@@ -179,6 +255,7 @@ impl Node {
 type UploadKey = (EventId, [u8; 32]);
 const MAX_GROUP_FILE_JOBS: usize = 10_000;
 const MAX_GROUP_CUSTODY_TURN: std::time::Duration = std::time::Duration::from_secs(60);
+const GROUP_FILE_RETRY_MIN: std::time::Duration = std::time::Duration::from_secs(3);
 const MAX_AUTHORIZATION_VIEWS: usize = 4;
 const AUTHORIZATION_REPAIR: std::time::Duration = std::time::Duration::from_secs(300);
 type AuthorizationKey = ([u8; 32], [u8; 32], [u8; 32]);
@@ -368,7 +445,7 @@ impl Node {
                 manifest: event,
                 recipient: recipient.clone(),
                 retry_after: None,
-                retry_delay: std::time::Duration::from_secs(3),
+                retry_delay: GROUP_FILE_RETRY_MIN,
                 demand: None,
                 authorization_stamp: Arc::new(Mutex::new(None)),
             };
@@ -969,7 +1046,7 @@ impl Node {
                 manifest,
                 recipient,
                 retry_after: None,
-                retry_delay: std::time::Duration::from_secs(3),
+                retry_delay: GROUP_FILE_RETRY_MIN,
                 demand,
                 authorization_stamp: Arc::new(Mutex::new(None)),
             };
@@ -1051,7 +1128,7 @@ impl Node {
                     manifest,
                     recipient: recipient.clone(),
                     retry_after: None,
-                    retry_delay: std::time::Duration::from_secs(3),
+                    retry_delay: GROUP_FILE_RETRY_MIN,
                     demand: Some(demand),
                     authorization_stamp: Arc::new(Mutex::new(None)),
                 },
@@ -1190,7 +1267,7 @@ impl Node {
             manifest,
             recipient: recipient.clone(),
             retry_after: None,
-            retry_delay: std::time::Duration::from_secs(3),
+            retry_delay: GROUP_FILE_RETRY_MIN,
             demand: None,
             authorization_stamp: Arc::new(Mutex::new(None)),
         })
@@ -1795,7 +1872,7 @@ impl Node {
                             .filter(|pending| pending.recipient == job.recipient && pending.file == job.file && pending.demand == job.demand) {
                             pending.waiting_dependency = false;
                             pending.retry_after = None;
-                            pending.retry_delay = std::time::Duration::from_secs(3);
+                            pending.retry_delay = GROUP_FILE_RETRY_MIN;
                         }
                         return;
                     }
@@ -1850,12 +1927,14 @@ impl Node {
                 // Race route setup, then let just one alternative publish this
                 // recipient's payload at a time.
                 let payload_slot = tokio::sync::Semaphore::new(1);
+                let acknowledged = std::sync::atomic::AtomicBool::new(false);
                 let held = stream::iter(candidates.into_iter().enumerate())
                     .map(|(index, relay)| {
                         let job = &job;
                         let offer = &offer;
                         let plain = &plain;
                         let payload_slot = &payload_slot;
+                        let acknowledged = &acknowledged;
                         async move {
                             let mut held = false;
                             let _ = tokio::time::timeout_at(
@@ -1952,14 +2031,18 @@ impl Node {
                                                     })
                                         };
                                         loop {
-                                            match tokio::time::timeout(
+                                            let advanced = tokio::time::timeout(
                                                 super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
                                                 self.advance_opaque_mailbox_if(
                                                     &mut channel,
                                                     &mut progress,
                                                     &current,
                                                 ),
-                                            ).await {
+                                            ).await;
+                                            if progress.acknowledged_new_upload() {
+                                                acknowledged.store(true, Ordering::Relaxed);
+                                            }
+                                            match advanced {
                                                 Ok(Ok(true)) => break,
                                                 Ok(Ok(false)) => {}
                                                 _ => return,
@@ -2047,7 +2130,15 @@ impl Node {
                     .filter(|pending| pending.file == job.file && pending.recipient == job.recipient
                         && pending.demand == job.demand)
                 {
-                    pending.retry_after = Some(std::time::Instant::now() + retry_delay);
+                    let delay = if acknowledged.load(Ordering::Relaxed) {
+                        // A bounded transfer turn can end with unfinished work
+                        // after the relay durably accepted new records.
+                        pending.retry_delay = GROUP_FILE_RETRY_MIN;
+                        GROUP_FILE_RETRY_MIN
+                    } else {
+                        retry_delay
+                    };
+                    pending.retry_after = Some(std::time::Instant::now() + delay);
                 }
             }
         });

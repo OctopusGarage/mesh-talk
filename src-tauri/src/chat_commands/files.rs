@@ -166,6 +166,8 @@ pub struct GroupAttachmentReceiptPage {
 struct GroupAttachmentReceipt {
     device_id: String,
     state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<mesh_talk_core::node::FileProgress>,
 }
 
 #[tauri::command]
@@ -219,6 +221,7 @@ pub async fn group_attachment_receipts(
                                     ReceiveDecision::Accepted => "accepted",
                                     ReceiveDecision::Declined => "declined",
                                 },
+                                progress: entry.progress,
                             })
                             .collect(),
                         next_cursor: page.next.map(hex::encode),

@@ -219,6 +219,11 @@ pub(crate) struct IndexedFileConsentStore {
     #[cfg(test)]
     pub(in crate::node) decision_snapshot_reads: std::cell::Cell<usize>,
 }
+pub(in crate::node) struct ReceivedDecision {
+    pub event: EventId,
+    pub decision: Decision,
+}
+
 impl IndexedFileConsentStore {
     fn decode_control(
         &self,
@@ -656,7 +661,7 @@ impl IndexedFileConsentStore {
         &self,
         manifest: EventId,
         after: Option<[u8; 32]>,
-    ) -> Result<(Vec<Decision>, Option<[u8; 32]>), LogError> {
+    ) -> Result<(Vec<ReceivedDecision>, Option<[u8; 32]>), LogError> {
         const PAGE_SIZE: usize = 16;
         self.source.check_barrier()?;
         self.source.profile().database().read(|c| {
@@ -672,7 +677,7 @@ impl IndexedFileConsentStore {
                 after.as_ref().map_or(&[][..], |key| key.as_slice()),
                 (PAGE_SIZE + 1) as i64,
             ])?;
-            let mut decisions = Vec::<Decision>::with_capacity(PAGE_SIZE);
+            let mut decisions = Vec::with_capacity(PAGE_SIZE);
             let mut last_recipient = [0; 32];
             while let Some(row) = rows.next()? {
                 if decisions.len() == PAGE_SIZE {
@@ -685,9 +690,12 @@ impl IndexedFileConsentStore {
                     .try_into()
                     .map_err(|_| invalid("invalid file consent recipient length"))?;
                 let body: Vec<u8> = row.get(1)?;
-                let (_, decision) = self.decode_control(&body, manifest, Some(&recipient))?;
+                let (event, decision) = self.decode_control(&body, manifest, Some(&recipient))?;
                 last_recipient = recipient;
-                decisions.push(decision);
+                decisions.push(ReceivedDecision {
+                    event: event.id,
+                    decision,
+                });
             }
             Ok((decisions, None))
         })
@@ -1845,10 +1853,19 @@ mod tests {
         expected.sort_by_key(|receipt| receipt.recipient.ed25519_pub);
         let manifest = EventId::new([1; 32]);
         let (first, next) = store.received_decisions_page(manifest, None).unwrap();
-        assert!(first == expected[..16]);
+        assert!(
+            first
+                .into_iter()
+                .map(|row| row.decision)
+                .eq(expected[..16].iter().cloned())
+        );
         assert_eq!(next, Some(expected[15].recipient.ed25519_pub));
         let (tail, end) = store.received_decisions_page(manifest, next).unwrap();
-        assert!(tail == expected[16..]);
+        assert!(
+            tail.into_iter()
+                .map(|row| row.decision)
+                .eq(expected[16..].iter().cloned())
+        );
         assert!(end.is_none());
     }
 

@@ -963,16 +963,37 @@ test("group image record discloses member and post-office copies separately from
       };
     };
     const original = scope.__TAURI_INTERNALS__.invoke;
+    let receiptReads = 0;
     scope.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === "channel_custody_statuses")
         return [{ id: "image-record", replicas: 1, post_offices: 1 }];
       if (command === "file_statuses")
         return [{ file_conv: "image-bytes", done: 0, total: 1, ready: false }];
-      if (command === "group_attachment_receipts")
+      if (command === "group_attachment_receipts") {
+        receiptReads++;
         return {
-          entries: [{ device_id: "bob_bbbb2222", state: "accepted" }],
+          entries:
+            receiptReads === 1
+              ? []
+              : [
+                  {
+                    device_id: "bob_bbbb2222",
+                    ...(receiptReads === 2
+                      ? { state: "pending" }
+                      : receiptReads === 3
+                        ? { state: "accepted" }
+                        : {
+                            state: "accepted",
+                            progress: {
+                              done: receiptReads === 4 ? 3 : 6,
+                              total: 8,
+                            },
+                          }),
+                  },
+                ],
           next_cursor: null,
         };
+      }
       if (command === "channel_history")
         return [
           ...((await original(command, args)) as unknown[]),
@@ -1016,9 +1037,20 @@ test("group image record discloses member and post-office copies separately from
     );
     await button.press("Escape");
   }
+  await page.clock.install();
   const receipts = bubble.locator("details");
   await receipts.locator("summary").click();
+  await expect(receipts.getByText("No receipts received yet.")).toBeVisible();
+  await page.clock.fastForward(10_500);
+  await expect(
+    receipts.getByText("Awaiting approval", { exact: true }),
+  ).toBeVisible();
+  await page.clock.fastForward(3_500);
   await expect(receipts.getByText("Accepted", { exact: true })).toBeVisible();
+  await page.clock.fastForward(10_500);
+  await expect(receipts.getByText("38%", { exact: true })).toBeVisible();
+  await page.clock.fastForward(3_500);
+  await expect(receipts.getByText("75%", { exact: true })).toBeVisible();
   await expect(receipts.getByText("Received", { exact: true })).toHaveCount(0);
   expect(
     await page.evaluate(

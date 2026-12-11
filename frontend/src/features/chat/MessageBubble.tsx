@@ -18,7 +18,14 @@ import { createAttachmentDecision } from "./attachments/attachmentDecision";
 import { useConcealed, setConcealed } from "@/store/messageConcealment";
 import { useAuth } from "@/store/auth";
 import { convKey } from "@/store/chat";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Star,
   Link2,
@@ -64,6 +71,7 @@ import { EMOJIS, renderWithMentions } from "@/lib/mentions";
 import { useStickerAsset } from "@/lib/usePack";
 import { usePacks } from "@/store/packs";
 import { startTrackedRead } from "@/lib/readDeadline";
+import { startRecoveryRefresh } from "@/lib/recoveryRefresh";
 import type { GroupAttachmentReceiptPage, ReactionInfo } from "@/lib/types";
 import {
   useChat,
@@ -120,35 +128,75 @@ function GroupAttachmentReceipts({
   fileConv: string;
   manifest: string;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [page, setPage] = useState<GroupAttachmentReceiptPage>();
+  const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
   const retryCursor = useRef<string | null>(null);
+  const visibleCursor = useRef<string | null>(null);
 
-  const load = async (cursor: string | null) => {
-    const lease = captureChatOwnership();
-    const owner = lease.owner;
-    if (!owner || !lease.current() || pending.current) return;
-    pending.current = true;
-    retryCursor.current = cursor;
-    setLoading(true);
-    setFailed(false);
-    const { result, settled } = startTrackedRead(() =>
-      chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor),
-    );
-    try {
-      const receipts = await result;
-      if (lease.current()) setPage(receipts);
-    } catch {
-      if (lease.current()) setFailed(true);
-    } finally {
-      await settled;
-      pending.current = false;
-      if (lease.current()) setLoading(false);
+  const load = useCallback(
+    async (cursor: string | null, background = false) => {
+      const lease = captureChatOwnership();
+      const owner = lease.owner;
+      if (!owner || !lease.current() || pending.current) return;
+      pending.current = true;
+      if (background) {
+        setRefreshing(true);
+      } else {
+        retryCursor.current = cursor;
+        setLoading(true);
+        setFailed(false);
+      }
+      const { result, settled } = startTrackedRead(() =>
+        chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor),
+      );
+      try {
+        const receipts = await result;
+        if (lease.current()) {
+          visibleCursor.current = cursor;
+          setPage(receipts);
+        }
+      } catch {
+        if (!background && lease.current()) setFailed(true);
+      } finally {
+        await settled;
+        pending.current = false;
+        if (lease.current()) {
+          if (background) setRefreshing(false);
+          else setLoading(false);
+        }
+      }
+    },
+    [fileConv, manifest],
+  );
+
+  let refreshInterval: number | undefined;
+  if (open && page && !failed) {
+    if (!page.entries.length) refreshInterval = 10_000;
+    for (const receipt of page.entries) {
+      if (
+        receipt.state === "pending" ||
+        (receipt.state === "accepted" && receipt.progress)
+      ) {
+        refreshInterval = 3_000;
+        break;
+      }
+      if (receipt.state === "accepted") {
+        refreshInterval = 10_000;
+      }
     }
-  };
+  }
+  useEffect(() => {
+    if (!refreshInterval) return;
+    return startRecoveryRefresh(() => void load(visibleCursor.current, true), {
+      background: false,
+      intervalMs: () => refreshInterval,
+    });
+  }, [load, refreshInterval]);
 
   const labels = {
     pending: "files.receiptPending",
@@ -161,6 +209,7 @@ function GroupAttachmentReceipts({
     <details
       className="mt-1 w-fit max-w-full break-words px-1 text-xs text-muted-foreground"
       onToggle={(event) => {
+        setOpen(event.currentTarget.open);
         if (event.currentTarget.open) void load(null);
       }}
     >
@@ -200,6 +249,15 @@ function GroupAttachmentReceipts({
                         : shortId(receipt.device_id, 12)}
                     </span>
                     <span className="shrink-0">{t(labels[receipt.state])}</span>
+                    {receipt.progress && receipt.progress.total > 0 && (
+                      <span className="shrink-0 tabular-nums">
+                        {new Intl.NumberFormat(i18n.language, {
+                          style: "percent",
+                        }).format(
+                          receipt.progress.done / receipt.progress.total,
+                        )}
+                      </span>
+                    )}
                   </li>
                 );
               })}
@@ -211,7 +269,7 @@ function GroupAttachmentReceipts({
             <button
               type="button"
               className="underline"
-              disabled={loading}
+              disabled={loading || refreshing}
               onClick={() => void load(page.next_cursor)}
             >
               {t("files.groupReceiptsNext")}

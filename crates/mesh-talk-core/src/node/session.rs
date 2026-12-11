@@ -361,10 +361,6 @@ fn decode(bytes: &[u8]) -> Result<SyncWire, SessionError> {
 const ATTACHMENT_WIRE_BASE: u32 = 32;
 
 #[derive(Serialize, Deserialize)]
-#[expect(
-    clippy::enum_variant_names,
-    reason = "Names identify the existing signed-chunk compatibility profile"
-)]
 enum AttachmentWire {
     SignedChunkRequest {
         file: ConversationId,
@@ -387,6 +383,16 @@ enum AttachmentWire {
         start: u32,
         availability: Option<Vec<bool>>,
     },
+    GroupFileReceiptRequest {
+        file: ConversationId,
+        manifest: EventId,
+    },
+    GroupFileReceiptResponse {
+        file: ConversationId,
+        manifest: EventId,
+        control: Option<crate::eventlog::Event>,
+        progress: Option<super::FileProgress>,
+    },
 }
 
 fn encode_attachment(wire: &AttachmentWire) -> Result<Vec<u8>, SessionError> {
@@ -402,7 +408,7 @@ fn encode_attachment(wire: &AttachmentWire) -> Result<Vec<u8>, SessionError> {
 fn attachment_variant(bytes: &[u8]) -> Option<u32> {
     let tag = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
     tag.checked_sub(ATTACHMENT_WIRE_BASE)
-        .filter(|variant| *variant < 4)
+        .filter(|variant| *variant < 6)
 }
 
 fn decode_attachment(bytes: &[u8]) -> Result<AttachmentWire, SessionError> {
@@ -606,6 +612,30 @@ where
             manifest: got_manifest,
             control,
         } if file == got_file && manifest == got_manifest => Ok(control),
+        _ => Err(SessionError::UnexpectedMessage),
+    }
+}
+
+pub(super) async fn request_group_file_receipt<IO>(
+    channel: &mut SecureChannel<IO>,
+    file: ConversationId,
+    manifest: EventId,
+) -> Result<(Option<crate::eventlog::Event>, Option<super::FileProgress>), SessionError>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+{
+    channel
+        .send(&encode_attachment(
+            &AttachmentWire::GroupFileReceiptRequest { file, manifest },
+        )?)
+        .await?;
+    match decode_attachment(&channel.recv().await?)? {
+        AttachmentWire::GroupFileReceiptResponse {
+            file: actual_file,
+            manifest: actual_manifest,
+            control,
+            progress,
+        } if file == actual_file && manifest == actual_manifest => Ok((control, progress)),
         _ => Err(SessionError::UnexpectedMessage),
     }
 }
@@ -997,6 +1027,25 @@ async fn serve_wire_backend<B: SessionBackend>(
     }
     backend.bind_session_peer(channel.peer_identity());
     match decode_attachment(bytes)? {
+        AttachmentWire::GroupFileReceiptRequest { file, manifest } => {
+            let control = backend.signed_file_consent(&file, &manifest)?;
+            let progress = if control.is_some() {
+                backend.group_file_progress(&file, &manifest)?
+            } else {
+                None
+            };
+            channel
+                .send(&encode_attachment(
+                    &AttachmentWire::GroupFileReceiptResponse {
+                        file,
+                        manifest,
+                        control,
+                        progress,
+                    },
+                )?)
+                .await?;
+            Ok(Served::Handled(file))
+        }
         AttachmentWire::SignedChunkAvailabilityRequest {
             file,
             author,
@@ -1098,6 +1147,27 @@ mod tests {
         ));
         frame.push(0);
         assert!(decode_attachment(&frame).is_err());
+
+        let manifest = EventId::new([9; 32]);
+        let request =
+            encode_attachment(&AttachmentWire::GroupFileReceiptRequest { file, manifest }).unwrap();
+        assert_eq!(&request[..4], &36_u32.to_le_bytes());
+        assert!(decode(&request).is_err());
+        let response = encode_attachment(&AttachmentWire::GroupFileReceiptResponse {
+            file,
+            manifest,
+            control: None,
+            progress: Some(super::super::FileProgress { done: 4, total: 9 }),
+        })
+        .unwrap();
+        assert_eq!(&response[..4], &37_u32.to_le_bytes());
+        assert!(matches!(
+            decode_attachment(&response).unwrap(),
+            AttachmentWire::GroupFileReceiptResponse {
+                progress: Some(super::super::FileProgress { done: 4, total: 9 }),
+                ..
+            }
+        ));
     }
 
     #[derive(Clone, Copy)]

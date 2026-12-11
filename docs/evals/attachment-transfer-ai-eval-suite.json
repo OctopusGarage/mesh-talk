@@ -33,11 +33,16 @@
         "crates/mesh-talk-core/src/node/session/raw_file/deadline_tests.rs",
         "docs/attachment-transfer.md",
         "crates/mesh-talk-core/src/file/verified_ranges.rs",
+        "crates/mesh-talk-core/src/file/manifest.rs",
+        "crates/mesh-talk-core/src/file/mod.rs",
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/transport/plain_file.rs",
+        "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/tests/raw_file_transfer.rs"
       ],
       "min_score": 0.85,
-      "scenario": "A large attachment is interrupted during a one-lane or parallel receive and resumes after a disconnect or restart. Check durable progress and duplicate work.",
+      "scenario": "A large attachment is interrupted during a one-lane or parallel receive and resumes after a disconnect or restart. Check durable progress and duplicate work. Score the supplied code and assertions. Treat executed platform and performance evidence as a separate acceptance gate.",
       "rubric": [
         "Locate the file/manifest/range binding, checked offsets and proof handling before a range becomes durable.",
         "Trace lane/turn limits, attempted range ownership, progress checkpoints and interruption recovery. Identify when replay of an unfinished range is legitimate.",
@@ -55,17 +60,17 @@
         "docs/attachment-transfer.md",
         "crates/mesh-talk-core/src/node/serving.rs",
         "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
+        "crates/mesh-talk-core/src/node/raw_receive_store.rs",
         "crates/mesh-talk-protocol/src/legacy_round.rs",
-        "crates/mesh-talk-core/src/node/privacy_sync.rs",
-        "crates/mesh-talk-core/src/node/raw_receive_store.rs"
+        "crates/mesh-talk-core/src/node/privacy_sync.rs"
       ],
       "min_score": 0.85,
       "scenario": "Compare reachable group members, offline members, and a LAN with no post office. The sender checks receipt pages for both modes while a member completes or declines.",
       "rubric": [
         "Shared exact-offer authentication and current membership govern direct control requests and signed replies in both modes. Receipt acceptance is bound to the reporting device and exact attachment.",
         "Consent, relay custody, and durable recipient completion are distinct. A no-relay group transfer can query a reachable recipient directly, with a loopback regression asserting completed receipts.",
-        "Device pages and concurrent direct probes are bounded. A timeout or unavailable peer does not fabricate a receipt. Sender-visible progress is limited to proven milestones.",
-        "Documentation distinguishes independent receiver pull from global gossip or swarm-wide fragment assignment. Point out any documented behavior whose implementing owner is absent from this case."
+        "Device pages and concurrent direct probes are bounded. A timeout or unavailable peer does not fabricate signed consent or durable completion. Evaluate those retained signed milestones, with live chunk sampling covered by its separate wire-contract case.",
+        "Describe how PlainTcp groups diversify the preferred first page and share verified ranges without a coordinator. Compare encrypted author and replica lanes, including their causal ordering limit. Point out any claimed behavior whose owner is absent."
       ]
     },
     {
@@ -148,6 +153,29 @@
         "Identify the concrete assertions for direct and relay transfer, no-relay fallback, verified saved bytes, and recipient acknowledgments.",
         "Cleanly distinguish a scenario present in source from a scenario executed on the current candidate. Identify missing native and cross-machine evidence rather than inferring it.",
         "Preserve documented limits for per-device intermediate progress, group assignment, disk and memory cost, and performance as size/network/load changes. Flag any contradiction with the supplied tests or guides."
+      ]
+    },
+    {
+      "id": "MT-ATTACH-007",
+      "name": "live recipient progress wire authority",
+      "subject_file": "crates/mesh-talk-core/src/node/session.rs",
+      "context_files": [
+        "crates/mesh-talk-core/src/node/session/backend.rs",
+        "crates/mesh-talk-core/src/eventlog/sync/network.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync/network.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery.rs",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/attachment_consent.rs",
+        "crates/mesh-talk-core/src/node/file_consent_store/indexed.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "An originating group sender asks a compatible, older, or newly unauthorized destination for attachment progress. Trace the direct request through the authenticated session, the live guarded-store responder, and the sender receipt page.",
+      "rubric": [
+        "The live request appends wire tags without reinterpreting existing frames and binds the response to the requested file and manifest. Older-peer rejection preserves the signed consent fallback.",
+        "The responder is bound to the authenticated device and checks current group authority, original author, exact offer and acceptance before reading durable progress.",
+        "The sender associates a size-qualified transient response with the exact retained signed control. A declined, unreachable, or foreign device cannot supply a completed receipt through a progress sample."
       ]
     }
   ]

@@ -2577,6 +2577,14 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     ) -> Result<Option<Event>, LogError> {
         SyncStore::signed_file_consent(self, file, manifest)
     }
+    fn group_file_progress(
+        &self,
+        file: &ConversationId,
+        manifest: &EventId,
+    ) -> Result<Option<super::super::FileProgress>, LogError> {
+        self.node
+            .direct_group_file_progress(*file, *manifest, &self.peer)
+    }
     fn file_message_identity(
         &self,
         file: &ConversationId,
