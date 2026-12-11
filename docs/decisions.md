@@ -693,7 +693,9 @@ success and cancels alternative exchanges. Deadline ownership stays with the
 bounded payload exchanges. PlainTcp starts with the first usable source and
 lets additional handshakes join existing work. Both payload paths adapt batch
 counts within the current wire ceilings, with signed recovery advancing fast
-cursors only from a qualified original-author prefix.
+cursors only from a qualified original-author prefix. Sources prioritize early
+unclaimed chunks so the receiver can commit consecutive signed records in one
+transaction. Sparse replicas still contribute whichever missing chunks they hold.
 
 The receiver keeps one mapping per active lane, covering at most 4 MiB
 plus one chunk at a window boundary. Linux also holds one pipe per lane.

@@ -100,8 +100,9 @@ desktop runtime drives file jobs independently.
 up to eight individually framed chunks and a shared durable write. The sender
 uses legacy reconciliation if the peer or attachment cannot use those pages.
 Direct recovery rotates up to three eligible candidates and runs at most two
-concurrently. With multiple sources, prefer interleaved sequence
-slots, then fill the window from other unclaimed indices the peer advertises.
+concurrently. Sources claim the earliest missing indices they advertise.
+Shared claims prevent duplicate requests and keep adjacent records together
+for a durable write when a source has a contiguous run.
 One source can pipeline 32 frames. Multiple sources start at four each and
 adapt within the 32-index availability ceiling. Each connection can advance four
 windows per turn. Resume uses a qualified original-author prefix or bounded
@@ -127,7 +128,9 @@ The receiver leases disjoint digest pages and requests only missing ranges the
 source advertises. Requests adapt to the
 observed receive, verification and checkpoint time with an approximately one-second
 target. Each adjustment can halve or double the batch size, within the 256-chunk
-ceiling. The signed chunk layout stays fixed. Each lane
+ceiling. The signed chunk layout stays fixed. Receivers validate its chunk size
+against the protocol's file-size rule. Changing that rule for existing offers
+would break compatibility, so runtime tuning adjusts request batches. Each lane
 writes its ranges at their final offsets in the same part file, verifies each
 digest and syncs the data and proof before advancing the shared bitmap. A failed
 lane releases unfinished work for another eligible source. One owner checks the

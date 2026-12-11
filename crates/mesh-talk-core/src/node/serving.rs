@@ -2245,15 +2245,15 @@ impl Node {
             let source_count = candidates.len() as u32;
             let round = ChunkRound::default();
             let round = &round;
-            let mut pulls = stream::iter(candidates.into_iter().enumerate())
-                .map(|(source, peer)| {
+            let mut pulls = stream::iter(candidates)
+                .map(|peer| {
                     tokio::time::timeout(
                         super::delivery_runtime::FILE_EXCHANGE_TIMEOUT,
                         self.pull_encrypted_attachment_source(
                             peer,
                             fc,
                             signed_author,
-                            (source as u32, source_count, round),
+                            (source_count, round),
                             range_required,
                         ),
                     )
@@ -2302,10 +2302,10 @@ impl Node {
         peer: PeerRecord,
         fc: ConversationId,
         signed_author: Option<Author>,
-        lane: (u32, u32, &ChunkRound),
+        lane: (u32, &ChunkRound),
         range_required: bool,
     ) {
-        let (_, source_count, _) = lane;
+        let (source_count, _) = lane;
         let Ok(mut channel) = self.privacy_sync_dial(peer.addr, &peer.public).await else {
             return;
         };
@@ -2467,12 +2467,12 @@ impl Node {
         store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
         file: ConversationId,
         author: Option<Author>,
-        lane: (u32, u32, &ChunkRound),
+        lane: (u32, &ChunkRound),
     ) -> Result<bool, SessionError> {
         let Some(author) = author else {
             return Ok(false);
         };
-        let (source, sources, round) = lane;
+        let (sources, round) = lane;
         let max_window = SIGNED_PULL_AVAILABILITY_LIMIT / sources;
         let mut window = if sources == 1 {
             max_window
@@ -2501,7 +2501,7 @@ impl Node {
                     store,
                     file,
                     author,
-                    (base, source, sources, round),
+                    (base, sources, round),
                     window,
                 )
                 .await?
@@ -2526,7 +2526,7 @@ impl Node {
         store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
         file: ConversationId,
         author: Author,
-        lane: (u32, u32, u32, &ChunkRound),
+        lane: (u32, u32, &ChunkRound),
         window: u32,
     ) -> Result<bool, SessionError> {
         let Some(progress) = self
@@ -2538,7 +2538,7 @@ impl Node {
         if progress.done >= progress.total {
             return Ok(false);
         }
-        let (base, source, source_count, round) = lane;
+        let (base, source_count, round) = lane;
         let claims = &round.claims;
         let count = progress
             .total
@@ -2553,10 +2553,10 @@ impl Node {
         else {
             return Ok(false);
         };
-        let preferred = (source..count).step_by(source_count as usize);
-        let alternatives = (0..count).filter(|offset| offset % source_count != source);
         let mut requested = Vec::with_capacity(window as usize);
-        for offset in preferred.chain(alternatives) {
+        // Prefer the earliest available run so its signed records can share
+        // a durable write. The round still gives each chunk a single owner.
+        for offset in 0..count {
             if requested.len() == window as usize {
                 break;
             }
@@ -2597,7 +2597,7 @@ impl Node {
             }
             requested.push(claim);
         }
-        // A bounded stripe uses the existing per-chunk frames but sends the
+        // A bounded window uses the existing per-chunk frames but sends the
         // requests together, so a large transfer does not pay an RTT per chunk.
         for claim in &requested {
             super::session::send_signed_chunk_request(channel, file, author, claim.key.1).await?;
@@ -4943,7 +4943,7 @@ mod file_recovery_tests {
                 &store,
                 file,
                 author,
-                (1, 0, 1, &ChunkRound::default()),
+                (1, 1, &ChunkRound::default()),
                 crate::eventlog::repository::STAGING_BATCH as u32,
             )
             .await
@@ -4972,7 +4972,7 @@ mod file_recovery_tests {
                 &store,
                 file,
                 author,
-                (1, 0, 1, &ChunkRound::default()),
+                (1, 2, &ChunkRound::default()),
                 crate::eventlog::repository::STAGING_BATCH as u32,
             )
             .await
@@ -4986,7 +4986,7 @@ mod file_recovery_tests {
                 &store,
                 file,
                 Some(author),
-                (0, 1, &ChunkRound::default()),
+                (1, &ChunkRound::default()),
             )
             .await
             .unwrap()
