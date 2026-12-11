@@ -570,9 +570,8 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   );
   expect(document.activeElement).toBe(host.querySelector("textarea"));
   await activate("composer-more-tools");
-  await activate("composer-screenshot");
+  // screenshot-now is now a direct button in the expanded strip (no panel toggle)
   expect(button("screenshot-now")).not.toBeNull();
-  await activate("composer-screenshot");
   await activate("composer-emoji");
   await key("composer-emoji-tab", "Shift");
   await key("composer-emoji-tab", "ArrowLeft");
@@ -587,10 +586,6 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   await activate("composer-emoji");
   await activate("composer-more-tools");
   await activate("composer-more-tools", 1);
-  await activate("composer-screenshot", 1);
-  expect(button("composer-screenshot").getAttribute("aria-expanded")).toBe(
-    "true",
-  );
   await activate("composer-emoji", 1);
   expect(button("composer-emoji").getAttribute("aria-expanded")).toBe("true");
 });
