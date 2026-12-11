@@ -28,6 +28,9 @@ export const versions = Object.freeze({ nextest: "0.9.150", llvmCov: "0.9.1" });
 export const windowsPartitions = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
 export const macosRemainingPartitions = Object.freeze([1, 2, 3, 4]);
 export const linuxWorkspacePartitions = Object.freeze([1, 2]);
+const macArchiveTimingsEnabled = () =>
+  process.env.MESH_ARCHIVE_TIMINGS === undefined ||
+  process.env.MESH_ARCHIVE_TIMINGS === "1";
 export function archiveProfile(name = "windows") {
   assert.ok(
     ["windows", "macos-remaining", "linux-workspace"].includes(name),
@@ -773,7 +776,9 @@ export async function produce(
     archiveConfigArgs = [];
   const selectedBinaries = await list([
     ...profile.buildArgs,
-    ...(profile.name === "macos-remaining" ? ["--timings"] : []),
+    ...(profile.name === "macos-remaining" && macArchiveTimingsEnabled()
+      ? ["--timings"]
+      : []),
     "--list-type",
     "binaries-only",
   ]);

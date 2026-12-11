@@ -731,9 +731,6 @@ jobs:
           NEXTEST_TEST_THREADS: 4
         run: |
           bash ../scripts/ci/workspace-coverage.sh macos-host
-          # The independent archive lane owns every remaining default target.
-          # Stable Rust doctests retain their original separate check.
-          cargo test --workspace --doc
 
       - name: Verify native notification submission without prompting
         id: notification_control
@@ -812,6 +809,9 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '2'
           CARGO_INCREMENTAL: '0'
+          # Cargo timings are expensive on hosted macOS. Keep full timing
+          # evidence on main; avoid paying that cost on every PR candidate.
+          MESH_ARCHIVE_TIMINGS: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
         shell: bash
         run: |
           set -o pipefail

@@ -752,7 +752,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.doesNotMatch(linux, /matrix:|needs:.*macos/u);
   assert.match(native, /runs-on: macos-latest/u);
   assert.match(native, /needs\.scope\.outputs\.full == 'true'/u);
-  for (const command of ["cargo build --workspace --locked", "cargo test --workspace --doc", "npm ci --prefix frontend", "npm run build"]) assert.ok(native.includes(command), command);
+  for (const command of ["cargo build --workspace --locked", "npm ci --prefix frontend", "npm run build"]) assert.ok(native.includes(command), command);
+  assert.doesNotMatch(native, /cargo test --workspace --doc/u);
   for (const excluded of ["cargo clippy --workspace --all-targets -- -D warnings", "npm run check:build-syntax"]) assert.ok(!native.includes(excluded), excluded);
   assert.match(native, /workspace-coverage\.sh macos-host\n/u);
   assert.doesNotMatch(native, /workspace-coverage\.sh macos\n/u);
@@ -961,7 +962,11 @@ test("native workspace jobs retain their own builds, doctests and platform cover
       assert.match(build, /steps\.scope\.outputs\.full == 'true'/u);
       assert.ok(block.indexOf("name: Build frontend") < block.indexOf("name: Build workspace"));
     }
-    assert.deepEqual([...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map(match=>match[1].trim()),[id==="checks"?undefined:"--doc"].filter(Boolean),"native doctests must remain without a duplicate default execution");
+    assert.deepEqual(
+      [...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map((match) => match[1].trim()),
+      [],
+      "native jobs must avoid duplicate standalone cargo test execution",
+    );
   }
   for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"],["Workspace doctests (Linux)","cargo test --workspace --doc --locked"]]) {
     const boundary=step(staticQuality,name);assert.ok(boundary.includes(command));
