@@ -33,7 +33,7 @@ function fixture(profile) {
   ] : [
     job("macOS remaining archive", "Produce sealed remaining workspace archive"),
     ...macShards.map((shard) =>
-      job(`macOS remaining tests (${shard}/${macShards.length})`, "Execute validated four-worker partition"),
+      job(`macOS remaining tests (${shard}/${macShards.length})`, "Execute validated macOS partition"),
     ),
     job("checks (macos-latest)", "Collect exact execution union for the verified producer"),
   ];
