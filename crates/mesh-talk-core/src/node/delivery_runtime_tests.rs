@@ -7409,7 +7409,16 @@ async fn assert_relay_file_fallback(with_direct_prefix: bool) {
     // This asserts eventual exact custody, not a five-second latency contract.
     // Windows can spend two seconds rejecting each closed loopback endpoint.
     let custody = tokio::time::timeout(super::route_timing::MAX_AUTHENTICATION_DEADLINE, async {
-        while !relay.lock().unwrap().has(&outer_final) {
+        loop {
+            let has_body = relay.lock().unwrap().has(&outer_final);
+            if has_body
+                && a.attachment_card_status(file)
+                    .unwrap()
+                    .unwrap()
+                    .custody_confirmed
+            {
+                break;
+            }
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })

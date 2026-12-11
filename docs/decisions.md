@@ -661,6 +661,11 @@ The manifest binds the transfer mode:
   path. Older peers cannot decode this mode. The sender never attempts
   plaintext for an encrypted or legacy Raw manifest.
 
+Sender-side group attachment receipts reuse signed consent across both payload
+modes. An explicit page read can refresh reachable devices directly, so LAN
+receipts do not depend on a post office or periodic polling. See
+[attachment receipt evidence](attachment-transfer.md#push-pull-and-destination-selection).
+
 PlainTcp uses the existing authenticated TCP connection. A matching, approved
 manifest determines each exact range length. Linux and macOS send ranges
 from a profile-owned source snapshot using `sendfile`. Windows uses overlapped

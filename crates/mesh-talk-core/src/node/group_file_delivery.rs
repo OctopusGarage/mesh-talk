@@ -16,6 +16,166 @@ use std::{
 #[cfg(test)]
 thread_local! { static AUTHORIZATION_PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
+#[derive(Default)]
+pub struct GroupAttachmentReceipts {
+    pub entries: Vec<GroupAttachmentReceipt>,
+    pub next: Option<[u8; 32]>,
+}
+
+pub struct GroupAttachmentReceipt {
+    device_key: [u8; 32],
+    pub device_id: String,
+    pub decision: ReceiveDecision,
+    pub completed: bool,
+}
+
+impl Node {
+    fn authored_group_attachment(
+        &self,
+        file: ConversationId,
+        manifest: EventId,
+    ) -> Result<Option<ConversationId>, LogError> {
+        let parent = self
+            .files
+            .lock()
+            .expect("files lock")
+            .authored_offer_parent(file, manifest, &self.identity.public().ed25519_pub)?;
+        let Some(parent) = parent else {
+            return Ok(None);
+        };
+        Ok(self
+            .channel_checkpoints
+            .has_local_channel_checkpoint(parent)?
+            .then_some(parent))
+    }
+
+    /// Refresh a bounded device page using the existing encrypted consent request.
+    /// A missing response preserves the last retained signed control.
+    pub async fn refresh_group_attachment_receipts(
+        &self,
+        file: ConversationId,
+        manifest: EventId,
+        after: Option<[u8; 32]>,
+        current: impl Fn() -> bool,
+    ) -> Result<GroupAttachmentReceipts, LogError> {
+        use futures_util::{StreamExt, stream};
+        const DEVICES_PER_PAGE: usize = 16;
+        const DIRECT_QUERIES: usize = 4;
+        const DIRECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+        let Some(parent) = self.authored_group_attachment(file, manifest)? else {
+            return Ok(GroupAttachmentReceipts::default());
+        };
+        let local = self.group_attachment_receipts(file, manifest, after)?;
+        let mut routes = self.roster.lock().expect("roster lock").peers();
+        routes.retain(|peer| {
+            !peer.post_office
+                && after.is_none_or(|key| peer.public.ed25519_pub > key)
+                && local.next.is_none_or(|key| peer.public.ed25519_pub <= key)
+                && !local
+                    .entries
+                    .iter()
+                    .any(|entry| entry.completed && entry.device_key == peer.public.ed25519_pub)
+        });
+        {
+            let channels = self.channels.lock().expect("channels lock");
+            let Some(channel) = channels.state(&parent) else {
+                return Ok(local);
+            };
+            routes.retain(|peer| {
+                channel.members().contains(&peer.public)
+                    && channel.is_accepted_member(&peer.public.user_id())
+            });
+        }
+        routes.sort_unstable_by_key(|peer| peer.public.ed25519_pub);
+        let more_routes = (routes.len() > DEVICES_PER_PAGE)
+            .then(|| routes[DEVICES_PER_PAGE - 1].public.ed25519_pub);
+        routes.truncate(DEVICES_PER_PAGE);
+        let offer = Mutex::new(None);
+        stream::iter(routes)
+            .for_each_concurrent(DIRECT_QUERIES, |peer| {
+                let offer = &offer;
+                let current = &current;
+                async move {
+                    if !current()
+                        || !matches!(
+                            self.group_file_offer_with_attempt(
+                                file,
+                                manifest,
+                                &peer.public,
+                                Some(offer),
+                                false
+                            ),
+                            Ok(Some(_))
+                        )
+                    {
+                        return;
+                    }
+                    let _ = tokio::time::timeout(DIRECT_TIMEOUT, async {
+                        let mut channel = self.privacy_sync_dial(peer.addr, &peer.public).await?;
+                        let control = super::session::request_signed_file_consent(
+                            &mut channel,
+                            file,
+                            manifest,
+                        )
+                        .await?;
+                        if let Some(control) = control
+                            && current()
+                        {
+                            self.accept_exact_group_file_consent(
+                                &control,
+                                &peer.public,
+                                file,
+                                manifest,
+                            )?;
+                        }
+                        self.recycle_sync_channel(channel);
+                        Ok::<_, super::session::SessionError>(())
+                    })
+                    .await;
+                }
+            })
+            .await;
+        let mut page = self.group_attachment_receipts(file, manifest, after)?;
+        if let Some(cutoff) = more_routes
+            && page.next.is_none_or(|next| cutoff < next)
+        {
+            page.entries.retain(|entry| entry.device_key <= cutoff);
+            page.next = Some(cutoff);
+        }
+        Ok(page)
+    }
+
+    /// Read local signed milestones for the exact group card authored by this device.
+    pub fn group_attachment_receipts(
+        &self,
+        file: ConversationId,
+        manifest: EventId,
+        after: Option<[u8; 32]>,
+    ) -> Result<GroupAttachmentReceipts, LogError> {
+        let sender = self.identity.public();
+        if self.authored_group_attachment(file, manifest)?.is_none() {
+            return Ok(GroupAttachmentReceipts::default());
+        }
+        let (decisions, next) = self
+            .file_consent
+            .lock()
+            .expect("file consent lock")
+            .received_decisions_page(manifest, after)?;
+        let entries = decisions
+            .into_iter()
+            .filter(|decision| decision.file == file && decision.sender == sender)
+            .map(|decision| GroupAttachmentReceipt {
+                device_key: decision.recipient.ed25519_pub,
+                device_id: decision.recipient.user_id(),
+                decision: decision.decision,
+                completed: decision.decision == ReceiveDecision::Accepted
+                    && decision.completion.is_some(),
+            })
+            .collect();
+        Ok(GroupAttachmentReceipts { entries, next })
+    }
+}
+
 type UploadKey = (EventId, [u8; 32]);
 const MAX_GROUP_FILE_JOBS: usize = 10_000;
 const MAX_GROUP_CUSTODY_TURN: std::time::Duration = std::time::Duration::from_secs(60);
@@ -783,7 +943,7 @@ impl Node {
                 .files
                 .lock()
                 .expect("files lock")
-                .group_custody_settled(file, manifest, &recipient, demand)?
+                .attachment_custody_settled(file, manifest, &recipient, demand)?
             {
                 continue;
             }
@@ -928,6 +1088,16 @@ impl Node {
         } else {
             false
         }
+    }
+
+    pub(super) fn group_custody_pending(&self, manifest: EventId) -> bool {
+        self.group_file_delivery
+            .jobs
+            .lock()
+            .expect("group file jobs lock")
+            .range((manifest, [0; 32])..=(manifest, [u8::MAX; 32]))
+            .next()
+            .is_some()
     }
 
     pub(super) fn group_file_work_pending(&self) -> bool {
@@ -1583,7 +1753,7 @@ impl Node {
                 }
                 let job = GroupFileUpload { demand, ..job };
                 let settled = self.files.lock().expect("files lock")
-                    .group_custody_settled(job.file, job.manifest, &job.recipient, demand);
+                    .attachment_custody_settled(job.file, job.manifest, &job.recipient, demand);
                 match settled {
                     Ok(true) => { self.retire_group_file_dispatch(&key, &job); return; }
                     Ok(false) => {}
@@ -1861,9 +2031,13 @@ impl Node {
                     #[cfg(test)]
                     self.trace_account_client(&job.recipient, || "group_file_dispatch_before_settle".into());
                     let settled = self.files.lock().expect("files lock")
-                        .settle_group_custody(job.file, job.manifest, &job.recipient, demand);
+                        .settle_attachment_custody(job.file, job.manifest, &job.recipient, demand);
                     match settled {
-                        Ok(true) => { self.retire_group_file_dispatch(&key, &job); return; }
+                        Ok(true) => {
+                            self.retire_group_file_dispatch(&key, &job);
+                            self.note_file_progress_change();
+                            return;
+                        }
                         Ok(false) => {}
                         Err(error) => log::warn!("Group file dispatch settlement deferred: {error}"),
                     }
@@ -1922,6 +2096,13 @@ impl Node {
             Frame::Held => Ok(current()),
             Frame::Admitted => {
                 raw_file::send_from_replica(channel, manifest, &body, &index, current).await
+            }
+            Frame::Unavailable => {
+                self.record_attachment_relay_notice(
+                    job.file,
+                    super::AttachmentRelayNotice::PlainCustodyUnavailable,
+                );
+                Ok(false)
             }
             _ => Ok(false),
         }

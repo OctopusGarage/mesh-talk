@@ -308,6 +308,8 @@ pub enum SessionError {
     NoProgress,
     /// Local process RAM admission/allocation failed; retry on a fresh channel.
     ResourceUnavailable,
+    /// A peer answered mailbox negotiation without advertising short custody.
+    ShortCustodyUnsupported,
 }
 
 impl std::fmt::Display for SessionError {
@@ -318,6 +320,9 @@ impl std::fmt::Display for SessionError {
             SessionError::Serialization(m) => write!(f, "sync serialization error: {m}"),
             SessionError::UnexpectedMessage => write!(f, "unexpected sync message"),
             SessionError::ResourceUnavailable => write!(f, "local sync resources unavailable"),
+            SessionError::ShortCustodyUnsupported => {
+                write!(f, "post office does not support short attachment custody")
+            }
             SessionError::NoProgress => write!(f, "sync made no progress"),
         }
     }

@@ -86,6 +86,19 @@ and source judgments do not prove native OS menu interaction or focus behavior.
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
 
+## Attachment transfer
+
+The [attachment transfer suite](attachment-transfer-ai-eval-suite.json) reviews
+payload modes, native copy boundaries, checkpoints and recovery, signed device
+receipts, short post-office custody, and desktop controls. Use the
+[attachment transfer guide](../attachment-transfer.md) to select the matching
+runtime checks. Model findings supplement the loopback, browser and desktop
+evidence.
+
+```bash
+AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/attachment-transfer-ai-eval-suite.json --report target/ai-eval/attachment-transfer-report.json
+```
+
 ## Group reception
 
 The [group reception suite](group-reception-ai-eval-suite.json) reviews causal

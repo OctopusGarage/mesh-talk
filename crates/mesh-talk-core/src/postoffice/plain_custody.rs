@@ -220,10 +220,9 @@ impl PlainCustody {
         )?.query_row(params![grant.revoker.as_slice(), grant.file.as_slice(), now], |row| row.get(0))?)
     }
 
-    fn withdraw(&self, notice: &Withdrawal, now: u64) -> Result<(), LogError> {
+    fn withdraw(&self, notice: &Withdrawal) -> Result<(), LogError> {
         let expires =
             i64::try_from(notice.expires_at_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
-        let now = i64::try_from(now).map_err(|_| LogError::RelayMailboxUnavailable)?;
         self.profile.database().transaction(|connection| {
             let last_grant: Option<i64> = connection.prepare_cached(
                 "SELECT max(g.expiry) FROM relay_plain_custody_revokers r JOIN relay_plain_custody g ON r.grant_id=g.id WHERE r.account=?1 AND r.file=?2",
@@ -236,9 +235,11 @@ impl PlainCustody {
             if updated == 0 {
                 return Err(LogError::RelayCapacityUnavailable);
             }
+            // Explicitly revoked grants are immediately eligible for the existing
+            // reclaimer. Natural expirations retain the daily sweep cutoff.
             connection.execute(
-                "UPDATE relay_plain_custody SET expiry=?3 WHERE id IN (SELECT grant_id FROM relay_plain_custody_revokers WHERE account=?1 AND file=?2) AND expiry>?3",
-                params![notice.account.as_slice(), notice.file.as_slice(), now],
+                "UPDATE relay_plain_custody SET expiry=0 WHERE id IN (SELECT grant_id FROM relay_plain_custody_revokers WHERE account=?1 AND file=?2) AND expiry>0",
+                params![notice.account.as_slice(), notice.file.as_slice()],
             )?;
             Ok(())
         })?;
@@ -461,7 +462,7 @@ pub(super) async fn serve(
         if !notice.verify(now, MAX_AGE_MS) {
             return send(channel, &Frame::Unavailable).await;
         }
-        custody.withdraw(notice, now)?;
+        custody.withdraw(notice)?;
         office.state.notify_plain_custody_work();
         return send(channel, &Frame::Withdrawn).await;
     }
@@ -727,7 +728,7 @@ mod tests {
         let active = custody.claim(&distinct, false).unwrap();
         let unrelated = crate::identity::account::Account::generate();
         let wrong_authority = Withdrawal::issue(&unrelated, distinct.file, distinct.expires_at_ms);
-        custody.withdraw(&wrong_authority, 2 * day + 219).unwrap();
+        custody.withdraw(&wrong_authority).unwrap();
         assert_eq!(
             custody
                 .lookup(
@@ -740,7 +741,7 @@ mod tests {
             Some(distinct.clone()),
         );
         let notice = Withdrawal::issue(&account, distinct.file, distinct.expires_at_ms);
-        custody.withdraw(&notice, 2 * day + 220).unwrap();
+        custody.withdraw(&notice).unwrap();
         assert!(active.cancelled.load(Ordering::Acquire));
         assert!(
             custody
@@ -757,5 +758,18 @@ mod tests {
             custody.reserve(&distinct, cost, 2 * day + 221, true),
             Err(LogError::RelayMailboxUnavailable)
         ));
+        let body = custody.directory(&distinct);
+        std::fs::create_dir_all(&body).unwrap();
+        custody.maintain(2 * day + 221).unwrap();
+        assert!(
+            body.is_dir(),
+            "an active reader still owns the revoked body"
+        );
+        drop(active);
+        custody.maintain(2 * day + 222).unwrap();
+        assert!(
+            !body.exists(),
+            "explicit revocation reclaims storage before the daily sweep"
+        );
     }
 }

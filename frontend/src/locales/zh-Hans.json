@@ -840,6 +840,25 @@
     "retryRecent": "重新获取最近消息"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "有邮局报告空间不足，无法接收下一批分片。",
+      "shortCustodyUnsupported": "有邮局未声明支持短期附件托管。",
+      "plainCustodyUnavailable": "有邮局拒绝明文托管，但未提供原因。"
+    },
+    "groupReceipts": "成员设备回执",
+    "groupReceiptsFailed": "无法加载回执。",
+    "groupReceiptsEmpty": "尚未收到回执。",
+    "groupReceiptsNext": "下一页",
+    "receiptPending": "待接收确认",
+    "receiptDeclined": "已拒绝",
+    "receiptAccepted": "已同意",
+    "receiptCompleted": "已收齐",
+    "groupCustodyPending": "部分群成员的邮局托管仍在等待确认。",
+    "encryptedMode": "加密传输",
+    "plaintextMode": "明文传输",
+    "shortCustodyUntil": "若邮局已托管，截止时间为 {{date}}",
+    "shortCustodyElapsed": "按当前短期托管策略，邮局期限已过。发送方或其他授权来源仍可提供文件。",
+    "custodyConfirmed": "邮局曾确认已为至少一位收件人托管完整文件。",
     "shortLabel": "文件",
     "received": "已接收的文件",
     "nothingReceived": "尚未接收到任何文件。",

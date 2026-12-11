@@ -840,6 +840,25 @@
     "retryRecent": "Retry recent messages"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "A post office reported insufficient space to receive the next part.",
+      "shortCustodyUnsupported": "A post office did not advertise support for short attachment custody.",
+      "plainCustodyUnavailable": "A post office declined plaintext custody without specifying a reason."
+    },
+    "groupReceipts": "Member device receipts",
+    "groupReceiptsFailed": "Could not load receipts.",
+    "groupReceiptsEmpty": "No receipts received yet.",
+    "groupReceiptsNext": "Next page",
+    "receiptPending": "Awaiting approval",
+    "receiptDeclined": "Declined",
+    "receiptAccepted": "Accepted",
+    "receiptCompleted": "Received",
+    "groupCustodyPending": "Post-office custody is pending for group recipients.",
+    "encryptedMode": "Encrypted transfer",
+    "plaintextMode": "Unencrypted transfer",
+    "shortCustodyUntil": "Post-office custody deadline, if stored: {{date}}",
+    "shortCustodyElapsed": "The deadline under the current short-custody policy has passed. A sender or another authorized source can still supply the file.",
+    "custodyConfirmed": "A post office previously confirmed custody of the file body for a recipient.",
     "shortLabel": "Files",
     "received": "Received files",
     "nothingReceived": "Nothing received yet.",

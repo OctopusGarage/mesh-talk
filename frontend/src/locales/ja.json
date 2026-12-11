@@ -840,6 +840,25 @@
     "retryRecent": "Retry recent messages"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "郵便局から、次の部分を受信するための空き容量が不足していると報告がありました。",
+      "shortCustodyUnsupported": "短期添付ファイル保管への対応を通知していない郵便局があります。",
+      "plainCustodyUnavailable": "郵便局が暗号化なしの保管を拒否しました。理由は通知されていません。"
+    },
+    "groupReceipts": "メンバー端末の受信確認",
+    "groupReceiptsFailed": "受信確認を読み込めませんでした。",
+    "groupReceiptsEmpty": "受信確認はまだありません。",
+    "groupReceiptsNext": "次のページ",
+    "receiptPending": "承認待ち",
+    "receiptDeclined": "拒否済み",
+    "receiptAccepted": "承認済み",
+    "receiptCompleted": "受信済み",
+    "groupCustodyPending": "一部のグループメンバーの郵便局保管は確認待ちです。",
+    "encryptedMode": "暗号化転送",
+    "plaintextMode": "暗号化なしの転送",
+    "shortCustodyUntil": "郵便局に保管されている場合の期限：{{date}}",
+    "shortCustodyElapsed": "現在の短期保管ポリシーで定めた期限が過ぎました。送信者や他の許可された送信元から引き続き取得できます。",
+    "custodyConfirmed": "郵便局が受信者のためにファイル全体を保管したことを以前に確認しています。",
     "shortLabel": "ファイル",
     "received": "受信したファイル",
     "nothingReceived": "まだ何も受信していません。",

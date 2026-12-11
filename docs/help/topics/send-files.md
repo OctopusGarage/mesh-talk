@@ -20,6 +20,22 @@ Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can
 resume when a permitted source still has the missing data.
 
+The file card shows the transfer mode and the deadline for short post-office
+custody when it has the original offer. Attachments above 64 MiB normally have
+three days of post-office custody, shortened by any earlier message expiry.
+A past deadline can still leave the sender or another authorized source
+available. Older relays and already stored legacy copies can follow their
+original policies. A body-custody confirmation records a previous relay
+acknowledgment.
+Group cards can also show when custody is pending for recipients.
+A recent relay reply can report insufficient space, missing short-custody
+support, or an unspecified plaintext rejection. An alternate source may
+remain available while this notice is visible.
+
+On a sent group attachment, expand **Member device receipts** to read retained
+receipts and check reachable group devices. **Received** means that device
+confirmed it has the complete attachment. Reopen the section to check again.
+
 ## Attach a folder
 
 Choose **Attach a folder** from the composer tools. Folder transfers use encrypted offers and chunks. The receiving policy applies to the specific offer. Seeing the folder card in a conversation does not establish that its contents have finished downloading.

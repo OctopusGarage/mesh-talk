@@ -513,16 +513,92 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
             settle_group_files(&f.b, f.group).await;
             assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
             assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
+            if plain {
+                f.b.decide_attachment(file, false).unwrap();
+                let declined =
+                    f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                        .await
+                        .unwrap();
+                assert_eq!(declined.entries.len(), 1);
+                assert_eq!(
+                    declined.entries[0].decision,
+                    super::ReceiveDecision::Declined
+                );
+                f.a.roster.lock().unwrap().forget(&b_proof.public());
+                let unavailable =
+                    f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                        .await
+                        .unwrap();
+                assert_eq!(unavailable.entries.len(), 1);
+                assert_eq!(
+                    unavailable.entries[0].decision,
+                    super::ReceiveDecision::Declined
+                );
+                f.a.roster
+                    .lock()
+                    .unwrap()
+                    .update(&b_proof, b_addr.ip(), &f.a.user_id());
+            }
             f.b.decide_attachment(file, true).unwrap();
+            let accepted =
+                f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                    .await
+                    .unwrap();
+            assert_eq!(accepted.entries.len(), 1);
+            assert_eq!(accepted.entries[0].device_id, f.b.user_id());
+            assert_eq!(
+                accepted.entries[0].decision,
+                super::ReceiveDecision::Accepted
+            );
+            assert!(!accepted.entries[0].completed);
             for _ in 0..12 {
                 f.b.pull_pending_files_direct().await;
                 if f.b.file_ready_to_save(file).unwrap() {
                     break;
                 }
             }
+            let denied = input.with_extension("denied");
+            f.b.decide_attachment(file, false).unwrap();
+            let rejected = f.b.save_manual_export_if(
+                "bob",
+                super::ManualExportSource::Attachment(file),
+                super::ManualExportDestination::SelectedFile(&denied),
+                |_| {},
+                |publish| publish(),
+            );
+            assert!(matches!(rejected, Err(super::NodeError::Authorization(_))));
+            assert!(!denied.exists());
+            f.b.decide_attachment(file, true).unwrap();
+            let mut consent_withdrawn = false;
+            let rejected = f.b.save_manual_export_if(
+                "bob",
+                super::ManualExportSource::Attachment(file),
+                super::ManualExportDestination::SelectedFile(&denied),
+                |_| {
+                    if !consent_withdrawn {
+                        f.b.decide_attachment(file, false).unwrap();
+                        consent_withdrawn = true;
+                    }
+                },
+                |publish| publish(),
+            );
+            assert!(consent_withdrawn);
+            assert!(matches!(rejected, Err(super::NodeError::Authorization(_))));
+            assert!(!denied.exists());
+            f.b.decide_attachment(file, true).unwrap();
             let output = input.with_extension("saved");
             f.b.save_file(file, &output).unwrap();
             assert_eq!(std::fs::read(output).unwrap(), payload);
+            let complete =
+                f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                    .await
+                    .unwrap();
+            assert_eq!(complete.entries.len(), 1);
+            assert_eq!(complete.entries[0].device_id, f.b.user_id());
+            assert!(
+                complete.entries[0].completed,
+                "missing verified completion for plain={plain}"
+            );
         }
     })
     .await
@@ -1065,6 +1141,11 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
             .unwrap()
             .clone();
         let expiry = f.a.short_attachment_deadline(file, manifest).unwrap();
+        let sender_status = f.a.attachment_card_status(file).unwrap().unwrap();
+        assert_eq!(sender_status.transfer_mode, crate::file::TransferMode::Encrypted);
+        assert_eq!(sender_status.short_custody_deadline_ms, expiry.map(|value| value * 1000));
+        assert!(!sender_status.short_custody_elapsed);
+        assert!(!sender_status.custody_confirmed);
         let ordinary = RelayMailbox::federated(&f.a.identity, &f.b.identity.public()).unwrap();
         let ordinary_outer = ordinary.wrap(&last_chunk).unwrap().id;
         let wrapper = if indexed.is_some() {
@@ -1094,11 +1175,12 @@ async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
             }
         };
         phase.set("deposit the encrypted body");
-        while !has(true) {
+        loop {
             f.a.pull_pending_files().await;
-            if !has(true) {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+            if has(true) && f.a.attachment_card_status(file).unwrap().unwrap().custody_confirmed {
+                break;
             }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(
             f.a.file_consent
@@ -1184,7 +1266,7 @@ async fn group_file_settles_while_another_relay_is_stalled() {
         f.a.files
             .lock()
             .unwrap()
-            .group_custody_settled(file, manifest, &f.bp.public(), None)
+            .attachment_custody_settled(file, manifest, &f.bp.public(), None)
             .unwrap()
     };
     tokio::time::timeout(Duration::from_secs(3), async {
@@ -1344,7 +1426,7 @@ async fn managed_plaintext_without_retained_ciphertext_cannot_authorize_group_cu
             !f.a.files
                 .lock()
                 .unwrap()
-                .group_custody_settled(file, manifest, &f.bp.public(), None)
+                .attachment_custody_settled(file, manifest, &f.bp.public(), None)
                 .unwrap(),
             "local export must never certify remote custody"
         );

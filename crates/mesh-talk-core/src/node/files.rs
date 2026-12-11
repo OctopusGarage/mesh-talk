@@ -419,6 +419,84 @@ pub struct FileProgress {
     pub total: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentRelayNotice {
+    CapacityUnavailable,
+    ShortCustodyUnsupported,
+    PlainCustodyUnavailable,
+}
+
+const RELAY_NOTICE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_RELAY_NOTICES: usize = 128;
+
+#[derive(Default)]
+pub(super) struct AttachmentRelayNotices(
+    std::collections::VecDeque<(ConversationId, AttachmentRelayNotice, std::time::Instant)>,
+);
+
+impl AttachmentRelayNotices {
+    fn get(&self, file: ConversationId, now: std::time::Instant) -> Option<AttachmentRelayNotice> {
+        self.0
+            .iter()
+            .find(|(id, _, at)| {
+                *id == file && now.saturating_duration_since(*at) < RELAY_NOTICE_TTL
+            })
+            .map(|(_, notice, _)| *notice)
+    }
+
+    fn record(
+        &mut self,
+        file: ConversationId,
+        notice: AttachmentRelayNotice,
+        now: std::time::Instant,
+    ) -> bool {
+        let changed = self.get(file, now) != Some(notice);
+        self.0.retain(|(id, _, at)| {
+            *id != file && now.saturating_duration_since(*at) < RELAY_NOTICE_TTL
+        });
+        if self.0.len() >= MAX_RELAY_NOTICES {
+            self.0.pop_front();
+        }
+        self.0.push_back((file, notice, now));
+        changed
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn attachment_relay_notice_is_bounded_and_expires_without_a_timer() {
+    use AttachmentRelayNotice::*;
+    let now = std::time::Instant::now();
+    let target = ConversationId::new([0; 32]);
+    let mut notices = AttachmentRelayNotices::default();
+    assert!(notices.record(target, CapacityUnavailable, now));
+    assert!(!notices.record(target, CapacityUnavailable, now));
+    assert_eq!(notices.get(target, now), Some(CapacityUnavailable));
+    assert_eq!(notices.get(target, now + RELAY_NOTICE_TTL), None);
+    assert!(notices.record(target, ShortCustodyUnsupported, now));
+    for marker in 1..=MAX_RELAY_NOTICES as u8 {
+        notices.record(
+            ConversationId::new([marker; 32]),
+            PlainCustodyUnavailable,
+            now,
+        );
+    }
+    assert_eq!(notices.get(target, now), None);
+    assert_eq!(notices.0.len(), MAX_RELAY_NOTICES);
+}
+
+/// Participant-local attachment state for the desktop file card.
+pub struct AttachmentCardStatus {
+    pub progress: FileProgress,
+    pub ready: bool,
+    pub transfer_mode: crate::file::TransferMode,
+    pub short_custody_deadline_ms: Option<u64>,
+    pub short_custody_elapsed: bool,
+    pub custody_confirmed: bool,
+    pub group_custody_pending: bool,
+    pub relay_notice: Option<AttachmentRelayNotice>,
+}
+
 /// Source authority for an interactive export.
 #[derive(Clone, Copy)]
 pub enum ManualExportSource {
@@ -2260,6 +2338,98 @@ impl Node {
         Ok(Some(progress))
     }
 
+    pub(super) fn record_attachment_relay_notice(
+        &self,
+        file: ConversationId,
+        notice: AttachmentRelayNotice,
+    ) {
+        let changed = self
+            .attachment_relay_notices
+            .lock()
+            .expect("file relay notices lock")
+            .record(file, notice, std::time::Instant::now());
+        if changed {
+            self.note_file_progress_change();
+        }
+    }
+
+    /// Reuse the visible-file snapshot. Read bounded local metadata and never
+    /// probe a relay or expose recipient identities to the renderer.
+    pub fn attachment_card_status(
+        &self,
+        file: ConversationId,
+    ) -> Result<Option<AttachmentCardStatus>, NodeError> {
+        let Some(manifest) = self.active_attachment_manifest(file)? else {
+            return Ok(None);
+        };
+        let transfer_mode = manifest.transfer_mode();
+        let mut progress = self.retained_attachment_progress(&manifest)?;
+        let mut ready = progress.done == progress.total;
+        if !ready
+            && (transfer_mode.is_encrypted() || manifest.protection().is_none())
+            && self.managed_media_for_export(file, &manifest)?.is_some()
+        {
+            ready = true;
+            if transfer_mode.is_encrypted() {
+                progress.done = progress.total;
+            }
+        }
+
+        // The policy belongs to a signed offer. The header supplies its
+        // timestamp and message expiry without loading the manifest body again.
+        let short_custody_deadline_ms = if transfer_mode != crate::file::TransferMode::Raw
+            && manifest.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES
+        {
+            let headers = self
+                .received_files
+                .lock()
+                .expect("files lock")
+                .file_headers(
+                    &file,
+                    None,
+                    super::transcript_repository::TranscriptPageLimit::new(2, 1024)?,
+                )?;
+            let mut deadlines = headers.rows.iter().filter_map(|header| {
+                crate::postoffice::short_attachment_deadline_ms(
+                    manifest.size(),
+                    header.wall_clock,
+                    header.deadline,
+                )
+                .map(|deadline| {
+                    if transfer_mode.is_encrypted() {
+                        deadline / 1000 * 1000
+                    } else {
+                        deadline
+                    }
+                })
+            });
+            deadlines
+                .next()
+                .filter(|first| headers.next.is_none() && deadlines.all(|other| other == *first))
+        } else {
+            None
+        };
+        let book = self.files.lock().expect("files lock").clone();
+        let author = Author::from_ed25519(self.identity.public().ed25519_pub);
+        let (custody_confirmed, outgoing) = book.custody_dispatch_status(file, &author)?;
+        let group_custody_pending = outgoing.is_some_and(|offer| self.group_custody_pending(offer));
+        Ok(Some(AttachmentCardStatus {
+            progress,
+            ready: ready && manifest.protection().is_none(),
+            transfer_mode,
+            short_custody_deadline_ms,
+            short_custody_elapsed: short_custody_deadline_ms
+                .is_some_and(|deadline| deadline <= self.expiry_now()),
+            custody_confirmed,
+            group_custody_pending,
+            relay_notice: self
+                .attachment_relay_notices
+                .lock()
+                .expect("file relay notices lock")
+                .get(file, std::time::Instant::now()),
+        }))
+    }
+
     pub(in crate::node) fn active_attachment_manifest(
         &self,
         file: ConversationId,
@@ -2460,10 +2630,7 @@ impl Node {
         file_conv: ConversationId,
         dir: &Path,
     ) -> Result<std::path::PathBuf, NodeError> {
-        self.reject_protected_file(file_conv)?;
-        if self.expired_received_file(file_conv)? {
-            return Err(NodeError::File("file expired".into()));
-        }
+        self.check_attachment_export(file_conv)?;
         let manifest = self
             .files
             .lock()
@@ -2497,10 +2664,7 @@ impl Node {
         dest: &Path,
         on_progress: impl FnMut(FileProgress),
     ) -> Result<(), NodeError> {
-        self.reject_protected_file(file_conv)?;
-        if self.expired_received_file(file_conv)? {
-            return Err(NodeError::File("file expired".into()));
-        }
+        self.check_attachment_export(file_conv)?;
         self.save_file_progress_inner(file_conv, dest, on_progress, true)
     }
 

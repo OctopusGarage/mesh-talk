@@ -3862,7 +3862,8 @@ impl Node {
                 Ok(Err(
                     super::session::SessionError::Serialization(_)
                     | super::session::SessionError::UnexpectedMessage
-                    | super::session::SessionError::ResourceUnavailable,
+                    | super::session::SessionError::ResourceUnavailable
+                    | super::session::SessionError::ShortCustodyUnsupported,
                 )) => Some(super::work_observation::reason::DRAIN_PROTOCOL_FAILED),
                 Err(_) => Some(super::work_observation::reason::DRAIN_TIMEOUT),
             };

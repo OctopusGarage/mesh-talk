@@ -840,6 +840,25 @@
     "retryRecent": "Retry recent messages"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "Um correio informou que não há espaço para receber a próxima parte.",
+      "shortCustodyUnsupported": "Um correio não anunciou suporte à custódia curta de anexos.",
+      "plainCustodyUnavailable": "Um correio recusou a custódia sem criptografia sem indicar o motivo."
+    },
+    "groupReceipts": "Confirmações dos dispositivos",
+    "groupReceiptsFailed": "Não foi possível carregar as confirmações.",
+    "groupReceiptsEmpty": "Nenhuma confirmação recebida.",
+    "groupReceiptsNext": "Próxima página",
+    "receiptPending": "Aguardando aprovação",
+    "receiptDeclined": "Recusado",
+    "receiptAccepted": "Aceito",
+    "receiptCompleted": "Recebido",
+    "groupCustodyPending": "A custódia no correio está pendente para alguns destinatários do grupo.",
+    "encryptedMode": "Transferência criptografada",
+    "plaintextMode": "Transferência sem criptografia",
+    "shortCustodyUntil": "Prazo de custódia no correio, se armazenado: {{date}}",
+    "shortCustodyElapsed": "O prazo previsto pela política atual de custódia curta terminou. O remetente ou outra fonte autorizada ainda pode fornecer o arquivo.",
+    "custodyConfirmed": "Um correio confirmou anteriormente a custódia do arquivo completo para um destinatário.",
     "shortLabel": "Arquivos",
     "received": "Arquivos recebidos",
     "nothingReceived": "Nada recebido ainda.",

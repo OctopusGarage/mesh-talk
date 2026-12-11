@@ -840,6 +840,25 @@
     "retryRecent": "Retry recent messages"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "Una oficina de correo informó que no tiene espacio para recibir la siguiente parte.",
+      "shortCustodyUnsupported": "Una oficina de correo no anunció compatibilidad con la custodia breve de archivos.",
+      "plainCustodyUnavailable": "Una oficina de correo rechazó la custodia sin cifrar y no especificó el motivo."
+    },
+    "groupReceipts": "Confirmaciones de los dispositivos",
+    "groupReceiptsFailed": "No se pudieron cargar las confirmaciones.",
+    "groupReceiptsEmpty": "Aún no hay confirmaciones.",
+    "groupReceiptsNext": "Página siguiente",
+    "receiptPending": "Pendiente de aprobación",
+    "receiptDeclined": "Rechazado",
+    "receiptAccepted": "Aceptado",
+    "receiptCompleted": "Recibido",
+    "groupCustodyPending": "La custodia en la oficina de correo está pendiente para algunos destinatarios del grupo.",
+    "encryptedMode": "Transferencia cifrada",
+    "plaintextMode": "Transferencia sin cifrar",
+    "shortCustodyUntil": "Plazo de custodia en la oficina de correo, si se almacenó: {{date}}",
+    "shortCustodyElapsed": "Venció el plazo de la política actual de custodia breve. El remitente u otra fuente autorizada todavía puede proporcionar el archivo.",
+    "custodyConfirmed": "Una oficina de correo confirmó previamente la custodia del archivo completo para un destinatario.",
     "shortLabel": "Archivos",
     "received": "Archivos recibidos",
     "nothingReceived": "Todavía no se ha recibido nada.",

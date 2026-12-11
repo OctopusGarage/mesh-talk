@@ -82,9 +82,17 @@ pub(crate) fn short_attachment_deadline(
     offer_ms: u64,
     message_expiry_ms: Option<u64>,
 ) -> Option<u64> {
+    short_attachment_deadline_ms(size, offer_ms, message_expiry_ms).map(|deadline| deadline / 1000)
+}
+
+pub(crate) fn short_attachment_deadline_ms(
+    size: u64,
+    offer_ms: u64,
+    message_expiry_ms: Option<u64>,
+) -> Option<u64> {
     (size > LARGE_ATTACHMENT_BYTES).then(|| {
         let limit = offer_ms.saturating_add(SHORT_ATTACHMENT_AGE.as_secs() * 1000);
-        message_expiry_ms.map_or(limit, |expiry| expiry.min(limit)) / 1000
+        message_expiry_ms.map_or(limit, |expiry| expiry.min(limit))
     })
 }
 

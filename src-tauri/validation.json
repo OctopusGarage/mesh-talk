@@ -1659,6 +1659,26 @@
       }
     },
     {
+      "id": "desktop-group-attachment-receipts",
+      "paths": ["src-tauri/src/chat_commands/files.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"]
+        }
+      ],
+      "capability": {
+        "summary": "Read the latest signed recipient-device attachment milestones under current desktop ownership.",
+        "guide": "docs/attachment-transfer.md#push-pull-and-destination-selection",
+        "invariants": [
+          {
+            "name": "An exact local group offer and its selected recipient-device page bind the request. On-demand encrypted queries use current member authority and empty responses preserve retained evidence. Invalid cursors, replaced owners and locked runtimes cannot reveal receipt state.",
+            "reference": "docs/attachment-transfer.md#push-pull-and-destination-selection"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-inline-media-preview",
       "paths": [
         "src-tauri/src/chat_commands/files.rs",

@@ -840,6 +840,25 @@
     "retryRecent": "重新攞最近訊息"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "有郵局回報空間唔夠，收唔到下一批分片。",
+      "shortCustodyUnsupported": "有郵局未聲明支援短期附件託管。",
+      "plainCustodyUnavailable": "有郵局拒絕明文託管，但冇提供原因。"
+    },
+    "groupReceipts": "成員裝置回執",
+    "groupReceiptsFailed": "載入唔到回執。",
+    "groupReceiptsEmpty": "未收到回執。",
+    "groupReceiptsNext": "下一頁",
+    "receiptPending": "等候確認接收",
+    "receiptDeclined": "已拒絕",
+    "receiptAccepted": "已同意",
+    "receiptCompleted": "已收齊",
+    "groupCustodyPending": "部分群組成員嘅郵局託管仍然等緊確認。",
+    "encryptedMode": "加密傳輸",
+    "plaintextMode": "明文傳輸",
+    "shortCustodyUntil": "如果郵局已託管，截止時間係 {{date}}",
+    "shortCustodyElapsed": "按目前嘅短期託管策略，郵局期限已過。傳送方或者其他獲授權來源仍可提供檔案。",
+    "custodyConfirmed": "郵局曾確認已為最少一位收件人託管完整檔案。",
     "shortLabel": "檔案",
     "received": "已接收的檔案",
     "nothingReceived": "目前尚未收到任何檔案。",

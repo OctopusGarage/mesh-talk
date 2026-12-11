@@ -968,6 +968,11 @@ test("group image record discloses member and post-office copies separately from
         return [{ id: "image-record", replicas: 1, post_offices: 1 }];
       if (command === "file_statuses")
         return [{ file_conv: "image-bytes", done: 0, total: 1, ready: false }];
+      if (command === "group_attachment_receipts")
+        return {
+          entries: [{ device_id: "bob_bbbb2222", state: "accepted" }],
+          next_cursor: null,
+        };
       if (command === "channel_history")
         return [
           ...((await original(command, args)) as unknown[]),
@@ -1011,6 +1016,10 @@ test("group image record discloses member and post-office copies separately from
     );
     await button.press("Escape");
   }
+  const receipts = bubble.locator("details");
+  await receipts.locator("summary").click();
+  await expect(receipts.getByText("Accepted", { exact: true })).toBeVisible();
+  await expect(receipts.getByText("Received", { exact: true })).toHaveCount(0);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= window.innerWidth,
@@ -1033,11 +1042,30 @@ test("typed channel File stays pending until canonical metadata commits and orig
       };
       __mockDeferNext(command: string): void;
       __typedFileArgs?: Record<string, unknown>;
+      __groupReceiptReads: Record<string, unknown>[];
     };
+    host.__groupReceiptReads = [];
     const original = host.__TAURI_INTERNALS__.invoke;
     host.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === "plugin:dialog|open")
         return "/tmp/account-group-upload.bin";
+      if (command === "group_attachment_receipts") {
+        host.__groupReceiptReads.push(args);
+        if ([1, 3].includes(host.__groupReceiptReads.length))
+          throw new Error("injected local read failure");
+        return args.cursor
+          ? {
+              entries: [{ device_id: "third-device", state: "declined" }],
+              next_cursor: null,
+            }
+          : {
+              entries: [
+                { device_id: "bob_bbbb2222", state: "completed" },
+                { device_id: "another-device", state: "accepted" },
+              ],
+              next_cursor: "next-receipt-page",
+            };
+      }
       if (command === "owner_submit_account_group_file")
         host.__typedFileArgs = { ...args };
       return original(command, args);
@@ -1100,6 +1128,43 @@ test("typed channel File stays pending until canonical metadata commits and orig
   expect(result.canonical).toHaveLength(1);
   expect(result.canonical[0].file?.file_conv).toMatch(/^fc_/);
   await expect(bubble).toHaveCount(1);
+  const reads = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __groupReceiptReads: Record<string, unknown>[];
+          }
+        ).__groupReceiptReads,
+    );
+  const disclosure = bubble.locator("details");
+  const trigger = disclosure.locator("summary");
+  await expect(trigger).toHaveText("Member device receipts");
+  expect(await reads()).toHaveLength(0);
+  await trigger.focus();
+  await trigger.press("Enter");
+  await expect(disclosure.getByRole("alert")).toHaveText(
+    /Could not load receipts/,
+  );
+  await disclosure.getByRole("button", { name: "Retry" }).click();
+  await expect(disclosure.getByText("Received", { exact: true })).toBeVisible();
+  await expect(disclosure.getByText("Accepted", { exact: true })).toBeVisible();
+  await expect(disclosure.getByRole("progressbar")).toHaveCount(0);
+  await disclosure.getByRole("button", { name: "Next page" }).click();
+  await expect(disclosure.getByRole("alert")).toBeVisible();
+  await disclosure.getByRole("button", { name: "Retry" }).click();
+  await expect(disclosure.getByText("Declined", { exact: true })).toBeVisible();
+  await expect(
+    disclosure.getByRole("button", { name: "Next page" }),
+  ).toHaveCount(0);
+  expect(await reads()).toEqual(
+    [null, null, "next-receipt-page", "next-receipt-page"].map((cursor) => ({
+      owner: "u_self",
+      fileConv: result.canonical[0].file?.file_conv,
+      manifest: result.canonical[0].id,
+      cursor,
+    })),
+  );
 });
 
 for (const viewport of [

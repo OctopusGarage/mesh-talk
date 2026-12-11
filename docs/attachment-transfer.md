@@ -75,6 +75,16 @@ group-wide fragment assignment or gossip scheduler for attachment payloads.
 Direct LAN delivery works without a post office. If no authorized source is
 reachable, the transfer waits and can resume when one returns.
 
+The originating group sender can open a bounded page of signed recipient-device
+receipts for the exact retained offer. Opening a page reads retained controls
+and asks reachable group member devices over authenticated connections, up to
+16 devices with at most four concurrent queries. Timeouts leave retained
+receipts intact. No periodic receipt query is scheduled. An acceptance grants
+consent. Completion requires the device's verified durable receive
+acknowledgment. For ordinary encrypted files, saving verifies the full file
+and records that evidence. Incremental byte progress stays on the receiving
+device.
+
 ## Source selection and assembly
 
 The durable receive queue rotates pending pages and starts files that fit one
@@ -211,18 +221,27 @@ Both private and group attachments above 64 MiB have three days of eligible
 post-office custody from the signed file offer. An earlier message expiry
 takes precedence. PlainTcp carries the deadline in the signed grant. Encrypted
 payloads use a marked, per-file short-retention mailbox. The file card and
-controls use the ordinary mailbox. When federation is enabled, confirmation
-covers both the local and federated body mailboxes on the selected relay.
-The receiver opens the short mailbox after
+controls use the ordinary mailbox. When federation is enabled, the sender
+advances both body mailboxes on the selected relay. Group dispatch explicitly
+checks durable possession in both scopes. Private dispatch advances the local
+exchange before the federated exchange and explicitly checks durable possession
+in the final scope. The receiver opens the short mailbox after
 acceptance using the existing download worker. Retries and federated copies
 keep the original deadline. The post office uses its existing maintenance
 worker to reclaim expired bodies in bounded daily batches. A running relay
-can hold expired bytes until the next UTC day boundary or until active I/O
-releases them. Capacity pressure can evict custody sooner.
+can hold naturally expired bytes until the next UTC day boundary or until
+active I/O releases them. A signed PlainTcp withdrawal makes the affected
+grants eligible on the next maintenance turn after active I/O retires. Capacity
+pressure can evict custody sooner.
 
 Encrypted short custody needs a compatible sender, recipient, and admitting
 post office. Direct transfer stays available. Grants and unmarked ciphertext
-from earlier versions remain subject to their original rules. See
+from earlier versions remain subject to their original rules. The desktop file
+card displays the signed transfer mode and derives the policy deadline from
+retained offer metadata. It refreshes with the existing visible-file snapshot.
+A displayed body confirmation describes an earlier relay acknowledgment for
+a recipient. Group pending state describes a local dispatch awaiting confirmation.
+See
 [plaintext custody](../crates/mesh-talk-core/src/postoffice/plain_custody.rs)
 and [relay metadata privacy](post-office-metadata-privacy.md).
 

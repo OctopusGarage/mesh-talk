@@ -727,6 +727,16 @@ export const chat = {
     invoke<void>("save_file", { fileConv, dest }),
   fileStatuses: (fileConvs: string[]) =>
     invoke<FileStatus[]>("file_statuses", { fileConvs }),
+  groupAttachmentReceipts: (
+    owner: string,
+    fileConv: string,
+    manifest: string,
+    cursor: string | null,
+  ) =>
+    invoke<import("../types").GroupAttachmentReceiptPage>(
+      "group_attachment_receipts",
+      { owner, fileConv, manifest, cursor },
+    ),
   mediaMigrationWarning: () => invoke<boolean>("media_migration_warning"),
   attachmentReceivePolicy: (account?: string) =>
     invoke<import("../types").AttachmentReceivePolicy>(

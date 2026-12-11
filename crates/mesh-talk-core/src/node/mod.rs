@@ -184,7 +184,11 @@ pub use discovery_origin::{OriginConsent, RegistrationOrigin};
 pub use dm_envelope::{DmEnvelope, DmRoute, ReactionEnvelope, RecallEnvelope};
 pub use dm_ratchet::DmRatchet;
 pub use filebook::{FileBook, ReceivedFile};
-pub use files::{FileProgress, ManualExportDestination, ManualExportSource, OutgoingFileProgress};
+pub use files::{
+    AttachmentCardStatus, AttachmentRelayNotice, FileProgress, ManualExportDestination,
+    ManualExportSource, OutgoingFileProgress,
+};
+pub use group_file_delivery::{GroupAttachmentReceipt, GroupAttachmentReceipts};
 pub use linking::LinkingError;
 pub use message::{MessageBody, MessageProtection};
 pub use node::{

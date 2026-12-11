@@ -18,7 +18,7 @@ import { createAttachmentDecision } from "./attachments/attachmentDecision";
 import { useConcealed, setConcealed } from "@/store/messageConcealment";
 import { useAuth } from "@/store/auth";
 import { convKey } from "@/store/chat";
-import { useLayoutEffect, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Star,
   Link2,
@@ -63,7 +63,8 @@ import { fadeSlideUp, useMotionOK } from "@/lib/motion";
 import { EMOJIS, renderWithMentions } from "@/lib/mentions";
 import { useStickerAsset } from "@/lib/usePack";
 import { usePacks } from "@/store/packs";
-import type { ReactionInfo } from "@/lib/types";
+import { startTrackedRead } from "@/lib/readDeadline";
+import type { GroupAttachmentReceiptPage, ReactionInfo } from "@/lib/types";
 import {
   useChat,
   captureChatOwnership,
@@ -82,12 +83,145 @@ import { ReplyPreview } from "./ReplyPreview";
 import { MediaPreview } from "./MediaPreview";
 import { DeliveryFooter } from "./DeliveryFooter";
 import { fileGlyph, withinInlineCap } from "./mediaFile";
-import { ReceiveProgress } from "./ReceiveProgress";
+import {
+  AttachmentTransferModeLabel,
+  PostOfficeCustodyDeadline,
+  ReceiveProgress,
+} from "./ReceiveProgress";
 import { TransferBar } from "./TransferBar";
 import {
   useOutgoingMediaPreview,
   type OutgoingMediaPreview,
 } from "@/store/outgoingMediaPreviews";
+
+function OwnedGroupAttachmentReceipts(props: {
+  fileConv: string;
+  manifest: string;
+}) {
+  const generation = useAuth((state) => state.generation);
+  const runEpoch = useChat((state) => state.runEpoch);
+  return (
+    <GroupAttachmentReceipts
+      key={JSON.stringify([
+        generation,
+        runEpoch,
+        props.fileConv,
+        props.manifest,
+      ])}
+      {...props}
+    />
+  );
+}
+
+function GroupAttachmentReceipts({
+  fileConv,
+  manifest,
+}: {
+  fileConv: string;
+  manifest: string;
+}) {
+  const { t } = useTranslation();
+  const [page, setPage] = useState<GroupAttachmentReceiptPage>();
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pending = useRef(false);
+  const retryCursor = useRef<string | null>(null);
+
+  const load = async (cursor: string | null) => {
+    const lease = captureChatOwnership();
+    const owner = lease.owner;
+    if (!owner || !lease.current() || pending.current) return;
+    pending.current = true;
+    retryCursor.current = cursor;
+    setLoading(true);
+    setFailed(false);
+    const { result, settled } = startTrackedRead(() =>
+      chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor),
+    );
+    try {
+      const receipts = await result;
+      if (lease.current()) setPage(receipts);
+    } catch {
+      if (lease.current()) setFailed(true);
+    } finally {
+      await settled;
+      pending.current = false;
+      if (lease.current()) setLoading(false);
+    }
+  };
+
+  const labels = {
+    pending: "files.receiptPending",
+    declined: "files.receiptDeclined",
+    accepted: "files.receiptAccepted",
+    completed: "files.receiptCompleted",
+  } as const;
+
+  return (
+    <details
+      className="mt-1 w-fit max-w-full break-words px-1 text-xs text-muted-foreground"
+      onToggle={(event) => {
+        if (event.currentTarget.open) void load(null);
+      }}
+    >
+      <summary className="cursor-pointer">{t("files.groupReceipts")}</summary>
+      {loading && !failed && <p role="status">{t("common.loading")}</p>}
+      {failed && (
+        <p role="alert">
+          {t("files.groupReceiptsFailed")}{" "}
+          <button
+            type="button"
+            className="underline"
+            disabled={loading}
+            onClick={() => void load(retryCursor.current)}
+          >
+            {t("common.retry")}
+          </button>
+        </p>
+      )}
+      {page && !failed && (
+        <>
+          {page.entries.length ? (
+            <ul className="space-y-1 py-1">
+              {page.entries.map((receipt) => {
+                const name = useChat
+                  .getState()
+                  .peers.find(
+                    (peer) => peer.user_id === receipt.device_id,
+                  )?.name;
+                return (
+                  <li
+                    key={receipt.device_id}
+                    className="flex justify-between gap-2"
+                  >
+                    <span className="truncate" title={receipt.device_id}>
+                      {name && name !== receipt.device_id
+                        ? `${name} (${shortId(receipt.device_id, 8)})`
+                        : shortId(receipt.device_id, 12)}
+                    </span>
+                    <span className="shrink-0">{t(labels[receipt.state])}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            !loading && <p>{t("files.groupReceiptsEmpty")}</p>
+          )}
+          {page.next_cursor && (
+            <button
+              type="button"
+              className="underline"
+              disabled={loading}
+              onClick={() => void load(page.next_cursor)}
+            >
+              {t("files.groupReceiptsNext")}
+            </button>
+          )}
+        </>
+      )}
+    </details>
+  );
+}
 
 /** A file/media message body: inline media for images/small videos, else a file card with
  * a Save action. Reuses the shared MediaPreview (lazy bytes + revoked blob URLs). */
@@ -123,6 +257,7 @@ function FileBubble({
     savedPath ? undefined : file.fileConv || undefined,
   );
   const available = !!savedPath || !!status?.ready;
+  const transferMode = file.transferMode ?? status?.transfer_mode;
   const [saving, setSaving] = useState(false);
   const autoFailure = useAutomaticDownloads((s) =>
     savedPath ? undefined : s.failures[file.fileConv],
@@ -179,9 +314,7 @@ function FileBubble({
   const decide = (accept: boolean) => decideAttachment(file.fileConv, accept);
 
   // Media (image/video, sent via the media button) that is small enough to render inline:
-  // show ONLY the preview. Its filename, size, and download live in the detail view that
-  // opens on click (MediaPreview's lightbox) — the chat doesn't need that clutter under
-  // every photo. Media that is too large to preview inline falls through to the file card
+  // Keep the filename, size and download in the lightbox. Media that is too large to preview inline falls through to the file card
   // below, so it stays visible and savable instead of rendering an empty bubble.
   if (!approvalNeeded && file.media && withinInlineCap(file.name, file.size)) {
     return (
@@ -306,6 +439,33 @@ function FileBubble({
           )}
         </button>
       </div>
+      <AttachmentTransferModeLabel mode={transferMode} />
+      {!readOnly && (mine || !available) && (
+        <PostOfficeCustodyDeadline status={status} />
+      )}
+      {!readOnly &&
+        mine &&
+        status?.custody_confirmed &&
+        !status.short_custody_elapsed && (
+          <p
+            className="mt-1 text-[11px] opacity-80"
+            data-testid="file-custody-confirmed"
+          >
+            {t("files.custodyConfirmed")}
+          </p>
+        )}
+      {!readOnly &&
+        mine &&
+        isChannel &&
+        status?.group_custody_pending &&
+        !status.short_custody_elapsed && (
+          <p
+            className="mt-1 text-[11px] opacity-80"
+            data-testid="group-file-custody-pending"
+          >
+            {t("files.groupCustodyPending")}
+          </p>
+        )}
       {autoFailure && (
         <div role="alert" className="mt-1 text-xs text-destructive">
           {t("files.couldntSave", { error: autoFailure })}
@@ -1015,6 +1175,24 @@ export function MessageBubble({
             })}
           </div>
         )}
+
+        {mine &&
+          isChannel &&
+          !isPersonal &&
+          !readOnly &&
+          !masked &&
+          !m.recalled &&
+          !m.metadataPending &&
+          !m.failed &&
+          !isSticker &&
+          !m.protection &&
+          m.id &&
+          m.file && (
+            <OwnedGroupAttachmentReceipts
+              fileConv={m.file.fileConv}
+              manifest={m.id}
+            />
+          )}
 
         <DeliveryFooter
           message={m}

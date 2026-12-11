@@ -1375,6 +1375,8 @@ mod tests {
                     crate::chat_commands::set_attachment_global_auto,
                     crate::chat_commands::set_attachment_contact_auto,
                     crate::chat_commands::decide_attachment,
+                    crate::chat_commands::file_statuses,
+                    crate::chat_commands::group_attachment_receipts,
                     crate::chat_commands::send_file_dm,
                     crate::chat_commands::send_file_channel,
                     crate::chat_commands::save_file,
@@ -2747,6 +2749,50 @@ mod tests {
     }
 
     #[test]
+    fn registered_group_attachment_receipts_require_current_owner_and_valid_selection() {
+        use tauri::Manager;
+        let fixture = Fixture::new();
+        let valid = serde_json::json!({
+            "owner": "alice", "fileConv": "12".repeat(32), "manifest": "34".repeat(32),
+            "cursor": null,
+        });
+        let empty = fixture
+            .invoke("group_attachment_receipts", valid.clone())
+            .unwrap();
+        assert_eq!(
+            empty,
+            serde_json::json!({"entries": [], "next_cursor": null})
+        );
+        let mut wrong_owner = valid.clone();
+        wrong_owner["owner"] = serde_json::json!("replacement");
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", wrong_owner)
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+        let mut malformed_cursor = valid.clone();
+        malformed_cursor["cursor"] = serde_json::json!("00".repeat(33));
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", malformed_cursor)
+                .unwrap_err()["kind"],
+            "invalid-input"
+        );
+        crate::app_lock::lock_app(
+            fixture.webview.state::<AppState>(),
+            fixture.webview.state::<crate::app_lock::AppLock>(),
+        )
+        .unwrap();
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", valid)
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+    }
+
+    #[test]
     fn registered_group_file_sharing_override_requires_current_unlocked_runtime_and_cost() {
         use mesh_talk_core::node::NetworkCost;
         use tauri::Manager;
@@ -3597,6 +3643,13 @@ mod tests {
         let source = fixture.root.path().join("plain.bin");
         let payload = b"one explicitly unencrypted attachment";
         std::fs::write(&source, payload).unwrap();
+        let size = 64 * 1024 * 1024 + 1;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
         let mut args = serde_json::json!({
             "owner": "alice",
             "account": account,
@@ -3607,14 +3660,40 @@ mod tests {
         args["protection"] = "authenticate".into();
         assert!(fixture.invoke("owner_enqueue_file", args.clone()).is_err());
         args.as_object_mut().unwrap().remove("protection");
+        let now_ms = || {
+            u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap()
+        };
+        let before = now_ms();
         let accepted = fixture.invoke("owner_enqueue_file", args).unwrap();
+        let after = now_ms();
         let file = accepted["fileConv"].as_str().unwrap();
         let snapshot = fixture
             .root
             .path()
             .join("accounts/alice/profile.direct-files")
             .join(format!("source-{file}"));
-        assert!(std::fs::read(snapshot).unwrap().starts_with(payload));
+        let mut snapshot = std::fs::File::open(snapshot).unwrap();
+        // Verified-range snapshots append their proof index after the payload.
+        let mut prefix = [0; b"one explicitly unencrypted attachment".len()];
+        std::io::Read::read_exact(&mut snapshot, &mut prefix).unwrap();
+        assert_eq!(&prefix, payload);
+
+        let statuses = fixture
+            .invoke("file_statuses", serde_json::json!({"fileConvs":[file]}))
+            .unwrap();
+        let status = &statuses[0];
+        assert_eq!(status["transfer_mode"], "plainTcp");
+        assert_eq!(status["custody_confirmed"], false);
+        assert_eq!(status["short_custody_elapsed"], false);
+        let retention = 3 * 24 * 60 * 60 * 1000;
+        let deadline = status["short_custody_deadline_ms"].as_u64().unwrap();
+        assert!((before + retention..=after + retention).contains(&deadline));
     }
 
     #[test]

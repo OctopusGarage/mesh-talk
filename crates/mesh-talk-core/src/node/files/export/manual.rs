@@ -167,10 +167,7 @@ impl Manual {
                 return Err(NodeError::File("favorite attachment unavailable".into()));
             }
         } else {
-            node.reject_protected_file(self.file)?;
-            if node.expired_received_file(self.file)? {
-                return Err(NodeError::File("file expired".into()));
-            }
+            node.check_attachment_export(self.file)?;
         }
         Ok(())
     }
@@ -479,6 +476,7 @@ impl Node {
                 .ok_or_else(|| NodeError::File("favorite attachment unavailable".into()))?;
             (f.name, f.mime, f.size, false, None)
         } else {
+            self.check_attachment_export(file)?;
             let m = self
                 .files
                 .lock()

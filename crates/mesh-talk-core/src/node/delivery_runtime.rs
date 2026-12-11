@@ -5000,6 +5000,9 @@ impl Node {
                     .await?
                     {
                         Some(complete) => {
+                            if complete {
+                                transfer.phase = FilePhase::FinalCustody;
+                            }
                             return Ok(complete && self.file_destination_current(file, destination));
                         }
                         None => transfer.ordinary_signed_push_unavailable = true,
@@ -5165,6 +5168,18 @@ impl Node {
         Ok(())
     }
 
+    fn record_private_attachment_custody(
+        &self,
+        file: &super::delivery_store::FileCard,
+        recipient: &PublicIdentity,
+    ) -> Result<(), LogError> {
+        let book = self.files.lock().expect("files lock").clone();
+        if book.settle_attachment_custody(file.file_conversation, file.id, recipient, None)? {
+            self.note_file_progress_change();
+        }
+        Ok(())
+    }
+
     async fn advance_relay_file_transfer(
         &self,
         transfer: &mut FileTransfer,
@@ -5198,6 +5213,7 @@ impl Node {
             let mut channel = self.privacy_dial(relay.addr, &relay.public).await?;
             self.upload_plain_relay(&mut channel, file, destination, current)
                 .await?;
+            self.record_private_attachment_custody(file, &binding.device)?;
             transfer.phase = FilePhase::RelayHeld;
             return Ok(false);
         }
@@ -5217,6 +5233,7 @@ impl Node {
             {
                 return Err(SessionError::NoProgress);
             }
+            self.record_private_attachment_custody(file, &binding.device)?;
             // Exact custody consumed the terminal reply. Reuse this clean
             // sync channel without claiming recipient completion.
             if let Some(channel) = transfer.channel.take() {
@@ -5374,6 +5391,13 @@ impl Node {
                         .await?;
                 held.then_some(()).ok_or(SessionError::NoProgress)
             }
+            Frame::Unavailable => {
+                self.record_attachment_relay_notice(
+                    file.file_conversation,
+                    super::AttachmentRelayNotice::PlainCustodyUnavailable,
+                );
+                Err(SessionError::ResourceUnavailable)
+            }
             _ => Err(SessionError::ResourceUnavailable),
         }
     }
@@ -5410,7 +5434,14 @@ impl Node {
         .await
         .ok()
         .flatten();
-        answer == Some(FileCapacity::Unavailable)
+        if answer == Some(FileCapacity::Unavailable) {
+            self.record_attachment_relay_notice(
+                file,
+                super::AttachmentRelayNotice::CapacityUnavailable,
+            );
+            return true;
+        }
+        false
     }
 
     async fn request_file_manifest_with_reception(

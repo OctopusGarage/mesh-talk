@@ -37,6 +37,13 @@ and WAL sizes during cleanup of old inline records as well as new external
 payloads. The [attachment performance contract](performance-requirements.md#outgoing-file-preparation)
 owns these checks.
 
+A coarse retention sweep must preserve an earlier explicit revocation.
+The plaintext custody owner makes a signed withdrawal immediately eligible for
+existing maintenance, preserves active native handle ownership, and retains the
+authority tombstone against re-admission. The
+`plain_tcp_post_office_survives_sender_shutdown_and_relay_restart` loopback
+checks physical reclamation after restart and preserves an unrelated attachment.
+
 ## Validate the data that authorizes a durable cursor
 
 A native receipt checkpoint accepts the complete bounded ledger before publishing

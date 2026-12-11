@@ -206,6 +206,7 @@ pub struct HistoryEntry {
 /// bytes by `file_conv`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHistoryInfo {
+    pub transfer_mode: crate::file::TransferMode,
     pub image_dimensions: Option<[u32; 2]>,
     /// The per-file conversation holding the chunk events (pass to `read_file`/`save_file`).
     pub file_conv: ConversationId,
@@ -469,6 +470,8 @@ pub struct Node {
     pub(in crate::node) file_download_slots: tokio::sync::Semaphore,
     pub(in crate::node) file_download_demand: tokio::sync::watch::Sender<u64>,
     pub(super) group_file_delivery: super::group_file_delivery::GroupFileDelivery,
+    /// Hint from actual relay replies. Kept only for this installed runtime.
+    pub(super) attachment_relay_notices: Mutex<super::files::AttachmentRelayNotices>,
     pub(in crate::node) relay_retry_after: Mutex<HashMap<String, std::time::Instant>>,
     pub(in crate::node) relay_drain_cursor: Mutex<HashMap<String, usize>>,
     pub(in crate::node) ui_changes: super::ui_state::UiChanges,
@@ -1483,6 +1486,7 @@ impl Node {
             file_download_slots: tokio::sync::Semaphore::new(super::serving::DOWNLOAD_SLOTS),
             file_download_demand: tokio::sync::watch::channel(0).0,
             group_file_delivery: Default::default(),
+            attachment_relay_notices: Default::default(),
             relay_retry_after: Mutex::new(HashMap::new()),
             relay_drain_cursor: Mutex::new(HashMap::new()),
             ui_changes,

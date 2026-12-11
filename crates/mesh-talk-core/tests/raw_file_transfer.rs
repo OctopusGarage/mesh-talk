@@ -781,6 +781,13 @@ async fn plain_tcp_larger_integrity_chunks_use_bounded_native_turns() {
     let export = dir.path().join("export.bin");
     bob_node.save_file(file, &export).unwrap();
     assert_eq!(std::fs::metadata(&export).unwrap().len(), size);
+    let checksum = |path: &std::path::Path| {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        std::io::copy(&mut std::fs::File::open(path).unwrap(), &mut digest).unwrap();
+        digest.finalize()
+    };
+    assert_eq!(checksum(&export), checksum(&source));
     alice_accept.abort();
     bob_accept.abort();
 }

@@ -1,4 +1,4 @@
-//! Exact file-offer decisions transported only inside encrypted pairwise mailboxes.
+//! Exact file-offer decisions transported inside encrypted peer sessions and pairwise mailboxes.
 //! These signed controls never enter the public event projection or chat history.
 
 use super::{Node, ReceiveDecision};
@@ -396,7 +396,18 @@ impl Node {
         event: &Event,
         peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
-        self.accept_file_consent_control(event, peer, false)
+        self.accept_file_consent_control(event, peer, false, None)
+    }
+
+    pub(super) fn accept_exact_group_file_consent(
+        &self,
+        event: &Event,
+        peer: &PublicIdentity,
+        file: ConversationId,
+        manifest: EventId,
+    ) -> Result<(), LogError> {
+        self.accept_file_consent_control(event, peer, true, Some((file, manifest)))?;
+        Ok(())
     }
 
     fn accept_file_consent_control(
@@ -404,6 +415,7 @@ impl Node {
         event: &Event,
         peer: &PublicIdentity,
         direct: bool,
+        expected_offer: Option<(ConversationId, EventId)>,
     ) -> Result<bool, LogError> {
         if !event.ciphertext.starts_with(FRAME) {
             return Ok(false);
@@ -411,7 +423,8 @@ impl Node {
         let Some(payload) = Decision::open(event) else {
             return Ok(true);
         };
-        if payload.sender != self.identity.public()
+        if expected_offer.is_some_and(|offer| offer != (payload.file, payload.manifest))
+            || payload.sender != self.identity.public()
             || payload.recipient != *peer
             || payload
                 .sender_account
@@ -540,7 +553,7 @@ impl Node {
                     return Ok(pending);
                 };
                 if self
-                    .accept_file_consent_control(&event, peer, true)
+                    .accept_file_consent_control(&event, peer, true, Some((file, manifest)))
                     .is_err()
                 {
                     return Ok(pending);

@@ -438,8 +438,16 @@ impl Node {
                 self.recycle_sync_channel(channel);
                 Ok::<_, super::session::SessionError>(())
             };
-            let _ = tokio::time::timeout(super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT, attempt)
-                .await;
+            if matches!(
+                tokio::time::timeout(super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT, attempt)
+                    .await,
+                Ok(Err(super::session::SessionError::ShortCustodyUnsupported))
+            ) {
+                self.record_attachment_relay_notice(
+                    file,
+                    super::AttachmentRelayNotice::ShortCustodyUnsupported,
+                );
+            }
             if self.file_progress(file)?.is_some_and(|p| p.done >= p.total) {
                 break;
             }
@@ -917,7 +925,16 @@ impl Node {
             return Ok(complete);
         }
         if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
-            return Err(super::session::SessionError::ResourceUnavailable);
+            if let Some(file) = progress.conversation
+                && progress.intent == MailboxIntent::FileDispatch
+                && authorize_upload()
+            {
+                self.record_attachment_relay_notice(
+                    file,
+                    super::AttachmentRelayNotice::ShortCustodyUnsupported,
+                );
+            }
+            return Err(super::session::SessionError::ShortCustodyUnsupported);
         }
         let mut seen = self
             .opaque_receive_cache
