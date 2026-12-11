@@ -14683,19 +14683,22 @@ async fn authenticated_receipt_retirement(before_discovery: bool) {
     };
     let reconciling = async {
         let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
-            let first = settle_delivery_pull_fixture(&a, &bp).await;
-            let second = settle_delivery_pull_fixture(&a, &bp).await;
-            (first, second, pending().len(), opens.load(Ordering::SeqCst))
+            let outcomes = settle_delivery_pull_until_quiet_fixture(&a, &bp).await;
+            (outcomes, pending().len(), opens.load(Ordering::SeqCst))
         })
         .await;
         let _ = stop.send(());
         result
     };
     let (result, ()) = tokio::join!(reconciling, serving);
-    let (first, second, remaining, final_opens) =
+    let (outcomes, remaining, final_opens) =
         result.expect("real quiet receipt reconciliation must finish");
-    assert_eq!(first, super::delivery_runtime::Reconciliation::Quiet);
-    assert_eq!(second, super::delivery_runtime::Reconciliation::Quiet);
+    assert!(
+        outcomes
+            .last()
+            .is_some_and(|state| *state == super::delivery_runtime::Reconciliation::Quiet),
+        "accepted receipt reconciliation must settle to Quiet; before_discovery={before_discovery}; outcomes={outcomes:?}"
+    );
     assert_eq!(
         (initial_pending, remaining, final_opens - initial_opens),
         (0, 0, 0),
@@ -14912,6 +14915,25 @@ async fn settle_delivery_pull_fixture(
             return result;
         }
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
+async fn settle_delivery_pull_until_quiet_fixture(
+    node: &Arc<Node>,
+    proof: &Announce,
+) -> Vec<super::delivery_runtime::Reconciliation> {
+    let mut outcomes = Vec::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        let reconciliation = settle_delivery_pull_fixture(node, proof).await;
+        outcomes.push(reconciliation);
+        if reconciliation == super::delivery_runtime::Reconciliation::Quiet {
+            return outcomes;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return outcomes;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
 

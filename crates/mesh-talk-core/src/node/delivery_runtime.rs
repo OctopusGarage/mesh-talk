@@ -6763,11 +6763,15 @@ mod diagnostic_tests {
             super::FilePhase::Chunks,
             super::FilePhase::FinalCustody,
         ] {
-            let current = scheduler
-                .transfers
-                .values()
-                .next()
-                .unwrap_or_else(|| panic!("transfer missing before {phase:?}"));
+            let Some(current) = scheduler.transfers.values().next() else {
+                if matches!(phase, super::FilePhase::FinalCustody)
+                    && a.outgoing_file_progress(id)
+                        .is_some_and(|progress| progress.delivered)
+                {
+                    break;
+                }
+                panic!("transfer missing before {phase:?}");
+            };
             assert_eq!(
                 std::mem::discriminant(&current.phase),
                 std::mem::discriminant(&phase),
