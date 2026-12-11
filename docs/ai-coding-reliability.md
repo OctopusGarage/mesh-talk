@@ -2681,6 +2681,13 @@ metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
 
+Retained attachment bytes and a committed offer do not establish receive consent.
+Before testing export publication or recovery, record acceptance through the
+normal receive decision path. When a case injects a failure after publication,
+assert the intended failure reason or the published output so an earlier consent
+error cannot satisfy the test. The [indexed file export fixtures](../crates/mesh-talk-core/src/node/files.rs)
+exercise both the pending-consent rejection and the accepted export path.
+
 Raw storage injection in concurrency fixtures must publish through the normal
 owner notification before requiring a peer's unrelated scope to settle. Preserve
 the protected in-flight page, exact inventory assertions and original latency

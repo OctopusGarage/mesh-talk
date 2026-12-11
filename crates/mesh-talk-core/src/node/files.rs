@@ -3760,6 +3760,7 @@ mod indexed_file_payload_tests {
     fn manual_export_preserves_racing_destination_during_live_save() {
         let profile = tempfile::tempdir().unwrap();
         let (node, file) = retained_file(profile.path(), 1);
+        node.decide_attachment(file, true).unwrap();
         for existed in [false, true] {
             let directory = tempfile::tempdir().unwrap();
             let destination = directory.path().join("chosen.bin");
@@ -3863,6 +3864,7 @@ mod indexed_file_payload_tests {
         let profile = tempfile::tempdir().unwrap();
         let roots = tempfile::tempdir().unwrap();
         let (node, file) = retained_file(profile.path(), 1);
+        node.decide_attachment(file, true).unwrap();
         let id = hex::encode(file.as_bytes());
         for i in 0..16 {
             let parent = roots.path().join(format!("volume-{i}"));
@@ -3942,6 +3944,7 @@ mod indexed_file_payload_tests {
         let profile = tempfile::tempdir().unwrap();
         let downloads = tempfile::tempdir().unwrap();
         let (node, file) = retained_file(profile.path(), 1);
+        node.decide_attachment(file, true).unwrap();
         let path = downloads.path().join("published.bin");
         let interrupted = node.save_manual_export_if(
             "owner",
@@ -3955,7 +3958,10 @@ mod indexed_file_payload_tests {
                 commit()
             },
         );
-        assert!(matches!(interrupted, Err(NodeError::Authorization(_))));
+        assert!(matches!(
+            interrupted,
+            Err(NodeError::Authorization(reason)) if reason == "interrupted after publish"
+        ));
         node.storage
             .database()
             .transaction(|c| {
@@ -4039,6 +4045,7 @@ mod indexed_file_payload_tests {
             "folder.tar",
             crate::file::directory::MIME,
         );
+        node.decide_attachment(file, true).unwrap();
         let folder = outputs.path().join("folder");
         let result = node.save_manual_export_if(
             "alice",
@@ -4313,6 +4320,12 @@ mod indexed_file_payload_tests {
         let directory = tempfile::tempdir().unwrap();
         let (node, file) = retained_file(directory.path(), 3);
         let destination = directory.path().join("export.bin");
+        assert!(matches!(
+            node.save_file(file, &destination),
+            Err(NodeError::Authorization(_))
+        ));
+        assert!(!destination.exists());
+        node.decide_attachment(file, true).unwrap();
         node.save_file(file, &destination).unwrap();
         assert_eq!(
             std::fs::read(&destination).unwrap(),
