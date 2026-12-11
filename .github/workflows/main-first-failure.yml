@@ -1,25 +1,22 @@
 name: Main first failure
-run-name: Main first failure · ${{ github.event.workflow_run.name }} · ${{ github.event.workflow_run.head_sha }}
+run-name: Main first failure · run ${{ inputs.run_id }}
 
 on:
-  workflow_run:
-    workflows: [CI]
-    branches: [main]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Failed CI workflow run ID on main (attempt 1)"
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: main-first-failure-${{ github.event.workflow_run.id }}
+  group: main-first-failure-${{ inputs.run_id }}
   cancel-in-progress: false
 
 jobs:
   inspect:
-    if: >-
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.run_attempt == 1 &&
-      contains(fromJSON('["failure","cancelled","timed_out","startup_failure","action_required"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -27,17 +24,27 @@ jobs:
       actions: read
       checks: read
     outputs:
+      run_id: ${{ steps.run.outputs.run_id }}
       job: ${{ steps.inspect.outputs.job }}
     steps:
-      # workflow_run's github.sha is the trusted default-branch response implementation.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/run.json"
+          jq '{workflow_run:{name,event,path,head_branch,head_repository,id,head_sha,status,run_attempt,conclusion}}' "$RUNNER_TEMP/run.json" > "$RUNNER_TEMP/event.json"
+          echo "run_id=$(jq -r '.workflow_run.id' "$RUNNER_TEMP/event.json")" >> "$GITHUB_OUTPUT"
       - id: inspect
         env:
           GH_TOKEN: ${{ github.token }}
+          GITHUB_EVENT_PATH: ${{ runner.temp }}/event.json
         run: node scripts/ci/main-first-failure.mjs
 
   recover:
@@ -52,7 +59,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ needs.inspect.outputs.job }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ needs.inspect.outputs.run_id }}
         run: |
           [[ "$JOB_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
           current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '[.status, .run_attempt] | @tsv')

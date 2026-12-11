@@ -31,7 +31,8 @@ PR run. Main never downloads or runs a PR executable through this mechanism.
 | UI E2E | Desktop Chromium, Firefox and WebKit; four Linux Chromium shards with validated LCOV and merged HTML; Windows and Intel macOS Health diagnostics with their retained reports | Linux Health and source/supply-chain checks, main coverage publication and final UI gate |
 | Sanitizers | First-pass complete ASan union and all eight instrumented shards for changes outside the instrumented inputs described below | Relevant core, protocol, Cargo or instrumentation changes, unknown paths, scheduled and manual runs |
 | Mutation Testing | None | The pinned runner contract. Deep mutation samples run on schedule or dispatch |
-| CodeQL, Gitleaks, Scorecard | None | Publish main security analysis, scan pushed history, or assess repository state respectively |
+| CodeQL, Gitleaks | None | Publish main security analysis or scan pushed history |
+| Scorecard | None | Weekly and branch-protection posture assessment (scheduled or manual, not main-push-coupled) |
 
 macOS remaining-workspace reuse additionally requires the entire push diff to
 contain only eligible ordinary prose or additions/edits to regular TypeScript,

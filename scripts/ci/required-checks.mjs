@@ -29,7 +29,7 @@ const native = Object.values(NATIVE_LANES).map(nativeUiName);
 
 export const releaseSourceChecks = Object.freeze([
   ...workspace, ...health, ...backend, ...native,
-  "Playwright UI E2E", "ASan + LeakSanitizer (core)", "mutants", "scan", "Scorecard analysis",
+  "Playwright UI E2E", "ASan + LeakSanitizer (core)", "mutants", "scan",
   "Analyze (rust)", "Analyze (actions)", "Analyze (javascript-typescript)",
 ]);
 
@@ -42,7 +42,6 @@ export const releaseSourceWorkflows = Object.freeze({
   "ASan + LeakSanitizer (core)": ".github/workflows/sanitizers.yml",
   mutants: ".github/workflows/mutants.yml",
   scan: ".github/workflows/gitleaks.yml",
-  "Scorecard analysis": ".github/workflows/scorecard.yml",
   ...Object.fromEntries(["rust", "actions", "javascript-typescript"].map(language => [`Analyze (${language})`, ".github/workflows/codeql.yml"])),
 });
 

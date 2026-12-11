@@ -50,16 +50,16 @@ release-gates and release-reuse regressions own these producer/consumer boundari
 
 ### Respond to a main push failure
 
-For **CI workflow** failures on `main`, open the **Main first failure** workflow
-for the affected SHA. Its summary links the original completed workflow and
-failed jobs and steps. For supported Rust steps it extracts failing Nextest
-case names from a bounded log scan. Test assertions need investigation on their
-original attempt. The response may request a single targeted retry only for a
-supported, isolated hosted-runner allocation failure confirmed by GitHub before
-any step executed. For Linux and macOS workspace consumers, the corresponding
-collector may also have failed solely at its upstream-result guard when all
-other prerequisite lanes passed. Concurrent reruns, ambiguous metadata and
-mixed failures leave the original run for operator review.
+For **CI workflow** failures on `main`, dispatch the **Main first failure**
+workflow with the failed CI run ID. Its summary links the original completed
+workflow and failed jobs and steps. For supported Rust steps it extracts failing
+Nextest case names from a bounded log scan. Test assertions need investigation
+on their original attempt. The response may request a single targeted retry only
+for a supported, isolated hosted-runner allocation failure confirmed by GitHub
+before any step executed. For Linux and macOS workspace consumers, the
+corresponding collector may also have failed solely at its upstream-result guard
+when all other prerequisite lanes passed. Concurrent reruns, ambiguous metadata
+and mixed failures leave the original run for operator review.
 
 UI E2E, Backend E2E and Sanitizers now run on PR/merge-group candidates plus
 their scheduled/manual lanes (not on `push` to `main`). For `main` push failures
