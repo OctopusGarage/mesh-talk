@@ -338,16 +338,7 @@ it("composes literal code without Enter sending and retains it after rejection",
   const entry = host.querySelector<HTMLButtonElement>(
     '[data-testid="composer-code"]',
   )!;
-  const tools = host.querySelector("#composer-tools-expanded")!;
-  expect(tools).not.toBeNull();
-  expect(tools.classList.contains("hidden")).toBe(true);
-  await act(async () =>
-    host
-      .querySelector<HTMLButtonElement>('[data-testid="composer-more-tools"]')!
-      .click(),
-  );
   await act(async () => entry.click());
-  expect(tools.classList.contains("hidden")).toBe(true);
   expect(
     host.querySelector('[data-testid="composer-code-exit"]'),
   ).not.toBeNull();
@@ -526,20 +517,20 @@ it("reopens an active expiry and clears it without disturbing the draft", async 
   await act(async () => choices[0].click());
   expect(changeExpiry).toHaveBeenCalledExactlyOnceWith(null);
   expect(host.querySelector("textarea")!.value).toBe("Keep this draft");
-  expect(
-    host
-      .querySelector('[data-testid="composer-more-tools"]')
-      ?.getAttribute("aria-expanded"),
-  ).toBe("false");
 });
 
 it("moves keyboard focus through tools, both expression tabs and screenshot choices", async () => {
+  const captureScreenshot = vi.fn();
+  const openCamera = vi.fn();
+  const chooseImage = vi.fn();
   await act(async () =>
     root.render(
       createElement(Composer, {
         onSend: send,
         onSendSticker: vi.fn(),
-        onScreenshot: vi.fn(),
+        onScreenshot: captureScreenshot,
+        onCamera: openCamera,
+        onImage: chooseImage,
         screenshotAvailable: true,
         initialProtection: "click",
         placeholder: "Message",
@@ -569,9 +560,56 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(document.activeElement).toBe(host.querySelector("textarea"));
-  await activate("composer-more-tools");
-  // screenshot-now is now a direct button in the expanded strip (no panel toggle)
-  expect(button("screenshot-now")).not.toBeNull();
+  expect(button("composer-screenshot-menu")).not.toBeNull();
+  expect(button("composer-camera-menu")).not.toBeNull();
+  await activate("composer-screenshot-menu");
+  expect(
+    document.querySelector('[data-testid="screenshot-now"]'),
+  ).not.toBeNull();
+  expect(
+    document.querySelector('[data-testid="screenshot-hidden"]'),
+  ).not.toBeNull();
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="screenshot-now"]')!
+      .click(),
+  );
+  expect(captureScreenshot).toHaveBeenCalledExactlyOnceWith(false);
+  await activate("composer-screenshot-menu");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="screenshot-hidden"]')!
+      .click(),
+  );
+  expect(captureScreenshot).toHaveBeenNthCalledWith(2, true);
+  await activate("composer-camera-menu");
+  expect(
+    document.querySelector('[data-testid="composer-camera"]'),
+  ).not.toBeNull();
+  expect(
+    document.querySelector('[data-testid="composer-image"]'),
+  ).not.toBeNull();
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="composer-image"]')!
+      .click(),
+  );
+  expect(chooseImage).toHaveBeenCalledOnce();
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-testid="composer-image"]')).toBeNull(),
+  );
+  await activate("composer-camera-menu");
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector('[data-testid="composer-camera"]'),
+    ).not.toBeNull(),
+  );
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="composer-camera"]')!
+      .click(),
+  );
+  expect(openCamera).toHaveBeenCalledOnce();
   await activate("composer-emoji");
   await key("composer-emoji-tab", "Shift");
   await key("composer-emoji-tab", "ArrowLeft");
@@ -584,8 +622,6 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
     "true",
   );
   await activate("composer-emoji");
-  await activate("composer-more-tools");
-  await activate("composer-more-tools", 1);
   await activate("composer-emoji", 1);
   expect(button("composer-emoji").getAttribute("aria-expanded")).toBe("true");
 });
@@ -605,7 +641,6 @@ it.each(["protection", "expiry"])(
     );
     const byId = (id: string) =>
       host.querySelector<HTMLButtonElement>(`[data-testid="composer-${id}"]`)!;
-    await act(async () => byId("more-tools").click());
     await act(async () => byId(tool).click());
     await act(async () =>
       document.dispatchEvent(
@@ -613,7 +648,7 @@ it.each(["protection", "expiry"])(
       ),
     );
     await vi.waitFor(() => expect(document.activeElement).toBe(byId(tool)));
-    expect(byId("more-tools").getAttribute("aria-expanded")).toBe("true");
+    expect(byId(tool).getAttribute("aria-expanded")).toBe("false");
   },
 );
 

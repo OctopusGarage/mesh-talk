@@ -20,7 +20,6 @@ import {
   Sticker as StickerIcon,
   Camera,
   Mic,
-  Scan,
   ImagePlus,
   Check,
   Timer,
@@ -226,6 +225,8 @@ export function Composer({
   const [sendRejected, setSendRejected] = useState(false);
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
+  const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
   const sendingFiles = pendingSend === "files";
@@ -293,7 +294,6 @@ export function Composer({
     "emoji" | "stickers" | null
   >(null);
   const [stickerPack, setStickerPack] = useState<string | null>(null);
-  const [showTools, setShowTools] = useState(false);
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };
 
@@ -320,7 +320,7 @@ export function Composer({
     const selector = keyboardFocusTarget.current;
     keyboardFocusTarget.current = null;
     if (selector) document.querySelector<HTMLButtonElement>(selector)?.focus();
-  }, [expressionTab, showTools]);
+  }, [expressionTab]);
 
   // Dismiss the expression / screenshot panels on an outside click or Escape — they're
   // plain popovers, so without this they'd only close by clicking their button again. Panels
@@ -545,7 +545,6 @@ export function Composer({
     setDraftText(next);
     onDraftChange?.(next);
     setMentionQuery(null);
-    setShowTools(false);
     setExpressionTab(null);
 
     setPanelPointerMotion(false);
@@ -585,7 +584,6 @@ export function Composer({
               disabled={queuing || admissionPending}
               className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-accent"
               onClick={() => {
-                setShowTools(true);
                 setExpiryOpen(true);
               }}
             >
@@ -601,7 +599,6 @@ export function Composer({
                 className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent"
                 disabled={queuing || admissionPending}
                 onClick={() => {
-                  setShowTools(true);
                   setProtectionOpen(true);
                 }}
               >
@@ -836,68 +833,51 @@ export function Composer({
           id="composer-tools"
           aria-label={t("composer.tools")}
         >
-          {/* Scissors toggle — always visible, opens/closes the rest of the strip */}
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            data-testid="composer-more-tools"
-            aria-label={t("redesign.addTools")}
-            aria-expanded={showTools}
-            aria-controls="composer-tools-expanded"
-            onClick={(event) => {
-              if (!showTools && event.detail === 0)
-                keyboardFocusTarget.current =
-                  "#composer-tools-expanded button:not(:disabled)";
-              if (showTools) {
-                setPanelPointerMotion(false);
-                setExpressionTab(null);
-              }
-              setShowTools((v) => !v);
-            }}
-            className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground"
-          >
-            <Scissors
-              className={cn(
-                "h-4 w-4 motion-safe:transition-transform motion-safe:duration-150",
-                showTools && "rotate-45",
-              )}
-            />
-          </Button>
-          {/* Expanded tools — only shown when strip is open */}
-          <div
-            id="composer-tools-expanded"
-            className={cn(
-              "flex flex-wrap items-center gap-1",
-              !showTools && "hidden",
-            )}
-          >
-            {/* Screenshot actions — flat buttons, no nested popover */}
-            {onScreenshot && screenshotAvailable && (
-              <>
+          {onScreenshot && (
+            <Popover
+              open={screenshotMenuOpen}
+              onOpenChange={setScreenshotMenuOpen}
+            >
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-screenshot-menu"
+                  disabled={!screenshotAvailable}
+                  title={
+                    screenshotAvailable
+                      ? t("screenshot.trigger")
+                      : t("screenshot.unavailable")
+                  }
+                  aria-label={t("screenshot.trigger")}
+                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
+                >
+                  <Scissors className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-72 p-1.5"
+                data-composer-popover=""
+              >
                 <Button
                   variant="ghost"
                   data-testid="screenshot-now"
-                  disabled={!screenshotAvailable}
                   title={captureHint(
                     t("screenshot.now"),
                     screenshotBindings.capture,
                   )}
-                  aria-label={t("screenshot.now")}
                   aria-keyshortcuts={ariaShortcut(screenshotBindings.capture)}
+                  className="h-10 w-full justify-start px-3"
                   onClick={() => {
-                    setShowTools(false);
+                    setScreenshotMenuOpen(false);
+                    setExpressionTab(null);
                     onScreenshot(false);
                   }}
-                  className="h-9 shrink-0 gap-2 rounded-md px-3 text-sm text-muted-foreground"
                 >
-                  <Scan className="h-4 w-4 shrink-0" />
-                  {t("screenshot.now")}
+                  <span>{t("screenshot.now")}</span>
                   {screenshotBindings.capture && (
-                    <kbd
-                      aria-hidden
-                      className="ml-1 text-[11px] text-muted-foreground/60"
-                    >
+                    <kbd className="ml-auto text-[11px] text-muted-foreground">
                       {formatShortcut(screenshotBindings.capture)}
                     </kbd>
                   )}
@@ -905,294 +885,288 @@ export function Composer({
                 <Button
                   variant="ghost"
                   data-testid="screenshot-hidden"
-                  disabled={!screenshotAvailable}
                   title={captureHint(
                     t("screenshot.hidden"),
                     screenshotBindings.capture_hidden,
                   )}
-                  aria-label={t("screenshot.hidden")}
                   aria-keyshortcuts={ariaShortcut(
                     screenshotBindings.capture_hidden,
                   )}
+                  className="h-10 w-full justify-start px-3"
                   onClick={() => {
-                    setShowTools(false);
+                    setScreenshotMenuOpen(false);
+                    setExpressionTab(null);
                     onScreenshot(true);
                   }}
-                  className="h-9 shrink-0 gap-2 rounded-md px-3 text-sm text-muted-foreground"
                 >
-                  <Scan className="h-4 w-4 shrink-0" />
-                  {t("screenshot.hidden")}
+                  <span>{t("screenshot.hidden")}</span>
                   {screenshotBindings.capture_hidden && (
-                    <kbd
-                      aria-hidden
-                      className="ml-1 text-[11px] text-muted-foreground/60"
-                    >
+                    <kbd className="ml-auto text-[11px] text-muted-foreground">
                       {formatShortcut(screenshotBindings.capture_hidden)}
                     </kbd>
                   )}
                 </Button>
-              </>
-            )}
-            {/* Camera actions — flat buttons, no nested popover */}
-            {onCamera && (
-              <Button
-                variant="ghost"
-                data-testid="composer-camera"
-                title={t("cameraCapture.title")}
-                aria-label={t("cameraCapture.title")}
-                onClick={() => {
-                  setShowTools(false);
-                  onCamera();
-                }}
-                className="h-9 shrink-0 gap-2 rounded-md px-3 text-sm text-muted-foreground"
-              >
-                <Camera className="h-4 w-4 shrink-0" />
-                {t("cameraCapture.title")}
-              </Button>
-            )}
-            {onImage && (
-              <Button
-                variant="ghost"
-                data-testid="composer-image"
-                title={t("composer.image")}
-                aria-label={t("composer.image")}
-                onClick={() => {
-                  setShowTools(false);
-                  onImage();
-                }}
-                className="h-9 shrink-0 gap-2 rounded-md px-3 text-sm text-muted-foreground"
-              >
-                <ImagePlus className="h-4 w-4 shrink-0" />
-                {t("composer.image")}
-              </Button>
-            )}
-            <div className="h-5 w-px shrink-0 bg-border" aria-hidden="true" />
-            {/* Attachments popover: now contains only Attach file / Attach folder */}
-            {(onAttach || onAttachDirectory) && (
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    data-testid="composer-attachments"
-                    className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
-                    title={t("composer.attach")}
-                    aria-label={t("composer.attach")}
-                  >
-                    <Paperclip className="h-4 w-4" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  align="start"
-                  className="w-48 p-1.5"
-                  data-composer-popover=""
+              </PopoverContent>
+            </Popover>
+          )}
+          {(onCamera || onImage) && (
+            <Popover open={cameraMenuOpen} onOpenChange={setCameraMenuOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-camera-menu"
+                  title={t("composer.cameraMenu")}
+                  aria-label={t("composer.cameraMenu")}
+                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
                 >
-                  {[
-                    {
-                      action: onAttach,
-                      icon: Paperclip,
-                      label: t("composer.attach"),
-                      id: "composer-attach",
-                      blocked: !!protection,
-                    },
-                    {
-                      action: onAttachDirectory,
-                      icon: FolderUp,
-                      label: t("composer.attachDirectory"),
-                      id: "composer-attach-directory",
-                      blocked: !!protection,
-                    },
-                  ]
-                    .filter((item) => item.action)
-                    .map(({ action, icon: Icon, label, id, blocked }) => (
-                      <Button
-                        key={id}
-                        variant="ghost"
-                        disabled={blocked}
-                        data-testid={id}
-                        className="h-10 w-full justify-start gap-3 px-3"
-                        onClick={action}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {label}
-                      </Button>
-                    ))}
-                </PopoverContent>
-              </Popover>
+                  <Camera className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-48 p-1.5"
+                data-composer-popover=""
+              >
+                {[
+                  {
+                    action: onImage,
+                    icon: ImagePlus,
+                    label: t("composer.image"),
+                    id: "composer-image",
+                  },
+                  {
+                    action: onCamera,
+                    icon: Camera,
+                    label: t("cameraCapture.title"),
+                    id: "composer-camera",
+                  },
+                ]
+                  .filter((item) => item.action)
+                  .map(({ action, icon: Icon, label, id }) => (
+                    <Button
+                      key={id}
+                      variant="ghost"
+                      data-testid={id}
+                      className="h-10 w-full justify-start gap-3 px-3"
+                      onClick={() => {
+                        setCameraMenuOpen(false);
+                        action?.();
+                      }}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {label}
+                    </Button>
+                  ))}
+              </PopoverContent>
+            </Popover>
+          )}
+          {(onScreenshot || onCamera || onImage) &&
+            (onAttach || onAttachDirectory) && (
+              <div
+                className="mx-1 h-5 w-px shrink-0 bg-border"
+                aria-hidden="true"
+              />
             )}
+          {/* Attachments popover: now contains only Attach file / Attach folder */}
+          {(onAttach || onAttachDirectory) && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-attachments"
+                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
+                  title={t("composer.attach")}
+                  aria-label={t("composer.attach")}
+                >
+                  <Paperclip className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-48 p-1.5"
+                data-composer-popover=""
+              >
+                {[
+                  {
+                    action: onAttach,
+                    icon: Paperclip,
+                    label: t("composer.attach"),
+                    id: "composer-attach",
+                    blocked: !!protection,
+                  },
+                  {
+                    action: onAttachDirectory,
+                    icon: FolderUp,
+                    label: t("composer.attachDirectory"),
+                    id: "composer-attach-directory",
+                    blocked: !!protection,
+                  },
+                ]
+                  .filter((item) => item.action)
+                  .map(({ action, icon: Icon, label, id, blocked }) => (
+                    <Button
+                      key={id}
+                      variant="ghost"
+                      disabled={blocked}
+                      data-testid={id}
+                      className="h-10 w-full justify-start gap-3 px-3"
+                      onClick={action}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {label}
+                    </Button>
+                  ))}
+              </PopoverContent>
+            </Popover>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            data-testid="composer-emoji"
+            data-composer-popover=""
+            className={cn(
+              "ml-1 h-9 w-9 shrink-0 rounded-md border-l text-muted-foreground",
+              expressionTab && "bg-accent text-foreground",
+            )}
+            title={`${t("composer.emoji")} / ${t("composer.stickers")}`}
+            aria-label={`${t("composer.emoji")} / ${t("composer.stickers")}`}
+            aria-expanded={expressionTab !== null}
+            aria-controls="composer-expression-panel"
+            onClick={(event) => {
+              setPanelPointerMotion(event.detail !== 0);
+
+              if (!expressionTab && event.detail === 0)
+                keyboardFocusTarget.current = "#composer-emoji-tab";
+              setExpressionTab((tab) => (tab ? null : "emoji"));
+            }}
+          >
+            <Smile className="h-4 w-4" />
+          </Button>
+          {!codeBlock && (
             <Button
               variant="ghost"
               size="icon"
-              data-testid="composer-emoji"
-              data-composer-popover=""
-              className={cn(
-                "ml-1 h-9 w-9 shrink-0 rounded-md border-l text-muted-foreground",
-                expressionTab && "bg-accent text-foreground",
-              )}
-              title={`${t("composer.emoji")} / ${t("composer.stickers")}`}
-              aria-label={`${t("composer.emoji")} / ${t("composer.stickers")}`}
-              aria-expanded={expressionTab !== null}
-              aria-controls="composer-expression-panel"
-              onClick={(event) => {
-                setPanelPointerMotion(event.detail !== 0);
-
-                if (!expressionTab && event.detail === 0)
-                  keyboardFocusTarget.current = "#composer-emoji-tab";
-                setExpressionTab((tab) => (tab ? null : "emoji"));
-              }}
+              type="button"
+              data-testid="composer-code"
+              title={t("codeBlock.compose")}
+              aria-label={t("codeBlock.compose")}
+              disabled={codeToggleDisabled}
+              onClick={toggleCodeMode}
+              className="h-9 w-9 shrink-0 text-muted-foreground"
             >
-              <Smile className="h-4 w-4" />
+              <Code2 className="h-4 w-4" aria-hidden="true" />
             </Button>
-            {!codeBlock && (
+          )}
+          <Popover open={protectionOpen} onOpenChange={setProtectionOpen}>
+            <PopoverTrigger asChild>
               <Button
+                type="button"
                 variant="ghost"
                 size="icon"
-                type="button"
-                data-testid="composer-code"
-                title={t("codeBlock.compose")}
-                aria-label={t("codeBlock.compose")}
-                disabled={codeToggleDisabled}
-                onClick={toggleCodeMode}
-                className="h-9 w-9 shrink-0 text-muted-foreground"
+                data-testid="composer-protection"
+                aria-label={t("protectedMessage.label")}
+                title={t("protectedMessage.label")}
+                disabled={queuing || admissionPending}
+                className={cn(
+                  "h-9 w-9 shrink-0 rounded-md",
+                  protection
+                    ? "text-signal bg-signal/10"
+                    : "text-muted-foreground",
+                )}
               >
-                <Code2 className="h-4 w-4" aria-hidden="true" />
+                <Shield className="h-4 w-4" aria-hidden="true" />
               </Button>
-            )}
-            <Popover open={protectionOpen} onOpenChange={setProtectionOpen}>
+            </PopoverTrigger>
+            <PopoverContent className="w-56 p-1" side="top" align="end">
+              <div role="group" aria-label={t("protectedMessage.label")}>
+                {(["normal", "click", "authenticate"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={(protection ?? "normal") === mode}
+                    data-testid={`composer-protection-${mode}`}
+                    disabled={queuing || admissionPending}
+                    onClick={() => {
+                      if (sendPendingRef.current || admissionPending) return;
+                      setProtection(mode === "normal" ? undefined : mode);
+                      onProtectionChange?.(
+                        mode === "normal" ? undefined : mode,
+                      );
+                      setProtectionOpen(false);
+                      ref.current?.focus();
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                  >
+                    {t(
+                      mode === "normal"
+                        ? "protectedMessage.normal"
+                        : mode === "click"
+                          ? "protectedMessage.open"
+                          : "protectedMessage.modeVerify",
+                    )}
+                    {(protection ?? "normal") === mode && (
+                      <Shield
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 text-signal"
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+          {onExpiryDurationChange && (
+            <Popover open={expiryOpen} onOpenChange={setExpiryOpen}>
               <PopoverTrigger asChild>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon"
-                  data-testid="composer-protection"
-                  aria-label={t("protectedMessage.label")}
-                  title={t("protectedMessage.label")}
+                  data-testid="composer-expiry"
+                  aria-label={t("composer.expireAfterSend")}
+                  title={t("composer.expireAfterSend")}
                   disabled={queuing || admissionPending}
-                  className={cn(
-                    "h-9 w-9 shrink-0 rounded-md",
-                    protection
-                      ? "text-signal bg-signal/10"
-                      : "text-muted-foreground",
-                  )}
+                  className="h-9 w-9 shrink-0 text-muted-foreground"
                 >
-                  <Shield className="h-4 w-4" aria-hidden="true" />
+                  <Timer className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent
-                onCloseAutoFocus={(event) => {
-                  if (!showTools) {
-                    event.preventDefault();
-                    ref.current?.focus();
-                  }
-                }}
-                className="w-56 p-1"
-                side="top"
-                align="end"
-              >
-                <div role="group" aria-label={t("protectedMessage.label")}>
-                  {(["normal", "click", "authenticate"] as const).map(
-                    (mode) => (
-                      <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={(protection ?? "normal") === mode}
-                        data-testid={`composer-protection-${mode}`}
-                        disabled={queuing || admissionPending}
-                        onClick={() => {
-                          if (sendPendingRef.current || admissionPending)
-                            return;
-                          setProtection(mode === "normal" ? undefined : mode);
-                          onProtectionChange?.(
-                            mode === "normal" ? undefined : mode,
-                          );
-                          setProtectionOpen(false);
-                          setShowTools(false);
-                          ref.current?.focus();
-                        }}
-                        className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-                      >
-                        {t(
-                          mode === "normal"
-                            ? "protectedMessage.normal"
-                            : mode === "click"
-                              ? "protectedMessage.open"
-                              : "protectedMessage.modeVerify",
-                        )}
-                        {(protection ?? "normal") === mode && (
-                          <Shield
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 text-signal"
-                          />
-                        )}
-                      </button>
-                    ),
-                  )}
-                </div>
+              <PopoverContent side="top" align="start">
+                <fieldset
+                  className="grid"
+                  disabled={queuing || admissionPending}
+                >
+                  <legend className="sr-only">
+                    {t("composer.expireAfterSend")}
+                  </legend>
+                  {expiryOptions.map(([duration, key]) => (
+                    <button
+                      type="button"
+                      key={key}
+                      aria-pressed={expiryDurationMs === duration}
+                      className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => {
+                        if (sendPendingRef.current || admissionPending) return;
+                        onExpiryDurationChange(duration);
+                        setExpiryOpen(false);
+                        ref.current?.focus();
+                      }}
+                    >
+                      {t(key)}
+                      {expiryDurationMs === duration && (
+                        <Check
+                          aria-hidden="true"
+                          className="h-4 w-4 text-signal"
+                        />
+                      )}
+                    </button>
+                  ))}
+                </fieldset>
               </PopoverContent>
             </Popover>
-            {onExpiryDurationChange && (
-              <Popover open={expiryOpen} onOpenChange={setExpiryOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    data-testid="composer-expiry"
-                    aria-label={t("composer.expireAfterSend")}
-                    title={t("composer.expireAfterSend")}
-                    disabled={queuing || admissionPending}
-                    className="h-9 w-9 shrink-0 text-muted-foreground"
-                  >
-                    <Timer className="h-4 w-4" aria-hidden="true" />
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  side="top"
-                  align="start"
-                  onCloseAutoFocus={(event) => {
-                    if (!showTools) {
-                      event.preventDefault();
-                      ref.current?.focus();
-                    }
-                  }}
-                >
-                  <fieldset
-                    className="grid"
-                    disabled={queuing || admissionPending}
-                  >
-                    <legend className="sr-only">
-                      {t("composer.expireAfterSend")}
-                    </legend>
-                    {expiryOptions.map(([duration, key]) => (
-                      <button
-                        type="button"
-                        key={key}
-                        aria-pressed={expiryDurationMs === duration}
-                        className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
-                        onClick={() => {
-                          if (sendPendingRef.current || admissionPending)
-                            return;
-                          onExpiryDurationChange(duration);
-                          setExpiryOpen(false);
-                          setShowTools(false);
-                          ref.current?.focus();
-                        }}
-                      >
-                        {t(key)}
-                        {expiryDurationMs === duration && (
-                          <Check
-                            aria-hidden="true"
-                            className="h-4 w-4 text-signal"
-                          />
-                        )}
-                      </button>
-                    ))}
-                  </fieldset>
-                </PopoverContent>
-              </Popover>
-            )}
-          </div>
-          {/* end composer-tools-expanded */}
+          )}
         </div>
 
         {codeBlock && (
