@@ -858,7 +858,15 @@ test("a verified main push reuses only the two uninstrumented macOS partitions",
   const collector = workflowJob(ci, "checks-macos");
   const [reuse, ...fresh] = collector.split(/^      - /mu).slice(3);
   assert.ok(reuse.includes("needs.scope.outputs.macos_source != ''"));
-  for (const block of fresh) assert.ok(block.includes("needs.scope.outputs.macos_source == ''"));
+  const reduced = fresh.find((block) =>
+    block.startsWith("name: Accept reduced macOS scope when PR changes are non-native\n"),
+  );
+  assert.ok(reduced);
+  assert.ok(reduced.includes("needs.scope.outputs.macos_required != 'true'"));
+  for (const block of fresh) {
+    if (block === reduced) continue;
+    assert.ok(block.includes("needs.scope.outputs.macos_source == ''"));
+  }
   const guard = "Accept verified PR partitions and require fresh native coverage";
   const env = { NATIVE_RESULT: "success", PRODUCER_RESULT: "skipped", CONSUMERS_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
   assert.equal(runGate("ci.yml", guard, env).status, 0);
