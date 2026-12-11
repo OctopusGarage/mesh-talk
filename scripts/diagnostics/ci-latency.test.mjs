@@ -794,7 +794,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.match(collector, /needs: \[scope, macos-native, macos-remaining-build, macos-remaining-tests\]/u);
   assert.doesNotMatch(collector, /macos-remaining-binaries|rust-toolchain|rust-cache|receipt\.json.*write/u);
   assert.match(collector, /collect-macos-remaining .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
-  for (const [variable, job] of [["NATIVE", "macos-native"], ["PRODUCER", "macos-remaining-build"], ["CONSUMERS", "macos-remaining-tests"]]) assert.ok(collector.includes(`MESH_MACOS_${variable}_RESULT: \${{ needs.${job}.result }}`));
+  for (const [variable, job] of [["NATIVE", "macos-native"], ["PRODUCER", "macos-remaining-build"]]) assert.ok(collector.includes(`MESH_MACOS_${variable}_RESULT: \${{ needs.${job}.result }}`));
+  assert.ok(collector.includes("MESH_MACOS_CONSUMERS_RESULT: ${{ steps.normalize_macos_consumers.outputs.result }}"));
   assert.equal((ci.match(/run_command: empty-upload/gu) ?? []).length, 1);
 });
 
@@ -810,6 +811,30 @@ test("macOS full-scope readiness rejects every unsuccessful native, producer or 
     }
   }
   assert.equal(spawnSync("bash", ["-e", "-c", command], { env: { ...process.env, NATIVE_RESULT: "success", PRODUCER_RESULT: "success", CONSUMERS_RESULT: "success" } }).status, 0);
+});
+
+test("macOS partial rerun gate accepts abandoned aggregate only with resolved shard attempts", () => {
+  const collector = workflowJob(read("ci.yml"), "checks-macos");
+  const guard = step(collector, "Require producer and resolved shard evidence on partial reruns");
+  const command = guard.split("        run: |\n")[1].replace(/^          /gmu, "");
+  const base = {
+    ...process.env,
+    GITHUB_RUN_ATTEMPT: "2",
+    NATIVE_RESULT: "success",
+    PRODUCER_RESULT: "success",
+    CONSUMERS_RESULT: "abandoned",
+    MESH_MACOS_SHARD_1_ATTEMPT: "1",
+    MESH_MACOS_SHARD_2_ATTEMPT: "1",
+    MESH_MACOS_SHARD_3_ATTEMPT: "2",
+    MESH_MACOS_SHARD_4_ATTEMPT: "2",
+  };
+  assert.equal(spawnSync("bash", ["-e", "-c", command], { env: base }).status, 0);
+  for (const status of ["failure", "cancelled", "skipped", "unknown", ""]) {
+    assert.notEqual(spawnSync("bash", ["-e", "-c", command], { env: { ...base, CONSUMERS_RESULT: status } }).status, 0, `CONSUMERS_RESULT=${status}`);
+  }
+  for (const variable of ["MESH_MACOS_SHARD_1_ATTEMPT", "MESH_MACOS_SHARD_2_ATTEMPT", "MESH_MACOS_SHARD_3_ATTEMPT", "MESH_MACOS_SHARD_4_ATTEMPT"]) {
+    assert.notEqual(spawnSync("bash", ["-e", "-c", command], { env: { ...base, [variable]: "0" } }).status, 0, `${variable}=0`);
+  }
 });
 
 

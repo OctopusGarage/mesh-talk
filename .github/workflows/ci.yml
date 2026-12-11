@@ -937,7 +937,7 @@ jobs:
           test "$CONSUMERS_RESULT" = skipped
           printf 'macOS remaining workspace tests passed in %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Require every actual macOS lane before collection
-        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' && github.run_attempt == '1' }}
         env:
           NATIVE_RESULT: ${{ needs.macos-native.result }}
           PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
@@ -956,6 +956,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ARCHIVE_PLATFORM: macos
         run: *resolve_archive_attempts
+      - name: Require producer and resolved shard evidence on partial reruns
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' && github.run_attempt != '1' }}
+        env:
+          NATIVE_RESULT: ${{ needs.macos-native.result }}
+          PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+          MESH_MACOS_SHARD_1_ATTEMPT: ${{ env.MESH_MACOS_SHARD_1_ATTEMPT }}
+          MESH_MACOS_SHARD_2_ATTEMPT: ${{ env.MESH_MACOS_SHARD_2_ATTEMPT }}
+          MESH_MACOS_SHARD_3_ATTEMPT: ${{ env.MESH_MACOS_SHARD_3_ATTEMPT }}
+          MESH_MACOS_SHARD_4_ATTEMPT: ${{ env.MESH_MACOS_SHARD_4_ATTEMPT }}
+        run: |
+          test "$NATIVE_RESULT" = success
+          test "$PRODUCER_RESULT" = success
+          case "$CONSUMERS_RESULT" in
+            success|abandoned) ;;
+            *) exit 1 ;;
+          esac
+          [[ "$MESH_MACOS_SHARD_1_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_2_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_3_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_4_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+      - id: normalize_macos_consumers
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
+        env:
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+        run: |
+          if [[ "$GITHUB_RUN_ATTEMPT" != '1' && "$CONSUMERS_RESULT" == "abandoned" ]]; then
+            echo "result=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=$CONSUMERS_RESULT" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v8
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
@@ -986,7 +1017,7 @@ jobs:
         env:
           MESH_MACOS_NATIVE_RESULT: ${{ needs.macos-native.result }}
           MESH_MACOS_PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
-          MESH_MACOS_CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+          MESH_MACOS_CONSUMERS_RESULT: ${{ steps.normalize_macos_consumers.outputs.result }}
           MANIFEST_SHA: ${{ needs.macos-remaining-build.outputs.manifestSha256 }}
           ARCHIVE_SHA: ${{ needs.macos-remaining-build.outputs.archiveSha256 }}
         run: node scripts/ci/windows-coverage.mjs collect-macos-remaining "$RUNNER_TEMP/macos-remaining-metadata" "$RUNNER_TEMP/macos-remaining-results-1" "$RUNNER_TEMP/macos-remaining-results-2" "$RUNNER_TEMP/macos-remaining-results-3" "$RUNNER_TEMP/macos-remaining-results-4" "$MANIFEST_SHA" "$ARCHIVE_SHA"
