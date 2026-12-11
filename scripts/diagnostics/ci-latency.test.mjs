@@ -464,6 +464,9 @@ test("full browser coverage keeps Linux shards bounded", () => {
   assert.match(baseline, /shard: \$\{\{ fromJSON\(inputs.shards\) \}\}/);
   assert.match(baseline, /fail-fast: false/);
   assert.match(step(shardWorkflow, "Run UI E2E"), /--workers=1 --retries=0 --shard=\$\{\{ matrix.shard \}\}\/\$\{\{ inputs.shard_total \}\}/);
+  assert.match(shardWorkflow, /default: '\[1,2,3,4,5,6,7,8\]'/);
+  assert.match(shardWorkflow, /default: 8\n        description: Full-suite partition count/u);
+  assert.match(shardWorkflow, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
   assert.match(baseline, /name: playwright-ui-\$\{\{ matrix.os \}\}-\$\{\{ matrix.shard \}\}-\$\{\{ github.run_attempt \}\}/);
   assert.match(baseline, /if-no-files-found: error/);
   assert.doesNotMatch(baseline, /test:coverage|codecov/);
@@ -476,6 +479,7 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
   assert.match(coverage, /needs: \[linux, unit-coverage, scope\]/);
   assert.match(coverage, /actions\/download-artifact@/);
   assert.match(coverage, /collect-ui-coverage.mjs/);
+  assert.match(coverage, /SOURCE_SHARDS: \$\{\{ vars\.UI_LINUX_SHARD_TOTAL != '' && vars\.UI_LINUX_SHARD_TOTAL \|\| '8' \}\}/);
   assert.match(coverage, /merge-e2e-coverage.mjs/);
   assert.match(ui, /needs: \[linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope\]/);
   assert.match(ui, /COVERAGE: \$\{\{ needs.coverage.result \}\}/);
