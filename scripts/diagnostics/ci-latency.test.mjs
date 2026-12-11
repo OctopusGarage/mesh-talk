@@ -752,7 +752,7 @@ test("macOS archives start independently and retain the complete native Host own
   assert.doesNotMatch(linux, /matrix:|needs:.*macos/u);
   assert.match(native, /runs-on: macos-latest/u);
   assert.match(native, /needs\.scope\.outputs\.full == 'true'/u);
-  for (const command of ["cargo build --workspace --locked", "npm ci --prefix frontend", "npm run build"]) assert.ok(native.includes(command), command);
+  for (const command of ["cargo check --workspace --locked", "npm ci --prefix frontend", "npm run build"]) assert.ok(native.includes(command), command);
   assert.doesNotMatch(native, /cargo test --workspace --doc/u);
   for (const excluded of ["cargo clippy --workspace --all-targets -- -D warnings", "npm run check:build-syntax"]) assert.ok(!native.includes(excluded), excluded);
   assert.match(native, /workspace-coverage\.sh macos-host\n/u);
@@ -964,11 +964,11 @@ test("native workspace jobs retain their own builds, doctests and platform cover
       assert.equal(step(block, "Build workspace"), undefined);
     } else {
       assert.equal(step(block, "Clippy"), undefined);
-      const build = step(block, "Build workspace");
-      assert.ok(build.includes("cargo build --workspace --locked"));
+      const build = step(block, "Check workspace compile (macOS)");
+      assert.ok(build.includes("cargo check --workspace --locked"));
       assert.match(build, /working-directory: src-tauri/u);
       assert.match(build, /steps\.scope\.outputs\.full == 'true'/u);
-      assert.ok(block.indexOf("name: Build frontend") < block.indexOf("name: Build workspace"));
+      assert.ok(block.indexOf("name: Build frontend") < block.indexOf("name: Check workspace compile (macOS)"));
     }
     assert.deepEqual(
       [...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map((match) => match[1].trim()),

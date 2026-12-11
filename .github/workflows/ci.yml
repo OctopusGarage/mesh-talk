@@ -736,12 +736,13 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      # Keep macOS-native production builds and complete tests in this lane.
+      # Keep a native compile gate in this lane, but avoid duplicating full
+      # build work that the coverage/test phase already performs.
       # Static lint/format and dependency-policy gates run on Ubuntu jobs.
-      - name: Build workspace
+      - name: Check workspace compile (macOS)
         if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: src-tauri
-        run: cargo build --workspace --locked
+        run: cargo check --workspace --locked
 
       # Native Host coverage is independent of the remaining-workspace archive.
       - name: Test + coverage (macOS)
