@@ -338,7 +338,7 @@ it("composes literal code without Enter sending and retains it after rejection",
   const entry = host.querySelector<HTMLButtonElement>(
     '[data-testid="composer-code"]',
   )!;
-  const tools = entry.closest("#composer-tools")!;
+  const tools = host.querySelector("#composer-tools-expanded")!;
   expect(tools).not.toBeNull();
   expect(tools.classList.contains("hidden")).toBe(true);
   await act(async () =>
