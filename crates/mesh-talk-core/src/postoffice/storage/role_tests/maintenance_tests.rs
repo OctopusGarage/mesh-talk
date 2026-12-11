@@ -277,3 +277,85 @@ fn oversized_corrupt_body_is_not_decoded_and_reports_atomic_gc_exception() {
     assert!(completed);
     assert_eq!(state.physical_charge().unwrap().event_count, 0);
 }
+
+#[test]
+fn short_attachment_expiry_reclaims_only_its_mailbox_and_cannot_be_replayed() {
+    use crate::postoffice::opaque::RelayMailbox;
+    let root = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::generate();
+    let recipient = DeviceIdentity::generate();
+    let sender = DeviceIdentity::generate();
+    let profile = open(&root, &identity);
+    let state =
+        IndexedRelayState::from_profile(profile.clone(), RelayAdmission::OpaqueOnly).unwrap();
+    let initial = crate::postoffice::MAX_RELAY_AGE.as_secs() + 500;
+    let expires = initial + crate::postoffice::SHORT_ATTACHMENT_AGE.as_secs();
+    let sweep = crate::postoffice::custody_sweep_at(expires);
+    let inner = event(&sender, 1, vec![]);
+    let short = RelayMailbox::short_attachment(
+        &sender,
+        &recipient.public(),
+        None,
+        inner.conversation_id,
+        expires,
+    )
+    .unwrap()
+    .wrap(&inner)
+    .unwrap();
+    let ordinary = RelayMailbox::federated(&sender, &recipient.public())
+        .unwrap()
+        .wrap(&inner)
+        .unwrap();
+    let expiry_one_second_too_far = state.record(&short, initial - 1, None);
+    assert!(matches!(
+        expiry_one_second_too_far,
+        Err(LogError::RelayMailboxUnavailable)
+    ));
+    state.record(&ordinary, initial, None).unwrap();
+    let origin = crate::postoffice::federation_retention_origin(&short.conversation_id, initial);
+    state.record(&short, initial + 60, Some(origin)).unwrap();
+    assert_eq!(
+        state.next_work_at(initial + 60).unwrap().next_expiry,
+        Some(sweep)
+    );
+    assert!(
+        state
+            .durable_have_at(&short.conversation_id, &short.id, expires - 1)
+            .unwrap()
+    );
+    assert!(matches!(
+        state.durable_have_at(&short.conversation_id, &short.id, expires),
+        Err(LogError::RelayMailboxUnavailable)
+    ));
+    assert!(
+        state
+            .durable_have_at(&ordinary.conversation_id, &ordinary.id, expires)
+            .unwrap()
+    );
+    assert!(!state.next_work_at(sweep - 1).unwrap().has_work());
+    assert_eq!(state.physical_charge().unwrap().event_count, 2);
+    for _ in 0..80 {
+        if !state.next_work_at(sweep).unwrap().has_work() {
+            break;
+        }
+        state
+            .maintenance_step_at(sweep, RelayMaintenanceBudget::tiny())
+            .unwrap();
+        assert_physical(&profile);
+    }
+    assert_eq!(state.physical_charge().unwrap().event_count, 1);
+    drop(state);
+    drop(profile);
+    let reopened =
+        IndexedRelayState::from_profile(open(&root, &identity), RelayAdmission::OpaqueOnly)
+            .unwrap();
+    assert!(matches!(
+        reopened.record(&short, expires - 1, None),
+        Err(LogError::RelayMailboxUnavailable)
+    ));
+    assert!(
+        reopened
+            .durable_have_at(&ordinary.conversation_id, &ordinary.id, expires)
+            .unwrap()
+    );
+}

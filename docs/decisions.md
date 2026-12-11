@@ -621,6 +621,14 @@ and restartable delivery while keeping attachment-sized BLOBs out of SQLite
 and its WAL. Keep existing inline records readable and reclaim large completed
 downloads in bounded transactions. See [attachment storage](ARCHITECTURE.md#device-local-attachment-exports).
 
+Post-office custody for attachments above 64 MiB expires three days from the
+signed file offer, capped by any earlier message expiry. Plaintext custody uses
+its signed grant. Encrypted custody separates the payload from the file card
+in a pairwise mailbox that exposes a short-retention marker and deadline.
+Reuse the existing relay maintenance owner for bounded daily reclamation.
+Resume and federation preserve the deadline. See
+[offline custody](attachment-transfer.md#offline-custody-retention-and-recall).
+
 History Data measures retained transcript records and file cards. Ordinary
 attachment bytes and transfer state are excluded. New backups keep the cards for
 files, folders and inline media. Only independently retained Favorite attachments

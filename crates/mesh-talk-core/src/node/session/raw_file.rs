@@ -291,7 +291,11 @@ pub(in crate::node) fn custody_grant(
     manifest: &[u8],
     wall_clock: u64,
 ) -> Result<mesh_talk_protocol::plain_custody::Grant, SessionError> {
-    let limit = wall_clock.saturating_add(crate::postoffice::plain_custody::MAX_AGE_MS);
+    let size = crate::node::files::validated_manifest(manifest)
+        .ok_or(SessionError::UnexpectedMessage)?
+        .size();
+    let limit =
+        wall_clock.saturating_add(crate::postoffice::attachment_relay_age(size).as_secs() * 1000);
     let expires = crate::expiry::split(manifest)
         .ok_or(SessionError::UnexpectedMessage)?
         .0
@@ -1289,6 +1293,65 @@ mod deadline_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_plain_custody_grants_expire_after_three_days() {
+        use crate::file::{
+            FileKind, FileManifestV2, FileManifestV3, FileManifestV4, FileManifestV6,
+        };
+        use crate::identity::{account::Account, device::DeviceIdentity};
+
+        let publisher = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate().public();
+        let relay = DeviceIdentity::generate().public();
+        let account = Account::generate();
+        let file = ConversationId::new([9; 32]);
+        let issued_at = crate::node::node::now_millis();
+        let day = 86_400_000;
+        for (size, lifetime) in [
+            (64 * 1024 * 1024, 30 * day),
+            (64 * 1024 * 1024 + 1, 3 * day),
+        ] {
+            let chunk_size = crate::file::verified_ranges::chunk_bytes(size) as u32;
+            let manifest = FileManifestV6 {
+                inner: FileManifestV4 {
+                    v3: FileManifestV3 {
+                        v2: FileManifestV2 {
+                            name: "custody.bin".into(),
+                            size,
+                            mime: "application/octet-stream".into(),
+                            checksum: [0; 32],
+                            file_key: [0; 32],
+                            file_nonce: [0; 8],
+                            file_conv: file,
+                            chunk_size,
+                            chunk_count: size.div_ceil(u64::from(chunk_size)) as u32,
+                            chunk_hashes: Vec::new(),
+                        },
+                        kind: FileKind::File,
+                        image_dimensions: None,
+                    },
+                }
+                .encode(),
+                mode: TransferMode::PlainTcp,
+            }
+            .encode_verified_ranges(&publisher.public().ed25519_pub);
+            let grant = custody_grant(
+                (&publisher, &account),
+                recipient.clone(),
+                relay.clone(),
+                file,
+                &manifest,
+                issued_at,
+            )
+            .unwrap();
+            assert_eq!(
+                grant.expires_at_ms,
+                issued_at + lifetime,
+                "file size {size}"
+            );
+        }
+    }
 
     #[test]
     fn checkpoint_window_tracks_measured_rate_with_legacy_bounds() {

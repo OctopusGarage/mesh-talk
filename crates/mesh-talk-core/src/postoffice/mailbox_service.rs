@@ -76,11 +76,16 @@ pub(crate) async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         use crate::eventlog::sync::network::NetworkSyncStore;
         let view = office.open_view(&scope)?;
         office.validate_view(&view)?;
-        channel
-            .send(&encode_frame(&Frame::Supported {
+        let response = if super::opaque::RelayMailbox::short_expiry(&scope).is_some() {
+            Frame::ShortRetentionSupported {
                 conversation: scope,
-            })?)
-            .await?;
+            }
+        } else {
+            Frame::Supported {
+                conversation: scope,
+            }
+        };
+        channel.send(&encode_frame(&response)?).await?;
         *authorized = Some(scope);
         return Ok(Served::Handled(scope));
     }

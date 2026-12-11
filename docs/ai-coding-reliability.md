@@ -1415,6 +1415,11 @@ session/deadline validation at its final owner. The repository network validator
 [regressions](../crates/mesh-talk-core/src/eventlog/repository/network/tests.rs)
 count executed scope reads and retain stale-view, corruption and capability-change
 controls; a prepared-statement compilation count does not measure executed reads.
+For warmed SQLCipher authorization queries that seek indexed binary ranges, use
+explicit SQL BLOB casts for the bound values. Verify the
+[relay session compilation regression](../crates/mesh-talk-core/src/postoffice/storage/federation/tests.rs)
+across repeated sessions with different bounds. A cached statement can still
+recompile when SQLite plans a range from the bound values.
 Bind session effects to exact owner/generation rather than a replaceable display
 object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)

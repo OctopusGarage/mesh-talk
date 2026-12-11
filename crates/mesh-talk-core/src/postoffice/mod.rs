@@ -52,6 +52,50 @@ const RETENTION_SLACK: usize = 5_000;
 const MAX_RELAY_BYTES: usize = 512 * 1024 * 1024;
 const RETENTION_BYTE_SLACK: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_RELAY_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub(crate) const LARGE_ATTACHMENT_BYTES: u64 = 64 * 1024 * 1024;
+const CUSTODY_SWEEP_SECS: u64 = 24 * 60 * 60;
+pub(crate) const SHORT_ATTACHMENT_AGE: Duration = Duration::from_secs(3 * CUSTODY_SWEEP_SECS);
+
+fn custody_sweep_cutoff(now: u64) -> u64 {
+    now - now % CUSTODY_SWEEP_SECS
+}
+
+fn custody_sweep_at(expiry: u64) -> u64 {
+    let floor = custody_sweep_cutoff(expiry);
+    if floor == expiry {
+        floor
+    } else {
+        floor.saturating_add(CUSTODY_SWEEP_SECS)
+    }
+}
+
+pub(crate) fn attachment_relay_age(size: u64) -> Duration {
+    if size > LARGE_ATTACHMENT_BYTES {
+        SHORT_ATTACHMENT_AGE
+    } else {
+        MAX_RELAY_AGE
+    }
+}
+
+pub(crate) fn short_attachment_deadline(
+    size: u64,
+    offer_ms: u64,
+    message_expiry_ms: Option<u64>,
+) -> Option<u64> {
+    (size > LARGE_ATTACHMENT_BYTES).then(|| {
+        let limit = offer_ms.saturating_add(SHORT_ATTACHMENT_AGE.as_secs() * 1000);
+        message_expiry_ms.map_or(limit, |expiry| expiry.min(limit)) / 1000
+    })
+}
+
+/// Older federation peers use a fixed age from the advertised origin.
+/// Encode the short scope's deadline in that existing horizon on the wire.
+fn federation_retention_origin(scope: &ConversationId, first_seen_secs: u64) -> u64 {
+    opaque::RelayMailbox::short_expiry(scope).map_or(first_seen_secs, |expiry| {
+        expiry.saturating_sub(MAX_RELAY_AGE.as_secs())
+    })
+}
+
 const RETENTION_MAGIC: &[u8; 6] = b"MTPOR1";
 
 #[derive(Serialize, Deserialize)]

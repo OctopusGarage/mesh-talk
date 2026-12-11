@@ -29,7 +29,14 @@ pub fn probe_scope(bytes: &[u8]) -> Option<ConversationId> {
 pub fn read_probe_response(bytes: &[u8], scope: ConversationId) -> Result<bool, RpcError> {
     if is_mailbox_frame(bytes) {
         return match decode_frame(bytes)? {
-            Frame::Supported { conversation } if conversation == scope => Ok(true),
+            Frame::Supported { conversation } if conversation == scope => {
+                Ok(super::RelayMailbox::short_expiry(&scope).is_none())
+            }
+            Frame::ShortRetentionSupported { conversation }
+                if conversation == scope && super::RelayMailbox::short_expiry(&scope).is_some() =>
+            {
+                Ok(true)
+            }
             _ => Err(RpcError::UnexpectedMessage),
         };
     }

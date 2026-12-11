@@ -124,6 +124,7 @@ impl IndexedRelayState {
         }
         // Validate owner/epoch before interpreting a newer scope's lifecycle.
         self.repository.validate_network_on(c, &view.repository)?;
+        self.ensure_short_scope_available(c, &view.conversation)?;
         Self::eligible_metadata(
             self.mailbox_with_arrival_on(c, &view.conversation, arrival)?,
             cutoff,

@@ -2154,9 +2154,14 @@ impl Node {
             Some(manifest) if !manifest.transfer_mode().is_encrypted() => {
                 self.pull_native_attachment(&manifest, cursor).await?
             }
-            _ => {
-                self.pull_encrypted_attachment(work.file, cursor, inventory_limit)
-                    .await?
+            manifest => {
+                self.pull_encrypted_attachment(
+                    work.file,
+                    cursor,
+                    inventory_limit,
+                    manifest.is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES),
+                )
+                .await?
             }
         };
         if status.complete {
@@ -2201,6 +2206,7 @@ impl Node {
         fc: ConversationId,
         cursor: usize,
         inventory_limit: usize,
+        short_custody: bool,
     ) -> Result<AttachmentPullStatus, NodeError> {
         use futures_util::stream::{self, StreamExt};
         if self.local_media_recovery_complete(fc)? {
@@ -2239,8 +2245,9 @@ impl Node {
             let mut received = progress.map(|progress| progress.done);
             // A replica can hold the original author's signed
             // blocks even though it did not issue its own offer.
-            let signed_author = self
-                .incoming_offer(fc, None, None)?
+            let offer = self.incoming_offer(fc, None, None)?;
+            let signed_author = offer
+                .as_ref()
                 .map(|(_, _, _, source)| Author::from_ed25519(source.ed25519_pub));
             let source_count = candidates.len() as u32;
             let round = ChunkRound::default();
@@ -2276,6 +2283,17 @@ impl Node {
             drop(pulls);
             if let Err(error) = self.retry_round_file_chunks(fc, round) {
                 log::debug!("staged signed chunks deferred: {error}");
+            }
+            if short_custody
+                && let Some((_, _, offer, source)) = offer
+                && self.file_progress(fc)?.is_some_and(|p| p.done < p.total)
+            {
+                self.pull_short_attachment_from_post_office(fc, offer, &source, cursor)
+                    .await?;
+                if self.file_progress(fc)?.map(|p| p.done) > received {
+                    self.note_file_change();
+                    self.file_pull_notify.notify_one();
+                }
             }
         }
         if self.file_progress(fc)?.is_some_and(|p| p.done >= p.total) {
@@ -3692,7 +3710,7 @@ impl Node {
         self.run_watched_post_office_drains().await;
     }
 
-    fn post_office_drain_candidates(&self) -> Vec<PeerRecord> {
+    pub(super) fn post_office_drain_candidates(&self) -> Vec<PeerRecord> {
         let candidates = {
             let roster = self.roster.lock().expect("roster mutex not poisoned");
             self.post_office_candidates(&roster)

@@ -1916,6 +1916,7 @@
         }
       ],
       "escalation": [
+        "Run the ignored large_encrypted_group_file_recovers_from_short_custody_after_sender_stops loopback test when changing short attachment custody or its federation horizon. The fixture uses a production-sized body and two indexed relays.",
         "Validate the append-tail comparison against full fallback, same-key legacy peers, divergent or retired proofs, paged transfer and a populated 512-mailbox single arrival. Measure SQLite row changes and write commits for both federated and local-only arrivals.",
         "Run postoffice::federation::indexed::reusable::tests:: and node::bridge_client::tests:: for negotiated relay transport. Connection reuse must demonstrate multiple completed rounds on one authenticated TCP connection, bounded idle retention, retirement after failures, and interoperability with one-shot peers. Federation continuation cadence changes require cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: in addition to library metadata, paging and admission regressions. CLI scheduling and test-observer seam changes also require the Unix indexed_relay_cli integration target, including its architecture assertion. That assertion must isolate the explicit test module rather than truncate at an inline cfg(test) attribute. The notification fixture must observe initial empty-round quiescence, disable fallback only for its invocation and require a new dirty turn, full batch, drained continuation and all twenty exact IDs; removing mail-change scheduling must fail. Mixed indexed/legacy TCP fixtures preserve both complete 1501-event inventories and both directions under one shared sixty-second exchange watchdog after durable preparation; retain phase timing, durable Have assertions and joined server cleanup before profile release.",
         "Public core API, crypto, wire or persisted storage changes require affected consumer review and focused loopback/restart or compatibility evidence; development library selectors do not certify integration or native acceptance. Network trust changes also require cargo test -p mesh-talk-core --test relay_network --test relay_network_cli --test federation_config_cli and the mesh-talk-node federation_runtime:: binary tests. Membership exchanges must reject forged, copied, expired, revoked and foreign-network credentials before bulk metadata disclosure.",
@@ -1950,6 +1951,10 @@
           {
             "name": "Indexed relay policy persists a nullable monotonic expiry cutoff through indexed deadlines, denies expired exact reads and custody before GC, preserves clock rollback and valid-origin semantics, and performs no idle history walk or policy rewrite.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
+          },
+          {
+            "name": "Large plaintext and encrypted attachment custody share a three-day deadline from the signed offer, preserve that deadline across retries and federation, and reuse the existing maintenance owner for bounded daily reclamation. Encrypted chunks stay in independent marked scopes.",
+            "reference": "docs/attachment-transfer.md#offline-custody-retention-and-recall"
           },
           {
             "name": "Validated temporary capacity pressure commits a persistent drain request without accepting new growth; impossible individual events and permanent counter failures cannot cause futile eviction, and both base targets must be reached before drain completion.",
@@ -3122,6 +3127,7 @@
             "node::files::export_publication_tests::",
             "corrupt_plain_export_requeues_download_without_overwriting_destination",
             "checkpoint_window_tracks_measured_rate_with_legacy_bounds",
+            "large_plain_custody_grants_expire_after_three_days",
             "private_file_restart_reconnects_after_a_partial_chunk_round_timeout",
             "node::group_file_delivery::authorization_tests::",
             "node::file_consent_tests::",

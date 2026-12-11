@@ -80,6 +80,9 @@ pub enum Frame {
         conversation: ConversationId,
         events: Vec<Event>,
     },
+    ShortRetentionSupported {
+        conversation: ConversationId,
+    },
 }
 
 // The legacy probe contains a domain-separated digest rather than a real set

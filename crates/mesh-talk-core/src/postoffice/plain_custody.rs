@@ -142,7 +142,13 @@ impl PlainCustody {
         u64::try_from(reserved).map_err(|_| LogError::RelayMailboxUnavailable)
     }
 
-    pub(super) fn reserve(&self, grant: &Grant, cost: u64, now: u64) -> Result<bool, LogError> {
+    fn reserve(
+        &self,
+        grant: &Grant,
+        cost: u64,
+        now: u64,
+        allow_new: bool,
+    ) -> Result<bool, LogError> {
         let cost = i64::try_from(cost).map_err(|_| LogError::RelayEventTooLarge)?;
         let expiry =
             i64::try_from(grant.expires_at_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
@@ -165,6 +171,9 @@ impl PlainCustody {
                     return Err(LogError::RelayMailboxUnavailable);
                 }
                 return Ok(ready);
+            }
+            if !allow_new {
+                return Err(LogError::RelayMailboxUnavailable);
             }
             let existing = connection.query_row(
                 "SELECT cost,ready FROM relay_plain_custody_bodies WHERE id=?1",
@@ -332,12 +341,14 @@ impl PlainCustody {
     }
 
     pub(super) fn maintain(&self, now_ms: u64) -> Result<Option<u64>, LogError> {
+        let sweep_ms = super::custody_sweep_cutoff(now_ms / 1000) * 1000;
+        let sweep = i64::try_from(sweep_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
         let now = i64::try_from(now_ms).map_err(|_| LogError::RelayMailboxUnavailable)?;
         let expired = self.profile.database().read(|connection| {
             let mut query = connection.prepare_cached(
                 "SELECT id,body FROM relay_plain_custody WHERE expiry<=?1 ORDER BY expiry,id LIMIT ?2",
             )?;
-            let rows = query.query_map(params![now, EXPIRED_PAGE], |row| {
+            let rows = query.query_map(params![sweep, EXPIRED_PAGE], |row| {
                 Ok((row.get::<_, Vec<u8>>(0)?, row.get::<_, Vec<u8>>(1)?))
             })?;
             Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -401,6 +412,14 @@ impl PlainCustody {
                     |row| row.get(0),
                 )
                 .optional()?;
+            let deadline = deadline
+                .map(|expiry| {
+                    let expiry =
+                        u64::try_from(expiry).map_err(|_| LogError::RelayMailboxUnavailable)?;
+                    let sweep = super::custody_sweep_at(expiry.div_ceil(1000)) * 1000;
+                    i64::try_from(sweep).map_err(|_| LogError::RelayMailboxUnavailable)
+                })
+                .transpose()?;
             // An expiring upload can still own its file handles during cancellation.
             [deadline, next_withdrawal]
                 .into_iter()
@@ -501,7 +520,11 @@ pub(super) async fn serve(
         }
         return Ok(());
     }
-    match custody.reserve(&grant, cost, now) {
+    let max_age = super::attachment_relay_age(manifest.size()).as_secs() * 1000;
+    let allow_new = grant.expires_at_ms <= now.saturating_add(max_age);
+    // An exact reservation admitted before the policy update can still finish
+    // under its signed original expiry. New reservations use the current cap.
+    match custody.reserve(&grant, cost, now, allow_new) {
         Ok(true) => {
             office.state.notify_plain_custody_work();
             let frame = if NodeRawReceiveStore::open_replica_in(&directory, &manifest).is_ok() {
@@ -614,14 +637,20 @@ mod tests {
             )
             .unwrap()
         };
+        let day = 86_400_000;
         let grant = issue(first.clone(), 100);
-        let other = issue(second.clone(), 200);
+        let other = issue(second.clone(), day + 200);
         let cost = MAX_BYTES as u64;
         assert_eq!(
             relay_state.file_capacity(cost + 1).unwrap(),
             FileCapacity::Partial
         );
-        assert!(!custody.reserve(&grant, cost, 90).unwrap());
+        assert!(matches!(
+            custody.reserve(&grant, cost, 90, false),
+            Err(LogError::RelayMailboxUnavailable)
+        ));
+        assert!(!custody.reserve(&grant, cost, 90, true).unwrap());
+        assert!(!custody.reserve(&grant, cost, 90, false).unwrap());
         assert_eq!(
             relay_state.file_capacity(1).unwrap(),
             FileCapacity::Unavailable
@@ -634,7 +663,7 @@ mod tests {
         );
         assert!(!custody.directory(&grant).exists());
         custody.mark_ready(&grant, 90).unwrap();
-        assert!(custody.reserve(&other, cost, 90).unwrap());
+        assert!(custody.reserve(&other, cost, 90, true).unwrap());
         assert_eq!(custody.directory(&grant), custody.directory(&other));
         assert_eq!(
             custody
@@ -661,18 +690,19 @@ mod tests {
             relay.public(),
             [70; 32],
             vec![9],
-            300,
+            2 * day + 300,
         )
         .unwrap();
         assert!(matches!(
-            custody.reserve(&distinct, 1, 90),
+            custody.reserve(&distinct, 1, 90, true),
             Err(LogError::RelayCapacityUnavailable)
         ));
         let held = custody.claim(&other, false).unwrap();
         assert!(custody.claim(&grant, false).is_some());
         let writer = custody.claim(&grant, true).unwrap();
         assert!(custody.claim(&other, true).is_none());
-        custody.maintain(110).unwrap();
+        assert_eq!(custody.maintain(110).unwrap(), Some(day));
+        custody.maintain(day).unwrap();
         assert!(
             custody
                 .lookup(file, grant.manifest_digest(), &first.ed25519_pub, 110)
@@ -681,32 +711,36 @@ mod tests {
         );
         drop(held);
         drop(writer);
-        custody.maintain(120).unwrap();
+        assert_eq!(custody.maintain(day + 120).unwrap(), Some(2 * day));
         assert!(matches!(
-            custody.reserve(&distinct, 1, 120),
+            custody.reserve(&distinct, 1, day + 120, true),
             Err(LogError::RelayCapacityUnavailable)
         ));
-        custody.maintain(210).unwrap();
-        assert!(!custody.reserve(&distinct, cost, 210).unwrap());
+        custody.maintain(2 * day).unwrap();
+        assert!(
+            !custody
+                .reserve(&distinct, cost, 2 * day + 210, true)
+                .unwrap()
+        );
         assert!(custody.claim(&distinct, true).is_some());
-        custody.mark_ready(&distinct, 210).unwrap();
+        custody.mark_ready(&distinct, 2 * day + 210).unwrap();
         let active = custody.claim(&distinct, false).unwrap();
         let unrelated = crate::identity::account::Account::generate();
         let wrong_authority = Withdrawal::issue(&unrelated, distinct.file, distinct.expires_at_ms);
-        custody.withdraw(&wrong_authority, 219).unwrap();
+        custody.withdraw(&wrong_authority, 2 * day + 219).unwrap();
         assert_eq!(
             custody
                 .lookup(
                     distinct.file,
                     distinct.manifest_digest(),
                     &first.ed25519_pub,
-                    219
+                    2 * day + 219
                 )
                 .unwrap(),
             Some(distinct.clone()),
         );
         let notice = Withdrawal::issue(&account, distinct.file, distinct.expires_at_ms);
-        custody.withdraw(&notice, 220).unwrap();
+        custody.withdraw(&notice, 2 * day + 220).unwrap();
         assert!(active.cancelled.load(Ordering::Acquire));
         assert!(
             custody
@@ -714,13 +748,13 @@ mod tests {
                     distinct.file,
                     distinct.manifest_digest(),
                     &first.ed25519_pub,
-                    221
+                    2 * day + 221
                 )
                 .unwrap()
                 .is_none()
         );
         assert!(matches!(
-            custody.reserve(&distinct, cost, 221),
+            custody.reserve(&distinct, cost, 2 * day + 221, true),
             Err(LogError::RelayMailboxUnavailable)
         ));
     }

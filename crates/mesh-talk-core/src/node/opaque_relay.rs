@@ -363,6 +363,90 @@ impl SelectedOpaqueControl {
 }
 
 impl Node {
+    pub(super) fn short_attachment_deadline(
+        &self,
+        file: ConversationId,
+        offer: EventId,
+    ) -> Result<Option<u64>, LogError> {
+        let entry = self
+            .received_files
+            .lock()
+            .expect("file rows lock")
+            .entry(offer)?
+            .ok_or(LogError::RelayMailboxUnavailable)?;
+        let manifest = super::files::validated_manifest(&entry.plaintext)
+            .filter(|manifest| manifest.file_conv() == file)
+            .ok_or(LogError::RelayMailboxUnavailable)?;
+        let (expiry, _) =
+            crate::expiry::split(&entry.plaintext).ok_or(LogError::RelayMailboxUnavailable)?;
+        Ok(crate::postoffice::short_attachment_deadline(
+            manifest.size(),
+            entry.wall_clock,
+            expiry,
+        ))
+    }
+
+    pub(super) async fn pull_short_attachment_from_post_office(
+        &self,
+        file: ConversationId,
+        offer: EventId,
+        author: &PublicIdentity,
+        cursor: usize,
+    ) -> Result<(), super::node::NodeError> {
+        if self.attachment_consent_status(file)?
+            != Some(super::attachment_consent::ReceiveDecision::Accepted)
+        {
+            return Ok(());
+        }
+        let Some(expiry) = self.short_attachment_deadline(file, offer)? else {
+            return Ok(());
+        };
+        if expiry <= super::node::now_millis() / 1000 {
+            return Ok(());
+        }
+        let candidates = self.post_office_drain_candidates();
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let relay = &candidates[cursor % candidates.len()];
+        for federated in [false, true] {
+            if federated && !self.bridge_directory_allowed() {
+                continue;
+            }
+            let Ok(mailbox) = RelayMailbox::short_attachment(
+                &self.identity,
+                author,
+                (!federated).then_some(&relay.public),
+                file,
+                expiry,
+            ) else {
+                continue;
+            };
+            let attempt = async {
+                let mut channel = self.privacy_sync_dial(relay.addr, &relay.public).await?;
+                let mut progress = OpaqueMailboxProgress::new(&relay.public, author, None, mailbox);
+                while !self
+                    .advance_opaque_mailbox_if(&mut channel, &mut progress, &|| false)
+                    .await?
+                {
+                    if !self.relay_receive_allowed(&relay.public)
+                        || (federated && !self.bridge_directory_allowed())
+                    {
+                        return Err(super::session::SessionError::ResourceUnavailable);
+                    }
+                }
+                self.recycle_sync_channel(channel);
+                Ok::<_, super::session::SessionError>(())
+            };
+            let _ = tokio::time::timeout(super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT, attempt)
+                .await;
+            if self.file_progress(file)?.is_some_and(|p| p.done >= p.total) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// Reconcile one pairwise mailbox, uploading only events authorized for
     /// `recipient`. Every event returned by the relay is decrypted and passed
     /// through the ordinary local admission gate before it is surfaced.
@@ -832,6 +916,9 @@ impl Node {
         {
             return Ok(complete);
         }
+        if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
         let mut seen = self
             .opaque_receive_cache
             .lock()
@@ -957,6 +1044,9 @@ impl Node {
         authorize_upload: &F,
     ) -> Result<HashMap<EventId, Event>, LogError> {
         let mut controls = HashMap::new();
+        if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
+            return Ok(controls);
+        }
         if self.relay_send_allowed(&progress.relay) && authorize_upload() {
             if progress.identity_controls.is_none() {
                 progress.identity_controls =

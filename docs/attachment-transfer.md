@@ -203,10 +203,26 @@ sync. A group dispatch settles on the first relay that confirms exact custody
 for the current request. Candidate setup can overlap, while only one candidate
 can publish the payload for that recipient job. Alternatives stop when custody
 is confirmed.
-One slow relay cannot delay settling a successful alternative. The same relay
-maintenance owner expires grants and reclaims bytes once
-the final grant ends. Encrypted attachments use recipient-encrypted mailbox
-admission and retrieval under the same aggregate storage budget. See
+One slow relay cannot delay settling a successful alternative. Encrypted
+attachments use recipient-encrypted mailbox admission and retrieval under the
+same aggregate storage budget.
+
+Both private and group attachments above 64 MiB have three days of eligible
+post-office custody from the signed file offer. An earlier message expiry
+takes precedence. PlainTcp carries the deadline in the signed grant. Encrypted
+payloads use a marked, per-file short-retention mailbox. The file card and
+controls use the ordinary mailbox. When federation is enabled, confirmation
+covers both the local and federated body mailboxes on the selected relay.
+The receiver opens the short mailbox after
+acceptance using the existing download worker. Retries and federated copies
+keep the original deadline. The post office uses its existing maintenance
+worker to reclaim expired bodies in bounded daily batches. A running relay
+can hold expired bytes until the next UTC day boundary or until active I/O
+releases them. Capacity pressure can evict custody sooner.
+
+Encrypted short custody needs a compatible sender, recipient, and admitting
+post office. Direct transfer stays available. Grants and unmarked ciphertext
+from earlier versions remain subject to their original rules. See
 [plaintext custody](../crates/mesh-talk-core/src/postoffice/plain_custody.rs)
 and [relay metadata privacy](post-office-metadata-privacy.md).
 

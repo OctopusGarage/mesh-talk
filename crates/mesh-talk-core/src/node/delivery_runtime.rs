@@ -5237,7 +5237,23 @@ impl Node {
             FilePhase::RelayChunksLegacy | FilePhase::RelayChunksFederated
         );
         if transfer.opaque.is_none() {
-            let mailbox = if federated {
+            let expiry = if chunks {
+                self.short_attachment_deadline(file.file_conversation, file.id)?
+            } else {
+                None
+            };
+            let mailbox = if let Some(expiry) = expiry {
+                if expiry <= super::node::now_millis() / 1000 {
+                    return Err(SessionError::ResourceUnavailable);
+                }
+                RelayMailbox::short_attachment(
+                    &self.identity,
+                    &binding.device,
+                    (!federated).then_some(&relay.public),
+                    file.file_conversation,
+                    expiry,
+                )
+            } else if federated {
                 RelayMailbox::federated(&self.identity, &binding.device)
             } else {
                 RelayMailbox::new(&self.identity, &binding.device, &relay.public)
@@ -5374,10 +5390,15 @@ impl Node {
         let Ok(Some(manifest)) = manifest else {
             return false;
         };
+        // The relay needs a capacity class, while the encrypted manifest
+        // remains the owner of the exact length.
+        const CAPACITY_BUCKET: u64 = 16 * 1024 * 1024;
         let estimated_bytes = super::files::estimated_signed_attachment_storage(
             manifest.size(),
             u64::from(manifest.chunk_count()),
-        );
+        )
+        .div_ceil(CAPACITY_BUCKET)
+        .saturating_mul(CAPACITY_BUCKET);
         let answer = tokio::time::timeout(std::time::Duration::from_secs(2), async {
             let mut channel = self.privacy_dial(relay.addr, &relay.public).await.ok()?;
             channel

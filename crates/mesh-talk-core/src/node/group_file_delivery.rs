@@ -1672,6 +1672,10 @@ impl Node {
                     },
                 );
                 let deadline = tokio::time::Instant::now() + budget;
+                let short = payload.as_ref().and_then(|(offer, manifest)| {
+                    let (expiry, _) = crate::expiry::split(&offer.row.plaintext)?;
+                    crate::postoffice::short_attachment_deadline(manifest.size(), offer.event.wall_clock, expiry)
+                });
                 let plain = payload.filter(|(_, manifest)| manifest.uses_verified_ranges());
                 // Race route setup, then let just one alternative publish this
                 // recipient's payload at a time.
@@ -1728,20 +1732,30 @@ impl Node {
                                         ).await.unwrap_or(false);
                                         return;
                                     }
-                                    let mut mailboxes = vec![RelayMailbox::new(
-                                        &self.identity,
-                                        &job.recipient,
-                                        &relay.public,
-                                    )];
-                                    if self.bridge_directory_allowed() {
-                                        mailboxes.push(RelayMailbox::federated(
-                                            &self.identity,
-                                            &job.recipient,
-                                        ));
+                                    let mailbox = |federated: bool| {
+                                        if let Some(expiry) = short {
+                                            RelayMailbox::short_attachment(
+                                                &self.identity, &job.recipient, (!federated).then_some(&relay.public),
+                                                job.file, expiry,
+                                            )
+                                        } else if federated {
+                                            RelayMailbox::federated(&self.identity, &job.recipient)
+                                        } else {
+                                            RelayMailbox::new(&self.identity, &job.recipient, &relay.public)
+                                        }
+                                    };
+                                    if short.is_some_and(|expiry| expiry <= super::node::now_millis() / 1000) {
+                                        return;
                                     }
-                                    for mailbox in mailboxes.into_iter().flatten() {
+                                    let publish_federated = self.bridge_directory_allowed();
+                                    for federated in [false, true] {
+                                        if federated && !publish_federated {
+                                            break;
+                                        }
+                                        let Ok(mailbox) = mailbox(federated) else {
+                                            return;
+                                        };
                                         let mailbox_id = mailbox.id();
-                                        let federated = RelayMailbox::is_federated_id(&mailbox_id);
                                         let bridge = self.bridge_generation.load(Ordering::SeqCst);
                                         let mut progress =
                                             super::opaque_relay::OpaqueMailboxProgress::new_file_dispatch(
@@ -1817,21 +1831,22 @@ impl Node {
                                         } else {
                                             None
                                         };
-                                        if let Some(outer) = outer
-                                            && matches!(
-                                                super::session::request_durable_have(
-                                                    &mut channel,
-                                                    mailbox_id,
-                                                    outer
-                                                )
-                                                .await,
-                                                Ok(true)
+                                        let Some(outer) = outer else { return; };
+                                        if !matches!(
+                                            super::session::request_durable_have(
+                                                &mut channel,
+                                                mailbox_id,
+                                                outer
                                             )
-                                            && current()
-                                        {
-                                            held = true;
+                                            .await,
+                                            Ok(true)
+                                        ) || !current() {
+                                            return;
                                         }
                                     }
+                                    // A completed local scope cannot settle a dispatch
+                                    // whose requested federated copy is still partial.
+                                    held = true;
                                     self.recycle_sync_channel(channel);
                                 },
                             )
