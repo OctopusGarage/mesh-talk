@@ -288,8 +288,7 @@ jobs:
 
       - name: Build headless node for current Linux measurements
         if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: src-tauri
-        run: cargo build --workspace --locked --bin mesh-talk-node
+        run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node
 
       - name: Look up idle baseline from the comparison commit
         if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
