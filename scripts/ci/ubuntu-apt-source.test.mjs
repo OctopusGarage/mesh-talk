@@ -116,6 +116,28 @@ test("unrelated sources keep original bytes and add a deterministic Ubuntu fallb
   );
 });
 
+test("blocked third-party hosted sources are disabled before apt update and Ubuntu fallback stays deterministic", async (t) => {
+  const root = await fixture(t);
+  const blocked = join(root, "etc/apt/sources.list.d/microsoft-prod.list");
+  const disabled = `${blocked}.mesh-talk-disabled`;
+  await writeFile(
+    blocked,
+    "deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/ubuntu/26.04/prod resolute main\n",
+  );
+  assert.equal(
+    await prepareUbuntuAptSources({ root, env: hosted, platform: "linux" }),
+    2,
+  );
+  await assert.rejects(readFile(blocked, "utf8"), /ENOENT/);
+  assert.match(await readFile(disabled, "utf8"), /packages\.microsoft\.com/);
+  const fallback = join(root, "etc/apt/sources.list.d/mesh-talk-ubuntu.sources");
+  assert.match(await readFile(fallback, "utf8"), /^Types: deb\nURIs: https:\/\/mirrors\.ocf\.berkeley\.edu\/ubuntu\/\n/u);
+  assert.equal(
+    await prepareUbuntuAptSources({ root, env: hosted, platform: "linux" }),
+    0,
+  );
+});
+
 test(
   "Ubuntu 22.04 ARM ports retain their architecture-specific signed repository",
   posixOnly,
