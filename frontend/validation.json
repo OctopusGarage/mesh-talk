@@ -2894,9 +2894,14 @@
       "id": "frontend-file-receive-progress",
       "paths": [
         "frontend/src/features/chat/ReceiveProgress.tsx",
-        "frontend/src/features/chat/ReceiveProgress.test.ts"
+        "frontend/src/features/chat/ReceiveProgress.test.ts",
+        "frontend/e2e/file-receive-controls.spec.ts",
+        "frontend/src/features/chat/MessageBubble.test.ts"
       ],
-      "frontend": ["src/features/chat/ReceiveProgress.test.ts"],
+      "frontend": [
+        "src/features/chat/ReceiveProgress.test.ts",
+        "src/features/chat/MessageBubble.test.ts"
+      ],
       "capability": {
         "summary": "Distinguish waiting for the first file chunk from active chunk reception without changing determinate progress counts.",
         "guide": "docs/help/topics/channels.md#file-delivery",
