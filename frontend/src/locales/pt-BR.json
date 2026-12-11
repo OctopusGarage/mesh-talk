@@ -516,7 +516,8 @@
     "sendSticker": "Enviar figurinha {{emoji}}",
     "cancelReply": "Cancelar resposta",
     "tools": "Ferramentas de mensagem",
-    "queuing": "Salvando mensagem…"
+    "queuing": "Salvando mensagem…",
+    "cameraMenu": "Câmera"
   },
   "screenshot": {
     "trigger": "Captura de tela",
@@ -1927,7 +1928,11 @@
     "usePhoto": "Usar foto",
     "choosePhoto": "Escolher foto",
     "retry": "Tentar novamente",
-    "capturing": "Capturando…"
+    "capturing": "Capturando…",
+    "switchCamera": "Trocar câmera",
+    "badgeBuiltin": "Integrada",
+    "badgeContinuity": "iPhone",
+    "disconnected": "A câmera foi desconectada. Tente novamente para usar a câmera integrada ou escolha uma foto."
   },
   "groupVoice": {
     "noPeers": "Nenhum dispositivo de outro membro está acessível. Tente novamente quando outro membro estiver online com conexão direta.",

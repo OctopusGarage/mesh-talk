@@ -8,6 +8,7 @@ import { StickerPicker } from "./StickerPicker";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerImagePreview } from "./ComposerImagePreview";
 import { AnimatePresence, motion } from "framer-motion";
+import { useTranslation } from "react-i18next";
 import {
   Code2,
   SendHorizontal,
@@ -19,14 +20,12 @@ import {
   Sticker as StickerIcon,
   Camera,
   Mic,
-  ScanLine,
-  Image as ImageIcon,
+  ImagePlus,
   Check,
   Timer,
-  Plus,
+  Scissors,
   Shield,
 } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
@@ -226,6 +225,8 @@ export function Composer({
   const [sendRejected, setSendRejected] = useState(false);
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
+  const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
+  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
   const sendingFiles = pendingSend === "files";
@@ -293,7 +294,6 @@ export function Composer({
     "emoji" | "stickers" | null
   >(null);
   const [stickerPack, setStickerPack] = useState<string | null>(null);
-  const [showTools, setShowTools] = useState(false);
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };
 
@@ -314,24 +314,22 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill?.n]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-  const [showShot, setShowShot] = useState(false);
 
   const keyboardFocusTarget = useRef<string | null>(null);
   useLayoutEffect(() => {
     const selector = keyboardFocusTarget.current;
     keyboardFocusTarget.current = null;
     if (selector) document.querySelector<HTMLButtonElement>(selector)?.focus();
-  }, [expressionTab, showShot, showTools]);
+  }, [expressionTab]);
 
   // Dismiss the expression / screenshot panels on an outside click or Escape — they're
   // plain popovers, so without this they'd only close by clicking their button again. Panels
   // AND their toggle buttons carry `data-composer-popover`, so a click on a toggle is ignored
   // here and left to the button's own handler (no close-then-reopen fight).
   useEffect(() => {
-    if (!expressionTab && !showShot) return;
+    if (!expressionTab) return;
     const close = () => {
       setExpressionTab(null);
-      setShowShot(false);
     };
     const onPointerDown = (e: PointerEvent) => {
       if (!(e.target as Element | null)?.closest("[data-composer-popover]")) {
@@ -342,13 +340,11 @@ export function Composer({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing) return;
       const focusedPanel = (document.activeElement as Element | null)?.closest(
-        "#composer-expression-panel, #composer-screenshot-panel",
+        "#composer-expression-panel",
       );
       const returnTo = focusedPanel
         ? document.querySelector<HTMLButtonElement>(
-            showShot
-              ? '[data-testid="composer-screenshot"]'
-              : '[data-testid="composer-emoji"]',
+            '[data-testid="composer-emoji"]',
           )
         : null;
       setPanelPointerMotion(false);
@@ -361,7 +357,7 @@ export function Composer({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, [expressionTab, showShot]);
+  }, [expressionTab]);
 
   const insertEmoji = (emoji: string) => {
     const el = ref.current;
@@ -371,7 +367,7 @@ export function Composer({
     onDraftChange?.(next);
     setPanelPointerMotion(false);
     setExpressionTab(null);
-    setShowShot(false);
+
     queueMicrotask(() => {
       el?.focus();
       const pos = caret + emoji.length;
@@ -549,9 +545,8 @@ export function Composer({
     setDraftText(next);
     onDraftChange?.(next);
     setMentionQuery(null);
-    setShowTools(false);
     setExpressionTab(null);
-    setShowShot(false);
+
     setPanelPointerMotion(false);
     if (ref.current) {
       ref.current.style.height = "auto";
@@ -589,7 +584,6 @@ export function Composer({
               disabled={queuing || admissionPending}
               className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 text-xs hover:bg-accent"
               onClick={() => {
-                setShowTools(true);
                 setExpiryOpen(true);
               }}
             >
@@ -605,7 +599,6 @@ export function Composer({
                 className="inline-flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-accent"
                 disabled={queuing || admissionPending}
                 onClick={() => {
-                  setShowTools(true);
                   setProtectionOpen(true);
                 }}
               >
@@ -833,129 +826,150 @@ export function Composer({
           )}
         </AnimatePresence>
 
-        <AnimatePresence custom={panelMotion}>
-          {showShot && onScreenshot && (
-            <motion.div
-              id="composer-screenshot-panel"
-              data-testid="screenshot-menu"
-              data-composer-popover=""
-              custom={panelMotion}
-              variants={panelVariants}
-              initial="hidden"
-              animate="visible"
-              exit="hidden"
-              style={{ transformOrigin: "left bottom" }}
-              className="absolute bottom-full left-0 mb-2 w-80 max-w-full overflow-hidden rounded-lg border bg-popover p-1 shadow-elevation"
-            >
-              <button
-                type="button"
-                data-testid="screenshot-now"
-                title={captureHint(
-                  t("screenshot.now"),
-                  screenshotBindings.capture,
-                )}
-                aria-keyshortcuts={ariaShortcut(screenshotBindings.capture)}
-                onClick={() => {
-                  setPanelPointerMotion(false);
-                  setShowShot(false);
-                  onScreenshot(false);
-                }}
-                className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="flex items-center justify-between gap-3">
-                  <span>{t("screenshot.now")}</span>
-                  {screenshotBindings.capture && (
-                    <kbd
-                      aria-hidden
-                      className="shrink-0 text-[11px] text-muted-foreground"
-                    >
-                      {formatShortcut(screenshotBindings.capture)}
-                    </kbd>
-                  )}
-                </span>
-              </button>
-              <button
-                type="button"
-                data-testid="screenshot-hidden"
-                title={captureHint(
-                  t("screenshot.hidden"),
-                  screenshotBindings.capture_hidden,
-                )}
-                aria-keyshortcuts={ariaShortcut(
-                  screenshotBindings.capture_hidden,
-                )}
-                onClick={() => {
-                  setPanelPointerMotion(false);
-                  setShowShot(false);
-                  onScreenshot(true);
-                }}
-                className="block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="flex items-center justify-between gap-3">
-                  <span>{t("screenshot.hidden")}</span>
-                  {screenshotBindings.capture_hidden && (
-                    <kbd
-                      aria-hidden
-                      className="shrink-0 text-[11px] text-muted-foreground"
-                    >
-                      {formatShortcut(screenshotBindings.capture_hidden)}
-                    </kbd>
-                  )}
-                </span>
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
         {/* Secondary tools open above the input when requested. */}
         <div
-          className={cn(
-            "mb-2 flex flex-wrap items-center gap-1",
-            !showTools && "hidden",
-          )}
+          className={cn("mb-2 flex flex-wrap items-center gap-1")}
           role="group"
           id="composer-tools"
           aria-label={t("composer.tools")}
         >
           {onScreenshot && (
-            <Button
-              variant="ghost"
-              size="icon"
-              data-testid="composer-screenshot"
-              data-composer-popover=""
-              disabled={!screenshotAvailable}
-              className={cn(
-                "h-9 w-9 shrink-0 rounded-md text-muted-foreground",
-                showShot && "bg-accent text-foreground",
-              )}
-              title={
-                screenshotAvailable
-                  ? captureHint(
-                      t("screenshot.trigger"),
-                      screenshotBindings.capture,
-                    )
-                  : t("screenshot.unavailable")
-              }
-              aria-label={t("screenshot.trigger")}
-              aria-expanded={showShot}
-              aria-controls="composer-screenshot-panel"
-              onClick={(event) => {
-                setPanelPointerMotion(event.detail !== 0);
-                setExpressionTab(null);
-                if (!showShot && event.detail === 0)
-                  keyboardFocusTarget.current =
-                    "#composer-screenshot-panel button";
-                setShowShot((v) => !v);
-              }}
+            <Popover
+              open={screenshotMenuOpen}
+              onOpenChange={setScreenshotMenuOpen}
             >
-              <ScanLine className="h-4 w-4" />
-            </Button>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-screenshot-menu"
+                  disabled={!screenshotAvailable}
+                  title={
+                    screenshotAvailable
+                      ? t("screenshot.trigger")
+                      : t("screenshot.unavailable")
+                  }
+                  aria-label={t("screenshot.trigger")}
+                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
+                >
+                  <Scissors className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-72 p-1.5"
+                data-composer-popover=""
+              >
+                <Button
+                  variant="ghost"
+                  data-testid="screenshot-now"
+                  title={captureHint(
+                    t("screenshot.now"),
+                    screenshotBindings.capture,
+                  )}
+                  aria-keyshortcuts={ariaShortcut(screenshotBindings.capture)}
+                  className="h-10 w-full justify-start px-3"
+                  onClick={() => {
+                    setScreenshotMenuOpen(false);
+                    setExpressionTab(null);
+                    onScreenshot(false);
+                  }}
+                >
+                  <span>{t("screenshot.now")}</span>
+                  {screenshotBindings.capture && (
+                    <kbd className="ml-auto text-[11px] text-muted-foreground">
+                      {formatShortcut(screenshotBindings.capture)}
+                    </kbd>
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  data-testid="screenshot-hidden"
+                  title={captureHint(
+                    t("screenshot.hidden"),
+                    screenshotBindings.capture_hidden,
+                  )}
+                  aria-keyshortcuts={ariaShortcut(
+                    screenshotBindings.capture_hidden,
+                  )}
+                  className="h-10 w-full justify-start px-3"
+                  onClick={() => {
+                    setScreenshotMenuOpen(false);
+                    setExpressionTab(null);
+                    onScreenshot(true);
+                  }}
+                >
+                  <span>{t("screenshot.hidden")}</span>
+                  {screenshotBindings.capture_hidden && (
+                    <kbd className="ml-auto text-[11px] text-muted-foreground">
+                      {formatShortcut(screenshotBindings.capture_hidden)}
+                    </kbd>
+                  )}
+                </Button>
+              </PopoverContent>
+            </Popover>
           )}
-          {(onAttach ||
-            onImage ||
-            onCamera ||
-            onVoice ||
-            onAttachDirectory) && (
+          {(onCamera || onImage) && (
+            <Popover open={cameraMenuOpen} onOpenChange={setCameraMenuOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-camera-menu"
+                  title={t("composer.cameraMenu")}
+                  aria-label={t("composer.cameraMenu")}
+                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
+                >
+                  <Camera className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-48 p-1.5"
+                data-composer-popover=""
+              >
+                {[
+                  {
+                    action: onImage,
+                    icon: ImagePlus,
+                    label: t("composer.image"),
+                    id: "composer-image",
+                  },
+                  {
+                    action: onCamera,
+                    icon: Camera,
+                    label: t("cameraCapture.title"),
+                    id: "composer-camera",
+                  },
+                ]
+                  .filter((item) => item.action)
+                  .map(({ action, icon: Icon, label, id }) => (
+                    <Button
+                      key={id}
+                      variant="ghost"
+                      data-testid={id}
+                      className="h-10 w-full justify-start gap-3 px-3"
+                      onClick={() => {
+                        setCameraMenuOpen(false);
+                        action?.();
+                      }}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {label}
+                    </Button>
+                  ))}
+              </PopoverContent>
+            </Popover>
+          )}
+          {(onScreenshot || onCamera || onImage) &&
+            (onAttach || onAttachDirectory) && (
+              <div
+                className="mx-1 h-5 w-px shrink-0 bg-border"
+                aria-hidden="true"
+              />
+            )}
+          {/* Attachments popover: now contains only Attach file / Attach folder */}
+          {(onAttach || onAttachDirectory) && (
             <Popover>
               <PopoverTrigger asChild>
                 <Button
@@ -971,31 +985,10 @@ export function Composer({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-52 p-1.5"
+                className="w-48 p-1.5"
                 data-composer-popover=""
               >
                 {[
-                  {
-                    action: onImage,
-                    icon: ImageIcon,
-                    label: t("composer.image"),
-                    id: "composer-image",
-                    blocked: false,
-                  },
-                  {
-                    action: onCamera,
-                    icon: Camera,
-                    label: t("cameraCapture.title"),
-                    id: "composer-camera",
-                    blocked: false,
-                  },
-                  {
-                    action: onVoice,
-                    icon: Mic,
-                    label: t("voiceCapture.title"),
-                    id: "composer-voice",
-                    blocked: !!protection,
-                  },
                   {
                     action: onAttach,
                     icon: Paperclip,
@@ -1043,7 +1036,7 @@ export function Composer({
             aria-controls="composer-expression-panel"
             onClick={(event) => {
               setPanelPointerMotion(event.detail !== 0);
-              setShowShot(false);
+
               if (!expressionTab && event.detail === 0)
                 keyboardFocusTarget.current = "#composer-emoji-tab";
               setExpressionTab((tab) => (tab ? null : "emoji"));
@@ -1086,17 +1079,7 @@ export function Composer({
                 <Shield className="h-4 w-4" aria-hidden="true" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent
-              onCloseAutoFocus={(event) => {
-                if (!showTools) {
-                  event.preventDefault();
-                  ref.current?.focus();
-                }
-              }}
-              className="w-56 p-1"
-              side="top"
-              align="end"
-            >
+            <PopoverContent className="w-56 p-1" side="top" align="end">
               <div role="group" aria-label={t("protectedMessage.label")}>
                 {(["normal", "click", "authenticate"] as const).map((mode) => (
                   <button
@@ -1112,7 +1095,6 @@ export function Composer({
                         mode === "normal" ? undefined : mode,
                       );
                       setProtectionOpen(false);
-                      setShowTools(false);
                       ref.current?.focus();
                     }}
                     className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
@@ -1151,16 +1133,7 @@ export function Composer({
                   <Timer className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent
-                side="top"
-                align="start"
-                onCloseAutoFocus={(event) => {
-                  if (!showTools) {
-                    event.preventDefault();
-                    ref.current?.focus();
-                  }
-                }}
-              >
+              <PopoverContent side="top" align="start">
                 <fieldset
                   className="grid"
                   disabled={queuing || admissionPending}
@@ -1178,7 +1151,6 @@ export function Composer({
                         if (sendPendingRef.current || admissionPending) return;
                         onExpiryDurationChange(duration);
                         setExpiryOpen(false);
-                        setShowTools(false);
                         ref.current?.focus();
                       }}
                     >
@@ -1248,34 +1220,6 @@ export function Composer({
           </div>
         )}
         <div className="flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20">
-          <Button
-            variant="ghost"
-            size="icon"
-            type="button"
-            data-testid="composer-more-tools"
-            aria-label={t("redesign.addTools")}
-            aria-expanded={showTools}
-            aria-controls="composer-tools"
-            onClick={(event) => {
-              if (!showTools && event.detail === 0)
-                keyboardFocusTarget.current =
-                  "#composer-tools button:not(:disabled)";
-              if (showTools) {
-                setPanelPointerMotion(false);
-                setExpressionTab(null);
-                setShowShot(false);
-              }
-              setShowTools((v) => !v);
-            }}
-            className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground"
-          >
-            <Plus
-              className={cn(
-                "h-4 w-4 motion-safe:transition-transform motion-safe:duration-150",
-                showTools && "rotate-45",
-              )}
-            />
-          </Button>
           <textarea
             ref={ref}
             rows={codeBlock ? 6 : 1}
@@ -1296,6 +1240,22 @@ export function Composer({
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
+          {/* Voice message button — lives inline next to send, like Feishu/WeChat */}
+          {onVoice && !protection && (
+            <Button
+              variant="ghost"
+              size="icon"
+              type="button"
+              data-testid="composer-voice"
+              aria-label={t("voiceCapture.title")}
+              title={t("voiceCapture.title")}
+              disabled={queuing || admissionPending}
+              onClick={onVoice}
+              className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
+            >
+              <Mic className="h-4 w-4" />
+            </Button>
+          )}
           <Button
             size="icon"
             data-testid="composer-send"

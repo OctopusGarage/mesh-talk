@@ -516,7 +516,8 @@
     "sendSticker": "发送 {{emoji}} 贴纸",
     "cancelReply": "取消回复",
     "tools": "消息工具",
-    "queuing": "正在保存消息…"
+    "queuing": "正在保存消息…",
+    "cameraMenu": "拍照"
   },
   "screenshot": {
     "trigger": "截图",
@@ -1927,7 +1928,11 @@
     "usePhoto": "使用照片",
     "choosePhoto": "选择照片",
     "retry": "重试",
-    "capturing": "正在拍摄…"
+    "capturing": "正在拍摄…",
+    "switchCamera": "切换摄像头",
+    "badgeBuiltin": "内置",
+    "badgeContinuity": "iPhone",
+    "disconnected": "相机已断开连接。重试以使用内置相机，或选择一张照片。"
   },
   "groupVoice": {
     "noPeers": "目前没有可直连的群成员设备。等其他成员上线并可直连后再试。",

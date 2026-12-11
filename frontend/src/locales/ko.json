@@ -516,7 +516,8 @@
     "sendSticker": "{{emoji}} 스티커 보내기",
     "cancelReply": "답장 취소",
     "tools": "메시지 도구",
-    "queuing": "메시지 저장 중…"
+    "queuing": "메시지 저장 중…",
+    "cameraMenu": "카메라"
   },
   "screenshot": {
     "trigger": "스크린샷",
@@ -1927,7 +1928,11 @@
     "usePhoto": "사진 사용",
     "choosePhoto": "사진 선택",
     "retry": "다시 시도",
-    "capturing": "촬영 중…"
+    "capturing": "촬영 중…",
+    "switchCamera": "카메라 전환",
+    "badgeBuiltin": "내장",
+    "badgeContinuity": "iPhone",
+    "disconnected": "카메라 연결이 끊겼습니다. 내장 카메라를 사용하려면 다시 시도하거나 사진을 선택하세요."
   },
   "groupVoice": {
     "noPeers": "직접 연결할 수 있는 다른 그룹 기기가 없습니다. 다른 멤버가 온라인 상태이고 직접 연결할 수 있을 때 다시 시도하세요.",
