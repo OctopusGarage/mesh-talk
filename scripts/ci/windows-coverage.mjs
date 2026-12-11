@@ -26,7 +26,7 @@ import { fileURLToPath } from "node:url";
 
 export const versions = Object.freeze({ nextest: "0.9.150", llvmCov: "0.9.1" });
 export const windowsPartitions = Object.freeze([1, 2, 3, 4, 5, 6, 7, 8]);
-export const macosRemainingPartitions = Object.freeze([1, 2, 3, 4]);
+export const macosRemainingPartitions = Object.freeze([1, 2, 3, 4, 5]);
 export const linuxWorkspacePartitions = Object.freeze([1, 2]);
 const macArchiveTimingsEnabled = () =>
   process.env.MESH_ARCHIVE_TIMINGS === undefined ||

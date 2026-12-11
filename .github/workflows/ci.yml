@@ -877,7 +877,7 @@ jobs:
           if-no-files-found: error
 
   macos-remaining-tests:
-    name: macOS remaining tests (${{ matrix.shard }}/4)
+    name: macOS remaining tests (${{ matrix.shard }}/5)
     if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.macos-remaining-build.result == 'success' }}
     needs: [scope, macos-remaining-build]
     runs-on: macos-latest
@@ -885,7 +885,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     env:
       MESH_MACOS_PRODUCER_ATTEMPT: ${{ needs.macos-remaining-build.outputs.producerAttempt }}
       CARGO_INCREMENTAL: '0'
@@ -911,7 +911,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.macos-remaining-build.outputs.metadataId }}
           path: ${{ runner.temp }}/macos-remaining-archive
-      - name: Execute validated four-worker partition
+      - name: Execute validated macOS partition
         env:
           CARGO_BUILD_JOBS: '2'
           RUST_TEST_THREADS: '4'
@@ -1000,6 +1000,7 @@ jobs:
           MESH_MACOS_SHARD_2_ATTEMPT: ${{ env.MESH_MACOS_SHARD_2_ATTEMPT }}
           MESH_MACOS_SHARD_3_ATTEMPT: ${{ env.MESH_MACOS_SHARD_3_ATTEMPT }}
           MESH_MACOS_SHARD_4_ATTEMPT: ${{ env.MESH_MACOS_SHARD_4_ATTEMPT }}
+          MESH_MACOS_SHARD_5_ATTEMPT: ${{ env.MESH_MACOS_SHARD_5_ATTEMPT }}
         run: |
           test "$NATIVE_RESULT" = success
           test "$PRODUCER_RESULT" = success
@@ -1011,6 +1012,7 @@ jobs:
           [[ "$MESH_MACOS_SHARD_2_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           [[ "$MESH_MACOS_SHARD_3_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
           [[ "$MESH_MACOS_SHARD_4_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_5_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
       - id: normalize_macos_consumers
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         env:
@@ -1046,6 +1048,11 @@ jobs:
         with:
           name: macos-remaining-results-4-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_4_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-4
+      - uses: actions/download-artifact@v8
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
+        with:
+          name: macos-remaining-results-5-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_5_ATTEMPT || github.run_attempt }}
+          path: ${{ runner.temp }}/macos-remaining-results-5
       - name: Collect exact execution union for the verified producer
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         env:
@@ -1054,7 +1061,7 @@ jobs:
           MESH_MACOS_CONSUMERS_RESULT: ${{ steps.normalize_macos_consumers.outputs.result }}
           MANIFEST_SHA: ${{ needs.macos-remaining-build.outputs.manifestSha256 }}
           ARCHIVE_SHA: ${{ needs.macos-remaining-build.outputs.archiveSha256 }}
-        run: node scripts/ci/windows-coverage.mjs collect-macos-remaining "$RUNNER_TEMP/macos-remaining-metadata" "$RUNNER_TEMP/macos-remaining-results-1" "$RUNNER_TEMP/macos-remaining-results-2" "$RUNNER_TEMP/macos-remaining-results-3" "$RUNNER_TEMP/macos-remaining-results-4" "$MANIFEST_SHA" "$ARCHIVE_SHA"
+        run: node scripts/ci/windows-coverage.mjs collect-macos-remaining "$RUNNER_TEMP/macos-remaining-metadata" "$RUNNER_TEMP/macos-remaining-results-1" "$RUNNER_TEMP/macos-remaining-results-2" "$RUNNER_TEMP/macos-remaining-results-3" "$RUNNER_TEMP/macos-remaining-results-4" "$RUNNER_TEMP/macos-remaining-results-5" "$MANIFEST_SHA" "$ARCHIVE_SHA"
       - name: Accept reduced macOS scope when PR changes are non-native
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required != 'true' }}
         env:
