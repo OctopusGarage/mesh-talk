@@ -6,9 +6,7 @@ test("hosted Health executes the shared Ubuntu source owner regressions", () => 
   const workflow = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
   const step = workflow.split(/^      - /m).find(value => value.startsWith("name: Diagnostic and release gate regressions (all platforms)\n"));
   assert.match(step, /find scripts\/diagnostics -maxdepth 1 -name '\*\.test\.mjs'/);
-  for (const excluded of ["ci-latency.test.mjs", "merge-queue.test.mjs", "ui-shard-orchestration.test.mjs", "windows-coverage.test.mjs"]) {
-    assert.ok(step.includes(`! -name '${excluded}'`), excluded);
-  }
+  assert.ok(step.includes("grep -q '\\.github/workflows/'"));
   assert.match(step, /"\$\{diagnostics\[@\]\}" scripts\/ci\/ubuntu-apt-source\.test\.mjs/);
 });
 

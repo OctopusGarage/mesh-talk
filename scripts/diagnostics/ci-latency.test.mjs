@@ -559,9 +559,7 @@ test("full Chromium execution owns portable evidence while unique engines remain
 test("CI runs release workflow diagnostics only through the shared glob", () => {
   const ci = read("check-health.yml");
   assert.match(ci, /find scripts\/diagnostics -maxdepth 1 -name '\*\.test\.mjs'/);
-  for (const excluded of ["ci-latency.test.mjs", "merge-queue.test.mjs", "ui-shard-orchestration.test.mjs", "windows-coverage.test.mjs"]) {
-    assert.ok(ci.includes(`! -name '${excluded}'`), excluded);
-  }
+  assert.ok(ci.includes("grep -q '\\.github/workflows/'"));
   assert.doesNotMatch(ci, /node --test scripts\/diagnostics\/release-workflow.test.mjs/);
 });
 
@@ -922,6 +920,7 @@ test("pure source gates are canonical while portable checks stay on Ubuntu", asy
   assert.equal((platform.match(/node scripts\/check-repository-hygiene\.mjs/gu) ?? []).length, 1);
   assert.match(platform, /scripts\/validation\/stage\.mjs diagnostics/u);
   assert.match(platform, /find scripts\/diagnostics -maxdepth 1 -name '\*\.test\.mjs'/u);
+  assert.ok(platform.includes("grep -q '\\.github/workflows/'"));
   for (const file of ["standards-wiring", "repository-hygiene", "validation-standards"]) assert.ok(readdirSync(new URL("./", import.meta.url)).includes(`${file}.test.mjs`));
   const docs = step(source, "Check documentation ownership, whitespace and hygiene");
   assert.match(docs, /if: steps\.scope\.outputs\.full == 'false'/u);
