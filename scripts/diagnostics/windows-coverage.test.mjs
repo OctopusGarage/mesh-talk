@@ -438,7 +438,7 @@ test("archive layout bounds v1 binaries and v2 Cargo object metadata", () => {
   assert.throws(() => verifyLayout(separate), /separate build/);
 });
 
-test("legacy Windows cache compatibility overrides stay outside runtime execution", () => {
+test("Windows cache compatibility overrides stay outside runtime execution", () => {
   const source = readFileSync(
     new URL("../../.github/workflows/windows-workspace.yml", import.meta.url),
     "utf8",
@@ -460,7 +460,8 @@ test("legacy Windows cache compatibility overrides stay outside runtime executio
     runtime,
     /CARGO_TERM_COLOR: always|RUST_TEST_THREADS: ''/u,
   );
-  assert.match(runtime, /cargo test --workspace --doc --locked/u);
+  assert.match(runtime, /node scripts\/ci\/windows-coverage\.mjs produce/u);
+  assert.doesNotMatch(runtime, /cargo test --workspace --doc --locked/u);
 });
 
 test("macOS remaining profile is explicit and leaves Windows defaults intact", () => {

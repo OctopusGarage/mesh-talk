@@ -21,7 +21,7 @@ on:
         description: Total runner budget including preparation and evidence
       max_parallel:
         type: number
-        default: 8
+        default: 4
         description: Maximum concurrent full-suite shard runners
       runner_overrides:
         type: string

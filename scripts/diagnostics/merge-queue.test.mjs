@@ -4,12 +4,21 @@ import test from "node:test";
 
 const read = name => readFileSync(new URL(`../../.github/workflows/${name}.yml`, import.meta.url), "utf8");
 
-for (const name of ["ci", "e2e-backend", "e2e-ui", "sanitizers", "codeql", "gitleaks", "dependency-review", "mutants"]) {
+for (const [name, expectsPush] of [
+  ["ci", true],
+  ["e2e-backend", false],
+  ["e2e-ui", true],
+  ["sanitizers", false],
+  ["codeql", true],
+  ["gitleaks", true],
+  ["dependency-review", false],
+  ["mutants", false],
+]) {
   test(`${name} reports required checks for merge candidates`, () => {
     const workflow = read(name);
     assert.match(workflow, /^  merge_group:\n    types: \[checks_requested\]/m);
     assert.match(workflow, /^  pull_request:/m);
-    if (["ci", "e2e-ui", "codeql", "gitleaks", "mutants"].includes(name)) assert.match(workflow, /^  push:/m);
+    if (expectsPush) assert.match(workflow, /^  push:/m);
     else assert.doesNotMatch(workflow, /^  push:/m);
   });
 }
@@ -36,8 +45,8 @@ test("Health checks are called by the merge-candidate UI orchestrator", () => {
   assert.match(read("e2e-ui"), /uses: \.\/\.github\/workflows\/check-health\.yml/);
 });
 
-for (const name of ["ci", "check-health", "e2e-ui", "codeql", "gitleaks", "mutants"]) {
-  test(`${name} preserves every push while cancelling superseded PRs`, () => {
+for (const name of ["ci", "check-health", "e2e-ui", "codeql", "gitleaks"]) {
+  test(`${name} isolates push runs while cancelling superseded candidates`, () => {
     const workflow = read(name);
     assert.match(workflow, /group: .*github.event_name == 'push' && github.run_id/);
     assert.match(workflow, /cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \|\| github.event_name == 'merge_group' \}\}/);
