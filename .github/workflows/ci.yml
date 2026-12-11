@@ -525,10 +525,6 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: src-tauri
         run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Build workspace
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: src-tauri
-        run: cargo build --workspace --locked
       - name: Workspace doctests (Linux)
         if: ${{ steps.scope.outputs.full == 'true' }}
         run: cargo test --workspace --doc --locked

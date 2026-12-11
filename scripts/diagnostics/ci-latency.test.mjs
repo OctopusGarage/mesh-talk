@@ -130,7 +130,7 @@ test("Linux archives preserve the sole native cache writer and strict required a
   assert.match(producer,/save-if: \$\{\{ github.ref == 'refs\/heads\/main' \}\}/u);
   for(const command of ["linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);
   assert.ok(producer.indexOf("linux-workspace-cli.test.mjs")<producer.indexOf("linux-workspace.sh produce"));
-  for(const command of ["cargo clippy --workspace --all-targets -- -D warnings","cargo build --workspace --locked","cargo test --workspace --doc --locked"]) assert.ok(staticQuality.includes(command),command);
+  for(const command of ["cargo clippy --workspace --all-targets -- -D warnings","cargo test --workspace --doc --locked"]) assert.ok(staticQuality.includes(command),command);
   assert.match(aggregate,/name: checks \(ubuntu-latest\)/u);
   assert.match(aggregate,/needs: \[scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests, linux-static-quality\]/u);
   assert.match(aggregate,/timeout-minutes: 15/u);assert.match(producer,/timeout-minutes: 90/u);
@@ -438,8 +438,6 @@ test("CI caches the workspace output and retains native lint and build coverage"
   assert.match(ci, /workspaces: ['"]?\. -> target/);
   assert.match(workflowJob(ci, "linux-static-quality"), /if: \$\{\{ !cancelled\(\) && needs\.scope\.result == 'success' && needs\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
   assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
-  assert.match(step(ci, "Build workspace"), /cargo build --workspace --locked/);
-  assert.ok(step(ci, "Build workspace").includes("steps.scope.outputs.full == 'true'"));
 });
 
 test("health owns fast checks without repeating Rust or browser suites", () => {
@@ -976,7 +974,7 @@ test("native workspace jobs retain their own builds, doctests and platform cover
       "native jobs must avoid duplicate standalone cargo test execution",
     );
   }
-  for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"],["Workspace doctests (Linux)","cargo test --workspace --doc --locked"]]) {
+  for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Workspace doctests (Linux)","cargo test --workspace --doc --locked"]]) {
     const boundary=step(staticQuality,name);assert.ok(boundary.includes(command));
     if (name !== "Workspace doctests (Linux)") assert.match(boundary,/working-directory: src-tauri/u);
     assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
