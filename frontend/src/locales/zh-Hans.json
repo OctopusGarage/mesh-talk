@@ -516,7 +516,8 @@
     "sendSticker": "发送 {{emoji}} 贴纸",
     "cancelReply": "取消回复",
     "tools": "消息工具",
-    "queuing": "正在保存消息…"
+    "queuing": "正在保存消息…",
+    "cameraMenu": "拍照"
   },
   "screenshot": {
     "trigger": "截图",

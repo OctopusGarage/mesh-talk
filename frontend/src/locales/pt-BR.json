@@ -516,7 +516,8 @@
     "sendSticker": "Enviar figurinha {{emoji}}",
     "cancelReply": "Cancelar resposta",
     "tools": "Ferramentas de mensagem",
-    "queuing": "Salvando mensagem…"
+    "queuing": "Salvando mensagem…",
+    "cameraMenu": "Câmera"
   },
   "screenshot": {
     "trigger": "Captura de tela",

@@ -516,7 +516,8 @@
     "sendSticker": "{{emoji}} ステッカーを送信",
     "cancelReply": "返信をキャンセル",
     "tools": "メッセージツール",
-    "queuing": "メッセージを保存中…"
+    "queuing": "メッセージを保存中…",
+    "cameraMenu": "カメラ"
   },
   "screenshot": {
     "trigger": "スクリーンショット",

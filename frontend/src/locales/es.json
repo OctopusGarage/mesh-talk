@@ -516,7 +516,8 @@
     "sendSticker": "Enviar sticker {{emoji}}",
     "cancelReply": "Cancelar respuesta",
     "tools": "Herramientas de mensaje",
-    "queuing": "Guardando mensaje…"
+    "queuing": "Guardando mensaje…",
+    "cameraMenu": "Cámara"
   },
   "screenshot": {
     "trigger": "Captura de pantalla",

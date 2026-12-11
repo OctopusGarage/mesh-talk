@@ -8,6 +8,7 @@ import { StickerPicker } from "./StickerPicker";
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { ComposerImagePreview } from "./ComposerImagePreview";
 import { AnimatePresence, motion } from "framer-motion";
+import { useTranslation } from "react-i18next";
 import {
   Code2,
   SendHorizontal,
@@ -20,13 +21,12 @@ import {
   Camera,
   Mic,
   ScanLine,
-  Image as ImageIcon,
+  ImagePlus,
   Check,
   Timer,
-  Plus,
+  Scissors,
   Shield,
 } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
@@ -951,11 +951,58 @@ export function Composer({
               <ScanLine className="h-4 w-4" />
             </Button>
           )}
-          {(onAttach ||
-            onImage ||
-            onCamera ||
-            onVoice ||
-            onAttachDirectory) && (
+          {/* Camera button: Take photo / Send photo */}
+          {(onCamera || onImage) && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  data-testid="composer-camera-menu"
+                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
+                  title={t("composer.cameraMenu")}
+                  aria-label={t("composer.cameraMenu")}
+                >
+                  <Camera className="h-4 w-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                align="start"
+                className="w-48 p-1.5"
+                data-composer-popover=""
+              >
+                {[
+                  {
+                    action: onCamera,
+                    icon: Camera,
+                    label: t("cameraCapture.title"),
+                    id: "composer-camera",
+                  },
+                  {
+                    action: onImage,
+                    icon: ImagePlus,
+                    label: t("composer.image"),
+                    id: "composer-image",
+                  },
+                ]
+                  .filter((item) => item.action)
+                  .map(({ action, icon: Icon, label, id }) => (
+                    <Button
+                      key={id}
+                      variant="ghost"
+                      data-testid={id}
+                      className="h-10 w-full justify-start gap-3 px-3"
+                      onClick={action}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {label}
+                    </Button>
+                  ))}
+              </PopoverContent>
+            </Popover>
+          )}
+          {/* Attachments popover: now contains only Attach file / Attach folder */}
+          {(onAttach || onAttachDirectory) && (
             <Popover>
               <PopoverTrigger asChild>
                 <Button
@@ -971,31 +1018,10 @@ export function Composer({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-52 p-1.5"
+                className="w-48 p-1.5"
                 data-composer-popover=""
               >
                 {[
-                  {
-                    action: onImage,
-                    icon: ImageIcon,
-                    label: t("composer.image"),
-                    id: "composer-image",
-                    blocked: false,
-                  },
-                  {
-                    action: onCamera,
-                    icon: Camera,
-                    label: t("cameraCapture.title"),
-                    id: "composer-camera",
-                    blocked: false,
-                  },
-                  {
-                    action: onVoice,
-                    icon: Mic,
-                    label: t("voiceCapture.title"),
-                    id: "composer-voice",
-                    blocked: !!protection,
-                  },
                   {
                     action: onAttach,
                     icon: Paperclip,
@@ -1269,7 +1295,7 @@ export function Composer({
             }}
             className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground"
           >
-            <Plus
+            <Scissors
               className={cn(
                 "h-4 w-4 motion-safe:transition-transform motion-safe:duration-150",
                 showTools && "rotate-45",
@@ -1296,6 +1322,22 @@ export function Composer({
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
+          {/* Voice message button — lives inline next to send, like Feishu/WeChat */}
+          {onVoice && !protection && (
+            <Button
+              variant="ghost"
+              size="icon"
+              type="button"
+              data-testid="composer-voice"
+              aria-label={t("voiceCapture.title")}
+              title={t("voiceCapture.title")}
+              disabled={queuing || admissionPending}
+              onClick={onVoice}
+              className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
+            >
+              <Mic className="h-4 w-4" />
+            </Button>
+          )}
           <Button
             size="icon"
             data-testid="composer-send"
