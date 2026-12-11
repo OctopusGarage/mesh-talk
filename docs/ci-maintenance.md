@@ -50,7 +50,7 @@ release-gates and release-reuse regressions own these producer/consumer boundari
 
 ### Respond to a main push failure
 
-For **CI workflow** failures on `main`, dispatch the **Main first failure**
+For **CI workflow** failures on `main`, dispatch the **Main CI recovery**
 workflow with the failed CI run ID. Its summary links the original completed
 workflow and failed jobs and steps. For supported Rust steps it extracts failing
 Nextest case names from a bounded log scan. Test assertions need investigation
@@ -64,7 +64,7 @@ and mixed failures leave the original run for operator review.
 UI E2E, Backend E2E and Sanitizers now run on PR/merge-group candidates plus
 their scheduled/manual lanes (not on `push` to `main`). For `main` push failures
 outside CI (for example CodeQL or Gitleaks), inspect and respond from the
-original workflow run directly; they are not auto-triaged by **Main first failure**.
+original workflow run directly; they are not auto-triaged by **Main CI recovery**.
 
 Use the [main push timing report](testing-feedback-loop.md) to measure
 first-pass and eventual success separately.

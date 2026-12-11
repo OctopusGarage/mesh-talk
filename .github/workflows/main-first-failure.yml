@@ -1,5 +1,5 @@
-name: Main first failure
-run-name: Main first failure · run ${{ inputs.run_id }}
+name: Main CI recovery
+run-name: Main CI recovery · run ${{ inputs.run_id }}
 
 on:
   workflow_dispatch:
