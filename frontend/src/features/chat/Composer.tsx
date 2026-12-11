@@ -230,6 +230,7 @@ export function Composer({
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
+  const [attachmentsMenuOpen, setAttachmentsMenuOpen] = useState(false);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
@@ -552,6 +553,7 @@ export function Composer({
     setExpressionTab(null);
     setShowTools(false);
     setScreenshotMenuOpen(false);
+    setAttachmentsMenuOpen(false);
 
     setPanelPointerMotion(false);
     if (ref.current) {
@@ -936,7 +938,10 @@ export function Composer({
             onCamera ||
             onVoice ||
             onAttachDirectory) && (
-            <Popover>
+            <Popover
+              open={attachmentsMenuOpen}
+              onOpenChange={setAttachmentsMenuOpen}
+            >
               <PopoverTrigger asChild>
                 <Button
                   variant="ghost"
@@ -1006,7 +1011,10 @@ export function Composer({
                       disabled={blocked}
                       data-testid={id}
                       className="h-10 w-full justify-start gap-3 px-3"
-                      onClick={action}
+                      onClick={() => {
+                        setAttachmentsMenuOpen(false);
+                        action?.();
+                      }}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
                       {label}
@@ -1231,6 +1239,7 @@ export function Composer({
                 setPanelPointerMotion(false);
                 setExpressionTab(null);
                 setScreenshotMenuOpen(false);
+                setAttachmentsMenuOpen(false);
               }
               setShowTools((v) => !v);
             }}

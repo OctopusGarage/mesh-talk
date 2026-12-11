@@ -560,9 +560,10 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(document.activeElement).toBe(host.querySelector("textarea"));
-  expect(button("composer-screenshot-menu")).not.toBeNull();
-  expect(button("composer-camera-menu")).not.toBeNull();
-  await activate("composer-screenshot-menu");
+  await activate("composer-more-tools");
+  expect(button("composer-screenshot")).not.toBeNull();
+  expect(button("composer-attachments")).not.toBeNull();
+  await activate("composer-screenshot");
   expect(
     document.querySelector('[data-testid="screenshot-now"]'),
   ).not.toBeNull();
@@ -575,14 +576,14 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(captureScreenshot).toHaveBeenCalledExactlyOnceWith(false);
-  await activate("composer-screenshot-menu");
+  await activate("composer-screenshot");
   await act(async () =>
     document
       .querySelector<HTMLButtonElement>('[data-testid="screenshot-hidden"]')!
       .click(),
   );
   expect(captureScreenshot).toHaveBeenNthCalledWith(2, true);
-  await activate("composer-camera-menu");
+  await activate("composer-attachments");
   expect(
     document.querySelector('[data-testid="composer-camera"]'),
   ).not.toBeNull();
@@ -598,7 +599,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   await vi.waitFor(() =>
     expect(document.querySelector('[data-testid="composer-image"]')).toBeNull(),
   );
-  await activate("composer-camera-menu");
+  await activate("composer-attachments");
   await vi.waitFor(() =>
     expect(
       document.querySelector('[data-testid="composer-camera"]'),
