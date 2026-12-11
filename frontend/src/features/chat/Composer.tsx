@@ -22,6 +22,7 @@ import {
   Camera,
   Mic,
   ImagePlus,
+  Plus,
   Check,
   Timer,
   Scissors,
@@ -229,7 +230,7 @@ export function Composer({
   const [expiryOpen, setExpiryOpen] = useState(false);
   const [protectionOpen, setProtectionOpen] = useState(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
-  const [cameraMenuOpen, setCameraMenuOpen] = useState(false);
+  const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
   const sendingFiles = pendingSend === "files";
@@ -323,7 +324,7 @@ export function Composer({
     const selector = keyboardFocusTarget.current;
     keyboardFocusTarget.current = null;
     if (selector) document.querySelector<HTMLButtonElement>(selector)?.focus();
-  }, [expressionTab]);
+  }, [expressionTab, showTools]);
 
   // Dismiss the expression / screenshot panels on an outside click or Escape — they're
   // plain popovers, so without this they'd only close by clicking their button again. Panels
@@ -549,6 +550,8 @@ export function Composer({
     onDraftChange?.(next);
     setMentionQuery(null);
     setExpressionTab(null);
+    setShowTools(false);
+    setScreenshotMenuOpen(false);
 
     setPanelPointerMotion(false);
     if (ref.current) {
@@ -831,7 +834,10 @@ export function Composer({
 
         {/* Secondary tools open above the input when requested. */}
         <div
-          className={cn("mb-2 flex flex-wrap items-center gap-1")}
+          className={cn(
+            "mb-2 flex flex-wrap items-center gap-1",
+            !showTools && "hidden",
+          )}
           role="group"
           id="composer-tools"
           aria-label={t("composer.tools")}
@@ -845,7 +851,7 @@ export function Composer({
                 <Button
                   variant="ghost"
                   size="icon"
-                  data-testid="composer-screenshot-menu"
+                  data-testid="composer-screenshot"
                   disabled={!screenshotAvailable}
                   title={
                     screenshotAvailable
@@ -912,67 +918,24 @@ export function Composer({
               </PopoverContent>
             </Popover>
           )}
-          {(onCamera || onImage) && (
-            <Popover open={cameraMenuOpen} onOpenChange={setCameraMenuOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  data-testid="composer-camera-menu"
-                  title={t("composer.cameraMenu")}
-                  aria-label={t("composer.cameraMenu")}
-                  className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
-                >
-                  <Camera className="h-4 w-4" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                align="start"
-                className="w-48 p-1.5"
-                data-composer-popover=""
-              >
-                {[
-                  {
-                    action: onImage,
-                    icon: ImagePlus,
-                    label: t("composer.image"),
-                    id: "composer-image",
-                  },
-                  {
-                    action: onCamera,
-                    icon: Camera,
-                    label: t("cameraCapture.title"),
-                    id: "composer-camera",
-                  },
-                ]
-                  .filter((item) => item.action)
-                  .map(({ action, icon: Icon, label, id }) => (
-                    <Button
-                      key={id}
-                      variant="ghost"
-                      data-testid={id}
-                      className="h-10 w-full justify-start gap-3 px-3"
-                      onClick={() => {
-                        setCameraMenuOpen(false);
-                        action?.();
-                      }}
-                    >
-                      <Icon className="h-4 w-4 shrink-0" />
-                      {label}
-                    </Button>
-                  ))}
-              </PopoverContent>
-            </Popover>
+          {(onScreenshot ||
+            onAttach ||
+            onAttachPlain ||
+            onImage ||
+            onCamera ||
+            onVoice ||
+            onAttachDirectory) && (
+            <div
+              className="mx-1 h-5 w-px shrink-0 bg-border"
+              aria-hidden="true"
+            />
           )}
-          {(onScreenshot || onCamera || onImage) &&
-            (onAttach || onAttachDirectory) && (
-              <div
-                className="mx-1 h-5 w-px shrink-0 bg-border"
-                aria-hidden="true"
-              />
-            )}
-          {/* Attachments popover: now contains only Attach file / Attach folder */}
-          {(onAttach || onAttachDirectory) && (
+          {(onAttach ||
+            onAttachPlain ||
+            onImage ||
+            onCamera ||
+            onVoice ||
+            onAttachDirectory) && (
             <Popover>
               <PopoverTrigger asChild>
                 <Button
@@ -988,10 +951,31 @@ export function Composer({
               </PopoverTrigger>
               <PopoverContent
                 align="start"
-                className="w-48 p-1.5"
+                className="w-52 p-1.5"
                 data-composer-popover=""
               >
                 {[
+                  {
+                    action: onImage,
+                    icon: ImagePlus,
+                    label: t("composer.image"),
+                    id: "composer-image",
+                    blocked: false,
+                  },
+                  {
+                    action: onCamera,
+                    icon: Camera,
+                    label: t("cameraCapture.title"),
+                    id: "composer-camera",
+                    blocked: false,
+                  },
+                  {
+                    action: onVoice,
+                    icon: Mic,
+                    label: t("voiceCapture.title"),
+                    id: "composer-voice",
+                    blocked: !!protection,
+                  },
                   {
                     action: onAttach,
                     icon: Paperclip,
@@ -1230,6 +1214,35 @@ export function Composer({
           </div>
         )}
         <div className="flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20">
+          <Button
+            variant="ghost"
+            size="icon"
+            type="button"
+            data-testid="composer-more-tools"
+            aria-label={t("redesign.addTools")}
+            aria-expanded={showTools}
+            aria-controls="composer-tools"
+            onClick={(event) => {
+              if (!showTools && event.detail === 0) {
+                keyboardFocusTarget.current =
+                  "#composer-tools button:not(:disabled)";
+              }
+              if (showTools) {
+                setPanelPointerMotion(false);
+                setExpressionTab(null);
+                setScreenshotMenuOpen(false);
+              }
+              setShowTools((v) => !v);
+            }}
+            className="h-9 w-9 shrink-0 rounded-lg text-muted-foreground"
+          >
+            <Plus
+              className={cn(
+                "h-4 w-4 motion-safe:transition-transform motion-safe:duration-150",
+                showTools && "rotate-45",
+              )}
+            />
+          </Button>
           <textarea
             ref={ref}
             rows={codeBlock ? 6 : 1}
@@ -1250,22 +1263,6 @@ export function Composer({
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
-          {/* Voice message button — lives inline next to send, like Feishu/WeChat */}
-          {onVoice && !protection && (
-            <Button
-              variant="ghost"
-              size="icon"
-              type="button"
-              data-testid="composer-voice"
-              aria-label={t("voiceCapture.title")}
-              title={t("voiceCapture.title")}
-              disabled={queuing || admissionPending}
-              onClick={onVoice}
-              className="h-9 w-9 shrink-0 rounded-md text-muted-foreground"
-            >
-              <Mic className="h-4 w-4" />
-            </Button>
-          )}
           <Button
             size="icon"
             data-testid="composer-send"
