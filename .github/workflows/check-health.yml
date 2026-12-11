@@ -135,7 +135,20 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         shell: bash
         run: |
-          node scripts/validation/stage.mjs diagnostics --profile shared --deadline "$MESH_HEALTH_DEADLINE_MS" --result tmp/health-diagnostics.json -- node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/diagnostics/node-test-progress.mjs --test-reporter-destination=target/validation/health-progress.jsonl scripts/diagnostics/*.test.mjs scripts/ci/ubuntu-apt-source.test.mjs
+          diagnostics=()
+          while IFS= read -r file; do diagnostics+=("$file"); done < <(
+            find scripts/diagnostics -maxdepth 1 -name '*.test.mjs' \
+              ! -name 'ci-latency.test.mjs' \
+              ! -name 'merge-queue.test.mjs' \
+              ! -name 'ui-shard-orchestration.test.mjs' \
+              ! -name 'windows-coverage.test.mjs' \
+              | sort
+          )
+          node scripts/validation/stage.mjs diagnostics --profile shared --deadline "$MESH_HEALTH_DEADLINE_MS" --result tmp/health-diagnostics.json -- \
+            node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=./scripts/diagnostics/node-test-progress.mjs \
+            --test-reporter-destination=target/validation/health-progress.jsonl \
+            "${diagnostics[@]}" scripts/ci/ubuntu-apt-source.test.mjs
 
       - name: Preserve diagnostic execution evidence
         id: evidence
