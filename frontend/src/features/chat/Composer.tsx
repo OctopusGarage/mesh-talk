@@ -20,7 +20,7 @@ import {
   Sticker as StickerIcon,
   Camera,
   Mic,
-  ScanLine,
+  Scan,
   ImagePlus,
   Check,
   Timer,
@@ -982,7 +982,7 @@ export function Composer({
                   setShowShot((v) => !v);
                 }}
               >
-                <ScanLine className="h-4 w-4" />
+                <Scan className="h-4 w-4" />
               </Button>
             )}
             {/* Camera button: Take photo / Send photo */}
