@@ -829,12 +829,19 @@ test("macOS partial rerun gate accepts abandoned aggregate only with resolved sh
     MESH_MACOS_SHARD_2_ATTEMPT: "1",
     MESH_MACOS_SHARD_3_ATTEMPT: "2",
     MESH_MACOS_SHARD_4_ATTEMPT: "2",
+    MESH_MACOS_SHARD_5_ATTEMPT: "2",
   };
   assert.equal(spawnSync("bash", ["-e", "-c", command], { env: base }).status, 0);
   for (const status of ["failure", "cancelled", "skipped", "unknown", ""]) {
     assert.notEqual(spawnSync("bash", ["-e", "-c", command], { env: { ...base, CONSUMERS_RESULT: status } }).status, 0, `CONSUMERS_RESULT=${status}`);
   }
-  for (const variable of ["MESH_MACOS_SHARD_1_ATTEMPT", "MESH_MACOS_SHARD_2_ATTEMPT", "MESH_MACOS_SHARD_3_ATTEMPT", "MESH_MACOS_SHARD_4_ATTEMPT"]) {
+  for (const variable of [
+    "MESH_MACOS_SHARD_1_ATTEMPT",
+    "MESH_MACOS_SHARD_2_ATTEMPT",
+    "MESH_MACOS_SHARD_3_ATTEMPT",
+    "MESH_MACOS_SHARD_4_ATTEMPT",
+    "MESH_MACOS_SHARD_5_ATTEMPT",
+  ]) {
     assert.notEqual(spawnSync("bash", ["-e", "-c", command], { env: { ...base, [variable]: "0" } }).status, 0, `${variable}=0`);
   }
 });
@@ -891,7 +898,7 @@ test("macOS archives bind transient binaries and shard receipts to their produci
   assert.match(binary, /compression-level: 0/u);
   assert.match(binary, /retention-days: 1\n/u);
   const metadata = step(producer, "Upload sealed small metadata");
-  for (const file of ["manifest.json", "inventory-0.json", "inventory-1.json", "inventory-2.json", "inventory-3.json", "inventory-4.json", "feature-resolution.json"]) assert.ok(metadata.includes(file));
+  for (const file of ["manifest.json", "inventory-*.json", "feature-resolution.json"]) assert.ok(metadata.includes(file));
   assert.doesNotMatch(metadata, /workspace\.tar|target\/|dSYM/u);
   assert.match(metadata, /if-no-files-found: error/u);
   const diagnostics = step(producer, "Preserve raw producer diagnostics");

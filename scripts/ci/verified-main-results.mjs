@@ -102,7 +102,7 @@ const profiles = {
       ["macOS remaining archive", "Produce sealed remaining workspace archive"],
       ...macShards.map((shard) => [
         `macOS remaining tests (${shard}/${macShards.length})`,
-        "Execute validated four-worker partition",
+        "Execute validated macOS partition",
       ]),
       ["checks (macos-latest)", "Collect exact execution union for the verified producer"],
     ],
