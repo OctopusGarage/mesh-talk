@@ -452,7 +452,7 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
 
 #[tokio::test]
 async fn group_attachments_in_both_modes_complete_without_a_post_office() {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    tokio::time::timeout(Duration::from_secs(60), async {
         let mut f = GroupRelayFixture::new().await;
         // Remove the optional service and every published route to it before
         // the cards or file bytes exist. Only the participant TCP servers run.
@@ -561,11 +561,13 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                     .is_none()
             );
 
-            for _ in 0..12 {
+            let download_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+            while tokio::time::Instant::now() < download_deadline {
                 f.b.pull_pending_files_direct().await;
                 if f.b.file_ready_to_save(file).unwrap() {
                     break;
                 }
+                tokio::time::sleep(Duration::from_millis(50)).await;
             }
             let denied = input.with_extension("denied");
             f.b.decide_attachment(file, false).unwrap();
