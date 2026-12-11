@@ -96,8 +96,11 @@ desktop runtime drives file jobs independently.
 | Authorized post office | Offline retrieval through the recipient's opaque mailbox. A committed record updates the same durable progress as a direct pull. | The post office can serve retained, verified ranges to the exact recipient under a current grant, including before it has the complete body. |
 | Certified same-account device | Uses the separate linked-device attachment exchange under current account policy. | Uses that exchange with the original signed range index. |
 
-**Encrypted.** Direct recovery rotates up to three eligible candidates and runs
-at most two concurrently. With multiple sources, prefer interleaved sequence
+**Encrypted.** An ordinary direct push first tries original-author pages with
+up to eight individually framed chunks and a shared durable write. The sender
+uses legacy reconciliation if the peer or attachment cannot use those pages.
+Direct recovery rotates up to three eligible candidates and runs at most two
+concurrently. With multiple sources, prefer interleaved sequence
 slots, then fill the window from other unclaimed indices the peer advertises.
 One source can pipeline 32 frames. Multiple sources start at four each and
 adapt within the 32-index availability ceiling. Each connection can advance four

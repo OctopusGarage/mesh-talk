@@ -62,9 +62,12 @@ Measure sender staging, time to first received chunk, completion and verified
 export independently. Include post-export chunk retirement in the save timing,
 and sample the receiver's database, WAL and destination sizes through cleanup.
 New participant attachment writes keep ciphertext in one append file per transfer.
-On original-author pages, accept signed sequence numbers within the current eight-slot
-window and admit contiguous chunks as soon as their predecessors arrive. A gap
-can retain at most seven later frames until disconnect. Large sender staging
+On original-author pages, accept signed sequence numbers within the current
+eight-slot window. Commit the contiguous prefix together when the page is
+complete, the peer disconnects, or buffered data reaches the 200 ms flush
+deadline. A gap can retain at most seven later frames until disconnect.
+Ordinary encrypted direct pushes try these pages before legacy reconciliation.
+Large sender staging
 (over 256 chunks) overlaps one reader with the writer through a two-chunk queue.
 Sender staging commits the first chunk immediately and batches up to eight
 subsequent chunks per data sync and index commit. Verify a failed batch

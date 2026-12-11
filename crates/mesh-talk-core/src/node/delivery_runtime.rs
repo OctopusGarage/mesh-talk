@@ -482,6 +482,7 @@ pub(in crate::node) struct FileTransfer {
     phase: FilePhase,
     sync: super::session::SyncProgress,
     legacy: bool,
+    ordinary_signed_push_unavailable: bool,
     sticker_proof_attempted: bool,
     identity_offered: bool,
     last_used: std::time::Instant,
@@ -506,6 +507,7 @@ impl FileTransfer {
             phase: FilePhase::Dial,
             sync: super::session::SyncProgress::default(),
             legacy: false,
+            ordinary_signed_push_unavailable: false,
             sticker_proof_attempted: false,
             identity_offered: false,
             last_used: std::time::Instant::now(),
@@ -4987,6 +4989,21 @@ impl Node {
                         return Ok(self.file_destination_current(file, destination));
                     }
                     return Ok(false);
+                }
+                if !transfer.legacy && !transfer.ordinary_signed_push_unavailable {
+                    match super::session::linear_file::request(
+                        channel,
+                        &store,
+                        file.file_conversation,
+                        Some(final_chunk),
+                    )
+                    .await?
+                    {
+                        Some(complete) => {
+                            return Ok(complete && self.file_destination_current(file, destination));
+                        }
+                        None => transfer.ordinary_signed_push_unavailable = true,
+                    }
                 }
                 let complete = transfer
                     .sync

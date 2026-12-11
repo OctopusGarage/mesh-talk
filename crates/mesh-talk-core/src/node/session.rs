@@ -68,6 +68,8 @@ const MAX_SYNC_ROUNDS: usize = legacy_round::MAX_SYNC_ROUNDS;
 /// and to let other destinations make progress. Existing peers already accept
 /// consecutive Followup frames, so this does not change the wire format.
 pub(in crate::node) const FILE_FOLLOWUP_BURST: usize = legacy_round::FILE_FOLLOWUP_BURST;
+pub(in crate::node) const SIGNED_FILE_FLUSH_AFTER: std::time::Duration =
+    std::time::Duration::from_millis(200);
 
 /// Bytes per event id (a 32-byte hash) — used to estimate the `have`-set bandwidth in the
 /// sync-cost telemetry below.

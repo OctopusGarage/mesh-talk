@@ -1,6 +1,6 @@
 //! Original-author file transfer. Each turn contains at most eight signed,
-//! individually admitted Noise frames. Both endpoints derive progress from
-//! durable accepted records, so no socket cursor survives disconnect.
+//! Noise frames admitted as a bounded contiguous window. Both endpoints derive
+//! progress from durable accepted records, so no socket cursor survives disconnect.
 use super::*;
 use crate::eventlog::Event;
 use crate::node::privacy_sync::GuardedSyncStore;
@@ -195,24 +195,50 @@ async fn receiver<IO: AsyncRead + AsyncWrite + Unpin>(
         _ => return Err(SessionError::UnexpectedMessage),
     };
     let mut pending = PageWindow::new(c.next, count);
-    for _ in 0..count {
-        let Frame::Chunk(event) = unpack(&channel.recv().await?)? else {
-            return Err(SessionError::UnexpectedMessage);
-        };
-        pending.insert(event.seq, event)?;
-        while let Some(event) = pending.take_next() {
-            let last = event.id;
-            if c.next + 1 == c.total && last != tail {
+    let mut ready = Vec::with_capacity(count as usize);
+    let mut flush_at = None;
+    let received = async {
+        for _ in 0..count {
+            let mut receive = std::pin::pin!(channel.recv());
+            let bytes = if let Some(deadline) = flush_at {
+                match tokio::time::timeout_at(deadline, receive.as_mut()).await {
+                    Ok(result) => result?,
+                    Err(_) => {
+                        store.lock().expect("store lock").accept_file_page(
+                            file,
+                            &mut c,
+                            std::mem::take(&mut ready),
+                        )?;
+                        flush_at = None;
+                        receive.await?
+                    }
+                }
+            } else {
+                receive.await?
+            };
+            let Frame::Chunk(event) = unpack(&bytes)? else {
+                return Err(SessionError::UnexpectedMessage);
+            };
+            // Preserve the buffered prefix if the terminal ID does not match.
+            if event.seq == u64::from(c.total) && event.id != tail {
                 return Err(SessionError::UnexpectedMessage);
             }
-            store
-                .lock()
-                .expect("store lock")
-                .accept_file_chunk(file, c, event)?;
-            c.next += 1;
-            c.last = Some(last);
+            pending.insert(event.seq, event)?;
+            while let Some(event) = pending.take_next() {
+                ready.push(event);
+                flush_at
+                    .get_or_insert_with(|| tokio::time::Instant::now() + SIGNED_FILE_FLUSH_AFTER);
+            }
         }
+        Ok(())
     }
+    .await;
+    // Commit the contiguous prefix even if the peer retired before the full page.
+    store
+        .lock()
+        .expect("store lock")
+        .accept_file_page(file, &mut c, ready)?;
+    received?;
     if store
         .lock()
         .expect("store lock")

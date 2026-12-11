@@ -355,6 +355,50 @@ impl GuardedSyncStore<'_> {
         Ok(())
     }
 
+    pub(in crate::node) fn accept_file_page(
+        &mut self,
+        file: ConversationId,
+        cursor: &mut Cursor,
+        events: Vec<Event>,
+    ) -> Result<(), LogError> {
+        let Some(first) = events.first() else {
+            return Ok(());
+        };
+        let exact_prefix = first.conversation_id == file
+            && first.author.ed25519_pub() == &self.peer.ed25519_pub
+            && first.seq == u64::from(cursor.next) + 1
+            && first.parents.as_slice() == cursor.last.as_slice();
+        if exact_prefix
+            && events.len() > 1
+            && self
+                .node
+                .attachment_consent_for_peer(file, cursor.offer, &self.peer)?
+                == crate::node::attachment_consent::ReceiveDecision::Accepted
+        {
+            match self.try_ingest_file_window(&events) {
+                Ok(true) => {
+                    cursor.next += events.len() as u32;
+                    cursor.last = events.last().map(|event| event.id);
+                    self.node.remember_direct_attachment_chunks(
+                        events.iter().map(|event| (event.author, event.id)),
+                    );
+                    return Ok(());
+                }
+                Ok(false) => {}
+                // A rejected record must not discard the valid prefix.
+                Err(error) if error.is_peer_rejection() => {}
+                Err(error) => return Err(error),
+            }
+        }
+        for event in events {
+            let id = event.id;
+            self.accept_file_chunk(file, *cursor, event)?;
+            cursor.next += 1;
+            cursor.last = Some(id);
+        }
+        Ok(())
+    }
+
     pub(in crate::node) fn accept_file_chunk(
         &mut self,
         file: ConversationId,

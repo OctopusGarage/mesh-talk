@@ -681,10 +681,12 @@ Bytes already buffered by the transport still require a copy.
 receives into registered memory and gives no TCP-to-file zero-copy guarantee.
 Retain bounded file mappings for the Windows and macOS TCP receive path.
 
-For ordinary encrypted attachment pulls, amortize storage sync and round trips
-within the existing signed-chunk format. Keep the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
-with the native attachment repository and retain per-event admission for
-transfers that need special visibility or media checks.
+For ordinary encrypted attachments, amortize storage sync and round trips
+within the existing signed-chunk format. Direct sends prefer the negotiated
+original-author page on eligible transfers and retain the existing reconciliation
+fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
+with the native attachment repository. Transfers with special visibility or
+media checks retain per-event admission.
 
 Group relay dispatch settles the captured request on the first verified custody
 success and cancels alternative exchanges. Deadline ownership stays with the

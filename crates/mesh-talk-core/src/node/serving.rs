@@ -75,7 +75,6 @@ struct ActiveDownload {
 const SIGNED_PULL_AVAILABILITY_LIMIT: u32 = 32;
 const SIGNED_PULL_WINDOWS_PER_TURN: usize = 4;
 const SIGNED_PULL_MULTI_SOURCE_WINDOW: u32 = 4;
-const SIGNED_PULL_FLUSH_AFTER: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 struct AttachmentPullStatus {
@@ -2641,7 +2640,8 @@ impl Node {
                 self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
                 flush_at = None;
             } else if flush_at.is_none() {
-                flush_at = Some(tokio::time::Instant::now() + SIGNED_PULL_FLUSH_AFTER);
+                flush_at =
+                    Some(tokio::time::Instant::now() + super::session::SIGNED_FILE_FLUSH_AFTER);
             }
         }
         self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
@@ -4808,6 +4808,81 @@ mod file_recovery_tests {
         small_server.abort();
         let _ = small_server.await;
         result.expect("a small attachment must complete while a bulk route remains stalled");
+    }
+
+    #[tokio::test]
+    async fn encrypted_original_push_commits_a_page_in_one_transaction() {
+        use crate::file::{CHUNK_SIZE, FileKind};
+        use crate::node::{session::linear_file, test_support::node_with_files};
+        use crate::transport::SecureChannel;
+
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 9);
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", address.port());
+        let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        b.set_attachment_global_auto(true).unwrap();
+        let path = source.path().join("source.bin");
+        let payload = vec![0x53; 4 * CHUNK_SIZE];
+        std::fs::write(&path, &payload).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        let tail = a
+            .log
+            .lock()
+            .unwrap()
+            .count_and_last_id(&file)
+            .unwrap()
+            .1
+            .unwrap();
+        let commits = b.storage.database().successful_write_commits();
+        let receiver = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut channel = SecureChannel::accept(stream, &b.identity).await.unwrap();
+            let store = b.serve_sync_store(channel.peer_identity());
+            let request = channel.recv().await.unwrap();
+            assert!(
+                linear_file::serve(&mut channel, &store, &request)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        };
+        let sender = async {
+            let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let public = b.identity.public();
+            let mut channel = SecureChannel::connect(socket, &a.identity, Some(&public))
+                .await
+                .unwrap();
+            let store = a.sync_store(channel.peer_identity());
+            assert_eq!(
+                linear_file::request(&mut channel, &store, file, Some(tail))
+                    .await
+                    .unwrap(),
+                Some(true)
+            );
+        };
+        tokio::join!(sender, receiver);
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 4);
+        // A new pack reserves its name once, then publishes the entire page.
+        assert_eq!(b.storage.database().successful_write_commits() - commits, 2);
+        let export = target.path().join("export.bin");
+        b.save_file(file, &export).unwrap();
+        assert_eq!(std::fs::read(export).unwrap(), payload);
     }
 
     #[tokio::test]
