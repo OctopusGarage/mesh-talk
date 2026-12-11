@@ -1927,7 +1927,11 @@
     "usePhoto": "Use photo",
     "choosePhoto": "Choose photo",
     "retry": "Retry",
-    "capturing": "Capturing…"
+    "capturing": "Capturing…",
+    "switchCamera": "Switch camera",
+    "badgeBuiltin": "Built-in",
+    "badgeContinuity": "iPhone",
+    "disconnected": "The camera was disconnected. Retry to use the built-in camera, or choose a photo."
   },
   "groupVoice": {
     "noPeers": "No other group device is reachable. Try again when another member is online with a direct connection.",

@@ -1927,7 +1927,11 @@
     "usePhoto": "使用照片",
     "choosePhoto": "選擇照片",
     "retry": "重試",
-    "capturing": "正在拍攝…"
+    "capturing": "正在拍攝…",
+    "switchCamera": "切換鏡頭",
+    "badgeBuiltin": "內置",
+    "badgeContinuity": "iPhone",
+    "disconnected": "相機已斷線。重試以使用內置相機，或選擇相片。"
   },
   "groupVoice": {
     "noPeers": "暫時冇其他群組成員嘅裝置可以直連。等其他成員上線並可以直連之後再試。",

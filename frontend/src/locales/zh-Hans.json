@@ -1927,7 +1927,11 @@
     "usePhoto": "使用照片",
     "choosePhoto": "选择照片",
     "retry": "重试",
-    "capturing": "正在拍摄…"
+    "capturing": "正在拍摄…",
+    "switchCamera": "切换摄像头",
+    "badgeBuiltin": "内置",
+    "badgeContinuity": "iPhone",
+    "disconnected": "相机已断开连接。重试以使用内置相机，或选择一张照片。"
   },
   "groupVoice": {
     "noPeers": "目前没有可直连的群成员设备。等其他成员上线并可直连后再试。",

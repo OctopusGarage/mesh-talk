@@ -1927,7 +1927,11 @@
     "usePhoto": "Usar foto",
     "choosePhoto": "Elegir foto",
     "retry": "Reintentar",
-    "capturing": "Capturando…"
+    "capturing": "Capturando…",
+    "switchCamera": "Cambiar cámara",
+    "badgeBuiltin": "Integrada",
+    "badgeContinuity": "iPhone",
+    "disconnected": "La cámara se desconectó. Reintenta para usar la cámara integrada o elige una foto."
   },
   "groupVoice": {
     "noPeers": "No hay dispositivos de otros miembros accesibles. Inténtalo cuando otro miembro esté en línea y tenga conexión directa.",
