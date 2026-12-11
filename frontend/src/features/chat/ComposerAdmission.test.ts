@@ -584,12 +584,16 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
   );
   expect(captureScreenshot).toHaveBeenNthCalledWith(2, true);
   await activate("composer-attachments");
-  expect(
-    document.querySelector('[data-testid="composer-camera"]'),
-  ).not.toBeNull();
-  expect(
-    document.querySelector('[data-testid="composer-image"]'),
-  ).not.toBeNull();
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector('[data-testid="composer-camera"]'),
+    ).not.toBeNull(),
+  );
+  await vi.waitFor(() =>
+    expect(
+      document.querySelector('[data-testid="composer-image"]'),
+    ).not.toBeNull(),
+  );
   await act(async () =>
     document
       .querySelector<HTMLButtonElement>('[data-testid="composer-image"]')!
