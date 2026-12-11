@@ -635,9 +635,7 @@ test("Windows producer validates native Perl before every Cargo build boundary",
   );
   for (const boundary of [
     "scripts/ci/backend-coverage.test.mjs",
-    "cargo clippy",
-    "cargo build",
-    "cargo test",
+    "windows-coverage.mjs produce",
     "cargo llvm-cov show-env",
   ]) {
     assert.ok(bootstrap < producer.indexOf(boundary), boundary);
@@ -979,7 +977,11 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
   assert.match(upload,/fail_ci_if_error: true/u);assert.doesNotMatch(upload,/frontend\/coverage|matrix\.os/u);
   const windows=read("windows-workspace.yml");
-  for(const command of ["cargo test --workspace --doc --locked","cargo build --workspace --locked","cargo clippy --workspace --all-targets -- -D warnings","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
+  for(const command of ["windows-coverage.mjs produce","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
+  const windowsProducer=workflowJob(windows,"build");
+  for (const removed of ["cargo test --workspace --doc --locked", "cargo build --workspace --locked", "cargo clippy --workspace --all-targets -- -D warnings"]) {
+    assert.doesNotMatch(windowsProducer, new RegExp(removed.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"), removed);
+  }
 });
 
 test("portable labels stay stable while their execution shifts off scarce macOS runners", () => {

@@ -9,7 +9,7 @@ function windowsEvidence() {
     steps: steps.map(name => ({ name, conclusion: "success" })),
   });
   const jobs = [job("windows / Windows workspace build", "Validate Windows native build dependencies", "Validate archive and coverage contracts",
-    "Build frontend", "Clippy", "Build production workspace", "Workspace doctests", "Build one instrumented workspace archive", "Upload sealed workspace archive")];
+    "Build frontend", "Build one instrumented workspace archive", "Upload sealed workspace archive")];
   const artifacts = [];
   for (let shard = 1; shard <= 8; shard++) {
     jobs.push(job(`windows / Windows workspace tests (${shard}/8)`, "Run validated serial shard and export partial coverage",

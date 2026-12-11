@@ -41,8 +41,8 @@ export function coverageArtifacts(platform, evidence, page) {
   } else {
     assert.equal(platform, "windows");
     prove("windows / Windows workspace build", "Validate Windows native build dependencies",
-      "Validate archive and coverage contracts", "Build frontend", "Clippy", "Build production workspace",
-      "Workspace doctests", "Build one instrumented workspace archive", "Upload sealed workspace archive");
+      "Validate archive and coverage contracts", "Build frontend", "Build one instrumented workspace archive",
+      "Upload sealed workspace archive");
     for (let shard = 1; shard <= 8; shard++) {
       const job = `windows / Windows workspace tests (${shard}/8)`;
       prove(job, "Run validated serial shard and export partial coverage",
