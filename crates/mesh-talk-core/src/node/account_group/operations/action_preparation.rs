@@ -20,7 +20,7 @@ pub(in crate::node) fn persist_action_recall_completion(
                     },
                 ) == reference.digest =>
         {
-            recalls.record(mark.conversation, mark.target, mark.wall_clock)
+            recalls.record_owned(mark.conversation, mark.target, mark.wall_clock)
         }
         (AccountGroupOperationKind::Recall, _) | (_, Some(_)) => Err(
             crate::eventlog::LogError::CorruptFile("recall completion binding changed".into()),

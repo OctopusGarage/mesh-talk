@@ -268,7 +268,7 @@
     "createBackup": "暗号化バックアップを作成",
     "restoreBackup": "暗号化バックアップから復元",
     "exportIntro": "アカウントと端末内の履歴を持ち運べる形で保存します。復元には別途保管する復元キーが必要です。",
-    "included": "アカウントの識別情報、表示中のメッセージ、読み取り専用のグループ履歴、ファイルカード、アプリ管理下のメディア、受信したアバター、メモと保持した添付ファイルを含むお気に入りが含まれます。",
+    "included": "アカウントの識別情報、表示中のメッセージ、読み取り専用のグループ履歴、ファイル・写真・動画のカード、受信したアバター、メモと保持した添付ファイルを含むお気に入りが含まれます。",
     "excluded": "端末固有の表示設定、古い端末の鍵、未送信データ、ネットワーク設定、アプリ外のファイルは含まれません。",
     "pauseNotice": "バックアップの作成中はメッセージの送受信が一時停止します。",
     "backupComplete": "バックアップを保存して検証しました",
@@ -284,7 +284,7 @@
     "previewTitle": "検証済みバックアップ",
     "snapshotDate": "作成日時: {{date}}",
     "previewCounts": "メッセージ {{messages}} 件 · グループ {{channels}} 件 · ファイルカード {{files}} 件",
-    "missingMedia": "{{count}} 件のファイルカードにローカルのメディアデータがありません",
+    "missingMedia": "カードのみ復元されるファイル：{{count}} 件",
     "newerMissing": "バックアップ後のメッセージは欠けている場合があります。他の端末との同期では、バックアップにないグループメッセージを復元できません。",
     "oldDeviceRisk": "古い端末を紛失した、または他人の手に渡った可能性があります。",
     "compromiseWarning": "復元しても古いアカウント識別情報は維持され、古い端末は無効化できません。不正使用の恐れがある場合は新しい識別情報を作成し、連絡先に再確認を依頼してください。",
@@ -443,6 +443,7 @@
     "react": "リアクション",
     "retry": "再試行",
     "fail": {
+      "file-too-large": "ファイルが転送サイズの上限を超えています",
       "invalid-input": "無効なメッセージ",
       "authorization": "セッションが変更されました",
       "peer-unknown": "送信できませんでした — 相手にまだ接続できません",
@@ -499,6 +500,7 @@
     "send": "送信",
     "notQueued": "メッセージを送信待ちにできませんでした。接続と保留中の送信を確認して、もう一度お試しください。",
     "attach": "ファイルを添付",
+    "attachPlainFile": "暗号化せずに送信",
     "attachDirectory": "フォルダーを添付",
     "image": "画像を送信",
     "emoji": "絵文字",
@@ -516,7 +518,8 @@
     "sendSticker": "{{emoji}} ステッカーを送信",
     "cancelReply": "返信をキャンセル",
     "tools": "メッセージツール",
-    "queuing": "メッセージを保存中…"
+    "queuing": "メッセージを保存中…",
+    "cameraMenu": "カメラ"
   },
   "screenshot": {
     "trigger": "スクリーンショット",
@@ -612,9 +615,9 @@
     "sectionChat": "チャット履歴",
     "retention": "保存期間",
     "storageRefresh": "更新",
-    "storageUsage": "この端末の保存データ",
-    "storageUsageDesc": "この端末のアカウントフォルダーにある履歴、索引、設定などのファイルです。サブフォルダーは含みません。",
-    "storageReview": "保存データが 1 GiB を超えました。履歴の保存期間を確認するか、バックアップを作成してください。保存期間を変更しても、ディスク使用量がすぐに減るとは限りません。",
+    "storageUsage": "履歴データ",
+    "storageUsageDesc": "この端末に保存したメッセージとファイルカードのサイズです。お気に入りを含め、添付ファイルの中身は除きます。",
+    "storageReview": "履歴データが 1 GiB に達しました。履歴の保存期間を確認するか、バックアップを作成してください。",
     "storageAtLeast": "{{size}} 以上",
     "storageUnavailable": "ストレージ使用量を取得できません",
     "retentionDesc": "この期間より古いメッセージをこの端末から自動的に消去します。",
@@ -838,6 +841,25 @@
     "retryRecent": "Retry recent messages"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "郵便局から、次の部分を受信するための空き容量が不足していると報告がありました。",
+      "shortCustodyUnsupported": "短期添付ファイル保管への対応を通知していない郵便局があります。",
+      "plainCustodyUnavailable": "郵便局が暗号化なしの保管を拒否しました。理由は通知されていません。"
+    },
+    "groupReceipts": "メンバー端末の受信確認",
+    "groupReceiptsFailed": "受信確認を読み込めませんでした。",
+    "groupReceiptsEmpty": "受信確認はまだありません。",
+    "groupReceiptsNext": "次のページ",
+    "receiptPending": "承認待ち",
+    "receiptDeclined": "拒否済み",
+    "receiptAccepted": "承認済み",
+    "receiptCompleted": "受信済み",
+    "groupCustodyPending": "一部のグループメンバーの郵便局保管は確認待ちです。",
+    "encryptedMode": "暗号化転送",
+    "plaintextMode": "暗号化なしの転送",
+    "shortCustodyUntil": "郵便局に保管されている場合の期限：{{date}}",
+    "shortCustodyElapsed": "現在の短期保管ポリシーで定めた期限が過ぎました。送信者や他の許可された送信元から引き続き取得できます。",
+    "custodyConfirmed": "郵便局が受信者のためにファイル全体を保管したことを以前に確認しています。",
     "shortLabel": "ファイル",
     "received": "受信したファイル",
     "nothingReceived": "まだ何も受信していません。",
@@ -1626,6 +1648,7 @@
     "messageCount": "{{count}} 件のメッセージ",
     "loadMore": "さらに読み込む",
     "preview": "プレビュー",
+    "attachmentBackupHint": "お気に入りでは、取得済みの添付ファイルを 1 件あたり 64 MiB までバックアップします。それより大きいファイルはカードとメモだけを保存します。",
     "fileUnavailable": "ファイルカードは保存済みですが、内容はお気に入りに保持されていません。"
   },
   "drafts": {
@@ -1927,7 +1950,11 @@
     "usePhoto": "この写真を使う",
     "choosePhoto": "写真を選択",
     "retry": "再試行",
-    "capturing": "撮影中…"
+    "capturing": "撮影中…",
+    "switchCamera": "カメラを切り替える",
+    "badgeBuiltin": "内蔵",
+    "badgeContinuity": "iPhone",
+    "disconnected": "カメラが切断されました。内蔵カメラを使用するには再試行するか、写真を選択してください。"
   },
   "groupVoice": {
     "noPeers": "直接接続できる他のメンバーの端末がありません。他のメンバーがオンラインになり、直接接続できる状態で再試行してください。",

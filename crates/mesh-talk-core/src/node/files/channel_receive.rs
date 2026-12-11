@@ -373,7 +373,7 @@ impl Node {
             event.author,
             event.id,
         );
-        self.file_pull_notify.notify_one();
+        self.note_file_download_demand();
         if self.file_incoming.is_legacy() {
             if metadata.batch_complete {
                 if let Some(file) = self.received_file_for_reception(&entry, &metadata)? {

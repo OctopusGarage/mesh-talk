@@ -362,14 +362,12 @@ not show an assumed Ask/Automatic choice as the persisted setting.
 
 ## Retention and backup
 
-History & backup shows the logical file size of the current local profile's
-history, indexes and settings. Subfolders, including attachment and migration
-archives, are excluded; so are backups saved elsewhere. A backup saved directly
-inside this profile folder is included. This is an on-demand metadata observation, not a recursive disk
-scan or history decryption. It visits at most 4,096 direct directory entries,
-uses constant memory, and labels a truncated observation as a lower bound.
-The displayed size can change during concurrent writes. Refresh and retry remain
-scoped to the current settings session; no background polling is added.
+History & backup shows the logical size of retained sent messages, received
+messages and file cards for this account, including group conversations. The
+on-demand measurement reads the three published transcript counters. Attachment
+contents, transfer chunks, independently retained Favorites, downloads, database
+overhead and backup files are excluded. Clearing transcript rows reduces this
+figure even when the database keeps disk space for reuse.
 
 At 1 GiB the page suggests reviewing retention or creating a backup. It never
 changes retention or deletes data on its own. Forever remains the default.

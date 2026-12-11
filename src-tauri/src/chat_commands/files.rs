@@ -1,4 +1,4 @@
-use super::{NodeState, parse_channel_id};
+use super::{NodeState, parse_channel_id, parse_event_id};
 use crate::{commands::CommandError, runtime_admission::RuntimeAdmission, state::AppState};
 use mesh_talk_core::node::{
     ManualExportDestination::{Directory, SelectedFile},
@@ -145,6 +145,91 @@ pub struct FileStatus {
     total: u32,
     ready: bool,
     consent: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transfer_mode: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    short_custody_deadline_ms: Option<u64>,
+    short_custody_elapsed: bool,
+    custody_confirmed: bool,
+    group_custody_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    relay_notice: Option<&'static str>,
+}
+
+#[derive(serde::Serialize)]
+pub struct GroupAttachmentReceiptPage {
+    entries: Vec<GroupAttachmentReceipt>,
+    next_cursor: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct GroupAttachmentReceipt {
+    device_id: String,
+    state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<mesh_talk_core::node::FileProgress>,
+}
+
+#[tauri::command]
+pub async fn group_attachment_receipts(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    file_conv: String,
+    manifest: String,
+    cursor: Option<String>,
+) -> Result<GroupAttachmentReceiptPage, CommandError> {
+    use mesh_talk_core::node::ReceiveDecision;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    if file_conv.len() != 64
+        || manifest.len() != 64
+        || cursor.as_ref().is_some_and(|cursor| cursor.len() != 64)
+    {
+        return Err(CommandError::Validation(
+            "invalid attachment receipt selection".into(),
+        ));
+    }
+    let file = parse_channel_id(&file_conv)?;
+    let manifest = parse_event_id(&manifest)?;
+    let after = cursor
+        .as_deref()
+        .map(|cursor| parse_event_id(cursor).map(|id| *id.as_bytes()))
+        .transpose()?;
+    static QUERIES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    admission
+        .detached(move |runtime, admission| {
+            Box::pin(async move {
+                let node = runtime.handle();
+                let page = if let Ok(_permit) = QUERIES.try_acquire() {
+                    node.refresh_group_attachment_receipts(file, manifest, after, || {
+                        admission.checked(runtime, || Ok(())).is_ok()
+                    })
+                    .await?
+                } else {
+                    node.group_attachment_receipts(file, manifest, after)?
+                };
+                admission.checked(runtime, || {
+                    Ok(GroupAttachmentReceiptPage {
+                        entries: page
+                            .entries
+                            .into_iter()
+                            .map(|entry| GroupAttachmentReceipt {
+                                device_id: entry.device_id,
+                                state: match entry.decision {
+                                    ReceiveDecision::Pending => "pending",
+                                    ReceiveDecision::Accepted if entry.completed => "completed",
+                                    ReceiveDecision::Accepted => "accepted",
+                                    ReceiveDecision::Declined => "declined",
+                                },
+                                progress: entry.progress,
+                            })
+                            .collect(),
+                        next_cursor: page.next.map(hex::encode),
+                    })
+                })
+            })
+        })
+        .await
 }
 
 /// One bounded snapshot for all visible attachments. The recipient's background chunk
@@ -164,13 +249,35 @@ pub async fn file_statuses(
     let node = state.node_handle().await?;
     ids.into_iter()
         .map(|(file_conv, id)| {
-            let progress = node.file_progress(id)?;
+            let status = node.attachment_card_status(id)?;
             let consent = node.attachment_consent_status(id)?;
             Ok(FileStatus {
                 file_conv,
-                done: progress.map_or(0, |p| p.done),
-                total: progress.map_or(0, |p| p.total),
-                ready: node.file_ready_to_save(id)?
+                done: status.as_ref().map_or(0, |s| s.progress.done),
+                total: status.as_ref().map_or(0, |s| s.progress.total),
+                transfer_mode: status
+                    .as_ref()
+                    .map(|s| super::models::attachment_wire_mode(s.transfer_mode)),
+                short_custody_deadline_ms: status
+                    .as_ref()
+                    .and_then(|s| s.short_custody_deadline_ms),
+                short_custody_elapsed: status.as_ref().is_some_and(|s| s.short_custody_elapsed),
+                custody_confirmed: status.as_ref().is_some_and(|s| s.custody_confirmed),
+                group_custody_pending: status.as_ref().is_some_and(|s| s.group_custody_pending),
+                relay_notice: status.as_ref().and_then(|s| s.relay_notice).map(
+                    |notice| match notice {
+                        mesh_talk_core::node::AttachmentRelayNotice::CapacityUnavailable => {
+                            "capacityUnavailable"
+                        }
+                        mesh_talk_core::node::AttachmentRelayNotice::ShortCustodyUnsupported => {
+                            "shortCustodyUnsupported"
+                        }
+                        mesh_talk_core::node::AttachmentRelayNotice::PlainCustodyUnavailable => {
+                            "plainCustodyUnavailable"
+                        }
+                    },
+                ),
+                ready: status.is_some_and(|s| s.ready)
                     && !matches!(
                         consent,
                         Some(

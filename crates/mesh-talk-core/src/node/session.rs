@@ -19,9 +19,11 @@ use crate::eventlog::sync::{
 use crate::transport::{MAX_PLAINTEXT, SecureChannel, TransportError};
 mod backend;
 mod have_budget;
+pub(in crate::node) mod linear_file;
 pub(crate) mod mailbox;
 pub(crate) mod mailbox_watch;
 pub(in crate::node) mod range_sync;
+pub(crate) mod raw_file;
 pub(in crate::node) mod recent_history;
 use backend::*;
 use bincode::Options;
@@ -66,6 +68,8 @@ const MAX_SYNC_ROUNDS: usize = legacy_round::MAX_SYNC_ROUNDS;
 /// and to let other destinations make progress. Existing peers already accept
 /// consecutive Followup frames, so this does not change the wire format.
 pub(in crate::node) const FILE_FOLLOWUP_BURST: usize = legacy_round::FILE_FOLLOWUP_BURST;
+pub(in crate::node) const SIGNED_FILE_FLUSH_AFTER: std::time::Duration =
+    std::time::Duration::from_millis(200);
 
 /// Bytes per event id (a 32-byte hash) — used to estimate the `have`-set bandwidth in the
 /// sync-cost telemetry below.
@@ -304,6 +308,8 @@ pub enum SessionError {
     NoProgress,
     /// Local process RAM admission/allocation failed; retry on a fresh channel.
     ResourceUnavailable,
+    /// A peer answered mailbox negotiation without advertising short custody.
+    ShortCustodyUnsupported,
 }
 
 impl std::fmt::Display for SessionError {
@@ -314,6 +320,9 @@ impl std::fmt::Display for SessionError {
             SessionError::Serialization(m) => write!(f, "sync serialization error: {m}"),
             SessionError::UnexpectedMessage => write!(f, "unexpected sync message"),
             SessionError::ResourceUnavailable => write!(f, "local sync resources unavailable"),
+            SessionError::ShortCustodyUnsupported => {
+                write!(f, "post office does not support short attachment custody")
+            }
             SessionError::NoProgress => write!(f, "sync made no progress"),
         }
     }
@@ -352,10 +361,6 @@ fn decode(bytes: &[u8]) -> Result<SyncWire, SessionError> {
 const ATTACHMENT_WIRE_BASE: u32 = 32;
 
 #[derive(Serialize, Deserialize)]
-#[expect(
-    clippy::enum_variant_names,
-    reason = "Names identify the existing signed-chunk compatibility profile"
-)]
 enum AttachmentWire {
     SignedChunkRequest {
         file: ConversationId,
@@ -378,6 +383,16 @@ enum AttachmentWire {
         start: u32,
         availability: Option<Vec<bool>>,
     },
+    GroupFileReceiptRequest {
+        file: ConversationId,
+        manifest: EventId,
+    },
+    GroupFileReceiptResponse {
+        file: ConversationId,
+        manifest: EventId,
+        control: Option<crate::eventlog::Event>,
+        progress: Option<super::FileProgress>,
+    },
 }
 
 fn encode_attachment(wire: &AttachmentWire) -> Result<Vec<u8>, SessionError> {
@@ -393,7 +408,7 @@ fn encode_attachment(wire: &AttachmentWire) -> Result<Vec<u8>, SessionError> {
 fn attachment_variant(bytes: &[u8]) -> Option<u32> {
     let tag = u32::from_le_bytes(bytes.get(..4)?.try_into().ok()?);
     tag.checked_sub(ATTACHMENT_WIRE_BASE)
-        .filter(|variant| *variant < 4)
+        .filter(|variant| *variant < 6)
 }
 
 fn decode_attachment(bytes: &[u8]) -> Result<AttachmentWire, SessionError> {
@@ -466,12 +481,23 @@ pub(in crate::node) fn durable_have_response_for_test(
 
 /// Pull one signed attachment block and pass it to the normal sync admission
 /// path. The caller checks consent before the request and again before ingest.
+#[cfg(test)]
 pub(super) async fn request_signed_chunk<IO: AsyncRead + AsyncWrite + Unpin>(
     channel: &mut SecureChannel<IO>,
     file: ConversationId,
     author: crate::eventlog::Author,
     index: u32,
 ) -> Result<Option<crate::eventlog::Event>, SessionError> {
+    send_signed_chunk_request(channel, file, author, index).await?;
+    read_signed_chunk_response(channel, file, author, index).await
+}
+
+pub(super) async fn send_signed_chunk_request<IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+    file: ConversationId,
+    author: crate::eventlog::Author,
+    index: u32,
+) -> Result<(), SessionError> {
     channel
         .send(&encode_attachment(&AttachmentWire::SignedChunkRequest {
             file,
@@ -479,6 +505,15 @@ pub(super) async fn request_signed_chunk<IO: AsyncRead + AsyncWrite + Unpin>(
             index,
         })?)
         .await?;
+    Ok(())
+}
+
+pub(super) async fn read_signed_chunk_response<IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+    file: ConversationId,
+    author: crate::eventlog::Author,
+    index: u32,
+) -> Result<Option<crate::eventlog::Event>, SessionError> {
     match decode_attachment(&channel.recv().await?)? {
         AttachmentWire::SignedChunkResponse {
             file: actual,
@@ -577,6 +612,30 @@ where
             manifest: got_manifest,
             control,
         } if file == got_file && manifest == got_manifest => Ok(control),
+        _ => Err(SessionError::UnexpectedMessage),
+    }
+}
+
+pub(super) async fn request_group_file_receipt<IO>(
+    channel: &mut SecureChannel<IO>,
+    file: ConversationId,
+    manifest: EventId,
+) -> Result<(Option<crate::eventlog::Event>, Option<super::FileProgress>), SessionError>
+where
+    IO: AsyncRead + AsyncWrite + Unpin,
+{
+    channel
+        .send(&encode_attachment(
+            &AttachmentWire::GroupFileReceiptRequest { file, manifest },
+        )?)
+        .await?;
+    match decode_attachment(&channel.recv().await?)? {
+        AttachmentWire::GroupFileReceiptResponse {
+            file: actual_file,
+            manifest: actual_manifest,
+            control,
+            progress,
+        } if file == actual_file && manifest == actual_manifest => Ok((control, progress)),
         _ => Err(SessionError::UnexpectedMessage),
     }
 }
@@ -968,6 +1027,25 @@ async fn serve_wire_backend<B: SessionBackend>(
     }
     backend.bind_session_peer(channel.peer_identity());
     match decode_attachment(bytes)? {
+        AttachmentWire::GroupFileReceiptRequest { file, manifest } => {
+            let control = backend.signed_file_consent(&file, &manifest)?;
+            let progress = if control.is_some() {
+                backend.group_file_progress(&file, &manifest)?
+            } else {
+                None
+            };
+            channel
+                .send(&encode_attachment(
+                    &AttachmentWire::GroupFileReceiptResponse {
+                        file,
+                        manifest,
+                        control,
+                        progress,
+                    },
+                )?)
+                .await?;
+            Ok(Served::Handled(file))
+        }
         AttachmentWire::SignedChunkAvailabilityRequest {
             file,
             author,
@@ -1069,6 +1147,27 @@ mod tests {
         ));
         frame.push(0);
         assert!(decode_attachment(&frame).is_err());
+
+        let manifest = EventId::new([9; 32]);
+        let request =
+            encode_attachment(&AttachmentWire::GroupFileReceiptRequest { file, manifest }).unwrap();
+        assert_eq!(&request[..4], &36_u32.to_le_bytes());
+        assert!(decode(&request).is_err());
+        let response = encode_attachment(&AttachmentWire::GroupFileReceiptResponse {
+            file,
+            manifest,
+            control: None,
+            progress: Some(super::super::FileProgress { done: 4, total: 9 }),
+        })
+        .unwrap();
+        assert_eq!(&response[..4], &37_u32.to_le_bytes());
+        assert!(matches!(
+            decode_attachment(&response).unwrap(),
+            AttachmentWire::GroupFileReceiptResponse {
+                progress: Some(super::super::FileProgress { done: 4, total: 9 }),
+                ..
+            }
+        ));
     }
 
     #[derive(Clone, Copy)]
@@ -3611,6 +3710,44 @@ pub(super) async fn request_legacy_turn_paged<
     }
     // Only complete exchanges are reusable. Committed work survives retirement.
     Err(SessionError::ResourceUnavailable)
+}
+
+/// Legacy reconciliation requires one Have ID per chunk. Larger attachments
+/// use negotiated original-chain pages or bounded range reconciliation.
+pub(in crate::node) fn file_requires_range(chunks: u32) -> bool {
+    chunks as usize > MAX_HAVE_IDS_TOTAL
+}
+
+pub(in crate::node) async fn request_large_file_turn<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    channel: &mut SecureChannel<IO>,
+    store: &Mutex<crate::node::privacy_sync::GuardedSyncStore<'_>>,
+    conversation: ConversationId,
+    final_custody: Option<EventId>,
+) -> Result<bool, SessionError> {
+    if let Some(complete) =
+        linear_file::request(channel, store, conversation, final_custody).await?
+    {
+        return Ok(complete);
+    }
+    match range_sync::request_file(channel, store, conversation).await? {
+        range_sync::Turn::Complete(_) => match final_custody {
+            Some(id) => request_durable_have(channel, conversation, id).await,
+            None => Ok(true),
+        },
+        range_sync::Turn::More(_) => Ok(false),
+        range_sync::Turn::Limited(_) => {
+            // The remote may hold the complete immutable chain before its reverse
+            // selection can reconcile both snapshots. Only exact custody of the
+            // signed terminal chunk can satisfy the sender's destination here.
+            if let Some(id) = final_custody
+                && request_durable_have(channel, conversation, id).await?
+            {
+                return Ok(true);
+            }
+            Err(SessionError::ResourceUnavailable)
+        }
+        range_sync::Turn::Unsupported => Err(SessionError::ResourceUnavailable),
+    }
 }
 
 pub(in crate::node) async fn request_file_round_paged<

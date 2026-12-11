@@ -201,9 +201,10 @@ export function ConversationView() {
   const deleteMessage = useChat((s) => s.deleteMessage);
   const [memberProfile, setMemberProfile] =
     useState<MemberProfileTarget | null>(null);
+  const dismissFailedSend = useChat((s) => s.dismissFailedSend);
   const [pendingDelete, setPendingDelete] = useState<{
     key: string;
-    id: string;
+    target: { id: string } | { clientId: string };
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => setMemberProfile(null), [active?.id]);
@@ -1023,9 +1024,15 @@ export function ConversationView() {
                       onReply={(message) => setReply({ key, message })}
                       onReact={toggleReaction}
                       onRetry={retry}
-                      onDelete={(msg) =>
-                        msg.id && setPendingDelete({ key, id: msg.id })
-                      }
+                      onDelete={(msg) => {
+                        if (msg.id)
+                          setPendingDelete({ key, target: { id: msg.id } });
+                        else if (msg.failed && msg.clientId)
+                          setPendingDelete({
+                            key,
+                            target: { clientId: msg.clientId },
+                          });
+                      }}
                       onRecall={(msg) => msg.id && void recallMessage(msg.id)}
                       onReEdit={(text) =>
                         setPrefill((p) => ({
@@ -1108,8 +1115,13 @@ export function ConversationView() {
               disabled={deleting}
               onClick={() => {
                 if (!pendingDelete || pendingDelete.key !== key) return;
+                if ("clientId" in pendingDelete.target) {
+                  dismissFailedSend(pendingDelete.target.clientId);
+                  setPendingDelete(null);
+                  return;
+                }
                 setDeleting(true);
-                void deleteMessage(pendingDelete.id).finally(() => {
+                void deleteMessage(pendingDelete.target.id).finally(() => {
                   setDeleting(false);
                   setPendingDelete(null);
                 });
@@ -1213,6 +1225,7 @@ export function ConversationView() {
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
+          onAttachPlain={!isPersonal ? attachments.attachPlainFile : undefined}
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onCamera={attachments.openCamera}

@@ -36,31 +36,21 @@ impl Write for MediaDigest {
     }
 }
 
-struct MediaRecordSink<'a> {
+struct FavoriteMediaRecordSink<'a> {
     emit: &'a mut dyn FnMut(SnapshotRecordV1) -> Result<(), SnapshotError>,
     file_conv: ConversationId,
-    favorite: bool,
     buffer: Vec<u8>,
     index: u32,
 }
 
-impl MediaRecordSink<'_> {
+impl FavoriteMediaRecordSink<'_> {
     fn push_buffer(&mut self) -> Result<(), SnapshotError> {
         let bytes = std::mem::take(&mut self.buffer);
-        let record = if self.favorite {
-            SnapshotRecordV1::FavoriteMediaChunk {
-                file_conv: *self.file_conv.as_bytes(),
-                index: self.index,
-                bytes,
-            }
-        } else {
-            SnapshotRecordV1::MediaChunk {
-                file_conv: *self.file_conv.as_bytes(),
-                index: self.index,
-                bytes,
-            }
-        };
-        (self.emit)(record)?;
+        (self.emit)(SnapshotRecordV1::FavoriteMediaChunk {
+            file_conv: *self.file_conv.as_bytes(),
+            index: self.index,
+            bytes,
+        })?;
         self.index = self.index.checked_add(1).ok_or(SnapshotError::SizeLimit)?;
         Ok(())
     }
@@ -73,7 +63,7 @@ impl MediaRecordSink<'_> {
     }
 }
 
-impl Write for MediaRecordSink<'_> {
+impl Write for FavoriteMediaRecordSink<'_> {
     fn write(&mut self, mut bytes: &[u8]) -> std::io::Result<usize> {
         let total = bytes.len();
         while !bytes.is_empty() {
@@ -604,7 +594,13 @@ impl Node {
                             identity_bundles.push(event);
                             return Ok(());
                         }
-                        if detached.contains(&event.id) {
+                        // Personal manifest proofs attest to a file card without
+                        // consuming a sequence on the self-chat DAG. Multiple
+                        // cards may legitimately sign the same observed frontier.
+                        if detached.contains(&event.id)
+                            || (event.kind == EventKind::FileManifest
+                                && super::files::is_personal_file_proof(&event))
+                        {
                             node.account_file_proofs
                                 .lock()
                                 .expect("file proofs lock")
@@ -970,6 +966,9 @@ impl Node {
                 )
                 .map_err(io)?;
             for conversation in page.items {
+                if !self.snapshot_event_scope(conversation.conversation)? {
+                    continue;
+                }
                 let mut cursor = None;
                 loop {
                     let events = self
@@ -988,7 +987,11 @@ impl Node {
                         )
                         .map_err(io)?;
                     for event in events.items {
-                        emit(SnapshotRecordV1::SignedEvent { event })?;
+                        // Logical file identity bundles are exported once by their
+                        // index below, after checking the referenced card is visible.
+                        if !super::file_message_identity::is_bundle(&event) {
+                            emit(SnapshotRecordV1::SignedEvent { event })?;
+                        }
                     }
                     let Some(next) = events.next else {
                         break;
@@ -1068,15 +1071,7 @@ impl Node {
                 // Restore authenticates each identity against an included card.
                 // Erased aliases travel as suppression records, without either
                 // their plaintext card or a now-unverifiable identity bundle.
-                if retained
-                    && self
-                        .log
-                        .lock()
-                        .expect("log mutex")
-                        .get(&event.id)
-                        .map_err(io)?
-                        .is_none()
-                {
+                if retained {
                     emit(SnapshotRecordV1::SignedEvent { event })?;
                 }
             }
@@ -1219,59 +1214,45 @@ impl Node {
         for payload in portable.portable_records(&own, now) {
             emit(SnapshotRecordV1::Favorite { payload: payload? })?;
         }
-        for (favorite, store) in [(false, &self.media), (true, &self.favorite_media)] {
-            for item in store.managed_files().map_err(|_| SnapshotError::Io)? {
-                let (file_conv, _) = item.map_err(|_| SnapshotError::Io)?;
-                let visible = if favorite {
-                    favorite_files
-                        .get(&file_conv)
-                        .is_some_and(|f| f.size <= super::favorites::recovery::PORTABLE_FILE_LIMIT)
-                } else {
-                    self.snapshot_media_visible(file_conv)?
-                };
-                if !visible {
-                    continue;
-                }
-                let mut hash = MediaDigest(Sha256::new());
-                let size = store
-                    .copy_decrypted(file_conv, &mut hash)
-                    .map_err(|_| SnapshotError::InvalidMedia)?;
-                if favorite
-                    && favorite_files
-                        .get(&file_conv)
-                        .is_none_or(|f| f.size != size)
-                {
-                    return Err(SnapshotError::InvalidMedia);
-                }
-                let sha256 = hash.0.finalize().into();
-                emit(if favorite {
-                    SnapshotRecordV1::FavoriteMediaDescriptor {
-                        file_conv: *file_conv.as_bytes(),
-                        size,
-                        sha256,
-                    }
-                } else {
-                    SnapshotRecordV1::MediaDescriptor {
-                        file_conv: *file_conv.as_bytes(),
-                        size,
-                        sha256,
-                    }
-                })?;
-                let mut sink = MediaRecordSink {
-                    emit,
-                    file_conv,
-                    favorite,
-                    buffer: Vec::with_capacity(MEDIA_CHUNK_BYTES),
-                    index: 0,
-                };
-                let written = store
-                    .copy_decrypted(file_conv, &mut sink)
-                    .map_err(|_| SnapshotError::InvalidMedia)?;
-                if written != size {
-                    return Err(SnapshotError::InvalidMedia);
-                }
-                sink.finish()?;
+        for item in self
+            .favorite_media
+            .managed_files()
+            .map_err(|_| SnapshotError::Io)?
+        {
+            let (file_conv, _) = item.map_err(|_| SnapshotError::Io)?;
+            let Some(file) = favorite_files.get(&file_conv) else {
+                continue;
+            };
+            if file.size > super::favorites::recovery::PORTABLE_FILE_LIMIT {
+                continue;
             }
+            let mut hash = MediaDigest(Sha256::new());
+            let size = self
+                .favorite_media
+                .copy_decrypted(file_conv, &mut hash)
+                .map_err(|_| SnapshotError::InvalidMedia)?;
+            if file.size != size {
+                return Err(SnapshotError::InvalidMedia);
+            }
+            emit(SnapshotRecordV1::FavoriteMediaDescriptor {
+                file_conv: *file_conv.as_bytes(),
+                size,
+                sha256: hash.0.finalize().into(),
+            })?;
+            let mut sink = FavoriteMediaRecordSink {
+                emit,
+                file_conv,
+                buffer: Vec::with_capacity(MEDIA_CHUNK_BYTES),
+                index: 0,
+            };
+            let written = self
+                .favorite_media
+                .copy_decrypted(file_conv, &mut sink)
+                .map_err(|_| SnapshotError::InvalidMedia)?;
+            if written != size {
+                return Err(SnapshotError::InvalidMedia);
+            }
+            sink.finish()?;
         }
         Ok(())
     }
@@ -1286,35 +1267,62 @@ impl Node {
                 .file_message_row_suppressed(row)
                 .map_err(|_| SnapshotError::Io)?)
     }
-    fn snapshot_media_visible(&self, file: ConversationId) -> Result<bool, SnapshotError> {
+    /// Attachment chunks never live on their chat's event DAG. Ordinary
+    /// and abandoned transfers have their own opaque, message-only scope. Select
+    /// whole DAGs before reading bodies so retained history keeps its parents.
+    fn snapshot_event_scope(&self, scope: ConversationId) -> Result<bool, SnapshotError> {
+        if self
+            .files
+            .lock()
+            .expect("file book mutex")
+            .contains_file(scope)
+            .map_err(|_| SnapshotError::Io)?
+        {
+            return Ok(false);
+        }
+        if super::transcript_repository::TranscriptRepository::has_history_since(
+            &self.storage,
+            scope,
+            0,
+        )
+        .map_err(|_| SnapshotError::Io)?
+        {
+            return Ok(true);
+        }
+        let log = self.log.lock().expect("log mutex");
+        let io = |_| SnapshotError::Io;
+        let repository = log.repository().map_err(io)?;
+        if repository.has_non_message_event(&scope).map_err(io)? {
+            return Ok(true);
+        }
+        // Account DMs can project their plaintext into a different transcript
+        // from the signed transport DAG. The original signing pair still
+        // identifies the latter on an offline or previously restored device.
+        let local = crate::eventlog::Author::from_ed25519(self.identity.public().ed25519_pub);
         let mut cursor = None;
         loop {
-            let page = self
-                .received_files
-                .lock()
-                .expect("files mutex")
-                .file_headers(
-                    &file,
-                    cursor,
-                    super::transcript_repository::TranscriptPageLimit::default(),
+            let authors = repository
+                .author_maxima_page(
+                    &scope,
+                    cursor.as_ref(),
+                    crate::eventlog::repository::pages::PageBudget::default(),
                 )
-                .map_err(|_| SnapshotError::Io)?;
-            if page.rows.is_empty() {
+                .map_err(io)?;
+            if authors.items.iter().any(|row| {
+                std::iter::once(&local)
+                    .chain(self.recovery_origins.iter())
+                    .any(|source| {
+                        super::conversation::receives_device_pair_event(
+                            *source, row.author, scope, false,
+                        )
+                    })
+            }) {
+                return Ok(true);
+            }
+            let Some(next) = authors.next else {
                 return Ok(false);
-            }
-            for header in page.rows {
-                cursor = Some(header.ordinal);
-                if let Some(row) = self
-                    .received_files
-                    .lock()
-                    .expect("files mutex")
-                    .row_by_ordinal(header.ordinal)
-                    .map_err(|_| SnapshotError::Io)?
-                    && self.snapshot_file_visible(&row)?
-                {
-                    return Ok(true);
-                }
-            }
+            };
+            cursor = Some(next);
         }
     }
 }
@@ -1592,6 +1600,135 @@ mod suppression_recovery_tests {
             "pw",
         )
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn recovery_keeps_attachment_cards_without_transfer_or_cached_bytes() {
+        use crate::file::FileKind;
+        use std::io::Cursor;
+
+        let dir = tempfile::tempdir().unwrap();
+        let node = open(dir.path());
+        let own = node.account_id();
+        let photo = dir.path().join("photo.png");
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("document"), b"folder content").unwrap();
+        std::fs::write(&photo, b"picture content").unwrap();
+
+        let (card, file) = node
+            .enqueue_file_to_account(&own, &photo, FileKind::File)
+            .await
+            .unwrap();
+        let (dir_card, directory) = node
+            .enqueue_file_to_account(&own, &folder, FileKind::File)
+            .await
+            .unwrap();
+        let (inline_card, inline) = node
+            .enqueue_file_to_account(&own, &photo, FileKind::Media)
+            .await
+            .unwrap();
+        // Old restores and self-file imports can leave ordinary files in the media store.
+        node.media
+            .store_bytes(file, "photo.png", b"picture content")
+            .unwrap();
+        let body_reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let mut baseline = Vec::new();
+        let before = body_reads();
+        node.write_recovery_snapshot(&mut baseline, 101).unwrap();
+        let after = body_reads();
+        let baseline_reads = (after.0 - before.0, after.1 - before.1);
+
+        let orphan_path = dir.path().join("abandoned");
+        std::fs::write(&orphan_path, vec![0x37; 1024 * 1024]).unwrap();
+        let (_, orphan) = node
+            .stage_file(&orphan_path, FileKind::File, |_| {})
+            .unwrap();
+        let old_chunks = node.log.lock().unwrap().events(&file).unwrap();
+        assert!(!old_chunks.is_empty());
+        assert!(
+            node.log
+                .lock()
+                .unwrap()
+                .count_kind(&orphan, EventKind::Message)
+                .unwrap()
+                > 1
+        );
+
+        let mut snapshot = Vec::new();
+        let before = body_reads();
+        node.write_recovery_snapshot(&mut snapshot, 101).unwrap();
+        let after = body_reads();
+        assert_eq!((after.0 - before.0, after.1 - before.1), baseline_reads);
+        assert_eq!(
+            baseline, snapshot,
+            "abandoned staging must add zero backup bytes"
+        );
+        let mut records = Vec::new();
+        let mut header = read_snapshot(Cursor::new(&snapshot), |record| {
+            match &record {
+                SnapshotRecordV1::SignedEvent { event } => {
+                    assert!(![file, directory, inline, orphan].contains(&event.conversation_id));
+                }
+                SnapshotRecordV1::MediaDescriptor { .. } | SnapshotRecordV1::MediaChunk { .. } => {
+                    panic!("ordinary media content in snapshot");
+                }
+                _ => {}
+            }
+            records.push(record);
+            Ok(())
+        })
+        .unwrap();
+        let restored = Node::install_recovery_snapshot(
+            Cursor::new(snapshot),
+            &dir.path().join("restored"),
+            "pw",
+        )
+        .unwrap();
+        let history = restored.account_history(&own, 10).unwrap();
+        for id in [card, dir_card, inline_card] {
+            assert!(
+                history
+                    .iter()
+                    .any(|entry| entry.id == id && entry.file.is_some())
+            );
+        }
+        assert!(!restored.file_ready_to_save(file).unwrap());
+        assert!(!restored.file_ready_to_save(directory).unwrap());
+        assert!(!restored.file_ready_to_save(inline).unwrap());
+        assert!(restored.read_media(inline).is_none());
+
+        // Earlier archives could retain both signed transfer chunks and cached inline media.
+        records.push(SnapshotRecordV1::MediaDescriptor {
+            file_conv: *inline.as_bytes(),
+            size: 15,
+            sha256: Sha256::digest(b"picture content").into(),
+        });
+        records.push(SnapshotRecordV1::MediaChunk {
+            file_conv: *inline.as_bytes(),
+            index: 0,
+            bytes: b"picture content".to_vec(),
+        });
+        records.extend(
+            old_chunks
+                .into_iter()
+                .map(|event| SnapshotRecordV1::SignedEvent { event }),
+        );
+        header.record_count = records.len() as u64;
+        let mut legacy = Vec::new();
+        crate::recovery::snapshot::write_snapshot(&mut legacy, &header, records).unwrap();
+        let restored =
+            Node::install_recovery_snapshot(Cursor::new(legacy), &dir.path().join("legacy"), "pw")
+                .unwrap();
+        assert_eq!(restored.read_file(file).unwrap(), b"picture content");
+        assert_eq!(restored.read_media(inline).unwrap(), b"picture content");
     }
 
     fn backfill(node: &Node, peer: &str, id: u8) -> super::super::pairing::BackfillRecord {

@@ -633,7 +633,7 @@ async fn group_file_full_queue_request_survives_older_discovery_eof() {
         node.files
             .lock()
             .unwrap()
-            .settle_group_custody(fixture.file, fixture.manifest, &job.recipient, None)
+            .settle_attachment_custody(fixture.file, fixture.manifest, &job.recipient, None)
             .unwrap()
     );
     node.group_file_delivery.jobs.lock().unwrap().remove(&key);
@@ -893,7 +893,7 @@ async fn group_file_publisher_leaves_incoming_mailbox_to_dedicated_drain() {
             "the failure cut is after actual durable relay acceptance");
         assert!(node.group_file_delivery.jobs.lock().unwrap().contains_key(&key),
             "failed scheduling persistence must retain the real dispatch for retry");
-        assert!(!node.files.lock().unwrap().group_custody_settled(
+        assert!(!node.files.lock().unwrap().attachment_custody_settled(
             fixture.file, fixture.manifest, &job.recipient, None).unwrap());
         node.storage.database().transaction(|c| {
             c.execute_batch("DROP TRIGGER fail_custody_dispatch")?;
@@ -1000,9 +1000,9 @@ async fn group_file_publisher_leaves_incoming_mailbox_to_dedicated_drain() {
             assert!(office.durable_have(&mailbox.id(), outer).unwrap(),
                 "a genuine request must redispatch every signed file chunk");
         }
-        assert!(node.files.lock().unwrap().group_custody_settled(
+        assert!(node.files.lock().unwrap().attachment_custody_settled(
             fixture.file, fixture.manifest, &job.recipient, Some(requested.id)).unwrap());
-        assert!(!node.files.lock().unwrap().group_custody_settled(
+        assert!(!node.files.lock().unwrap().attachment_custody_settled(
             fixture.file, fixture.manifest, &job.recipient, Some(superseding_request.id)).unwrap(),
             "an old completed upload cannot settle a request committed after its captured demand");
         assert_eq!(node.group_file_delivery.jobs.lock().unwrap()[&key].demand,
@@ -1466,6 +1466,33 @@ async fn group_file_refused_and_completed_cold_recipients_skip_outgoing_preparat
         // Simulate reconstruction after process-local jobs and selections were
         // discarded. Signed terminal controls remain in their durable owner.
         crate::node::test_support::settle_group_metadata(node, fixture.channel);
+        let receipts = node
+            .group_attachment_receipts(fixture.file, fixture.manifest, None)
+            .unwrap();
+        assert_eq!(receipts.entries.len(), fixture.peers.len());
+        assert!(receipts.next.is_none());
+        for peer in &fixture.peers {
+            let receipt = receipts
+                .entries
+                .iter()
+                .find(|receipt| receipt.device_id == peer.public().user_id())
+                .unwrap();
+            assert_eq!(receipt.completed, completed);
+            assert_eq!(
+                receipt.decision,
+                if completed {
+                    ReceiveDecision::Accepted
+                } else {
+                    ReceiveDecision::Declined
+                }
+            );
+        }
+        assert!(
+            node.group_attachment_receipts(fixture.channel, fixture.manifest, None)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
         for peer in &fixture.peers {
             assert!(
                 node.group_file_offer(fixture.file, fixture.manifest, &peer.public())
@@ -1942,27 +1969,32 @@ async fn group_file_cancelled_exchange_retains_launch_deadline_and_fair_cursor()
         }
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let relay = DeviceIdentity::generate();
-    let proof = Announce::new_post_office(
-        &relay,
-        "Stalled relay",
-        listener.local_addr().unwrap().port(),
-    );
-    node.roster
-        .lock()
-        .unwrap()
-        .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+    let other_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    for candidate in [&listener, &other_listener] {
+        let relay = DeviceIdentity::generate();
+        let proof = Announce::new_post_office(
+            &relay,
+            "Stalled relay",
+            candidate.local_addr().unwrap().port(),
+        );
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+    }
     let retry_node = Arc::clone(node);
     let task = tokio::spawn(async move {
         retry_node.retry_group_file_delivery().await;
     });
-    let (_socket, _) = tokio::time::timeout(std::time::Duration::from_secs(10), listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
+    let (_socket, _other_socket) = tokio::time::timeout(std::time::Duration::from_secs(4), async {
+        tokio::try_join!(listener.accept(), other_listener.accept())
+    })
+    .await
+    .expect("each recipient starts on a different relay while both handshakes are stalled")
+    .unwrap();
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
-    assert!(publications.load(Ordering::SeqCst) > 0);
+    assert_eq!(publications.load(Ordering::SeqCst), 2);
     let key = node.group_file_delivery.cursor.lock().unwrap().unwrap();
     let jobs = node.group_file_delivery.jobs.lock().unwrap();
     assert!(

@@ -47,6 +47,7 @@ struct ArrivalState {
 
 type FederationPeerKey = ([u8; 32], [u8; 32]);
 pub(crate) struct IndexedRelayState {
+    pub(in crate::postoffice) plain: super::super::plain_custody::PlainCustody,
     profile: Arc<ProfileStorage>,
     repository: EventRepository,
     admission: RelayAdmission,
@@ -66,9 +67,13 @@ impl IndexedRelayState {
         admission: RelayAdmission,
     ) -> Result<Self, LogError> {
         validate(profile.database())?;
-        profile.database().read(|c| require_ready(c).map(|_| ()))?;
+        profile.database().transaction(|c| {
+            require_ready(c)?;
+            policy::initialize_short_retention(c)
+        })?;
         let repository = profile.events()?;
         Ok(Self {
+            plain: super::super::plain_custody::PlainCustody::open(profile.clone())?,
             profile,
             repository,
             admission,
@@ -170,6 +175,10 @@ impl IndexedRelayState {
     }
     pub(crate) fn subscribe_work(&self) -> tokio::sync::watch::Receiver<u64> {
         self.work_changes.subscribe()
+    }
+    pub(in crate::postoffice) fn notify_plain_custody_work(&self) {
+        self.work_changes
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
     pub(crate) fn profile(&self) -> &Arc<ProfileStorage> {
         &self.profile
@@ -315,6 +324,16 @@ impl IndexedRelayState {
         origin: Option<u64>,
     ) -> Result<AppendOutcome, LogError> {
         let next_touch = require_ready(c)?;
+        let short_deadline =
+            super::super::opaque::RelayMailbox::short_expiry(&event.conversation_id);
+        if let Some(deadline) = short_deadline {
+            if deadline <= now
+                || deadline > now.saturating_add(super::super::SHORT_ATTACHMENT_AGE.as_secs())
+            {
+                return Err(LogError::RelayMailboxUnavailable);
+            }
+            self.ensure_short_scope_available(c, &event.conversation_id)?;
+        }
         if matches!(self.admission, RelayAdmission::OpaqueOnly)
             && !super::super::opaque::envelope_shape(event)
         {
@@ -330,12 +349,18 @@ impl IndexedRelayState {
             if !super::super::opaque::RelayMailbox::is_federated_id(&event.conversation_id)
                 || expired
                 || future
+                || (short_deadline.is_some()
+                    && seen
+                        != super::super::federation_retention_origin(&event.conversation_id, seen))
             {
                 return Err(LogError::AdmissionRejected(
                     "federated mailbox arrival is expired or invalid".into(),
                 ));
             }
         }
+        // The short federation wire horizon is a compatibility value.
+        // Local residence still starts at actual admission.
+        let origin = origin.filter(|_| short_deadline.is_none());
         let prior = self.mailbox_on(c, &event.conversation_id)?;
         let first = origin.unwrap_or(now).min(now);
         let lowered = prior.is_some_and(|m| origin.is_some() && first < m.first_seen);

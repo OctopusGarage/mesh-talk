@@ -769,6 +769,12 @@ fn capabilities(metadata: &mut SyncMetadata, kind: EventKind) {
 }
 
 impl GuardedSyncStore<'_> {
+    pub(super) fn linear_file_principal(&self, file: ConversationId) -> Result<bool, LogError> {
+        Ok(matches!(
+            self.principal_with_prefix(file, true, None)?,
+            Principal::Public | Principal::Files { .. }
+        ))
+    }
     fn principal_with_prefix(
         &self,
         conversation: ConversationId,

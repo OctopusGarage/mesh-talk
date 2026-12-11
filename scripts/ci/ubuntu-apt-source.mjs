@@ -71,6 +71,7 @@ const ubuntuArchiveUris = new Set([
   "https://ports.ubuntu.com/ubuntu-ports",
   "https://ports.ubuntu.com/ubuntu-ports/",
 ]);
+const blockedHostedAptHosts = new Set(["packages.microsoft.com"]);
 
 function parseOsRelease(text) {
   const fields = new Map();
@@ -132,6 +133,16 @@ function hasHostedUbuntuSource(text, deb822) {
   return sourceUris(text, deb822).some((uri) => {
     if (uri.startsWith("mirror+file:")) return true;
     return ubuntuArchiveUris.has(uri);
+  });
+}
+
+function hasBlockedHostedSource(text, deb822) {
+  return sourceUris(text, deb822).some((uri) => {
+    try {
+      return blockedHostedAptHosts.has(new URL(uri).hostname);
+    } catch {
+      return false;
+    }
   });
 }
 
@@ -251,6 +262,7 @@ export async function prepareUbuntuAptSources({
     if (error.code !== "ENOENT") throw error;
   }
   const changes = [];
+  const disabled = [];
   const references = new Set();
   let hasUbuntuSource = false;
   // Validate every candidate before replacing any source file.
@@ -258,9 +270,14 @@ export async function prepareUbuntuAptSources({
     const info = await regularFile(path);
     if (!info) continue;
     const before = await readFile(path, "utf8");
-    if (hasHostedUbuntuSource(before, path.endsWith(".sources")))
+    const deb822 = path.endsWith(".sources");
+    if (hasHostedUbuntuSource(before, deb822))
       hasUbuntuSource = true;
-    const after = rewriteSource(before, path.endsWith(".sources"), references);
+    if (hasBlockedHostedSource(before, deb822) && !hasHostedUbuntuSource(before, deb822)) {
+      disabled.push({ path, destination: `${path}.mesh-talk-disabled` });
+      continue;
+    }
+    const after = rewriteSource(before, deb822, references);
     if (after !== before) changes.push({ path, info, after });
   }
   for (const reference of references) {
@@ -309,7 +326,8 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
       });
     }
   }
-  return changes.length;
+  for (const { path, destination } of disabled) await rename(path, destination);
+  return changes.length + disabled.length;
 }
 
 if (

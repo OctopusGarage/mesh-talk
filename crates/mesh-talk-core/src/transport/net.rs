@@ -13,3 +13,34 @@ pub const DEFAULT_DISCOVERY_PORT: u16 = 47474;
 
 /// The managed post office's dedicated routed discovery port.
 pub const POST_OFFICE_DISCOVERY_PORT: u16 = 47478;
+
+/// Read a file range without relying on the handle's current position.
+pub(crate) fn read_file_at(
+    file: &std::fs::File,
+    offset: u64,
+    bytes: &mut [u8],
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt as _;
+        file.read_exact_at(bytes, offset)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt as _;
+        let mut offset = offset;
+        let mut bytes = bytes;
+        while !bytes.is_empty() {
+            match file.seek_read(bytes, offset) {
+                Ok(0) => return Err(std::io::ErrorKind::UnexpectedEof.into()),
+                Ok(read) => {
+                    offset += read as u64;
+                    bytes = &mut bytes[read..];
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+}

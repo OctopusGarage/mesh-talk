@@ -552,6 +552,41 @@ fn channel_install_commits_body_evidence_and_effect_together() {
 }
 
 #[test]
+fn history_data_counts_published_legacy_transcripts_without_reading_bodies() {
+    let dir = tempfile::tempdir().unwrap();
+    let sent_path = dir.path().join("sent.log");
+    let received_path = dir.path().join("received.log");
+    let mut legacy_sent = SentLog::open(&sent_path, "pw").unwrap();
+    legacy_sent.record_durable(&sent(1)).unwrap();
+    drop(legacy_sent);
+    let mut legacy_received = ReceivedLog::open(&received_path, "pw").unwrap();
+    legacy_received.record_durable(&received(2)).unwrap();
+    drop(legacy_received);
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let sent = SentStore::from_profile(owner.clone(), &sent_path, "pw").unwrap();
+    let received = ReceivedStore::from_profile(owner.clone(), &received_path, "pw").unwrap();
+    assert!(TranscriptRepository::history_data_bytes(&owner).is_err());
+    let files = ReceivedStore::file_cards_from_profile(
+        owner.clone(),
+        &dir.path().join("received_files.log"),
+        "pw",
+    )
+    .unwrap();
+    assert_eq!(
+        TranscriptRepository::history_data_bytes(&owner).unwrap(),
+        8192
+    );
+    assert_eq!(
+        (sent.body_reads(), received.body_reads(), files.body_reads()),
+        (0, 0, 0)
+    );
+}
+
+#[test]
 fn ordinary_reopen_does_not_decode_historical_bodies() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("sent.log");

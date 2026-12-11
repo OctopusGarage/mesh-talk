@@ -158,6 +158,8 @@ jobs:
     uses: ./.github/workflows/ui-shards.yml
     with:
       operating_systems: '["ubuntu-24.04"]'
+      shards: ${{ vars.UI_LINUX_SHARDS != '' && vars.UI_LINUX_SHARDS || '[1,2,3,4]' }}
+      shard_total: ${{ vars.UI_LINUX_SHARD_TOTAL != '' && fromJSON(vars.UI_LINUX_SHARD_TOTAL) || 4 }}
       max_parallel: ${{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON(vars.UI_LINUX_MAX_PARALLEL) || 4 }}
 
   coverage:
@@ -219,9 +221,10 @@ jobs:
         run: node ../scripts/ci/unit-coverage-artifact.mjs restore-latest ../target/ui-unit-coverage coverage/lcov.info
       - name: Validate and collect all coverage parts
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
-        run: node ../scripts/ci/collect-ui-coverage.mjs ../target/ui-coverage coverage/e2e-parts "$SOURCE_SHA" 4
+        run: node ../scripts/ci/collect-ui-coverage.mjs ../target/ui-coverage coverage/e2e-parts "$SOURCE_SHA" "$SOURCE_SHARDS"
         env:
           SOURCE_SHA: ${{ github.sha }}
+          SOURCE_SHARDS: ${{ vars.UI_LINUX_SHARD_TOTAL != '' && vars.UI_LINUX_SHARD_TOTAL || '4' }}
       - name: Merge browser coverage
         if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.linux_source == '' }}
         run: node scripts/merge-e2e-coverage.mjs
@@ -457,7 +460,7 @@ jobs:
           name: webkit-partition-${{ matrix.shard }}-${{ github.run_attempt }}
           path: frontend/eval-results/webkit/sealed/
           compression-level: 0
-          if-no-files-found: error
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           retention-days: 14
       - name: Preserve interrupted partition diagnostics
         if: failure() || cancelled()

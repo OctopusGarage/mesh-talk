@@ -1006,7 +1006,11 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["settings::", "config_store::", "history_storage::"]
+          "filters": ["settings::", "config_store::"]
+        },
+        {
+          "package": "mesh-talk-core",
+          "filters": ["history_data_"]
         }
       ],
       "capability": {
@@ -1650,6 +1654,26 @@
           {
             "name": "Account and runtime replacement reject stale query publication; selected pages preserve certified ownership without materializing author lists.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
+          }
+        ]
+      }
+    },
+    {
+      "id": "desktop-group-attachment-receipts",
+      "paths": ["src-tauri/src/chat_commands/files.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"]
+        }
+      ],
+      "capability": {
+        "summary": "Read the latest signed recipient-device attachment milestones under current desktop ownership.",
+        "guide": "docs/attachment-transfer.md#push-pull-and-destination-selection",
+        "invariants": [
+          {
+            "name": "An exact local group offer and recipient-device page bind encrypted queries. Live chunk counts require the current signed acceptance, do not establish completion and are absent for unsupported or unreachable devices. Invalid cursors, replaced owners and locked runtimes cannot reveal receipt state.",
+            "reference": "docs/attachment-transfer.md#push-pull-and-destination-selection"
           }
         ]
       }

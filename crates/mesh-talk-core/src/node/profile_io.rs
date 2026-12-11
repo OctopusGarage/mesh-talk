@@ -637,6 +637,16 @@ impl Node {
             .expect("log lock")
             .repository()?
             .selection_cleanup_pending()?;
+        let attachment_work = {
+            let log = self.log.lock().expect("log lock");
+            let repo = log.repository()?;
+            if let Some(file) = repo.pending_attachment_retirement()? {
+                repo.advance_attachment_retirement(file)?;
+                true
+            } else {
+                false
+            }
+        };
         let (staging, archive) = self.storage.participant_event_maintenance_pending()?;
         let after = self
             .log
@@ -665,6 +675,7 @@ impl Node {
         }
         if discovering
             || !sweep.finished
+            || attachment_work
             || cleanup_more
             || staging
             || dropped.is_some_and(|count| count > 0)

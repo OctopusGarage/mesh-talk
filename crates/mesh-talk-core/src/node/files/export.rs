@@ -39,7 +39,7 @@ pub(super) fn has_export_table(c: &rusqlite::Connection) -> Result<bool, LogErro
     )?)
 }
 impl Node {
-    fn check_automatic_export(&self, file: ConversationId) -> Result<(), NodeError> {
+    pub(super) fn check_attachment_export(&self, file: ConversationId) -> Result<(), NodeError> {
         self.reject_protected_file(file)?;
         if self.expired_received_file(file)? {
             return Err(NodeError::File("file expired".into()));
@@ -144,7 +144,7 @@ impl Node {
             }
             return Ok(intent.destination.clone());
         }
-        self.check_automatic_export(file)?;
+        self.check_attachment_export(file)?;
         let manifest = self
             .files
             .lock()
@@ -269,7 +269,7 @@ impl Node {
                         intent.verify(&payload, digest)?;
                     }
                     authorize(&mut || {
-                        self.check_automatic_export(file)?;
+                        self.check_attachment_export(file)?;
                         publish(&payload, &intent.destination).map_err(io_error)
                     })?;
                     #[cfg(test)]

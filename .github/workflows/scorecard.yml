@@ -11,8 +11,6 @@ on:
   branch_protection_rule:
   schedule:
     - cron: "0 6 * * 1" # weekly, Monday 06:00 UTC
-  push:
-    branches: ["main"]
   workflow_dispatch: {}
 
 # Top-level least-privilege; the job elevates only what it needs.

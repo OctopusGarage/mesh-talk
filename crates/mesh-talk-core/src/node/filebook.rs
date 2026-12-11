@@ -13,6 +13,7 @@ mod receiving;
 mod retention;
 pub(crate) mod scopes;
 mod work;
+pub(crate) use work::FileDownload;
 
 /// A received file announcement, surfaced to the application.
 #[derive(Debug, Clone)]

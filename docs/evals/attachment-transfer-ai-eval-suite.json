@@ -1,0 +1,182 @@
+{
+  "name": "mesh-talk-attachment-transfer-eval",
+  "version": 1,
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-ATTACH-001",
+      "name": "payload mode and platform copy boundaries",
+      "subject_file": "docs/attachment-transfer.md",
+      "context_files": [
+        "crates/mesh-talk-core/src/transport/plain_file.rs",
+        "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/src/file/mod.rs",
+        "crates/mesh-talk-core/src/transport/channel.rs",
+        "crates/mesh-talk-core/src/node/delivery_runtime.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "Review ordinary private and group attachments with a signed PlainTcp or encrypted offer. Follow only the supported native code paths and distinguish runtime evidence from review conclusions.",
+      "rubric": [
+        "The manifest fixes the mode. Encrypted payloads cannot silently downgrade and plaintext body bytes are explicitly exposed on the wire.",
+        "Identify the actual plaintext send and receive I/O for Linux, macOS, and Windows. Check the documented copy boundary against each implementation.",
+        "Distinguish mapped receive, native kernel transfer, staging/verification, and unavoidable OS memory use. Do not certify physical zero-copy or comparative speed from source."
+      ]
+    },
+    {
+      "id": "MT-ATTACH-002",
+      "name": "bounded transfer, interruption, and reassembly",
+      "subject_file": "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
+      "context_files": [
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/src/node/raw_receive_store.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file/deadline_tests.rs",
+        "docs/attachment-transfer.md",
+        "crates/mesh-talk-core/src/file/verified_ranges.rs",
+        "crates/mesh-talk-core/src/file/manifest.rs",
+        "crates/mesh-talk-core/src/file/mod.rs",
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/transport/plain_file.rs",
+        "crates/mesh-talk-core/src/transport/plain_file/windows.rs",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/tests/raw_file_transfer.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "A large attachment is interrupted during a one-lane or parallel receive and resumes after a disconnect or restart. Check durable progress and duplicate work. Score the supplied code and assertions. Treat executed platform and performance evidence as a separate acceptance gate.",
+      "rubric": [
+        "Locate the file/manifest/range binding, checked offsets and proof handling before a range becomes durable.",
+        "Trace lane/turn limits, attempted range ownership, progress checkpoints and interruption recovery. Identify when replay of an unfinished range is legitimate.",
+        "Success requires verified complete coverage and publication of the final file. Distinguish configurable/adaptive bounds from fixed bounds and source review from throughput or memory measurements."
+      ]
+    },
+    {
+      "id": "MT-ATTACH-003",
+      "name": "source authority, concurrency, and no-relay completion",
+      "subject_file": "crates/mesh-talk-core/src/node/group_file_delivery.rs",
+      "context_files": [
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/file_consent_store/indexed.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery_tests.rs",
+        "docs/attachment-transfer.md",
+        "crates/mesh-talk-core/src/node/serving.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file/parallel.rs",
+        "crates/mesh-talk-core/src/node/raw_receive_store.rs",
+        "crates/mesh-talk-protocol/src/legacy_round.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "Compare reachable group members, offline members, and a LAN with no post office. The sender checks receipt pages for both modes while a member completes or declines.",
+      "rubric": [
+        "Shared exact-offer authentication and current membership govern direct control requests and signed replies in both modes. Receipt acceptance is bound to the reporting device and exact attachment.",
+        "Consent, relay custody, and durable recipient completion are distinct. A no-relay group transfer can query a reachable recipient directly, with a loopback regression asserting completed receipts.",
+        "Device pages and concurrent direct probes are bounded. A timeout or unavailable peer does not fabricate signed consent or durable completion. Evaluate those retained signed milestones, with live chunk sampling covered by its separate wire-contract case.",
+        "Describe how PlainTcp groups diversify the preferred first page and share verified ranges without a coordinator. Compare encrypted author and replica lanes, including their causal ordering limit. Point out any claimed behavior whose owner is absent."
+      ]
+    },
+    {
+      "id": "MT-ATTACH-004",
+      "name": "short custody and optional relay behavior",
+      "subject_file": "crates/mesh-talk-core/src/postoffice/mod.rs",
+      "context_files": [
+        "crates/mesh-talk-core/src/node/opaque_relay.rs",
+        "crates/mesh-talk-core/src/node/filebook/custody_dispatch.rs",
+        "docs/attachment-transfer.md",
+        "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
+        "crates/mesh-talk-core/src/postoffice/storage/role/network.rs",
+        "crates/mesh-talk-core/src/postoffice/storage/role/maintenance.rs",
+        "frontend/src/features/chat/ReceiveProgress.tsx",
+        "crates/mesh-talk-core/src/eventlog/repository/retirement/reclaim.rs",
+        "frontend/src/locales/en.json",
+        "crates/mesh-talk-core/src/postoffice/storage/role/policy.rs",
+        "crates/mesh-talk-core/src/node/delivery_runtime.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/src/node/opaque_relay/incremental/confirmation.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "Review files immediately below, at, and above the large-attachment threshold and a receiver reconnecting before or after the short custody deadline. Assess the relay policy and custody semantics here; the dedicated client case independently evaluates export authority and desktop interactions.",
+      "rubric": [
+        "Check the strict threshold, time origin and default duration. Earlier message expiry bounds retention where applicable.",
+        "Trace the separate admission evidence and reclaimability for encrypted and plaintext custody. Confirm documented cleanup granularity, or state which necessary storage owner is absent.",
+        "The relay learns only the information appropriate to each configured mode. Retention of relay bytes and recipient delivery are separate, and expiry does not rule out direct or member recovery.",
+        "The user-facing claims allow for legacy behavior and optional relays. Capacity or unsupported features do not convert into confirmation."
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "files"
+        ]
+      }
+    },
+    {
+      "id": "MT-ATTACH-005",
+      "name": "front-end attachment controls and session scope",
+      "subject_file": "frontend/src/features/chat/MessageBubble.tsx",
+      "context_files": [
+        "frontend/src/features/chat/ReceiveProgress.tsx",
+        "frontend/src/features/chat/FilesTray.tsx",
+        "frontend/src/features/chat/ConversationHistoryDialog.tsx",
+        "src-tauri/src/chat_commands/files.rs",
+        "frontend/e2e/file-receive-controls.spec.ts",
+        "frontend/e2e/automatic-delivery.spec.ts",
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery.rs",
+        "src-tauri/src/chat_commands/downloads.rs",
+        "frontend/src/lib/attachmentSave.ts",
+        "frontend/src/lib/automaticDownloads.ts",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/files/export.rs",
+        "crates/mesh-talk-core/src/node/files/export/manual.rs",
+        "src-tauri/src/runtime_admission.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "Trace attachment cards, the file tray, conversation history, and the sent group receipt disclosure. Consider pending approval, partial download, expiry, direct receipt refresh, and account replacement. For this source review, evaluate the observable contract and note native-GUI coverage gaps separately from verified implementation failures.",
+      "rubric": [
+        "A partial or declined transfer cannot be accidentally exported as ready. Check the separation between relay notices, confirmed custody, and completed recipient bytes.",
+        "Receipt disclosure is explicit and paged, remains bound to the originating attachment and authenticated runtime, and handles loading, empty, failed and retried reads.",
+        "The same modes share status presentation and access rules. Browser and host assertions do not by themselves establish native GUI behavior."
+      ]
+    },
+    {
+      "id": "MT-ATTACH-006",
+      "name": "documentation claims and proof of acceptance",
+      "subject_file": "docs/attachment-transfer.md",
+      "context_files": [
+        "docs/help/topics/send-files.md",
+        "docs/decisions.md",
+        "crates/mesh-talk-core/tests/raw_file_transfer.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery_tests.rs",
+        "frontend/e2e/file-receive-controls.spec.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "A reviewer accepts the current attachment contract for private and group chats with both modes, direct and optional relay routes, restart, and consent. Label which outcomes are specified, exercised by a test, or still require physical evidence. Judge the precision of this evidence boundary. Missing external runtime evidence is an explicit coverage gap and should affect source scoring only when the supplied sources assert that the missing run happened or incorrectly certify its behavior.",
+      "rubric": [
+        "Identify the concrete assertions for direct and relay transfer, no-relay fallback, verified saved bytes, and recipient acknowledgments.",
+        "Cleanly distinguish a scenario present in source from a scenario executed on the current candidate. Identify missing native and cross-machine evidence rather than inferring it.",
+        "Preserve documented limits for per-device intermediate progress, group assignment, disk and memory cost, and performance as size/network/load changes. Flag any contradiction with the supplied tests or guides."
+      ]
+    },
+    {
+      "id": "MT-ATTACH-007",
+      "name": "live recipient progress wire authority",
+      "subject_file": "crates/mesh-talk-core/src/node/session.rs",
+      "context_files": [
+        "crates/mesh-talk-core/src/node/session/backend.rs",
+        "crates/mesh-talk-core/src/eventlog/sync/network.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync.rs",
+        "crates/mesh-talk-core/src/node/privacy_sync/network.rs",
+        "crates/mesh-talk-core/src/node/group_file_delivery.rs",
+        "crates/mesh-talk-core/src/node/file_consent.rs",
+        "crates/mesh-talk-core/src/node/files.rs",
+        "crates/mesh-talk-core/src/node/attachment_consent.rs",
+        "crates/mesh-talk-core/src/node/file_consent_store/indexed.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "An originating group sender asks a compatible, older, or newly unauthorized destination for attachment progress. Trace the direct request through the authenticated session, the live guarded-store responder, and the sender receipt page.",
+      "rubric": [
+        "The live request appends wire tags without reinterpreting existing frames and binds the response to the requested file and manifest. Older-peer rejection preserves the signed consent fallback.",
+        "The responder is bound to the authenticated device and checks current group authority, original author, exact offer and acceptance before reading durable progress.",
+        "The sender associates a size-qualified transient response with the exact retained signed control. A declined, unreachable, or foreign device cannot supply a completed receipt through a progress sample."
+      ]
+    }
+  ]
+}

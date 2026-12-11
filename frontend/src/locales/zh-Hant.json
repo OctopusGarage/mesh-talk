@@ -268,7 +268,7 @@
     "createBackup": "建立加密備份",
     "restoreBackup": "從加密備份復原",
     "exportIntro": "儲存帳號與本機記錄的可攜副本。復原時需要另行保管的復原金鑰。",
-    "included": "包含帳號身分、可見訊息、唯讀群聊記錄、檔案卡片、應用程式管理的本機媒體、收到的頭像，以及收藏、備註與已保留的收藏附件。",
+    "included": "包含帳號身分、可見訊息、唯讀群聊記錄、檔案、相片和影片卡片、收到的頭像，以及收藏、備註與已保留的收藏附件。",
     "excluded": "不包含本機介面個人化設定、舊裝置金鑰、待傳送內容、網路設定及應用程式外部的檔案。",
     "pauseNotice": "建立備份時，訊息收發會短暫暫停。",
     "backupComplete": "備份已儲存並驗證",
@@ -284,7 +284,7 @@
     "previewTitle": "備份已驗證",
     "snapshotDate": "建立於 {{date}}",
     "previewCounts": "{{messages}} 則訊息 · {{channels}} 個群聊 · {{files}} 個檔案卡片",
-    "missingMedia": "{{count}} 個檔案卡片缺少本機媒體內容",
+    "missingMedia": "僅還原卡片、不含檔案內容：{{count}} 個",
     "newerMissing": "備份之後的訊息可能缺失。與其他成員同步無法還原備份中沒有的群聊訊息。",
     "oldDeviceRisk": "舊裝置可能遺失或落入他人手中。",
     "compromiseWarning": "復原後仍沿用舊帳號身分，無法撤銷舊裝置。若舊裝置可能遭控制，請建立新身分並請聯絡人重新驗證。",
@@ -443,6 +443,7 @@
     "react": "回應",
     "retry": "重試",
     "fail": {
+      "file-too-large": "檔案超過傳輸大小上限",
       "invalid-input": "訊息無效",
       "authorization": "登入工作階段已變更",
       "peer-unknown": "傳送失敗——暫時無法聯絡到接收方",
@@ -499,6 +500,7 @@
     "send": "傳送",
     "notQueued": "訊息未加入傳送佇列。請檢查連線或待傳送訊息後重試。",
     "attach": "附加檔案",
+    "attachPlainFile": "傳送明文附件",
     "attachDirectory": "附加資料夾",
     "image": "傳送圖片",
     "emoji": "表情符號",
@@ -516,7 +518,8 @@
     "sendSticker": "傳送 {{emoji}} 貼紙",
     "cancelReply": "取消回覆",
     "tools": "訊息工具",
-    "queuing": "正在儲存訊息…"
+    "queuing": "正在儲存訊息…",
+    "cameraMenu": "拍照"
   },
   "screenshot": {
     "trigger": "截圖",
@@ -615,9 +618,9 @@
     "sectionChat": "聊天記錄",
     "retention": "保留時長",
     "storageRefresh": "重新整理",
-    "storageUsage": "本機儲存的資料",
-    "storageUsageDesc": "本機帳戶目錄中的檔案，包括歷史、索引和設定，不含子資料夾。",
-    "storageReview": "儲存的資料已超過 1 GiB。可檢查歷史保留期限或建立備份。變更保留期限不一定會立即減少磁碟用量。",
+    "storageUsage": "歷史資料",
+    "storageUsageDesc": "本機儲存的訊息和檔案卡片大小，不含附件內容（包括收藏的附件）。",
+    "storageReview": "歷史資料已達 1 GiB。可檢查歷史保留期限或建立備份。",
     "storageAtLeast": "至少 {{size}}",
     "storageUnavailable": "暫時無法讀取儲存用量",
     "retentionDesc": "自動刪除本機上早於此時長的訊息。",
@@ -838,6 +841,25 @@
     "retryRecent": "重新取得最近訊息"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "有郵局回報空間不足，無法接收下一批分片。",
+      "shortCustodyUnsupported": "有郵局未宣告支援短期附件託管。",
+      "plainCustodyUnavailable": "有郵局拒絕明文託管，但未提供原因。"
+    },
+    "groupReceipts": "成員裝置回執",
+    "groupReceiptsFailed": "無法載入回執。",
+    "groupReceiptsEmpty": "尚未收到回執。",
+    "groupReceiptsNext": "下一頁",
+    "receiptPending": "待接收確認",
+    "receiptDeclined": "已拒絕",
+    "receiptAccepted": "已同意",
+    "receiptCompleted": "已收齊",
+    "groupCustodyPending": "部分群組成員的郵局託管仍在等待確認。",
+    "encryptedMode": "加密傳輸",
+    "plaintextMode": "明文傳輸",
+    "shortCustodyUntil": "若郵局已託管，截止時間為 {{date}}",
+    "shortCustodyElapsed": "按目前的短期託管策略，郵局期限已過。傳送方或其他授權來源仍可提供檔案。",
+    "custodyConfirmed": "郵局曾確認已為至少一位收件者託管完整檔案。",
     "shortLabel": "檔案",
     "received": "已接收的檔案",
     "nothingReceived": "尚未接收到任何檔案。",
@@ -1626,6 +1648,7 @@
     "messageCount": "{{count}} 則訊息",
     "loadMore": "載入更多",
     "preview": "預覽",
+    "attachmentBackupHint": "收藏會備份已取得的附件，每個最多 64 MiB。較大的檔案只保留卡片和備註。",
     "fileUnavailable": "已儲存檔案卡片，但收藏夾未保留檔案內容。"
   },
   "drafts": {
@@ -1927,7 +1950,11 @@
     "usePhoto": "使用照片",
     "choosePhoto": "選擇照片",
     "retry": "重試",
-    "capturing": "正在拍攝…"
+    "capturing": "正在拍攝…",
+    "switchCamera": "切換相機",
+    "badgeBuiltin": "內置",
+    "badgeContinuity": "iPhone",
+    "disconnected": "相機已斷線。重試以使用內置相機，或選擇相片。"
   },
   "groupVoice": {
     "noPeers": "目前沒有可直連的群組成員裝置。等其他成員上線並可直連後再試。",

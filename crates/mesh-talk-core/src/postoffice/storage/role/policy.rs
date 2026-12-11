@@ -1,8 +1,108 @@
 //! Durable monotonic expiry policy; no history walk or idle mutation.
 use super::*;
+use mesh_talk_protocol::mailbox::{
+    RelayMailbox, SHORT_ATTACHMENT_MAX_EXPIRY, SHORT_FEDERATED_PREFIX, SHORT_LOCAL_PREFIX,
+};
+
+const SHORT_RETENTION_SCHEMA: &str = "CREATE TABLE relay_short_retention(singleton INTEGER PRIMARY KEY CHECK(singleton=1), cutoff BLOB NOT NULL CHECK(typeof(cutoff)='blob' AND length(cutoff)=8));";
+
+pub(super) fn initialize_short_retention(c: &Connection) -> Result<(), LogError> {
+    let exists: bool = c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='relay_short_retention')",
+        [],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        c.execute_batch(SHORT_RETENTION_SCHEMA)?;
+        c.execute(
+            "INSERT INTO relay_short_retention VALUES(1,?1)",
+            [0u64.to_be_bytes().as_slice()],
+        )?;
+    }
+    validate_ddl(c, SHORT_RETENTION_SCHEMA)
+}
+
+/// Locator prefixes and big-endian deadlines form contiguous primary-key ranges.
+fn short_scope_bound(prefix: &[u8; 8], expiry: u64, last: bool) -> [u8; 32] {
+    let mut key = if last { [255; 32] } else { [0; 32] };
+    key[..8].copy_from_slice(prefix);
+    key[8..16].copy_from_slice(&expiry.to_be_bytes());
+    key
+}
+
 pub(super) const SELECT_NEXT_AFTER: &str = "SELECT first_seen FROM relay_mailboxes WHERE domain=CAST(?1 AS BLOB) AND pending=0 AND first_seen>CAST(?2 AS BLOB) ORDER BY first_seen,conversation LIMIT 1";
 pub(super) const SELECT_NEXT_FIRST: &str = "SELECT first_seen FROM relay_mailboxes WHERE domain=CAST(?1 AS BLOB) AND pending=0 ORDER BY first_seen,conversation LIMIT 1";
 impl IndexedRelayState {
+    pub(super) fn short_cutoff_on(&self, c: &Connection) -> Result<u64, LogError> {
+        decode_time(
+            c.prepare_cached("SELECT cutoff FROM relay_short_retention WHERE singleton=1")?
+                .query_row([], |row| row.get(0))?,
+        )
+    }
+
+    pub(super) fn short_scope_on(
+        &self,
+        c: &Connection,
+        after: Option<u64>,
+        through: u64,
+    ) -> Result<Option<ConversationId>, LogError> {
+        let through = through.min(SHORT_ATTACHMENT_MAX_EXPIRY);
+        let lower = after.map_or(0, |cutoff| cutoff.saturating_add(1));
+        if lower > through {
+            return Ok(None);
+        }
+        let mut selected = None;
+        let mut query = c.prepare_cached(
+            "SELECT conversation FROM relay_mailboxes WHERE domain=CAST(?1 AS BLOB) AND conversation>=CAST(?2 AS BLOB) AND conversation<=CAST(?3 AS BLOB) AND pending=0 ORDER BY conversation LIMIT 1"
+        )?;
+        for prefix in [SHORT_LOCAL_PREFIX, SHORT_FEDERATED_PREFIX] {
+            let value: Option<Vec<u8>> = query
+                .query_row(
+                    params![
+                        RELAY_ARRIVALS.as_slice(),
+                        short_scope_bound(prefix, lower, false).as_slice(),
+                        short_scope_bound(prefix, through, true).as_slice()
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(value) = value {
+                let id = ConversationId::new(
+                    value
+                        .try_into()
+                        .map_err(|_| invalid("invalid short relay scope"))?,
+                );
+                if selected.is_none_or(|current| {
+                    RelayMailbox::short_expiry(&id) < RelayMailbox::short_expiry(&current)
+                }) {
+                    selected = Some(id);
+                }
+            }
+        }
+        Ok(selected)
+    }
+
+    pub(super) fn next_short_deadline_on(&self, c: &Connection) -> Result<Option<u64>, LogError> {
+        let cutoff = self.short_cutoff_on(c)?;
+        Ok(self
+            .short_scope_on(c, Some(cutoff), u64::MAX)?
+            .as_ref()
+            .and_then(RelayMailbox::short_expiry))
+    }
+
+    pub(super) fn ensure_short_scope_available(
+        &self,
+        c: &Connection,
+        scope: &ConversationId,
+    ) -> Result<(), LogError> {
+        if let Some(expiry) = RelayMailbox::short_expiry(scope)
+            && expiry <= self.short_cutoff_on(c)?
+        {
+            return Err(LogError::RelayMailboxUnavailable);
+        }
+        Ok(())
+    }
+
     pub(super) fn cutoff_on(&self, c: &Connection) -> Result<Option<u64>, LogError> {
         let value: Option<Vec<u8>> = c
             .prepare_cached("SELECT expired_cutoff FROM relay_runtime WHERE singleton=1")?
@@ -33,6 +133,14 @@ impl IndexedRelayState {
         c: &Connection,
         now: u64,
     ) -> Result<Option<u64>, LogError> {
+        let short_cutoff = self.short_cutoff_on(c)?;
+        if self.short_scope_on(c, Some(short_cutoff), now)?.is_some() {
+            c.execute(
+                "UPDATE relay_short_retention SET cutoff=?1 WHERE singleton=1",
+                [now.to_be_bytes().as_slice()],
+            )?;
+            inventory::invalidate_visibility_on(c)?;
+        }
         let cutoff = self.cutoff_on(c)?;
         let deadline = self
             .next_arrival_on(c, cutoff)?
@@ -171,6 +279,7 @@ impl IndexedRelayState {
         conv: &ConversationId,
         cutoff: Option<u64>,
     ) -> Result<Option<MailboxMetadata>, LogError> {
+        self.ensure_short_scope_available(c, conv)?;
         Self::eligible_metadata(self.mailbox_on(c, conv)?, cutoff)
     }
     pub(super) fn eligible_metadata(

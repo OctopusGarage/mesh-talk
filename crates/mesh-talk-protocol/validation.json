@@ -10,6 +10,7 @@
         {
           "package": "mesh-talk-protocol",
           "filters": [
+            "legacy_event::",
             "mailbox::",
             "account::",
             "device::",

@@ -179,6 +179,13 @@ pub(super) trait SessionBackend {
         conversation: &ConversationId,
         id: &EventId,
     ) -> Result<Option<Event>, LogError>;
+    fn group_file_progress(
+        &self,
+        _file: &ConversationId,
+        _manifest: &EventId,
+    ) -> Result<Option<crate::node::FileProgress>, LogError> {
+        Ok(None)
+    }
     fn file_message_identity(
         &self,
         file: &ConversationId,
@@ -401,6 +408,16 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .lock()
             .expect("store mutex not poisoned")
             .bind_session_peer(peer);
+    }
+    fn group_file_progress(
+        &self,
+        file: &ConversationId,
+        manifest: &EventId,
+    ) -> Result<Option<crate::node::FileProgress>, LogError> {
+        self.0
+            .lock()
+            .expect("store mutex not poisoned")
+            .group_file_progress(file, manifest)
     }
     fn remote_have_budget(&self) -> Option<&RemoteHaveBudget> {
         self.1

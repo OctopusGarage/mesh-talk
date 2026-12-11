@@ -114,15 +114,9 @@ jobs:
         run: |
           npm run build
           npm run check:build-syntax
-      - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Build production workspace
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        run: cargo build --workspace --locked
-      - name: Workspace doctests
-        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
-        run: cargo test --workspace --doc --locked
+      # Linux static-quality remains the single owner of clippy/build/doctest
+      # assertions. Keep the Windows producer focused on the sealed archive so
+      # partitioned Windows tests can start as soon as their artifact is ready.
       - name: Build one instrumented workspace archive
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         run: |

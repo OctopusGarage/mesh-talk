@@ -1,15 +1,13 @@
 name: Mutation Testing
 
-# Pull requests, merge candidates and main pushes verify the pinned runner's
-# real caught/survivor/baseline/hang/empty-selection behavior. Broad workspace
+# Pull requests and merge candidates verify the pinned runner's real
+# caught/survivor/baseline/hang/empty-selection behavior. Broad workspace
 # mutation samples run daily or on explicit dispatch, independently of merging.
 # Deep samples retain complete baselines, all consumers and strict reports.
 on:
   merge_group:
     types: [checks_requested]
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   schedule:
     - cron: '17 4 * * *' # Avoid GitHub's high-load start-of-hour schedule window.

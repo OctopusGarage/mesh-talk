@@ -268,7 +268,7 @@
     "createBackup": "Create encrypted backup",
     "restoreBackup": "Restore from encrypted backup",
     "exportIntro": "Save a portable copy of your account and local history. You will need a separate recovery key to restore it.",
-    "included": "Includes account identity, visible messages, read-only channel history, file cards, locally managed media, received avatars, and Favorites with notes and retained attachments.",
+    "included": "Includes account identity, visible messages, read-only channel history, file, photo and video cards, received avatars, and Favorites with notes and retained attachments.",
     "excluded": "Excludes local UI customizations and settings, old device keys, pending deliveries, network settings, and files stored outside Mesh-Talk.",
     "pauseNotice": "Messaging pauses briefly while the backup is made.",
     "backupComplete": "Backup saved and verified",
@@ -284,7 +284,7 @@
     "previewTitle": "Verified backup",
     "snapshotDate": "Created {{date}}",
     "previewCounts": "{{messages}} messages · {{channels}} channels · {{files}} file cards",
-    "missingMedia": "{{count}} file cards have no local media bytes",
+    "missingMedia": "File cards restored without contents: {{count}}",
     "newerMissing": "Messages newer than this backup may be missing. Peer sync cannot restore channel messages that were not in the backup.",
     "oldDeviceRisk": "An old device may be lost or in someone else’s hands.",
     "compromiseWarning": "Restoring keeps the old account identity. It cannot revoke an old device. If it may be compromised, create a new identity and ask contacts to verify it.",
@@ -443,6 +443,7 @@
     "react": "React",
     "retry": "Retry",
     "fail": {
+      "file-too-large": "File exceeds the transfer size limit",
       "invalid-input": "Invalid message",
       "authorization": "Session changed",
       "peer-unknown": "Couldn't send — recipient not reachable yet",
@@ -499,6 +500,7 @@
     "send": "Send",
     "notQueued": "Message not queued. Check the connection or pending sends, then try again.",
     "attach": "Attach a file",
+    "attachPlainFile": "Send unencrypted",
     "attachDirectory": "Attach a folder",
     "image": "Send a picture",
     "emoji": "Emoji",
@@ -516,7 +518,8 @@
     "sendSticker": "Send {{emoji}} sticker",
     "cancelReply": "Cancel reply",
     "tools": "Message tools",
-    "queuing": "Saving message…"
+    "queuing": "Saving message…",
+    "cameraMenu": "Camera"
   },
   "screenshot": {
     "trigger": "Screenshot",
@@ -615,9 +618,9 @@
     "sectionChat": "Chat history",
     "retention": "Keep history for",
     "storageRefresh": "Refresh",
-    "storageUsage": "Saved data",
-    "storageUsageDesc": "Profile files on this device, including history, indexes and settings. Subfolders are excluded.",
-    "storageReview": "Saved data exceeds 1 GiB. Review your history retention or create a backup. Changing retention may not immediately reduce disk usage.",
+    "storageUsage": "History data",
+    "storageUsageDesc": "Size of saved messages and file cards on this device. Attachment contents, including favorites, are excluded.",
+    "storageReview": "History data has reached 1 GiB. Review your history retention or create a backup.",
     "storageAtLeast": "At least {{size}}",
     "storageUnavailable": "Storage usage is unavailable",
     "retentionDesc": "Automatically erase messages older than this from this device.",
@@ -838,6 +841,25 @@
     "retryRecent": "Retry recent messages"
   },
   "files": {
+    "relayNotice": {
+      "capacityUnavailable": "A post office reported insufficient space to receive the next part.",
+      "shortCustodyUnsupported": "A post office did not advertise support for short attachment custody.",
+      "plainCustodyUnavailable": "A post office declined plaintext custody without specifying a reason."
+    },
+    "groupReceipts": "Member device receipts",
+    "groupReceiptsFailed": "Could not load receipts.",
+    "groupReceiptsEmpty": "No receipts received yet.",
+    "groupReceiptsNext": "Next page",
+    "receiptPending": "Awaiting approval",
+    "receiptDeclined": "Declined",
+    "receiptAccepted": "Accepted",
+    "receiptCompleted": "Received",
+    "groupCustodyPending": "Post-office custody is pending for group recipients.",
+    "encryptedMode": "Encrypted transfer",
+    "plaintextMode": "Unencrypted transfer",
+    "shortCustodyUntil": "Post-office custody deadline, if stored: {{date}}",
+    "shortCustodyElapsed": "The deadline under the current short-custody policy has passed. A sender or another authorized source can still supply the file.",
+    "custodyConfirmed": "A post office previously confirmed custody of the file body for a recipient.",
     "shortLabel": "Files",
     "received": "Received files",
     "nothingReceived": "Nothing received yet.",
@@ -1626,6 +1648,7 @@
     "messageCount": "{{count}} messages",
     "loadMore": "Load more",
     "preview": "Preview",
+    "attachmentBackupHint": "Favorites backs up available attachments up to 64 MiB each. Larger files keep their card and notes only.",
     "fileUnavailable": "File card saved; contents are not retained in Favorites."
   },
   "drafts": {
@@ -1927,7 +1950,11 @@
     "usePhoto": "Use photo",
     "choosePhoto": "Choose photo",
     "retry": "Retry",
-    "capturing": "Capturing…"
+    "capturing": "Capturing…",
+    "switchCamera": "Switch camera",
+    "badgeBuiltin": "Built-in",
+    "badgeContinuity": "iPhone",
+    "disconnected": "The camera was disconnected. Retry to use the built-in camera, or choose a photo."
   },
   "groupVoice": {
     "noPeers": "No other group device is reachable. Try again when another member is online with a direct connection.",

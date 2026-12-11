@@ -438,7 +438,7 @@ test("archive layout bounds v1 binaries and v2 Cargo object metadata", () => {
   assert.throws(() => verifyLayout(separate), /separate build/);
 });
 
-test("legacy Windows cache compatibility overrides stay outside runtime execution", () => {
+test("Windows cache compatibility overrides stay outside runtime execution", () => {
   const source = readFileSync(
     new URL("../../.github/workflows/windows-workspace.yml", import.meta.url),
     "utf8",
@@ -460,7 +460,8 @@ test("legacy Windows cache compatibility overrides stay outside runtime executio
     runtime,
     /CARGO_TERM_COLOR: always|RUST_TEST_THREADS: ''/u,
   );
-  assert.match(runtime, /cargo test --workspace --doc --locked/u);
+  assert.match(runtime, /node scripts\/ci\/windows-coverage\.mjs produce/u);
+  assert.doesNotMatch(runtime, /cargo test --workspace --doc --locked/u);
 });
 
 test("macOS remaining profile is explicit and leaves Windows defaults intact", () => {
@@ -472,7 +473,7 @@ test("macOS remaining profile is explicit and leaves Windows defaults intact", (
     "mesh-talk",
     "--locked",
   ]);
-  assert.deepEqual(mac.partitions, [1, 2, 3, 4]);
+  assert.deepEqual(mac.partitions, [1, 2, 3, 4, 5]);
   assert.equal(mac.testThreads, 4);
   assert.equal(mac.instrumented, false);
   assert.throws(() => archiveProfile("other"), /profile/);
@@ -592,10 +593,12 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
     return hash(text);
   };
   const macShards = archiveProfile("macos-remaining").partitions;
-  const tests = ["a", "b", "c", "d"];
+  const tests = ["a", "b", "c", "d", "e"];
   assert.equal(macShards.length, tests.length);
-  const all = inventory(listing(tests));
-  const shards = macShards.map((_, index) => inventory(listing([tests[index]])));
+  const all = inventory(listing(tests, tests));
+  const shards = macShards.map((_, index) =>
+    inventory(listing([tests[index]], tests)),
+  );
   const inventoryFiles = Object.fromEntries(
     [all, ...shards].map((rows, index) => [
       `inventory-${index}.json`,
@@ -626,7 +629,7 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
       nodes: [],
     }),
     testCount: all.length,
-    runnableCount: 4,
+    runnableCount: tests.length,
     scheduling: {
       partitions: macShards.length,
       partition: "hash",
@@ -687,7 +690,7 @@ test("pure Mac collector anchors producer authority and rejects missing, duplica
   };
   assert.equal(
     (await collectMacRemaining(root, outputs, trusted)).executedTests,
-    4,
+    tests.length,
   );
   await assert.rejects(
     collectMacRemaining(root, outputs, { ...trusted, executionAttempts: ["2", "3"] }),

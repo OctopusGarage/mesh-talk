@@ -355,6 +355,45 @@ test("a failed folder send removes preparing progress and offers retry", async (
   await expect(bubble.getByText("Failed to send")).toHaveCount(0);
 });
 
+test("deletes an oversized failed attachment before it has a message ID", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await openBobDm(page);
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      __mockFailNext(command: string, message: string): void;
+      __TAURI_INTERNALS__: {
+        invoke(cmd: string, args: Record<string, unknown>): Promise<unknown>;
+      };
+    };
+    const invoke = w.__TAURI_INTERNALS__.invoke;
+    w.__TAURI_INTERNALS__.invoke = (cmd, args) =>
+      cmd === "plugin:dialog|open"
+        ? Promise.resolve("/tmp/oversized.iso")
+        : invoke(cmd, args);
+    w.__mockFailNext(
+      "owner_enqueue_file",
+      "invalid input: file too large: 9830400001 bytes (max 9830400000)",
+    );
+  });
+  await revealComposerAttachments(page);
+  await page.getByTestId("composer-attach").click();
+  const card = page
+    .getByTestId("message-bubble")
+    .filter({ hasText: "oversized.iso" });
+  await expect(
+    card.getByText("File exceeds the transfer size limit"),
+  ).toBeVisible();
+  await expect(card.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await card
+    .getByText("oversized.iso", { exact: true })
+    .click({ button: "right" });
+  await page.getByTestId("msg-delete").click();
+  await page.getByTestId("delete-message-confirm").click();
+  await expect(card).toHaveCount(0);
+});
+
 test("receive progress follows measured chunks with the shared motion cadence", async ({
   page,
 }) => {

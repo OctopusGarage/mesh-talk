@@ -765,3 +765,103 @@ it("renders finished call records in their original conversation and hides the a
     vi.unstubAllGlobals();
   }
 });
+
+it("removes an unsent attachment by its client ID and a retained attachment by its message ID", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const previous = useChat.getState();
+  const beforeAuth = useAuth.getState();
+  const dismissFailedSend = vi.fn();
+  let completeDelete!: () => void;
+  const deleteMessage = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        completeDelete = resolve;
+      }),
+  );
+  const file = {
+    id: "committed-attachment",
+    who: "me",
+    fromMe: true,
+    text: "",
+    wallClock: Date.now(),
+    replyTo: null,
+    file: {
+      fileConv: "verified-file",
+      size: 19,
+      name: "record.bin",
+      mime: "application/octet-stream",
+      media: false,
+    },
+  };
+  const failed = {
+    ...file,
+    id: null,
+    clientId: "unsent-attachment",
+    failed: true,
+    file: { ...file.file, fileConv: "" },
+  };
+  const preparing = {
+    ...failed,
+    clientId: "preparing",
+    failed: false,
+    pending: true,
+  };
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useChat.setState({
+    active: { kind: "account", id: "peer", name: "Peer" },
+    myAccountId: "me",
+    ready: true,
+    loading: false,
+    searchTarget: null,
+    messages: { "account:peer": [preparing, failed, file] },
+    dismissFailedSend,
+    deleteMessage,
+  });
+  observed.renderRows = true;
+  observed.bubble.mockClear();
+  const selectDelete = async (message: ChatMessage) => {
+    const rendered = observed.bubble.mock.calls.find(
+      ([props]) => props.m === message,
+    )?.[0];
+    expect(rendered).toBeDefined();
+    await act(async () => rendered!.onDelete(message));
+  };
+  const confirmation = () =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-testid="delete-message-confirm"]',
+    );
+
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    await selectDelete(preparing);
+    expect(confirmation()).toBeNull();
+    await selectDelete(failed);
+    expect(confirmation()).not.toBeNull();
+    await act(async () => confirmation()!.click());
+    expect(dismissFailedSend).toHaveBeenCalledExactlyOnceWith(
+      "unsent-attachment",
+    );
+    expect(deleteMessage).not.toHaveBeenCalled();
+    expect(confirmation()).toBeNull();
+
+    await selectDelete(file);
+    await act(async () => confirmation()!.click());
+    expect(deleteMessage).toHaveBeenCalledExactlyOnceWith(
+      "committed-attachment",
+    );
+    expect(confirmation()?.disabled).toBe(true);
+    await act(async () => completeDelete());
+    expect(confirmation()).toBeNull();
+    expect(dismissFailedSend).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    observed.renderRows = false;
+    useChat.setState(previous, true);
+    useAuth.setState(beforeAuth, true);
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
