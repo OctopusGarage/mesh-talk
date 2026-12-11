@@ -857,7 +857,10 @@ export function Composer({
                   disabled={!screenshotAvailable}
                   title={
                     screenshotAvailable
-                      ? t("screenshot.trigger")
+                      ? captureHint(
+                          t("screenshot.trigger"),
+                          screenshotBindings.capture,
+                        )
                       : t("screenshot.unavailable")
                   }
                   aria-label={t("screenshot.trigger")}
@@ -869,6 +872,7 @@ export function Composer({
               <PopoverContent
                 align="start"
                 className="w-72 p-1.5"
+                data-testid="screenshot-menu"
                 data-composer-popover=""
               >
                 <Button
