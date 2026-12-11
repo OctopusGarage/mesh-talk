@@ -867,11 +867,7 @@ jobs:
           name: macos-remaining-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/macos-remaining-archive/manifest.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-0.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-1.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-2.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-3.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-4.json
+            ${{ runner.temp }}/macos-remaining-archive/inventory-*.json
             ${{ runner.temp }}/macos-remaining-archive/feature-resolution.json
           retention-days: 14
           if-no-files-found: error
