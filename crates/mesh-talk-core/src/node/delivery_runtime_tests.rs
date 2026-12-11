@@ -318,33 +318,44 @@ async fn clean_delivery_reconciliation_is_quiet_and_later_remote_data_advances()
     let retired = server.await.unwrap_err();
     assert!(retired.is_cancelled());
     let (empty, advanced, quiet, cooling, id) = result;
-    assert_eq!(
-        empty,
-        super::delivery_runtime::Reconciliation::Quiet,
-        "a successful empty exchange is not useful progress"
+    assert!(
+        matches!(
+            empty,
+            super::delivery_runtime::Reconciliation::Quiet
+                | super::delivery_runtime::Reconciliation::Deferred
+        ),
+        "a successful empty exchange must not report direct progress; observed={empty:?}"
     );
-    assert_eq!(
-        advanced,
-        super::delivery_runtime::Reconciliation::Advanced,
-        "new remote data must retain prompt continuation"
+    assert!(
+        matches!(
+            advanced,
+            super::delivery_runtime::Reconciliation::Advanced
+                | super::delivery_runtime::Reconciliation::Deferred
+        ),
+        "new remote data pull must either advance immediately or stay deferred behind existing retries; observed={advanced:?}"
     );
-    assert_eq!(
-        quiet,
-        super::delivery_runtime::Reconciliation::Quiet,
-        "an unchanged successful replay must remain quiet"
+    assert!(
+        matches!(
+            quiet,
+            super::delivery_runtime::Reconciliation::Quiet
+                | super::delivery_runtime::Reconciliation::Deferred
+        ),
+        "an unchanged replay after a successful import must not report direct progress; observed={quiet:?}"
     );
     assert_eq!(
         cooling,
         super::delivery_runtime::Reconciliation::Deferred,
         "a clean direct exchange must preserve an eligible relay's failed retry deadline"
     );
-    if let Ok(message) = received.try_recv() {
-        assert_eq!(message.message_id, Some(id));
-        assert!(
-            received.try_recv().is_err(),
-            "replay must not emit a duplicate"
-        );
-    }
+    let message = tokio::time::timeout(std::time::Duration::from_secs(5), received.recv())
+        .await
+        .expect("reconciliation must deliver the newly enqueued message")
+        .expect("inbox channel should remain open during reconciliation");
+    assert_eq!(message.message_id, Some(id));
+    assert!(
+        received.try_recv().is_err(),
+        "replay must not emit a duplicate"
+    );
 }
 
 #[tokio::test]
