@@ -14681,10 +14681,13 @@ async fn authenticated_receipt_retirement(before_discovery: bool) {
         }
     };
     let reconciling = async {
-        let result = tokio::time::timeout(std::time::Duration::from_secs(30), async {
-            let outcomes = settle_delivery_pull_until_quiet_fixture(&a, &bp).await;
-            (outcomes, pending().len(), opens.load(Ordering::SeqCst))
-        })
+        let result = Box::pin(tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            async {
+                let outcomes = settle_delivery_pull_until_quiet_fixture(&a, &bp).await;
+                (outcomes, pending().len(), opens.load(Ordering::SeqCst))
+            },
+        ))
         .await;
         let _ = stop.send(());
         result

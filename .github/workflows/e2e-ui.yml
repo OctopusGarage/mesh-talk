@@ -460,7 +460,7 @@ jobs:
           name: webkit-partition-${{ matrix.shard }}-${{ github.run_attempt }}
           path: frontend/eval-results/webkit/sealed/
           compression-level: 0
-          if-no-files-found: error
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
           retention-days: 14
       - name: Preserve interrupted partition diagnostics
         if: failure() || cancelled()

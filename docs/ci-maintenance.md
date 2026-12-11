@@ -1079,7 +1079,7 @@ control. Keep these cases on every platform instead of skipping them.
 Browser commands use the existing process owner with a deadline inside the total
 job budget, reserving time for joined cleanup and evidence upload.
 
-WebKit preparation uses the same UI command owner with the smaller of five minutes
+WebKit preparation uses the same UI command owner with the smaller of eight minutes
 and the remaining absolute job budget, retaining the original twenty-minute job
 and eighteen-minute work envelope. Invoke the installed pinned Playwright CLI
 rather than resolving another installer. Record package/browser revisions and
