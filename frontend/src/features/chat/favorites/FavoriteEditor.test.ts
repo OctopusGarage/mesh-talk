@@ -61,24 +61,24 @@ it("explains which attachment contents will be backed up before saving", async (
   try {
     await render(draft);
     expect(document.body.textContent).not.toContain("64 MiB");
-    await render({
-      ...draft,
-      messages: [
-        {
-          ...draft.messages[0],
-          file: {
-            name: "archive.tar",
-            size: 50 * 1024 ** 3,
-            mime: "application/x-tar",
-            media: false,
-            fileConv: "archive",
-          },
-        },
-      ],
-    });
-    expect(document.body.textContent).toContain(
-      "Larger files keep their card and notes only",
-    );
+    const attachment = {
+      ...draft.messages[0],
+      file: {
+        name: "archive.tar",
+        size: 50 * 1024 ** 3,
+        mime: "application/x-tar",
+        media: false,
+        fileConv: "archive",
+      },
+    };
+    for (const expiresAtMs of [undefined, Date.now() + 60_000]) {
+      await render({ ...draft, messages: [{ ...attachment, expiresAtMs }] });
+      expect(document.body.textContent).toContain(
+        "Larger files keep their card and notes only",
+      );
+    }
+    await render({ ...draft, messages: [{ ...attachment, expiresAtMs: 1 }] });
+    expect(document.body.textContent).not.toContain("64 MiB");
   } finally {
     await act(async () => root.unmount());
   }
