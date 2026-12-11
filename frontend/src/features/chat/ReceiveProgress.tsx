@@ -1,8 +1,69 @@
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Image, ImageOff } from "lucide-react";
 import { useAppBrand } from "@/lib/appIconTheme";
 import { humanSize } from "@/lib/format";
-import type { FileStatus } from "@/lib/types";
+import type { AttachmentPayloadMode, FileStatus } from "@/lib/types";
+
+export function AttachmentTransferModeLabel({
+  mode,
+}: {
+  mode?: AttachmentPayloadMode;
+}) {
+  const { t } = useTranslation();
+  if (!mode) return null;
+  return (
+    <div
+      className="mt-1 text-[11px] opacity-80"
+      data-testid="file-transfer-mode"
+    >
+      {t(mode === "plainTcp" ? "files.plaintextMode" : "files.encryptedMode")}
+    </div>
+  );
+}
+
+export function PostOfficeCustodyDeadline({ status }: { status?: FileStatus }) {
+  const { t, i18n } = useTranslation();
+  const deadline = status?.short_custody_deadline_ms;
+  const date = useMemo(
+    () =>
+      deadline === undefined
+        ? undefined
+        : new Date(deadline).toLocaleString(i18n.resolvedLanguage, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }),
+    [deadline, i18n.resolvedLanguage],
+  );
+  const notice =
+    !status?.short_custody_elapsed &&
+    (!status?.custody_confirmed || status.group_custody_pending)
+      ? status?.relay_notice
+      : undefined;
+  if (!date && !notice) return null;
+  return (
+    <>
+      {date && (
+        <p
+          className="mt-1 text-[11px] opacity-80"
+          data-testid="file-custody-deadline"
+        >
+          {status?.short_custody_elapsed
+            ? t("files.shortCustodyElapsed")
+            : t("files.shortCustodyUntil", { date })}
+        </p>
+      )}
+      {notice && (
+        <p
+          className="mt-1 text-[11px] opacity-80"
+          data-testid="file-relay-notice"
+        >
+          {t(`files.relayNotice.${notice}`)}
+        </p>
+      )}
+    </>
+  );
+}
 
 /** Decorative only. The caller owns the transfer phase and its announcement. */
 export function ImageWaitSurface() {

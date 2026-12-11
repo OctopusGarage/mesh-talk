@@ -2,6 +2,7 @@
 //! No event bodies, account identities or message identifiers are logged.
 
 use super::Node;
+use super::session::raw_file::NativePullFailure;
 use crate::eventlog::LogError;
 use crate::eventlog::repository::order::{CausalOrder, OrderWorkCursor};
 use crate::eventlog::{ConversationId, EventId};
@@ -52,6 +53,7 @@ struct ChurnObservation {
     custody_slots: Vec<Option<([u8; 32], ConversationId, EventId)>>,
     custody_repeats: u64,
     file_custody_probes: u64,
+    native_pull_failures: [u64; 3],
 }
 
 impl Default for ChurnObservation {
@@ -66,6 +68,7 @@ impl Default for ChurnObservation {
             custody_slots: Vec::new(),
             custody_repeats: 0,
             file_custody_probes: 0,
+            native_pull_failures: [0; 3],
         }
     }
 }
@@ -331,6 +334,21 @@ pub(in crate::node) mod reason {
 }
 
 impl Node {
+    pub(super) fn observe_native_pull_failure(&self, failure: NativePullFailure) {
+        let Some(slot) = &self.order_work_observation else {
+            return;
+        };
+        if let Ok(mut observer) = slot.try_lock() {
+            let index = match failure {
+                NativePullFailure::RouteInterrupted => 0,
+                NativePullFailure::AuthorizationChanged => 1,
+                NativePullFailure::LocalStorage => 2,
+            };
+            let count = &mut observer.churn.native_pull_failures[index];
+            *count = count.saturating_add(1);
+        }
+    }
+
     pub(in crate::node) fn observe_mailbox_work(
         &self,
         class: usize,
@@ -433,13 +451,18 @@ impl Node {
         let recent = observer.churn.recent.len();
         let custody_repeats = observer.churn.custody_repeats;
         let file_probes = observer.churn.file_custody_probes;
+        let [
+            native_route_interrupted,
+            native_authorization_changed,
+            native_local_storage,
+        ] = observer.churn.native_pull_failures;
         let distribution_origins = observer.distribution_origins.clone();
         let distribution_origin_overflow = observer.distribution_origin_overflow;
         drop(observer);
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={}",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage}",
                 receive,
                 counts,
                 queries,

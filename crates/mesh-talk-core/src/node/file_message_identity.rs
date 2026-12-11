@@ -2092,7 +2092,7 @@ mod tests {
                     .is_some(),
                 keep_other_message
             );
-            assert_eq!(restored.read_media(file).is_some(), keep_other_message);
+            assert!(restored.read_media(file).is_none());
         }
     }
 }

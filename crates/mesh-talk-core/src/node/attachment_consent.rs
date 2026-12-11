@@ -460,7 +460,7 @@ impl Node {
             .lock()
             .expect("files lock")
             .request_download(file)?;
-        self.file_pull_notify.notify_one();
+        self.note_file_download_demand();
         self.note_file_change();
         Ok(())
     }

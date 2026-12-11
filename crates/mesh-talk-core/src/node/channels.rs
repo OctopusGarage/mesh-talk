@@ -4679,7 +4679,7 @@ impl Node {
                                         Err(super::session::SessionError::NoProgress) => {
                                             "control_fanout_round_failed kind=no_progress"
                                         }
-                                        Err(super::session::SessionError::ResourceUnavailable) => {
+                                        Err(super::session::SessionError::ResourceUnavailable | super::session::SessionError::ShortCustodyUnsupported) => {
                                             "control_fanout_round_failed kind=resource_unavailable"
                                         }
                                     }
@@ -4969,7 +4969,8 @@ impl Node {
                             Err(
                                 super::session::SessionError::Serialization(_)
                                 | super::session::SessionError::UnexpectedMessage
-                                | super::session::SessionError::ResourceUnavailable,
+                                | super::session::SessionError::ResourceUnavailable
+                                | super::session::SessionError::ShortCustodyUnsupported,
                             ) => super::work_observation::reason::CHANNEL_SYNC_PROTOCOL_FAILED,
                         };
                         node.observe_mailbox_work(reason, None);

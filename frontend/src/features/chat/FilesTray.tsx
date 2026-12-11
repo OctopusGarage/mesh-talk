@@ -38,7 +38,11 @@ import {
   markUnavailableFileError,
 } from "@/store/fileAvailability";
 import { TransferBar } from "./TransferBar";
-import { ReceiveProgress } from "./ReceiveProgress";
+import {
+  AttachmentTransferModeLabel,
+  PostOfficeCustodyDeadline,
+  ReceiveProgress,
+} from "./ReceiveProgress";
 import { fileGlyph } from "./mediaFile";
 
 const NO_FAILURES: ReturnType<
@@ -462,6 +466,12 @@ export function FilesTray({
                   >
                     {t("files.saveAs")}
                   </button>
+                )}
+                <AttachmentTransferModeLabel
+                  mode={statuses[f.fileConv]?.transfer_mode}
+                />
+                {!savedPaths[f.fileConv] && !statuses[f.fileConv]?.ready && (
+                  <PostOfficeCustodyDeadline status={statuses[f.fileConv]} />
                 )}
                 {!savedPaths[f.fileConv] && (
                   <ReceiveProgress status={statuses[f.fileConv]} />

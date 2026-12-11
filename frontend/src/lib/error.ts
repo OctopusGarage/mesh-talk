@@ -70,6 +70,7 @@ export function isVerificationCanceled(e: unknown): boolean {
 // file/channel error string) or for non-CommandError rejections. Keep this the single
 // place that knows the error shape.
 export type SendFailReason =
+  | "file-too-large"
   | "peer-unknown" // the recipient/peer isn't known / not discovered / offline
   | "relay-unreachable" // the node/relay/network couldn't carry the message
   | "crypto" // encryption / key / session failure
@@ -78,6 +79,8 @@ export type SendFailReason =
   | "unknown";
 
 export function sendFailReason(e: unknown): SendFailReason {
+  if (/^(?:invalid input:\s*)?file too large(?:$|:)/i.test(errorMessage(e)))
+    return "file-too-large";
   // 1) Map from the structured kind when the backend gave us one it can vouch for.
   switch (errorKind(e)) {
     case "peer-unknown":

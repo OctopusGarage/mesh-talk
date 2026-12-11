@@ -51,6 +51,8 @@ changed most recently:
    all LAN multicast or merge subnets.
 4. **Offline delivery:** optional peer-operated post offices temporarily hold
    recipient-encrypted events, subject to capacity and a 30-day maximum age.
+   Explicitly selected plaintext attachments use signed plaintext custody grants.
+   See the [attachment transfer architecture](attachment-transfer.md).
 5. **Reconnection and group recovery:** authorized members with sharing enabled can
    supply retained messages and eligible file chunks, even without the original
    sender. A reachable source, receiving approval and retained content are required.

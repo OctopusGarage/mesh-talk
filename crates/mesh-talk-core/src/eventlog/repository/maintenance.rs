@@ -279,8 +279,11 @@ impl EventRepository {
         Ok(())
     }
     pub(crate) fn drop_conversation(&self, conv: &ConversationId) -> Result<usize, LogError> {
-        self.database
-            .transaction(|c| self.drop_conversation_on(c, conv))
+        let count = self
+            .database
+            .transaction(|c| self.drop_conversation_on(c, conv))?;
+        self.reap_payload_files()?;
+        Ok(count)
     }
     pub(super) fn drop_conversation_on(
         &self,

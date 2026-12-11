@@ -142,6 +142,8 @@ the operation before publication. After interruption the native host can finish
 a receipt and transfer completion from verified publication evidence. A previous
 file with identical contents cannot establish that the operation took place.
 A later save of the same attachment takes precedence over older pending receipts.
+Plaintext copies, signed ciphertext, and managed media use the same verified
+filesystem publisher. Each save owns a unique temporary beside the destination.
 See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports).
 
 ## Keep recoverable desktop business state in its native profile
@@ -602,3 +604,157 @@ message in its conversation. It does not erase copies already saved by recipient
 ## Keep direct-call summaries in each participant’s account history
 
 The device participating in a direct call checkpoints a private account document on connection and finalizes it at termination. Its monotonic clock measures elapsed time. The peer and local account scope the record, and the personal conversation deletion floor scopes its visibility after clearing history. Certified siblings exchange summaries under the History sync policy after advertising support. Signaling and media remain ephemeral. See [direct call history](help/topics/calls.md#direct-call-history).
+
+## Large attachment transfer and retention
+
+Ordinary file and folder transfers accept up to 64 GiB of encoded payload.
+Both endpoints check the declaration before accepting chunk work. Above the
+200,000-ID legacy inventory, a compatible original sender can serve signed
+chunks in sequence from the receiver's durable prefix. This avoids building
+a whole-file inventory before the first byte. Bounded range reconciliation
+remains available for replicas and older peers. The file card remains in the original conversation. A failed
+send without a committed card is dismissed by its local client ID.
+
+Keep participant attachment ciphertext in a separate append file per transfer.
+Index it only after syncing the extent. This preserves signed chunk identity
+and restartable delivery while keeping attachment-sized BLOBs out of SQLite
+and its WAL. Keep existing inline records readable and reclaim large completed
+downloads in bounded transactions. See [attachment storage](ARCHITECTURE.md#device-local-attachment-exports).
+
+Post-office custody for attachments above 64 MiB expires three days from the
+signed file offer, capped by any earlier message expiry. Plaintext custody uses
+its signed grant. Encrypted custody separates the payload from the file card
+in a pairwise mailbox that exposes a short-retention marker and deadline.
+Reuse the existing relay maintenance owner for bounded daily reclamation.
+Resume and federation preserve the deadline. See
+[offline custody](attachment-transfer.md#offline-custody-retention-and-recall).
+
+History Data measures retained transcript records and file cards. Ordinary
+attachment bytes and transfer state are excluded. New backups keep the cards for
+files, folders and inline media. Only independently retained Favorite attachments
+carry attachment contents. See [Backup and recovery](backup-recovery.md).
+
+## Chunk-addressed file transfer protocol (v2)
+
+The [attachment transfer architecture](attachment-transfer.md) is the current
+implementation reference for both modes. This decision records mode compatibility,
+native I/O choices and storage ownership.
+
+The direct attachment protocol addresses file ranges by chunk index. The
+manifest records the whole-file checksum, chunk count, chunk size and
+transfer mode. Legacy Raw carries per-chunk hashes in the manifest. PlainTcp
+keeps its manifest compact. New MFM7 offers require author-signed digest pages
+bound to the file version, layout and page index.
+Legacy MFM6 PlainTcp uses the original author’s authenticated channel to carry
+the digest with each chunk. Direct transfers keep payload bytes outside the
+event log.
+
+The manifest binds the transfer mode:
+
+- `Encrypted` is the default. Indexed AES-GCM protects the event payload, and
+  the existing encrypted delivery and opaque custody paths continue to apply.
+- `Raw` is the legacy direct mode. Its payload has no separate AES-GCM layer
+  and is still sent in Noise frames.
+- `PlainTcp` is an explicit private or group attachment choice. Noise authenticates the peer and
+  carries the offer, requested indices, per-chunk digests and final receipt.
+  The file ranges between those frames are readable by anyone on the network
+  path. Older peers cannot decode this mode. The sender never attempts
+  plaintext for an encrypted or legacy Raw manifest.
+
+Sender-side group attachment receipts reuse signed consent across both payload
+modes. An explicit page read can refresh reachable devices directly on LAN.
+Live progress stays transient and bound to the exact accepted receipt; the
+expanded, foreground page owns its bounded refresh. A signed completion is
+still required to confirm delivery. For PlainTcp, group recipients use a
+preferred first digest page to spread initial payload acquisition without
+durable group assignments. Encrypted recovery retains signed-parent order and
+spreads replica probes while preserving a lane for an eligible author. See
+[attachment receipt evidence](attachment-transfer.md#push-pull-and-destination-selection).
+
+PlainTcp uses the existing authenticated TCP connection. A matching, approved
+manifest determines each exact range length. Linux and macOS send ranges
+from a profile-owned source snapshot using `sendfile`. Windows uses overlapped
+`TransmitFile` with an independently opened snapshot handle per send turn.
+It retires outstanding requests before releasing their native handles. Linux
+receives the ranges through a nonblocking pipe and `splice`.
+Windows and macOS receive directly into bounded, writable views of a
+preallocated part file. Those views remove the application staging buffer and
+separate file write, while the socket receive still copies into the mapped
+pages. Native kernel and filesystem behavior can also copy internally.
+
+PlainTcp bounds individual I/O waits and the final checksum exchange. A
+size-derived absolute cutoff applies to the legacy framed mode. Custody
+allocators may yield explicitly so another recipient gets a turn. Windows
+keeps cancelled overlapped requests with their completion owner and publishes
+staged attachment files with same-volume write-through moves. Abrupt power-loss
+behavior remains a separate filesystem acceptance check.
+
+For ordinary TCP, Linux `splice` keeps the payload in kernel space, and its
+[pipe-to-file implementation](https://docs.kernel.org/filesystems/splice.html#c.iter_file_splice_write)
+can move or copy pages. The macOS [XNU receive path](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_socket.c#L3456-L3458)
+copies socket data into the supplied view. Windows overlapped receive can
+[avoid an intermediate copy when buffers are posted before data arrives](https://learn.microsoft.com/en-us/windows/win32/winsock/overlapped-i-o-and-event-objects-2).
+Bytes already buffered by the transport still require a copy.
+[Winsock Registered I/O](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_rioreceive)
+receives into registered memory and gives no TCP-to-file zero-copy guarantee.
+Retain bounded file mappings for the Windows and macOS TCP receive path.
+
+For ordinary encrypted attachments, amortize storage sync and round trips
+within the existing signed-chunk format. Direct sends prefer the negotiated
+original-author page on eligible transfers and retain the existing reconciliation
+fallback. Push and pull share the [receive-window contract](performance-requirements.md#outgoing-file-preparation)
+with the native attachment repository. Transfers with special visibility or
+media checks retain per-event admission.
+
+Group relay dispatch settles the captured request on the first verified custody
+success and cancels alternative exchanges. Deadline ownership stays with the
+bounded payload exchanges. PlainTcp starts with the first usable source and
+lets additional handshakes join existing work. Both payload paths adapt batch
+counts within the current wire ceilings, with signed recovery advancing fast
+cursors only from a qualified original-author prefix. Sources prioritize early
+unclaimed chunks so the receiver can commit consecutive signed records in one
+transaction. Sparse replicas still contribute whichever missing chunks they hold.
+
+The receiver keeps one mapping per active lane, covering at most 4 MiB
+plus one chunk at a window boundary. Linux also holds one pipe per lane.
+Each receive verifies authenticated chunk digests from the file-backed pages,
+flushes data, and advances the native profile's bitmap in batches of up to
+256 chunks. PlainTcp adapts the batch size within its wire ceiling using the
+time to receive, verify and sync a full batch. It hashes the completed part
+before publishing and returning completion. The sender can publish up to four
+pending snapshots. It syncs
+the payload and its appended digest index before committing the outgoing
+delivery intent. The journal owns retained snapshots, and a reopened profile
+loads the source only when pending delivery needs it. Completion, recall and
+local erasure retire the source when no active destination needs it. Profile
+open reconciles orphaned preparations against the recovered journal.
+
+The native profile owns the part, bitmap and receive digest index. Each
+receive reserves space before requesting bytes. A bitmap checkpoint follows
+the data and proof sync. Up to four different files can have native receive work.
+Each multi-source download leases disjoint digest pages to up to four authenticated
+lanes. A failed lane returns its unfinished page for reassignment. Each active
+lane adapts its requested batch size. A shared bitmap owner records only synced
+chunks. Final verification reads the completed mapped pages once before publication.
+
+Sources include the signed author, eligible group replicas and authorized post offices.
+Certified devices on the same account use the established attachment exchange with the
+original signed index. The attachment menu offers plaintext as a one-send choice in
+private and group conversations. Group operations bind the selected mode to their
+signed manifest and preserve it across execution and retry.
+
+An indexed post office records signed, per-recipient custody grants in its encrypted
+profile. The grant binds the exact manifest, publisher, recipient device, relay,
+and expiry. Plaintext bodies and signed indexes stay in native files. One relay can
+share the retained body across multiple grants for the same publisher and manifest,
+with a bounded count of grants and charged disk bytes. The relay physically reserves
+the payload before requesting it. It can resume unfinished uploads after reopening
+and serves retained ranges to the authenticated recipient. A custody acknowledgment
+means the relay verified and synced the body. The recipient's signed completion uses
+the existing file-consent control path after the receiver has published verified bytes.
+The grant names an account signing key for withdrawal. A committed sender recall
+queues the exact file scope in the encrypted recall store. Linked devices can sign
+withdrawal, and the attachment worker retries known relays after route recovery or
+profile reopen. A relay preserves the withdrawal through the grant lifetime to
+prevent replay, denies further ranges, and reclaims the bytes when no grant remains.
+See [communication channels](communication-channels.md).

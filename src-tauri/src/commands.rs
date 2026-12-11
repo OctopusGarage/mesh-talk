@@ -1363,7 +1363,10 @@ mod tests {
                 "done": 0,
                 "total": 0,
                 "ready": false,
-                "consent": null
+                "consent": null,
+                "short_custody_elapsed": false,
+                "custody_confirmed": false,
+                "group_custody_pending": false
             }])
         );
         assert!(

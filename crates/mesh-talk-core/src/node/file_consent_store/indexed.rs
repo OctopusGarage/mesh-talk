@@ -219,6 +219,11 @@ pub(crate) struct IndexedFileConsentStore {
     #[cfg(test)]
     pub(in crate::node) decision_snapshot_reads: std::cell::Cell<usize>,
 }
+pub(in crate::node) struct ReceivedDecision {
+    pub event: EventId,
+    pub decision: Decision,
+}
+
 impl IndexedFileConsentStore {
     fn decode_control(
         &self,
@@ -650,6 +655,49 @@ impl IndexedFileConsentStore {
                 return Err(invalid("indexed file consent recipient binding changed"));
             }
             Ok(decoded.map(|(event, decision)| (event.id, decision)))
+        })
+    }
+    pub(in crate::node) fn received_decisions_page(
+        &self,
+        manifest: EventId,
+        after: Option<[u8; 32]>,
+    ) -> Result<(Vec<ReceivedDecision>, Option<[u8; 32]>), LogError> {
+        const PAGE_SIZE: usize = 16;
+        self.source.check_barrier()?;
+        self.source.profile().database().read(|c| {
+            let account = self.check_on(c)?.namespace();
+            let mut statement = c.prepare_cached(
+                "SELECT recipient, CASE WHEN length(body)<=2048 THEN body END
+                 FROM file_consent_received WHERE account=?1 AND manifest=?2 AND recipient>?3
+                 ORDER BY recipient LIMIT ?4",
+            )?;
+            let mut rows = statement.query(params![
+                account,
+                manifest.as_bytes().as_slice(),
+                after.as_ref().map_or(&[][..], |key| key.as_slice()),
+                (PAGE_SIZE + 1) as i64,
+            ])?;
+            let mut decisions = Vec::with_capacity(PAGE_SIZE);
+            let mut last_recipient = [0; 32];
+            while let Some(row) = rows.next()? {
+                if decisions.len() == PAGE_SIZE {
+                    return Ok((decisions, Some(last_recipient)));
+                }
+                let recipient: [u8; 32] = row
+                    .get_ref(0)?
+                    .as_blob()
+                    .map_err(|_| invalid("invalid file consent recipient"))?
+                    .try_into()
+                    .map_err(|_| invalid("invalid file consent recipient length"))?;
+                let body: Vec<u8> = row.get(1)?;
+                let (event, decision) = self.decode_control(&body, manifest, Some(&recipient))?;
+                last_recipient = recipient;
+                decisions.push(ReceivedDecision {
+                    event: event.id,
+                    decision,
+                });
+            }
+            Ok((decisions, None))
         })
     }
     pub(crate) fn unique_received_decision(
@@ -1777,6 +1825,50 @@ mod tests {
             Some(ReceiveDecision::Accepted)
         );
     }
+    #[test]
+    fn signed_attachment_receipts_are_paged_by_exact_manifest_and_device() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = IndexedFileConsentStore::open(&root.path().join("controls"), "pw").unwrap();
+        let mut expected = Vec::new();
+        for index in 0..18 {
+            let device = DeviceIdentity::generate();
+            let mut receipt = payload(&device, if index == 17 { 2 } else { 1 });
+            assert!(
+                store
+                    .receive_control(receipt.event(&device, 1).unwrap())
+                    .unwrap()
+            );
+            if index % 2 == 0 {
+                receipt.decision = ReceiveDecision::Declined;
+                assert!(
+                    store
+                        .receive_control(receipt.event(&device, 2).unwrap())
+                        .unwrap()
+                );
+            }
+            if index != 17 {
+                expected.push(receipt);
+            }
+        }
+        expected.sort_by_key(|receipt| receipt.recipient.ed25519_pub);
+        let manifest = EventId::new([1; 32]);
+        let (first, next) = store.received_decisions_page(manifest, None).unwrap();
+        assert!(
+            first
+                .into_iter()
+                .map(|row| row.decision)
+                .eq(expected[..16].iter().cloned())
+        );
+        assert_eq!(next, Some(expected[15].recipient.ed25519_pub));
+        let (tail, end) = store.received_decisions_page(manifest, next).unwrap();
+        assert!(
+            tail.into_iter()
+                .map(|row| row.decision)
+                .eq(expected[16..].iter().cloned())
+        );
+        assert!(end.is_none());
+    }
+
     #[test]
     fn indexed_file_consent_equal_direct_revision_preserves_first_signed_evidence() {
         let root = tempfile::tempdir().unwrap();

@@ -5,6 +5,7 @@ import type {
   AccountGroupOperationStatus,
   PersonalConversationState,
   PendingStickerSourcesPage,
+  AttachmentTransferMode,
 } from "../types";
 import { invokeSensitive } from "./sensitiveInvoke";
 
@@ -278,6 +279,7 @@ export const chat = {
     progressKey?: string,
     expiresAtMs?: number | null,
     protection?: import("../types").MessageProtection | null,
+    transferMode?: AttachmentTransferMode,
   ) =>
     invoke<{ id: string; fileConv: string }>("owner_enqueue_file", {
       owner,
@@ -287,6 +289,7 @@ export const chat = {
       expiresAtMs,
       ...(progressKey ? { progressKey } : {}),
       ...(protection ? { protection } : {}),
+      ...(transferMode ? { transferMode } : {}),
     }),
   newAccountGroupOperationId: (owner: string, expectedAccount: string) =>
     invoke<string>("owner_new_account_group_operation_id", {
@@ -337,6 +340,7 @@ export const chat = {
     progressKey: string,
     expiresAtMs?: number | null,
     protection?: import("../types").MessageProtection | null,
+    transferMode?: AttachmentTransferMode,
   ) =>
     invoke<AccountGroupOperationStatus>("owner_submit_account_group_file", {
       owner,
@@ -348,6 +352,7 @@ export const chat = {
       progressKey,
       expiresAtMs,
       protection,
+      ...(transferMode ? { transferMode } : {}),
     }),
   submitAccountGroupSticker: (
     owner: string,
@@ -722,6 +727,16 @@ export const chat = {
     invoke<void>("save_file", { fileConv, dest }),
   fileStatuses: (fileConvs: string[]) =>
     invoke<FileStatus[]>("file_statuses", { fileConvs }),
+  groupAttachmentReceipts: (
+    owner: string,
+    fileConv: string,
+    manifest: string,
+    cursor: string | null,
+  ) =>
+    invoke<import("../types").GroupAttachmentReceiptPage>(
+      "group_attachment_receipts",
+      { owner, fileConv, manifest, cursor },
+    ),
   mediaMigrationWarning: () => invoke<boolean>("media_migration_warning"),
   attachmentReceivePolicy: (account?: string) =>
     invoke<import("../types").AttachmentReceivePolicy>(

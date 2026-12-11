@@ -236,7 +236,7 @@ impl EventRepository {
             // SQLite length(BLOB) reads the stored length, not the content.
             // A malformed small indexed length must not bypass the byte check
             // and cause a much larger selected BLOB to be materialized.
-            if size(row, 12)? != header.stored_bytes {
+            if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }
             if !builder.accepts(cost)? {

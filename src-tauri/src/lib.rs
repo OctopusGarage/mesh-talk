@@ -527,6 +527,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_file_channel,
                 crate::chat_commands::save_file,
                 crate::chat_commands::file_statuses,
+                crate::chat_commands::group_attachment_receipts,
                 crate::chat_commands::media_migration_warning,
                 crate::chat_commands::attachment_receive_policy,
                 crate::chat_commands::set_attachment_global_auto,

@@ -222,7 +222,16 @@ impl GroupRelayFixture {
         &self,
         expires_at_ms: Option<u64>,
     ) -> (EventId, ConversationId, Vec<u8>) {
-        let payload = vec![0x9d; crate::file::CHUNK_SIZE * 2 + 73];
+        self.enqueue_offer_with_size(expires_at_ms, crate::file::CHUNK_SIZE * 2 + 73)
+            .await
+    }
+
+    async fn enqueue_offer_with_size(
+        &self,
+        expires_at_ms: Option<u64>,
+        size: usize,
+    ) -> (EventId, ConversationId, Vec<u8>) {
+        let payload = vec![0x9d; size];
         let source = self.directory.path().join("ordinary-document.bin");
         std::fs::write(&source, &payload).unwrap();
         let (manifest, file) = self
@@ -387,6 +396,307 @@ async fn ordinary_group_file_crosses_federation_after_consent_and_client_restart
     })
     .await
     .expect("group file federation must make bounded progress");
+}
+
+#[tokio::test]
+async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let mut f = GroupRelayFixture::new().await;
+        let payload = vec![0xAB; 256 * 1024];
+        let source = f.directory.path().join("plain-channel.bin");
+        std::fs::write(&source, &payload).unwrap();
+        let (offer, file) =
+            f.a.enqueue_plain_file_channel_progress_expiring_if(
+                f.group,
+                &source,
+                crate::file::FileKind::File,
+                |_| {},
+                None,
+                |accept| accept(),
+            )
+            .await
+            .unwrap();
+        f.a.flush_channel_file_record(f.group, file, offer).await;
+        f.federate().await;
+        f.b.drain_from_post_office().await;
+        settle_group_files(&f.b, f.group).await;
+        assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
+        assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
+        f.b.decide_attachment(file, true).unwrap();
+        f.return_controls().await;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let current = Announce::new_with_account(
+            &f.a.identity,
+            &f.a.account,
+            "Plain source",
+            listener.local_addr().unwrap().port(),
+        );
+        f.b.roster
+            .lock()
+            .unwrap()
+            .update(&current, "127.0.0.1".parse().unwrap(), &f.b.user_id());
+        f.tasks
+            .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
+        while !f.b.file_ready_to_save(file).unwrap() {
+            f.b.pull_pending_files_direct().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let staged = f.directory.path().join("plain-channel-export.bin");
+        f.b.save_file(file, &staged).unwrap();
+        assert_eq!(std::fs::read(staged).unwrap(), payload);
+    })
+    .await
+    .expect("a group member with the exact signed offer can pull the native file");
+}
+
+#[tokio::test]
+async fn group_attachments_in_both_modes_complete_without_a_post_office() {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        let mut f = GroupRelayFixture::new().await;
+        // Remove the optional service and every published route to it before
+        // the cards or file bytes exist. Only the participant TCP servers run.
+        for task in f.tasks.iter().skip(1) {
+            task.abort();
+        }
+        let a_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let a_addr = a_listener.local_addr().unwrap();
+        let b_addr = b_listener.local_addr().unwrap();
+        let a_proof =
+            Announce::new_with_account(&f.a.identity, &f.a.account, "Alice", a_addr.port());
+        let b_proof = Announce::new_with_account(&f.b.identity, &f.b.account, "Bob", b_addr.port());
+        for (node, peer, address) in [(&f.a, &b_proof, b_addr), (&f.b, &a_proof, a_addr)] {
+            let mut roster = node.roster.lock().unwrap();
+            roster.forget(&f.p.public());
+            roster.forget(&f.q.public());
+            roster.update(peer, address.ip(), &node.user_id());
+            assert!(node.post_office_candidates(&roster).is_empty());
+        }
+        f.tasks
+            .push(tokio::spawn(f.a.clone().run_accept_loop(a_listener)));
+        f.tasks
+            .push(tokio::spawn(f.b.clone().run_accept_loop(b_listener)));
+        for plain in [false, true] {
+            let payload = vec![if plain { 0xae } else { 0x37 }; 70 * crate::file::CHUNK_SIZE];
+            let input = f.directory.path().join(if plain {
+                "lan-plain.bin"
+            } else {
+                "lan-encrypted.bin"
+            });
+            std::fs::write(&input, &payload).unwrap();
+            let kind = crate::file::FileKind::File;
+            let (offer, file) = if plain {
+                f.a.enqueue_plain_file_channel_progress_expiring_if(
+                    f.group,
+                    &input,
+                    kind,
+                    |_| {},
+                    None,
+                    |accept| accept(),
+                )
+                .await
+                .unwrap()
+            } else {
+                f.a.enqueue_file_channel_progress_expiring_if(
+                    f.group,
+                    &input,
+                    kind,
+                    |_| {},
+                    None,
+                    |accept| accept(),
+                )
+                .await
+                .unwrap()
+            };
+            f.a.flush_channel_file_record(f.group, file, offer).await;
+            settle_group_files(&f.b, f.group).await;
+            assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
+            assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
+            if plain {
+                f.b.decide_attachment(file, false).unwrap();
+                let declined =
+                    f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                        .await
+                        .unwrap();
+                assert_eq!(declined.entries.len(), 1);
+                assert_eq!(
+                    declined.entries[0].decision,
+                    super::ReceiveDecision::Declined
+                );
+                assert!(declined.entries[0].progress.is_none());
+                f.a.roster.lock().unwrap().forget(&b_proof.public());
+                let unavailable =
+                    f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                        .await
+                        .unwrap();
+                assert_eq!(unavailable.entries.len(), 1);
+                assert_eq!(
+                    unavailable.entries[0].decision,
+                    super::ReceiveDecision::Declined
+                );
+                f.a.roster
+                    .lock()
+                    .unwrap()
+                    .update(&b_proof, b_addr.ip(), &f.a.user_id());
+            }
+            f.b.decide_attachment(file, true).unwrap();
+            let accepted =
+                f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                    .await
+                    .unwrap();
+            assert_eq!(accepted.entries.len(), 1);
+            assert_eq!(accepted.entries[0].device_id, f.b.user_id());
+            assert_eq!(
+                accepted.entries[0].decision,
+                super::ReceiveDecision::Accepted
+            );
+            assert!(!accepted.entries[0].completed);
+            let live = accepted.entries[0].progress.unwrap();
+            assert_eq!((live.done, live.total), (0, 70));
+            let unrelated = f.p.public();
+            assert!(
+                f.b.direct_group_file_progress(file, offer, &unrelated)
+                    .unwrap()
+                    .is_none()
+            );
+
+            for _ in 0..12 {
+                f.b.pull_pending_files_direct().await;
+                if f.b.file_ready_to_save(file).unwrap() {
+                    break;
+                }
+            }
+            let denied = input.with_extension("denied");
+            f.b.decide_attachment(file, false).unwrap();
+            let rejected = f.b.save_manual_export_if(
+                "bob",
+                super::ManualExportSource::Attachment(file),
+                super::ManualExportDestination::SelectedFile(&denied),
+                |_| {},
+                |publish| publish(),
+            );
+            assert!(matches!(rejected, Err(super::NodeError::Authorization(_))));
+            assert!(!denied.exists());
+            f.b.decide_attachment(file, true).unwrap();
+            let mut consent_withdrawn = false;
+            let rejected = f.b.save_manual_export_if(
+                "bob",
+                super::ManualExportSource::Attachment(file),
+                super::ManualExportDestination::SelectedFile(&denied),
+                |_| {
+                    if !consent_withdrawn {
+                        f.b.decide_attachment(file, false).unwrap();
+                        consent_withdrawn = true;
+                    }
+                },
+                |publish| publish(),
+            );
+            assert!(consent_withdrawn);
+            assert!(matches!(rejected, Err(super::NodeError::Authorization(_))));
+            assert!(!denied.exists());
+            f.b.decide_attachment(file, true).unwrap();
+            let output = input.with_extension("saved");
+            f.b.save_file(file, &output).unwrap();
+            assert_eq!(std::fs::read(output).unwrap(), payload);
+            let complete =
+                f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                    .await
+                    .unwrap();
+            assert_eq!(complete.entries.len(), 1);
+            assert_eq!(complete.entries[0].device_id, f.b.user_id());
+            assert!(
+                complete.entries[0].completed,
+                "missing verified completion for plain={plain}"
+            );
+        }
+    })
+    .await
+    .expect("ordinary group attachments must transfer over LAN without relay custody");
+}
+
+#[tokio::test]
+async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm_access() {
+    use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
+    use crate::storage::profile::ProfileStorageLease;
+    use crate::transport::SecureChannel;
+
+    tokio::time::timeout(Duration::from_secs(45), async {
+        let mut fixture = GroupRelayFixture::new().await;
+        let profile = fixture.directory.path().join("indexed-native-relay");
+        std::fs::create_dir(&profile).unwrap();
+        let relay = Arc::new(DeviceIdentity::generate());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(&profile).unwrap(),
+            &profile.join("events.log"),
+            "pw",
+            duplicate(&relay),
+        ).unwrap();
+        let endpoint = Arc::new(IndexedRelayEndpoint::new(office, None, None));
+        let proof = Announce::new_post_office(&relay, "Native file relay", address.port());
+        let relay_id = relay.public().user_id();
+        for member in [&fixture.a, &fixture.b] {
+            member.roster.lock().unwrap().update(&proof, address.ip(), &member.user_id());
+            member.set_bridge_hub_id(Some(&relay_id)).unwrap();
+        }
+        fixture.tasks.push(tokio::spawn(async move {
+            let mut sessions = tokio::task::JoinSet::new();
+            loop {
+                tokio::select! {
+                    connection = listener.accept() => {
+                        let (socket, _) = connection.unwrap();
+                        let relay = relay.clone();
+                        let endpoint = endpoint.clone();
+                        sessions.spawn(async move {
+                            if let Ok(channel) = SecureChannel::accept(socket, &relay).await {
+                                let _ = endpoint.serve_tcp_connection_checked(channel, &relay).await;
+                            }
+                        });
+                    }
+                    _ = sessions.join_next(), if !sessions.is_empty() => {}
+                }
+            }
+        }));
+        let payload = vec![0xAB; 512 * 1024 + 17];
+        let source = fixture.directory.path().join("group-offline.bin");
+        std::fs::write(&source, &payload).unwrap();
+        let (offer, file) = fixture.a.enqueue_plain_file_channel_progress_expiring_if(
+            fixture.group, &source, crate::file::FileKind::File, |_| {}, None, |commit| commit(),
+        ).await.unwrap();
+        fixture.a.await_channel_metadata(fixture.group).await.unwrap();
+        fixture.a.flush_channel_file_record(fixture.group, file, offer).await;
+        let body = format!(".raw-{}.bin", hex::encode(file.as_bytes()));
+        loop {
+            fixture.a.pull_pending_files().await;
+            let retained = std::fs::read_dir(&profile).unwrap().flatten()
+                .find(|entry| entry.path().extension().is_some_and(|part| part == "plain-custody"))
+                .into_iter().flat_map(|entry| std::fs::read_dir(entry.path()).into_iter().flatten().flatten())
+                .map(|entry| entry.path().join(&body)).find(|path| path.is_file());
+            if let Some(retained) = retained {
+                assert_eq!(std::fs::read(retained).unwrap(), payload);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        // The sender never opens a direct listener. Its post-office job is
+        // done before the recipient reconciles the group history and approves.
+        while fixture.b.file_progress(file).unwrap().is_none() {
+            fixture.b.drain_from_post_office().await;
+            settle_group_files(&fixture.b, fixture.group).await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(fixture.b.file_progress(file).unwrap().unwrap().done, 0);
+        fixture.b.decide_attachment(file, true).unwrap();
+        while !fixture.b.file_ready_to_save(file).unwrap() {
+            fixture.b.pull_pending_files_direct().await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        let target = fixture.directory.path().join("group-offline-export.bin");
+        fixture.b.save_file(file, &target).unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), payload);
+    }).await.expect("eligible group members can recover a plain attachment from its post office");
 }
 
 #[tokio::test]
@@ -729,11 +1039,111 @@ async fn invisible_group_permission_cannot_republish_revoked_private_file_consen
 
 #[tokio::test]
 async fn offline_group_file_is_deposited_before_consent_and_received_after_sender_stops() {
-    tokio::time::timeout(Duration::from_secs(20), async {
+    verify_offline_encrypted_group_file(crate::file::CHUNK_SIZE * 2 + 73, Duration::from_secs(20))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "transfers a production-sized encrypted attachment through two relays"]
+async fn large_encrypted_group_file_recovers_from_short_custody_after_sender_stops() {
+    verify_offline_encrypted_group_file(
+        crate::postoffice::LARGE_ATTACHMENT_BYTES as usize + 1,
+        Duration::from_secs(600),
+    )
+    .await;
+}
+
+async fn verify_offline_encrypted_group_file(size: usize, watchdog: Duration) {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::postoffice::{
+        IndexedPostOffice,
+        federation::{IndexedRelayEndpoint, IndexedRelayTrust},
+        opaque::RelayMailbox,
+    };
+    use crate::storage::profile::ProfileStorageLease;
+    let phase = std::cell::Cell::new("prepare the encrypted offer");
+    let received = std::cell::Cell::new(None);
+    let started = std::time::Instant::now();
+    let next_phase = |next| {
+        if size as u64 > crate::postoffice::LARGE_ATTACHMENT_BYTES {
+            eprintln!("elapsed {:?}: {}", started.elapsed(), phase.get());
+        }
+        phase.set(next);
+    };
+    tokio::time::timeout(watchdog, Box::pin(async {
         let mut f = GroupRelayFixture::new().await;
+        let indexed = if size as u64 > crate::postoffice::LARGE_ATTACHMENT_BYTES {
+            let p = DeviceIdentity::generate();
+            let q = DeviceIdentity::generate();
+            let mut relays = Vec::new();
+            for (name, identity, peer, member) in [
+                ("indexed-p", &p, &q, &f.a),
+                ("indexed-q", &q, &p, &f.b),
+            ] {
+                let root = f.directory.path().join(name);
+                std::fs::create_dir(&root).unwrap();
+                let office = IndexedPostOffice::open_with_lease(
+                    ProfileStorageLease::acquire(&root).unwrap(),
+                    &root.join("relay.log"),
+                    "pw",
+                    duplicate(identity),
+                ).unwrap();
+                let endpoint = IndexedRelayEndpoint::new(
+                    office.clone(),
+                    None,
+                    Some(IndexedRelayTrust::Pinned(Arc::new(HashSet::from([peer.user_id()])))),
+                );
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let proof = Announce::new_post_office(identity, name, addr.port());
+                member.roster.lock().unwrap().update(&proof, addr.ip(), &member.user_id());
+                member.set_bridge_hub_id(Some(&proof.user_id)).unwrap();
+                let observation = Arc::downgrade(member);
+                let announcer = duplicate(identity);
+                f.tasks.push(tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(3)).await;
+                        let Some(member) = observation.upgrade() else { break; };
+                        let fresh = Announce::new_post_office(&announcer, name, addr.port());
+                        member.roster.lock().unwrap().update(&fresh, addr.ip(), &member.user_id());
+                    }
+                }));
+                let server = endpoint.clone();
+                let signer = Arc::new(duplicate(identity));
+                f.tasks.push(tokio::spawn(async move {
+                    let mut sessions = tokio::task::JoinSet::new();
+                    loop {
+                        tokio::select! {
+                            accepted = listener.accept() => {
+                                let (stream, _) = accepted.unwrap();
+                                let signer = signer.clone();
+                                let server = server.clone();
+                                sessions.spawn(async move {
+                                    if let Ok(channel) = super::transport::secure_accept(stream, &signer).await {
+                                        let _ = server.serve_tcp_connection_checked(channel, &signer).await;
+                                    }
+                                });
+                            }
+                            _ = sessions.join_next(), if !sessions.is_empty() => {}
+                        }
+                    }
+                }));
+                let worker = office.clone();
+                f.tasks.push(tokio::spawn(async move {
+                    let (_stop, mode) = tokio::sync::watch::channel(false);
+                    worker.run_maintenance(mode).await.unwrap();
+                }));
+                relays.push((office, endpoint, addr));
+            }
+            let (qoffice, _, qaddr) = relays.pop().unwrap();
+            let (poffice, pendpoint, _) = relays.pop().unwrap();
+            Some((p, q, poffice, qoffice, pendpoint, qaddr))
+        } else {
+            None
+        };
         // The recipient has not polled its mailbox, observed the card, or
         // issued a receive decision while the sender uploads encrypted custody.
-        let (manifest, file, payload) = f.enqueue_offer_expiring(None).await;
+        let (manifest, file, payload) = f.enqueue_offer_with_size(None, size).await;
         assert!(f.b.file_progress(file).unwrap().is_none());
         assert!(f.b.log.lock().unwrap().events(&file).unwrap().is_empty());
         let last_chunk = f
@@ -746,24 +1156,48 @@ async fn offline_group_file_is_deposited_before_consent_and_received_after_sende
             .last()
             .unwrap()
             .clone();
-        let outer = crate::postoffice::opaque::RelayMailbox::federated(
-            &f.a.identity,
-            &f.b.identity.public(),
-        )
-        .unwrap()
-        .wrap(&last_chunk)
-        .unwrap()
-        .id;
-        for _ in 0..8 {
+        let expiry = f.a.short_attachment_deadline(file, manifest).unwrap();
+        let sender_status = f.a.attachment_card_status(file).unwrap().unwrap();
+        assert_eq!(sender_status.transfer_mode, crate::file::TransferMode::Encrypted);
+        assert_eq!(sender_status.short_custody_deadline_ms, expiry.map(|value| value * 1000));
+        assert!(!sender_status.short_custody_elapsed);
+        assert!(!sender_status.custody_confirmed);
+        let ordinary = RelayMailbox::federated(&f.a.identity, &f.b.identity.public()).unwrap();
+        let ordinary_outer = ordinary.wrap(&last_chunk).unwrap().id;
+        let wrapper = if indexed.is_some() {
+            RelayMailbox::short_attachment(
+                &f.a.identity,
+                &f.b.identity.public(),
+                None,
+                file,
+                expiry.expect("large file needs a short custody scope"),
+            )
+            .unwrap()
+            .wrap(&last_chunk)
+            .unwrap()
+        } else {
+            assert_eq!(expiry, None);
+            ordinary.wrap(&last_chunk).unwrap()
+        };
+        let outer = wrapper.id;
+        let has = |sender: bool| {
+            if let Some((_, _, p, q, _, _)) = &indexed {
+                let office = if sender { p } else { q };
+                office.durable_have(&wrapper.conversation_id, &outer).unwrap()
+            } else if sender {
+                f.ps.lock().unwrap().has(&outer)
+            } else {
+                f.qs.lock().unwrap().has(&outer)
+            }
+        };
+        next_phase("deposit the encrypted body");
+        loop {
             f.a.pull_pending_files().await;
-            if f.ps.lock().unwrap().has(&outer) {
+            if has(true) && f.a.attachment_card_status(file).unwrap().unwrap().custody_confirmed {
                 break;
             }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        assert!(
-            f.ps.lock().unwrap().has(&outer),
-            "the exact encrypted final chunk must reach the sender's post office before the recipient is online or approves"
-        );
         assert!(
             f.a.file_consent
                 .lock()
@@ -772,15 +1206,31 @@ async fn offline_group_file_is_deposited_before_consent_and_received_after_sende
                 .is_none(),
             "offline ciphertext custody cannot depend on a recipient control"
         );
-        assert!(!f.ps.lock().unwrap().has(&last_chunk.id));
+        if let Some((_, _, office, _, _, _)) = &indexed {
+            assert!(!office.durable_have(&ordinary.id(), &ordinary_outer).unwrap());
+        } else {
+            assert!(!f.ps.lock().unwrap().has(&last_chunk.id));
+        }
         // There is no sender accept loop in this fixture. Drop its only Node
         // owner as well, so subsequent progress can only come from the relays.
         let stopped_sender = std::mem::replace(&mut f.a, f.b.clone());
         drop(stopped_sender);
-        f.federate().await;
-        assert!(f.qs.lock().unwrap().has(&outer));
-        f.b.drain_from_post_office().await;
-        settle_group_files(&f.b, f.group).await;
+        next_phase("replicate to the recipient's post office");
+        if let Some((p, q, _, _, endpoint, addr)) = &indexed {
+            while !has(false) {
+                let _ = endpoint.sync_with_relay_checked(*addr, p, &q.public()).await;
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        } else {
+            f.federate().await;
+        }
+        assert!(has(false));
+        next_phase("receive the file card");
+        while f.b.file_progress(file).unwrap().is_none() {
+            f.b.drain_from_post_office().await;
+            settle_group_files(&f.b, f.group).await;
+            tokio::task::yield_now().await;
+        }
         let offer = f
             .offers
             .try_recv()
@@ -792,26 +1242,66 @@ async fn offline_group_file_is_deposited_before_consent_and_received_after_sende
             0,
             "encrypted post-office custody must not bypass the recipient's local receive decision"
         );
-        assert!(f.b.read_file(file).is_err());
-        f.b.decide_attachment(file, true).unwrap();
-        for _ in 0..8 {
-            f.b.drain_from_post_office().await;
-            settle_group_files(&f.b, f.group).await;
-            if f.b.file_ready_to_save(file).unwrap() {
-                break;
-            }
-        }
-        assert_eq!(
-            f.b.read_file(file)
-                .expect("a later approval must recover retained ciphertext without waking the sender"),
-            payload
-        );
         let saved = f.directory.path().join("received-after-sender-stopped.bin");
-        f.b.save_file(file, &saved).unwrap();
+        assert!(f.b.save_file(file, &saved).is_err());
+        assert!(!saved.exists());
+        f.b.decide_attachment(file, true).unwrap();
+        next_phase("receive and verify the body after consent");
+        while !f.b.file_ready_to_save(file).unwrap() {
+            received.set(f.b.file_progress(file).unwrap().map(|p| (p.done, p.total)));
+            if expiry.is_some() {
+                f.b.pull_pending_files().await;
+            } else {
+                f.b.drain_from_post_office().await;
+            }
+            settle_group_files(&f.b, f.group).await;
+            tokio::task::yield_now().await;
+        }
+        next_phase("export the recovered file to disk");
+        f.b.save_file(file, &saved)
+            .expect("a later approval must recover retained ciphertext without waking the sender");
         assert_eq!(std::fs::read(saved).unwrap(), payload);
+    }))
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "offline group file watchdog expired while trying to {}; durable chunks: {:?}",
+            phase.get(),
+            received.get(),
+        )
+    });
+}
+
+#[tokio::test]
+async fn group_file_settles_while_another_relay_is_stalled() {
+    let f = GroupRelayFixture::new().await;
+    let (manifest, file, _) = f.enqueue_offer_expiring(None).await;
+    let blackhole = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = blackhole.local_addr().unwrap();
+    let stalled = DeviceIdentity::generate();
+    let proof = Announce::new_post_office(&stalled, "Unresponsive relay", address.port());
+    f.a.roster
+        .lock()
+        .unwrap()
+        .update(&proof, address.ip(), &f.a.user_id());
+    f.a.set_bridge_hub_id(Some(&f.p.user_id())).unwrap();
+    let settled = || {
+        f.a.files
+            .lock()
+            .unwrap()
+            .attachment_custody_settled(file, manifest, &f.bp.public(), None)
+            .unwrap()
+    };
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while !settled() {
+            f.a.retry_group_file_delivery().await;
+            tokio::task::yield_now().await;
+        }
     })
     .await
-    .expect("offline group file custody and later receipt must make bounded progress");
+    .expect("the successful relay owns custody before another relay times out");
+    assert!(settled());
+    drop(blackhole);
 }
 
 #[tokio::test]
@@ -959,7 +1449,7 @@ async fn managed_plaintext_without_retained_ciphertext_cannot_authorize_group_cu
             !f.a.files
                 .lock()
                 .unwrap()
-                .group_custody_settled(file, manifest, &f.bp.public(), None)
+                .attachment_custody_settled(file, manifest, &f.bp.public(), None)
                 .unwrap(),
             "local export must never certify remote custody"
         );

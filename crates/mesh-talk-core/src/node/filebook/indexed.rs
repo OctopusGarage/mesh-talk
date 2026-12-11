@@ -231,6 +231,29 @@ impl IndexedFileBook {
             Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM file_book_offers WHERE account=?1 AND file=?2 AND author=?3)",params![self.account.as_slice(),file.as_bytes().as_slice(),author.ed25519_pub().as_slice()],|r|r.get(0))?)
         })
     }
+    pub(crate) fn authored_offer_parent(
+        &self,
+        file: ConversationId,
+        event: EventId,
+        author: &[u8; 32],
+    ) -> Result<Option<ConversationId>, LogError> {
+        self.profile.database().read(|c| {
+            self.check(c)?;
+            let mut statement = c.prepare_cached(
+                "SELECT parent FROM file_book_offers
+                 WHERE account=?1 AND file=?2 AND author=?3 AND event=?4 LIMIT 1",
+            )?;
+            let mut rows = statement.query(params![
+                self.account.as_slice(),
+                file.as_bytes().as_slice(),
+                author.as_slice(),
+                event.as_bytes().as_slice(),
+            ])?;
+            rows.next()?
+                .map(|row| Ok(ConversationId::new(blob(row, 0)?)))
+                .transpose()
+        })
+    }
     pub(crate) fn has_manifest_event(
         &self,
         file: ConversationId,
@@ -769,27 +792,27 @@ mod tests {
         let demand = Some(EventId::new([81; 32]));
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         assert!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, None)
+                .settle_attachment_custody(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &recipient, demand)
+                .attachment_custody_settled(file, entry.event_id, &recipient, demand)
                 .unwrap()
         );
         assert!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, demand)
+                .settle_attachment_custody(file, entry.event_id, &recipient, demand)
                 .unwrap()
         );
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         let database = f.book.profile.database();
@@ -798,12 +821,12 @@ mod tests {
         for _ in 0..16 {
             assert!(
                 f.book
-                    .group_custody_settled(file, entry.event_id, &recipient, demand)
+                    .attachment_custody_settled(file, entry.event_id, &recipient, demand)
                     .unwrap()
             );
             assert!(
                 f.book
-                    .settle_group_custody(file, entry.event_id, &recipient, demand)
+                    .settle_attachment_custody(file, entry.event_id, &recipient, demand)
                     .unwrap()
             );
         }
@@ -820,7 +843,7 @@ mod tests {
         drop(records);
         let (book, _) = Fixture::open(root.path(), &device, &account);
         assert!(
-            book.group_custody_settled(file, entry.event_id, &recipient, demand)
+            book.attachment_custody_settled(file, entry.event_id, &recipient, demand)
                 .unwrap()
         );
     }
@@ -838,26 +861,26 @@ mod tests {
         let recipient = DeviceIdentity::generate().public();
         assert!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, None)
+                .settle_attachment_custody(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         let mut other = recipient.clone();
         other.x25519_pub[0] ^= 1;
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &other, None)
+                .attachment_custody_settled(file, entry.event_id, &other, None)
                 .unwrap()
         );
         other = recipient.clone();
         other.ed25519_pub[0] ^= 1;
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &other, None)
+                .attachment_custody_settled(file, entry.event_id, &other, None)
                 .unwrap()
         );
         assert!(
             !f.book
-                .group_custody_settled(
+                .attachment_custody_settled(
                     ConversationId::new([90; 32]),
                     entry.event_id,
                     &recipient,
@@ -867,7 +890,7 @@ mod tests {
         );
         assert!(
             !f.book
-                .group_custody_settled(file, EventId::new([91; 32]), &recipient, None)
+                .attachment_custody_settled(file, EventId::new([91; 32]), &recipient, None)
                 .unwrap()
         );
         f.book
@@ -883,12 +906,12 @@ mod tests {
             .unwrap();
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         assert!(
             !f.book
-                .settle_group_custody(file, entry.event_id, &recipient, None)
+                .settle_attachment_custody(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         assert_eq!(
@@ -922,12 +945,12 @@ mod tests {
         }).unwrap();
         assert!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, None)
+                .settle_attachment_custody(file, entry.event_id, &recipient, None)
                 .is_err()
         );
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         f.book
@@ -940,7 +963,7 @@ mod tests {
             .unwrap();
         assert!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, None)
+                .settle_attachment_custody(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         let demand = Some(EventId::new([99; 32]));
@@ -950,17 +973,17 @@ mod tests {
         }).unwrap();
         assert!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, demand)
+                .settle_attachment_custody(file, entry.event_id, &recipient, demand)
                 .is_err()
         );
         assert!(
             f.book
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         assert!(
             !f.book
-                .group_custody_settled(file, entry.event_id, &recipient, demand)
+                .attachment_custody_settled(file, entry.event_id, &recipient, demand)
                 .unwrap()
         );
         f.book
@@ -973,7 +996,7 @@ mod tests {
             .unwrap();
         assert!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, demand)
+                .settle_attachment_custody(file, entry.event_id, &recipient, demand)
                 .unwrap()
         );
     }
@@ -991,7 +1014,7 @@ mod tests {
         let file = manifest.file_conv();
         let recipient = DeviceIdentity::generate().public();
         f.book
-            .settle_group_custody(file, entry.event_id, &recipient, None)
+            .settle_attachment_custody(file, entry.event_id, &recipient, None)
             .unwrap();
         let next = Account::generate();
         participant::prepare_adoption(
@@ -1003,23 +1026,23 @@ mod tests {
         participant::finish_adoption(f.book.profile.database(), &next.public()).unwrap();
         assert!(matches!(
             f.book
-                .group_custody_settled(file, entry.event_id, &recipient, None),
+                .attachment_custody_settled(file, entry.event_id, &recipient, None),
             Err(LogError::StaleCursor)
         ));
         assert!(matches!(
             f.book
-                .settle_group_custody(file, entry.event_id, &recipient, None),
+                .settle_attachment_custody(file, entry.event_id, &recipient, None),
             Err(LogError::StaleCursor)
         ));
         let other = IndexedFileBook::open(f.book.profile.clone()).unwrap();
         assert!(
             !other
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         assert!(
             !other
-                .settle_group_custody(file, entry.event_id, &recipient, None)
+                .settle_attachment_custody(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         participant::prepare_adoption(
@@ -1031,13 +1054,13 @@ mod tests {
         participant::finish_adoption(f.book.profile.database(), &f.account.public()).unwrap();
         assert!(matches!(
             f.book
-                .group_custody_settled(file, entry.event_id, &recipient, None),
+                .attachment_custody_settled(file, entry.event_id, &recipient, None),
             Err(LogError::StaleCursor)
         ));
         let resumed = IndexedFileBook::open(f.book.profile.clone()).unwrap();
         assert!(
             resumed
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
         f.book
@@ -1049,17 +1072,17 @@ mod tests {
             })
             .unwrap();
         assert!(matches!(
-            resumed.group_custody_settled(file, entry.event_id, &recipient, None),
+            resumed.attachment_custody_settled(file, entry.event_id, &recipient, None),
             Err(LogError::Database(_))
         ));
         assert!(matches!(
-            resumed.settle_group_custody(file, entry.event_id, &recipient, None),
+            resumed.settle_attachment_custody(file, entry.event_id, &recipient, None),
             Err(LogError::Database(_))
         ));
         let upgraded = IndexedFileBook::open(f.book.profile.clone()).unwrap();
         assert!(
             !upgraded
-                .group_custody_settled(file, entry.event_id, &recipient, None)
+                .attachment_custody_settled(file, entry.event_id, &recipient, None)
                 .unwrap()
         );
     }
@@ -2025,6 +2048,79 @@ mod tests {
         assert_eq!(second.len(), 8);
         assert_eq!(second[0].file, ConversationId::new([9; 32]));
         assert_eq!(f.records.body_reads(), 0);
+    }
+
+    #[test]
+    fn download_priority_snapshot_includes_new_requests_without_rotating_tickets() {
+        let f = Fixture::new();
+        let (row, event, manifest) = f.fixture(1);
+        f.book
+            .profile
+            .database()
+            .transaction(|c| Fixture::install(c, &row, &event))
+            .unwrap();
+        let before = f.book.claim_downloads().unwrap()[0];
+        let frontier = f.book.download_ticket_frontier().unwrap();
+        assert!(
+            f.book
+                .download_ticket_page(frontier, frontier)
+                .unwrap()
+                .0
+                .is_empty()
+        );
+        f.book.request_download(manifest.file_conv()).unwrap();
+        let end = f.book.download_ticket_frontier().unwrap();
+        let changes = f.book.profile.database().successful_write_commits();
+        let (requested, next) = f.book.download_ticket_page(frontier, end).unwrap();
+        assert_eq!(next, end);
+        assert_eq!(requested.len(), 1);
+        assert_eq!(requested[0].file, before.file);
+        assert!(requested[0].revision > before.revision);
+        assert_eq!(
+            f.book.profile.database().successful_write_commits(),
+            changes
+        );
+        f.book.finish_download(before).unwrap();
+        assert_eq!(
+            f.book.download_ticket_page(frontier, end).unwrap().0.len(),
+            1
+        );
+    }
+
+    #[test]
+    fn download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst() {
+        let f = Fixture::new();
+        let start = f.book.download_ticket_frontier().unwrap();
+        let install = |n| {
+            let (row, event, manifest) = f.fixture(n);
+            f.book
+                .profile
+                .database()
+                .transaction(|c| Fixture::install(c, &row, &event))
+                .unwrap();
+            manifest.file_conv()
+        };
+        let observed: Vec<_> = (1..=9).map(install).collect();
+        let end = f.book.download_ticket_frontier().unwrap();
+        let next_file = install(10);
+
+        let (first, continuation) = f.book.download_ticket_page(start, end).unwrap();
+        let (second, completed) = f.book.download_ticket_page(continuation, end).unwrap();
+        assert_eq!(first.len(), 8);
+        assert_eq!(completed, end);
+        assert_eq!(
+            first
+                .into_iter()
+                .chain(second)
+                .map(|job| job.file)
+                .collect::<Vec<_>>(),
+            observed
+        );
+
+        let next_end = f.book.download_ticket_frontier().unwrap();
+        let (next, completed) = f.book.download_ticket_page(completed, next_end).unwrap();
+        assert_eq!(next[0].file, next_file);
+        assert_eq!(completed, next_end);
     }
 
     #[test]

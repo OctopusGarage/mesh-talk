@@ -24,6 +24,26 @@ availability separately. Recovery must preserve external edits and the ordering
 of subsequent user actions. The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
 owns the relevant native regressions.
 
+An export owns its staging object only after an exclusive reservation. Test
+with an unrelated file at the old predictable staging path and with an existing
+destination. Verify that failure removes only the operation's own temporary.
+The attachment export owner exercises both plaintext and encrypted inputs in
+the `plain_tcp_and_encrypted_16mib_loopback` regression.
+
+A separately stored attachment extent must reach disk before its durable
+database reference. Test rollback tails, duplicate delivery, altered
+ciphertext, process restart and last-reference deletion. Test peak database
+and WAL sizes during cleanup of old inline records as well as new external
+payloads. The [attachment performance contract](performance-requirements.md#outgoing-file-preparation)
+owns these checks.
+
+A coarse retention sweep must preserve an earlier explicit revocation.
+The plaintext custody owner makes a signed withdrawal immediately eligible for
+existing maintenance, preserves active native handle ownership, and retains the
+authority tombstone against re-admission. The
+`plain_tcp_post_office_survives_sender_shutdown_and_relay_restart` loopback
+checks physical reclamation after restart and preserves an unrelated attachment.
+
 ## Validate the data that authorizes a durable cursor
 
 A native receipt checkpoint accepts the complete bounded ledger before publishing
@@ -196,6 +216,15 @@ guards and revalidate before atomic publication. Keep critical sections small
 without splitting a transaction or permitting stale side effects. Replacing a
 mutex with an async mutex alone does not repair ownership or lock order.
 
+For file-keyed publication and cleanup, retain the exact file claim across
+filesystem work and release the shared claim-map lock before stat, rename,
+sync or unlink. Revalidate the claim before reporting readiness. Recall
+invalidates a pending publication and keeps the file reserved until cleanup
+finishes. The [direct receive regressions](../crates/mesh-talk-core/src/node/raw_receive_store.rs)
+hold publication and both recall cleanup paths while checking unrelated
+admission and progress. They also let recall finish during a cache read and
+require the earlier observation to be discarded.
+
 Evaluate authoritative cheap decisions before expensive fallback work. An exact
 accepted identity binding or direct current policy grant must not first scan
 unrelated history to establish an alternative grant. If policy can change,
@@ -336,6 +365,16 @@ Their held-read regression checks that both a transient app lock and same-owner
 replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
+
+A native range operation can consult an implicit handle cursor even when it
+accepts an explicit offset. Reserve the cursor across submission and actual
+completion when the API can do this, and set the native position before each
+request. A cancelled overlapped operation still owns its handles and request
+storage until the operating system acknowledges cancellation. The Windows
+[direct attachment loopback](../crates/mesh-talk-core/tests/raw_file_transfer.rs)
+sends from a snapshot whose writer left the cursor at EOF, verifies transfer
+from offset zero, corrupts a later batch and then checks resumed offsets and
+exported bytes.
 
 When retirement joins graceful producers, their startup wait must also observe
 the shutdown signal. A rejected installation can start retirement while its
@@ -510,6 +549,22 @@ When moving a caller onto this shared exchange, revalidate its file consumers.
 The consented-file relay fallback in the same test owner rejects receipt control
 after failed payload custody, keeps the accepted card pending, then verifies the
 real relayed offer, consent, encrypted chunks and final recipient bytes.
+
+When a logical request can settle from the first successful route, do not delay
+its durable checkpoint until other routes finish. The owning task must stop
+losers, release their permits, and recheck the exact captured demand before
+retiring it. A fixed outer deadline must not silently override a progress-aware
+transfer budget. The [group file custody regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
+stalls an alternative relay while a healthy relay confirms the requested data.
+For durable range transfers, let new payload work advance through bounded
+network and checkpoint operations. Bound ordinary and parked control waits
+separately from final verification and receipt delivery. A repeated range or
+replayed checkpoint does not renew the sender's wait. Keep any scheduler slice
+explicit with a durable resume boundary.
+The [PlainTcp protocol tests](../crates/mesh-talk-core/src/node/session/raw_file/parallel.rs)
+exercise delayed verification, range replay and recovery from a failed lane.
+The [sender deadline tests](../crates/mesh-talk-core/src/node/session/raw_file/deadline_tests.rs)
+also cover a large silent source and a receipt that arrives after the scan budget.
 
 Check cancellation cleanup and late completion as well as elapsed time. Async
 timers cannot interrupt a thread blocked in a synchronous mutex, native call or
@@ -908,6 +963,19 @@ in an unreachable checkpoint loses recovery. The account document contention
 regression in [document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
 requires one attempt under repeated blocked wakes and automatic recovery after
 admission is released, with unchanged recovery deadlines and joined fixture work.
+
+A coalesced demand observation can cover more durable entries than one query
+page. Capture its upper bound, process pages in cursor order, and continue
+without another signal until the bound is reached or the owner admits its
+selected work. Verify a burst larger than the page and a later observation.
+Attachment coverage lives in
+[`download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst`](../crates/mesh-talk-core/src/node/filebook/indexed.rs)
+and the [receive scheduler loopbacks](../crates/mesh-talk-core/src/node/serving.rs).
+
+Priority displacement may defer a job within a pass, but its original worker
+must retire before the pass can admit it again. The attachment burst loopback
+holds a second bulk connection open while the displaced job reclaims a free
+slot on its original durable ticket.
 
 Bounded caches must preserve useful unfinished work between turns. Protecting
 only actively borrowed entries lets rotating demand evict every partial owner,
@@ -1354,6 +1422,11 @@ session/deadline validation at its final owner. The repository network validator
 [regressions](../crates/mesh-talk-core/src/eventlog/repository/network/tests.rs)
 count executed scope reads and retain stale-view, corruption and capability-change
 controls; a prepared-statement compilation count does not measure executed reads.
+For warmed SQLCipher authorization queries that seek indexed binary ranges, use
+explicit SQL BLOB casts for the bound values. Verify the
+[relay session compilation regression](../crates/mesh-talk-core/src/postoffice/storage/federation/tests.rs)
+across repeated sessions with different bounds. A cached statement can still
+recompile when SQLite plans a range from the bound values.
 Bind session effects to exact owner/generation rather than a replaceable display
 object. Cosmetic profile refreshes must not restart inactivity timers, republish
 call state or count as user input. The mounted [App regressions](../frontend/src/App.test.ts)
@@ -1502,6 +1575,14 @@ no overlapping mutation and correct late settlement. See
 
 ## R08: Durable state and failure semantics
 
+When a verified export rejects a derived transfer cache, confirm source
+corruption before invalidating it. Hold the same logical owner as receive
+publication, persist the replacement demand before removing the cached bytes,
+and prevent a stale completion from acknowledging that new demand. A failed
+destination write or an existing user export remains separate evidence.
+The [attachment export regression](../crates/mesh-talk-core/src/node/files.rs)
+checks the corrupt-cache recovery and the preserved destination.
+
 ### Choose the storage owner
 
 During design and review, trace one write from the user action to its
@@ -1522,6 +1603,12 @@ change. Credentials and cryptographic keys follow their existing protected
 storage contract. Apply the same classification to a persisted field inside a
 larger store and to bytes referenced by a record, such as an installed pack's
 archive. A durable catalog entry alone cannot restore missing bytes.
+
+Restore each record through the owner that originally committed it. A signed
+proof may reference a log frontier without occupying a sequence in that log.
+Exercise two independent records at the same frontier during a restore;
+the [recovery tests](../crates/mesh-talk-core/src/node/recovery.rs) cover this
+for personal file cards.
 
 Keep one authoritative writer. The native owner validates the scope and full
 record and commits it before the UI reports success. Persist a receipt ledger
@@ -1991,6 +2078,13 @@ initialization; connection close discards plans without discarding source facts.
 [packs tests](../frontend/src/store/packs.test.ts) and real
 [IndexedDB browser scenario](../frontend/e2e/customization-pending-storage.spec.ts)
 checks empty pending reads, old-data migration and failed writes.
+
+For each attachment chunk, query the retained author index when checking who
+owns the stream. If a commit or recovery requires verification of all signed
+bodies, consume one bounded page at a time. Exercise both admission and commit
+on a real multi-gigabyte fixture; a compact manifest alone exercises neither.
+The [file transfer budgets](performance-requirements.md#outgoing-file-preparation)
+cover send, receive and export.
 
 Read-only retry selection must not renumber a queue that already fits one turn.
 Retain authority checks and exact-revision completion; rotate durably only when
@@ -2586,6 +2680,13 @@ behind passing stability assertions. Exercise local optimistic sends, late
 metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
+
+Retained attachment bytes and a committed offer do not establish receive consent.
+Before testing export publication or recovery, record acceptance through the
+normal receive decision path. When a case injects a failure after publication,
+assert the intended failure reason or the published output so an earlier consent
+error cannot satisfy the test. The [indexed file export fixtures](../crates/mesh-talk-core/src/node/files.rs)
+exercise both the pending-consent rejection and the accepted export path.
 
 Raw storage injection in concurrency fixtures must publish through the normal
 owner notification before requiring a peer's unrelated scope to settle. Preserve

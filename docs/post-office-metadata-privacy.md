@@ -120,13 +120,14 @@ through the relay while the original sender is stopped. The relay remains a
 bounded buffer, not the source of truth: its event-count and 512 MiB ciphertext
 budgets evict whole mailboxes, and authors retain their original durable
 events for direct retry.
-The post office also expires each whole mailbox 30 days after its first event
-arrives. It checks expiry on startup, before serving relay sync, and every
-minute while running. This is an additional maximum-age limit; the existing
-event-count and byte budgets can evict a mailbox sooner. Arrival times are
-stored in a password-encrypted `relay.retention` sidecar. Federation carries
-the earliest arrival time to new relay copies, so a transfer does not restart
-the 30-day clock. An inventory entry for a mailbox not yet held locally stays
+The post office expires ordinary whole mailboxes 30 days after their first
+event arrives. The indexed relay checks expiry when serving a request and
+uses the existing maintenance worker for scheduled reclamation. Its
+encrypted profile stores arrival times and a durable expiry cutoff. The
+legacy format stores arrivals in the password-encrypted `relay.retention`
+sidecar. The event-count and byte budgets can evict a mailbox sooner.
+Federation carries the earliest arrival time to new ordinary mailbox copies,
+so a transfer does not restart the 30-day clock. An inventory entry for a mailbox not yet held locally stays
 in bounded, connection-local memory. Its arrival time is persisted only with
 the first validated event; disconnecting or supplying rejected events cannot
 leave durable records for nonexistent mailboxes. This requires one durable
@@ -138,6 +139,20 @@ rewrite it. Existing mailboxes
 without an arrival record start their 30-day clock on the first upgrade startup
 so the upgrade does not discard queued messages immediately. A sender that
 still holds an event may upload it again after expiry, starting a new mailbox.
+For encrypted attachments over 64 MiB, the sender places the body in a
+separate pairwise mailbox with a public short-retention marker and an absolute
+expiry in UTC seconds. The default is three days from the signed offer, capped
+by any earlier message expiry. The locator groups a file's encrypted payloads
+for one pair and retention scope. The file name, exact declared size, file
+identifier, and contents remain inside encryption. Capacity previews round
+the estimated footprint to 16 MiB buckets. Relays can also infer traffic
+volume from observable event counts and padded lengths. The file card and
+controls keep ordinary mailbox retention. The existing maintenance owner
+reclaims expired scopes in daily batches. The federated variant projects the
+absolute expiry into the existing 30-day wire horizon, preserving the same
+deadline even at an older federation relay. New short-scope admission requires
+a relay that advertises support.
+
 Legacy relay-specific mailboxes do not replicate. Version-3 copies reconcile
 opportunistically among reachable trusted relays. This can copy events to
 several relays, but using several relays does **not guarantee replicated

@@ -2,6 +2,53 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "direct-attachment-payload",
+      "paths": [
+        "crates/mesh-talk-core/src/node/session/raw_file.rs",
+        "crates/mesh-talk-core/src/node/session/raw_file/",
+        "crates/mesh-talk-core/src/transport/plain_file.rs",
+        "crates/mesh-talk-core/src/transport/plain_file/",
+        "crates/mesh-talk-core/src/node/raw_receive_store.rs",
+        "crates/mesh-talk-core/src/node/raw_source_store.rs",
+        "crates/mesh-talk-core/src/node/recall/indexed.rs",
+        "crates/mesh-talk-core/src/file/verified_ranges.rs",
+        "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
+        "crates/mesh-talk-core/src/storage/space.rs",
+        "crates/mesh-talk-protocol/src/plain_custody.rs",
+        "crates/mesh-talk-core/tests/raw_file_transfer.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::session::raw_file::",
+            "file::verified_ranges::",
+            "postoffice::plain_custody::",
+            "plain_channel_file_uses_signed_history_and_a_consented_native_pull",
+            "plain_group_attachment_is_held_for_an_offline_member_without_private_dm_access",
+            "account_plain_attachment_can_resume_from_a_certified_replica"
+          ]
+        },
+        {
+          "package": "mesh-talk-protocol",
+          "filters": ["plain_custody::"]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver opt-in direct attachments with authenticated control frames and exact plaintext payload ranges.",
+        "guide": "docs/network-design-reference.md",
+        "invariants": [
+          {
+            "name": "Plaintext requires the matching explicit manifest and authorized peer. Verify ranges before recording progress and verify the whole file before acknowledgment.",
+            "reference": "docs/network-design-reference.md#opt-in-direct-plaintext-attachments"
+          }
+        ]
+      },
+      "escalation": [
+        "Run the raw_file_transfer loopback through the production DM entry point. Verify Linux sendfile/splice, macOS sendfile/mapped reception and Windows TransmitFile/mapped reception natively, including interrupted transfer, bilateral profile reopen, recipient-initiated recovery, export, and withdrawal after an offline relay restarts."
+      ]
+    },
+    {
       "id": "message-forwarding",
       "paths": [
         "crates/mesh-talk-core/src/node/forwarding.rs",
@@ -610,6 +657,7 @@
         "scripts/ai-eval.mjs",
         "docs/evals/README.md",
         "docs/evals/ai-eval-suite.json",
+        "docs/evals/attachment-transfer-ai-eval-suite.json",
         "docs/evals/group-reception-ai-eval-suite.json",
         "docs/evals/local-agent-access-ai-eval-suite.json",
         "docs/evals/linked-device-sync-ai-eval-suite.json",

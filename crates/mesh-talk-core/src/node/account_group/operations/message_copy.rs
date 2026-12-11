@@ -264,12 +264,7 @@ impl Node {
                 })?;
             // The source already committed the signed public effect. Persist its
             // exact existing tombstone before trimming the requester's intent.
-            return self
-                .recalls
-                .lock()
-                .expect("recalls mutex")
-                .record(mark.conversation, mark.target, mark.wall_clock)
-                .map_err(NodeError::Log);
+            return self.record_my_recall(mark.conversation, mark.target, mark.wall_clock);
         }
         let Some(
             body @ AccountGroupOperation::React {

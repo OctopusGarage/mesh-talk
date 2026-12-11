@@ -4,6 +4,7 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { TFunction } from "i18next";
 import { chat } from "@/lib/api";
+import type { AttachmentTransferMode } from "@/lib/types";
 import { useAuth } from "@/store/auth";
 import { errorMessage } from "@/lib/error";
 import {
@@ -32,6 +33,7 @@ interface AttachmentSendOptions extends ProtectionPolicy {
   captureProtection?: () => ProtectionPolicy;
   expiresAtSend?: () => number | null;
   onHandoff?: () => void;
+  transferMode?: AttachmentTransferMode;
 }
 
 function writable({ active, channels } = useChat.getState()) {
@@ -131,11 +133,22 @@ export function useAttachmentIntake(
       return outcome === "accepted";
     }
     const sendFile = useChat.getState().sendFile;
-    const sending = localPreview
-      ? sendFile(path, media, policy.expiresAtSend?.(), localPreview)
-      : policy.expiresAtSend
-        ? sendFile(path, media, policy.expiresAtSend())
-        : sendFile(path, media);
+    let sending: Promise<void>;
+    if (policy.transferMode) {
+      sending = sendFile(
+        path,
+        media,
+        policy.expiresAtSend?.(),
+        localPreview,
+        policy.transferMode,
+      );
+    } else if (localPreview) {
+      sending = sendFile(path, media, policy.expiresAtSend?.(), localPreview);
+    } else if (policy.expiresAtSend) {
+      sending = sendFile(path, media, policy.expiresAtSend());
+    } else {
+      sending = sendFile(path, media);
+    }
     localPreview = undefined;
     await sending;
     if (current()) policy.onHandoff?.();
@@ -186,9 +199,12 @@ export function useAttachmentIntake(
       throw error;
     }
   }
-  async function pick(kind: "file" | "directory" | "media") {
+  async function pick(
+    kind: "file" | "directory" | "media",
+    transferMode?: AttachmentTransferMode,
+  ) {
     const current = capture();
-    const policy = snapshot();
+    const policy = { ...snapshot(), transferMode };
     if (!current()) return;
     try {
       const path = await openFileDialog({
@@ -483,6 +499,7 @@ export function useAttachmentIntake(
     screenshotAvailable,
     screenshotBytes: screenshot?.current() ? screenshot.bytes : null,
     attachFile: () => pick("file"),
+    attachPlainFile: () => pick("file", "plainTcp"),
     attachDirectory: () => pick("directory"),
     pickMedia: () => pick("media"),
     pasteFiles,

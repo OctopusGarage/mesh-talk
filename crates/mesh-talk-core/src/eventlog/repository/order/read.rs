@@ -256,7 +256,7 @@ impl EventRepository {
             if binding.rank.checked_add(1) != Some(rank) {
                 return Err(corrupt("causal generation has a rank gap"));
             }
-            if size(row, 12)? != header.stored_bytes {
+            if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }
             let cost = if bodies {

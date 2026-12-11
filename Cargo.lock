@@ -3577,6 +3577,7 @@ dependencies = [
  "image",
  "libc",
  "log",
+ "memmap2",
  "mesh-foundation-blob",
  "mesh-foundation-connect",
  "mesh-foundation-e2ee",

@@ -119,6 +119,8 @@ mod profile_receive_work;
 pub(crate) mod profile_store;
 pub(crate) mod queries;
 pub(crate) mod ratchet_sessions;
+pub(crate) mod raw_receive_store;
+mod raw_source_store;
 pub(crate) mod reaction;
 mod reaction_store;
 pub(crate) mod reactions;
@@ -182,7 +184,11 @@ pub use discovery_origin::{OriginConsent, RegistrationOrigin};
 pub use dm_envelope::{DmEnvelope, DmRoute, ReactionEnvelope, RecallEnvelope};
 pub use dm_ratchet::DmRatchet;
 pub use filebook::{FileBook, ReceivedFile};
-pub use files::{FileProgress, ManualExportDestination, ManualExportSource, OutgoingFileProgress};
+pub use files::{
+    AttachmentCardStatus, AttachmentRelayNotice, FileProgress, ManualExportDestination,
+    ManualExportSource, OutgoingFileProgress,
+};
+pub use group_file_delivery::{GroupAttachmentReceipt, GroupAttachmentReceipts};
 pub use linking::LinkingError;
 pub use message::{MessageBody, MessageProtection};
 pub use node::{

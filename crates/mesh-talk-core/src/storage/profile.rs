@@ -183,7 +183,7 @@ impl ProfileStorageLease {
 }
 
 /// Reject file aliases before mutating a lock or admitting a legacy source.
-pub(super) fn require_single_link(file: &std::fs::File) -> std::io::Result<()> {
+pub(crate) fn require_single_link(file: &std::fs::File) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

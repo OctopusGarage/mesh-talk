@@ -78,6 +78,7 @@ export function requiredBrowserPaths(tier) {
     ["file-send-progress.spec.ts", "file sender preserves measured upload state until recipient custody"],
     ["file-send-progress.spec.ts", "image sender preserves measured upload state until recipient custody"],
     ["file-send-progress.spec.ts", "concurrent sends keep progress with their own file bubbles"],
+    ["file-send-progress.spec.ts", "deletes an oversized failed attachment before it has a message ID"],
     ["file-send-progress.spec.ts", "a failed folder send removes preparing progress and offers retry"],
     ["file-send-progress.spec.ts", "receive progress follows measured chunks with the shared motion cadence"],
     ["directory-transfer.spec.ts", "folder picker sends its path as an attachment"],

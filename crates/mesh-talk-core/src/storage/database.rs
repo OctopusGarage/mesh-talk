@@ -218,6 +218,9 @@ pub(crate) struct EncryptedDatabase {
     successful_write_commits: std::sync::atomic::AtomicUsize,
 }
 impl EncryptedDatabase {
+    pub(crate) fn storage_path(&self) -> &Path {
+        &self.path
+    }
     /// An ambiguous commit or fatal driver failure requires a fresh owner.
     pub(crate) fn requires_reopen(&self) -> bool {
         self.faulted.load(Ordering::Acquire) || self.connection.is_poisoned()
