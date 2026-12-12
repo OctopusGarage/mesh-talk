@@ -392,6 +392,8 @@ verifiers. Stable and Nightly reuse the same platform matrix and verification ow
   hours on the selected source SHA, so CI finishing after the scheduled start can proceed
   automatically. Completed unsuccessful checks, open scanning alerts and API errors fail
   immediately; a timeout reports the checks still pending. Retry after resolving those failures.
+  Each release check owner subscribes to every main push. Owners may reuse verified
+  evidence under their existing rules. Deep mutation sampling remains scheduled or manual.
   Source evidence must come from the latest same-repository `push` run on `main` for each
   owning workflow at that exact SHA. PR, merge-queue, tag, scheduled and manual runs cannot
   substitute, even when their check names and SHA match. Each accepted check must belong

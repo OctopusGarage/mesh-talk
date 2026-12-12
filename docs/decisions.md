@@ -3,6 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Release source evidence
+
+Each workflow that owns a required release check must run on every push to main.
+Its successful check suite binds the accepted evidence to the release commit.
+The workflow owns validated reuse and its fallback to fresh execution.
+
 ## Separate profile lock diagnostics from live ownership
 
 New profile leases write a versioned PID record while retaining the OS lock.

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 const nativeWindowsChecks = [1, 2, 3, 4, 5, 6, 7, 8].map(shard => `windows / Windows workspace tests (${shard}/8)`);
 
@@ -128,4 +129,14 @@ test("every unchanged release check has one authoritative top-level workflow own
   assert.equal(releaseSourceWorkflows["windows / Windows workspace build"], ".github/workflows/ci.yml");
   assert.equal(releaseSourceWorkflows["health / Portable checks (portable-a)"], ".github/workflows/e2e-ui.yml");
   assert.equal(releaseSourceWorkflows["native-core / Native UI checks (native-b)"], ".github/workflows/e2e-backend.yml");
+});
+
+test("each release evidence owner runs on every main push", () => {
+  for (const path of new Set(Object.values(releaseSourceWorkflows))) {
+    const workflow = readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
+    const push = workflow.match(/^  push:\n((?:    [^\n]+\n)+)/mu)?.[1] ?? "";
+    const branches = push.match(/^    branches: \[(.+)\]$/mu)?.[1].split(",").map(name => name.trim());
+    assert.ok(branches?.includes("main"), `${path} must produce trusted main push evidence`);
+    assert.doesNotMatch(push, /(?:paths|paths-ignore|branches-ignore):/u, path);
+  }
 });
