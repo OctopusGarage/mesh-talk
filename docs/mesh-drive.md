@@ -3,8 +3,7 @@
 ## Personal files
 
 Open **My drive** from the chat sidebar. Import copies a regular file or a folder of up to 256 entries and 32 levels into the
-current device's account profile. Keep an independent backup. Linked devices
-and recovery archives do not carry these files. Removing a chat or clearing
+current device's account profile. Keep an independent backup. The regular chat recovery archive excludes these files. Use a separate drive backup. Removing a chat or clearing
 WebView storage does not change the collection. **Save a copy** needs a new
 destination. Existing files are never overwritten. Empty folders before
 trashing them, including items pending permanent removal. Restore can fail if
@@ -21,6 +20,23 @@ The local file limit is 64 GiB. Keep at least 64 MiB of
 free space in addition to file storage. The drive initializes on demand,
 uses at most two desktop workers and reads pages of 100 entries. There is
 no periodic indexing task. Searches cover names across folders.
+
+## Encrypted backup and recovery
+
+In **Backup & recovery**, select **Back up drive**. Store the generated key
+separately before choosing a new `.mtdrive` file. The application does not
+retain the displayed key. Anyone with both the key and backup can recover
+the contents, including on a new device. Losing the key makes that backup
+unusable. Each backup generates its own independent key.
+
+The snapshot includes current personal files and their directory structure.
+Trash, versions, grants, group files and office receipts are excluded.
+The encrypted manifest authenticates each file key, length and digest.
+**Restore drive** verifies all encrypted blocks before publishing the tree
+with new local IDs. Existing files are preserved. A root name collision
+aborts the entire import. Use an empty space or rename conflicting items.
+The format is separate from account backups. A drive backup cannot log in
+or restore chat history. The manifest limit is 16 MiB.
 
 ## Version history
 
@@ -129,8 +145,7 @@ reserve. Account for the number of readers when provisioning the volume.
 Select a file and choose **Store encrypted copy** for each desired office.
 A confirmed count records past acceptance after ciphertext verification and
 sync. Use **Repair local file** to replace a missing or damaged body after
-verifying the original digest. Only the original device has its keys and
-catalog. The office observes the device, opaque ID, size and access times.
+verifying the original digest. Only the original device can claim these office receipts. The independent drive backup contains the keys and bodies of current files. The office observes the device, opaque ID, size and access times.
 It does not serve these copies to other members. Removing an office share
 from the configuration prevents reads but leaves its data on disk. Use
 **Delete office copy** before retiring an office or purging the local item.

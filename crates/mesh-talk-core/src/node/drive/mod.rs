@@ -3,6 +3,7 @@ mod archive;
 mod catalog;
 mod import;
 mod objects;
+mod portable;
 mod replica;
 pub use replica::ReplicaAction;
 mod share;
@@ -20,6 +21,15 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum DriveAction {
+    GenerateKey,
+    Backup {
+        path: PathBuf,
+        key: String,
+    },
+    Recover {
+        path: PathBuf,
+        key: String,
+    },
     Versions {
         id: String,
         revision: i64,
@@ -140,8 +150,10 @@ pub struct DriveEntry {
     #[serde(default)]
     pub replicas: u32,
 }
-#[derive(Default, Debug, Serialize)]
+#[derive(Default, Serialize)]
 pub struct DrivePage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery_key: Option<String>,
     pub entries: Vec<DriveEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub access: Vec<(String, Option<i64>)>,
@@ -315,6 +327,14 @@ impl Node {
     ) -> Result<DrivePage, NodeError> {
         use DriveAction::*;
         match &action {
+            GenerateKey => {
+                return Ok(DrivePage {
+                    recovery_key: Some(crate::recovery::key::RecoveryKey::generate().display()),
+                    ..Default::default()
+                });
+            }
+            Backup { path, key } => return self.drive_backup(path, key, &mut guard),
+            Recover { path, key } => return self.drive_recover(path, key, &mut guard),
             Versions { id, revision } => {
                 return self.drive_read(|c, owner| versions::list(c, owner, id, *revision));
             }

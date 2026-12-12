@@ -1,5 +1,12 @@
 {
   "meshDrive": {
+    "backupMenu": "バックアップと復元",
+    "backup": "バックアップする",
+    "recover": "復元する",
+    "key": "ドライブ復元キー",
+    "keySaved": "キーを別に保管しました",
+    "backupInfo": "現在の個人ファイルとフォルダのみが対象です。キーは別に保管してください。同名の項目があると復元全体が中止されます。",
+    "backupDone": "操作が完了しました",
     "versions": "変更履歴",
     "replace": "新しい版をアップロード",
     "restoreVersion": "この版を復元",

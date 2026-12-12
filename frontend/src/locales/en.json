@@ -1,5 +1,12 @@
 {
   "meshDrive": {
+    "backupMenu": "Backup & recovery",
+    "backup": "Back up drive",
+    "recover": "Restore drive",
+    "key": "Drive recovery key",
+    "keySaved": "I saved this key separately",
+    "backupInfo": "Only current personal files and folders are included. Keep the key separate from the backup. A name conflict cancels the entire restore.",
+    "backupDone": "Drive operation completed",
     "versions": "Version history",
     "replace": "Upload a new version",
     "restoreVersion": "Restore version",

@@ -1,5 +1,12 @@
 {
   "meshDrive": {
+    "backupMenu": "백업 및 복구",
+    "backup": "드라이브 백업",
+    "recover": "드라이브 복원",
+    "key": "드라이브 복구 키",
+    "keySaved": "키를 따로 저장했습니다",
+    "backupInfo": "현재 개인 파일과 폴더만 포함됩니다. 키는 별도로 보관하세요. 이름이 중복되면 전체 복원이 취소됩니다.",
+    "backupDone": "작업 완료",
     "versions": "버전 기록",
     "replace": "새 버전 업로드",
     "restoreVersion": "버전 복원",

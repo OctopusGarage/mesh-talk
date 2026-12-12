@@ -51,11 +51,7 @@ impl Node {
     pub(super) fn reserve_drive_file(&self, id: &str) -> Result<(), NodeError> {
         self.storage.database().transaction(|c| {
             self.storage.check_participant_account_on(c)?;
-            c.execute(
-                "INSERT INTO drive_pending_v1 VALUES(?,?,?)",
-                params![self.account_id(), id, *PROCESS],
-            )?;
-            Ok(())
+            reserve(c, &self.account_id(), id)
         })?;
         Ok(())
     }
@@ -330,5 +326,13 @@ pub(super) fn finish_reservation(c: &Connection, owner: &str, id: &str) -> Resul
     if c.execute(delete, params![owner, id, *PROCESS])? != 1 {
         return Err(LogError::StaleCursor);
     }
+    Ok(())
+}
+
+pub(super) fn reserve(c: &Connection, owner: &str, id: &str) -> Result<(), LogError> {
+    c.execute(
+        "INSERT INTO drive_pending_v1 VALUES(?,?,?)",
+        params![owner, id, *PROCESS],
+    )?;
     Ok(())
 }

@@ -1,5 +1,12 @@
 {
   "meshDrive": {
+    "backupMenu": "备份与恢复",
+    "backup": "备份个人空间",
+    "recover": "恢复个人空间",
+    "key": "网盘恢复密钥",
+    "keySaved": "我已单独保存此密钥",
+    "backupInfo": "仅备份当前个人文件和文件夹。密钥请与备份文件分开保管。恢复遇到同名文件会全部取消。",
+    "backupDone": "网盘操作已完成",
     "versions": "历史版本",
     "replace": "上传新版本",
     "restoreVersion": "恢复此版本",

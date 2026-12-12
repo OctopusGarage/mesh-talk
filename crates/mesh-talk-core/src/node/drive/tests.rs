@@ -745,3 +745,86 @@ fn versions_keep_old_bytes_revoke_grants_and_reject_stale_restores() {
     assert!(!n.drive_root().join(id).exists());
     assert!(!n.drive_root().join(new_id).exists());
 }
+
+#[test]
+fn portable_snapshot_rejects_wrong_keys_corruption_and_collisions_without_replacing_files() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let alice = open(a.path());
+    let restored = open(b.path());
+    let folder = a.path().join("tree");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("private-name.txt"), vec![77; 300_001]).unwrap();
+    run(
+        &alice,
+        Import {
+            parent: String::new(),
+            path: folder,
+        },
+    )
+    .unwrap();
+    let key = run(&alice, GenerateKey).unwrap().recovery_key.unwrap();
+    let path = a.path().join("copy.mtdrive");
+    let backup = || Backup {
+        path: path.clone(),
+        key: key.clone(),
+    };
+    run(&alice, backup()).unwrap();
+    assert!(run(&alice, backup()).is_err());
+    let mut sealed = std::fs::read(&path).unwrap();
+    assert!(
+        !sealed
+            .windows(16)
+            .any(|w| w == b"private-name.txt" || w == [77; 16])
+    );
+    let recover = || Recover {
+        path: path.clone(),
+        key: key.clone(),
+    };
+    assert!(
+        run(
+            &restored,
+            Recover {
+                path: path.clone(),
+                key: "0".repeat(64)
+            }
+        )
+        .is_err()
+    );
+    *sealed.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, &sealed).unwrap();
+    assert!(run(&restored, recover()).is_err());
+    assert!(list(&restored, false).is_empty());
+    assert_eq!(std::fs::read_dir(restored.drive_root()).unwrap().count(), 0);
+    *sealed.last_mut().unwrap() ^= 1;
+    std::fs::write(&path, sealed).unwrap();
+    run(&restored, recover()).unwrap();
+    assert!(run(&restored, recover()).is_err());
+    let tree = list(&restored, false).remove(0);
+    let file = run(
+        &restored,
+        List {
+            parent: tree.id,
+            query: String::new(),
+            trash: false,
+            offset: 0,
+        },
+    )
+    .unwrap()
+    .entries
+    .remove(0);
+    assert_eq!(file.name, "private-name.txt");
+    assert!(!file.shared);
+    let out = b.path().join("read");
+    run(
+        &restored,
+        Export {
+            id: file.id,
+            revision: 1,
+            path: out.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(out).unwrap(), vec![77; 300_001]);
+    assert_eq!(std::fs::read_dir(restored.drive_root()).unwrap().count(), 1);
+}

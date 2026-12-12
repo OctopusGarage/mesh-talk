@@ -1,5 +1,5 @@
 //! A receipt applies to one immutable object and one device. It says nothing
-//! about current reachability. Decryption keys never leave this profile.
+//! about current reachability. No decryption key is sent to an office.
 use super::*;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -150,14 +150,14 @@ impl Node {
 
 // Never confirm an upload over a good replica until the local bytes have
 // passed the same authentication and ordering checks as a repair.
-struct Verifier {
+pub(super) struct Verifier {
     key: mesh_storage::EncryptionKey,
     remaining: u64,
     digest: Sha256,
     frame: Vec<u8>,
 }
 impl Verifier {
-    fn new(object: &Object) -> Self {
+    pub(super) fn new(object: &Object) -> Self {
         Self {
             key: mesh_storage::EncryptionKey::from_derived_key(object.key),
             remaining: object.size,
@@ -165,7 +165,7 @@ impl Verifier {
             frame: Vec::with_capacity(300_000),
         }
     }
-    fn push(&mut self, part: &[u8]) -> Result<(), NodeError> {
+    pub(super) fn push(&mut self, part: &[u8]) -> Result<(), NodeError> {
         self.frame.extend_from_slice(part);
         while self.remaining > 0 {
             let n = self.remaining.min(256 * 1024) as usize;
@@ -181,7 +181,7 @@ impl Verifier {
         }
         Ok(())
     }
-    fn finish(self, object: &Object) -> Result<(), NodeError> {
+    pub(super) fn finish(self, object: &Object) -> Result<(), NodeError> {
         if !self.frame.is_empty()
             || self.remaining != 0
             || <[u8; 32]>::from(self.digest.finalize()) != object.digest

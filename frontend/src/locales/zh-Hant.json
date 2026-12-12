@@ -1,5 +1,12 @@
 {
   "meshDrive": {
+    "backupMenu": "備份與還原",
+    "backup": "備份個人空間",
+    "recover": "還原個人空間",
+    "key": "網碟還原金鑰",
+    "keySaved": "我已另行保存金鑰",
+    "backupInfo": "僅備份目前的個人檔案和資料夾。金鑰請與備份分開保管。還原遇到同名檔案會全部取消。",
+    "backupDone": "網碟操作已完成",
     "versions": "歷史版本",
     "replace": "上傳新版本",
     "restoreVersion": "恢復此版本",

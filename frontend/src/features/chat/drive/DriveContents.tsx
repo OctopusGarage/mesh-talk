@@ -1,3 +1,4 @@
+import { DriveBackup } from "./DriveBackup";
 import { DriveVersions } from "./DriveVersions";
 import { DriveAccess } from "./DriveAccess";
 import { useEffect, useRef, useState } from "react";
@@ -54,6 +55,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const { t, i18n } = useTranslation();
   const [days, setDays] = useState(7);
   const peers = useChat((s) => s.peers);
+  const [backup, setBackup] = useState(false);
   const [archive, setArchive] = useState(false);
   const [group, setGroup] = useState("");
   const [remote, setRemote] = useState("");
@@ -245,6 +247,28 @@ export default function Contents({ owner, accounts, channels }: Props) {
         label: t("meshDrive.group") + " · " + c.name,
       })),
   ];
+  if (backup)
+    return (
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("meshDrive.backupMenu")}</DialogTitle>
+          <DialogDescription>{t("meshDrive.title")}</DialogDescription>
+        </DialogHeader>
+        <fieldset disabled={busy}>
+          {" "}
+          <DriveBackup
+            owner={owner}
+            working={working}
+            onClose={() => setBackup(false)}
+            onDone={() => {
+              setBackup(false);
+              visit([]);
+              notify(t("meshDrive.backupDone"));
+            }}
+          />
+        </fieldset>
+      </DialogContent>
+    );
   return (
     <DialogContent className="max-h-[90vh] max-w-3xl gap-3 overflow-y-auto">
       <DialogHeader>
@@ -257,6 +281,11 @@ export default function Contents({ owner, accounts, channels }: Props) {
       </DialogHeader>
       <fieldset disabled={busy} className="grid min-w-0 gap-3">
         <div className="flex flex-wrap items-center gap-2">
+          {!moving && !remote && !archive && !trash && (
+            <Button size="sm" variant="outline" onClick={() => setBackup(true)}>
+              {t("meshDrive.backupMenu")}
+            </Button>
+          )}
           <Button
             size="sm"
             variant={!trash && !remote && !archive ? "secondary" : "ghost"}

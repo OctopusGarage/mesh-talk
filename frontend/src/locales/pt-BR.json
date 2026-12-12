@@ -1,5 +1,12 @@
 {
   "meshDrive": {
+    "backupMenu": "Backup e recuperação",
+    "backup": "Fazer backup",
+    "recover": "Restaurar arquivos",
+    "key": "Chave de recuperação",
+    "keySaved": "Salvei a chave separadamente",
+    "backupInfo": "Inclui apenas arquivos e pastas pessoais atuais. Guarde a chave separadamente. Nomes duplicados cancelam a restauração inteira.",
+    "backupDone": "Operação concluída",
     "versions": "Histórico de versões",
     "replace": "Enviar nova versão",
     "restoreVersion": "Restaurar versão",

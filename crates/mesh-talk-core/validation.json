@@ -22,6 +22,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "Drive backup recovery with a wrong key, damaged block or conflicting name cannot publish partial files.",
+            "reference": "docs/mesh-drive.md#encrypted-backup-and-recovery"
+          },
+          {
             "name": "Version swaps verify retained bytes, invalidate grants and reject stale revisions. Purge also reclaims history.",
             "reference": "docs/mesh-drive.md#version-history"
           },

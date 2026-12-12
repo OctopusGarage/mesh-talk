@@ -312,3 +312,44 @@ it("requires confirmation and keeps the current revision separate from the selec
     host.remove();
   }
 });
+
+it("keeps the recovery key out of persistent UI storage and requires a saved-key confirmation", async () => {
+  const { DriveBackup } = await import("./DriveBackup");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const key = "a".repeat(64);
+  bridge.invoke.mockReset().mockResolvedValue({ recovery_key: key });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveBackup, {
+          owner: "me",
+          working: vi.fn(),
+          onClose: vi.fn(),
+          onDone: vi.fn(),
+        }),
+      ),
+    );
+    const backup = () =>
+      Array.from(host.querySelectorAll("button")).find(
+        (el) => el.textContent === i18n.t("meshDrive.backup"),
+      )!;
+    await act(async () => backup().click());
+    expect(bridge.invoke).toHaveBeenCalledWith("owner_drive", {
+      owner: "me",
+      action: { op: "generateKey" },
+    });
+    expect(host.textContent).toContain(key);
+    expect(backup().disabled).toBe(true);
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+    );
+    expect(backup().disabled).toBe(false);
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(window.localStorage)).not.toContain(key);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
