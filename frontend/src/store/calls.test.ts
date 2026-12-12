@@ -1412,6 +1412,37 @@ describe("non-trickle ICE preparation ownership", () => {
     expect(useCalls.getState().phase).toBe("connecting");
   });
 
+  it.each(["hangup", "permanent failure"] as const)(
+    "does not repeat answer publication after %s",
+    async (outcome) => {
+      let rejectAnswer!: (reason: unknown) => void;
+      invoke.mockImplementation((cmd, args) =>
+        cmd === "send_call_signal" && JSON.parse(args.payload).kind === "answer"
+          ? new Promise<void>((_, reject) => {
+              rejectAnswer = reject;
+            })
+          : Promise.resolve(),
+      );
+      const pending = begin("answer");
+      await vi.advanceTimersByTimeAsync(0);
+      peers[0].complete();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(signals("answer")).toHaveLength(1);
+      if (outcome === "hangup") useCalls.getState().hangup();
+      rejectAnswer({
+        kind: outcome === "hangup" ? "relay-unreachable" : "invalid-input",
+        message: "answer rejected",
+      });
+      await pending;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(signals("answer")).toHaveLength(1);
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        endedReason: outcome === "hangup" ? null : "failed",
+      });
+    },
+  );
+
   const replaceCurrentCall = () => {
     const callId = useCalls.getState().callId!;
     useCalls.getState().hangup();

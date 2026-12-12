@@ -9,6 +9,8 @@ const f = vi.hoisted(() => ({
     invites: {} as Record<string, { expires: number }>,
     audio: {} as Record<string, MediaStream>,
     muted: false,
+    extended: false,
+    sharing: false,
     error: null as null | string,
   },
   enabled: true,
@@ -17,6 +19,7 @@ const f = vi.hoisted(() => ({
   join: vi.fn(),
   mute: vi.fn(),
   stop: vi.fn(),
+  share: vi.fn(),
   set: vi.fn(),
 }));
 vi.mock("react-i18next", () => ({
@@ -32,6 +35,7 @@ vi.mock("@/store/groupVoice", () => ({
   joinGroupVoice: f.join,
   muteGroupVoice: f.mute,
   stopGroupVoice: f.stop,
+  shareGroupVoice: f.share,
 }));
 vi.mock("@/store/settings", () => ({
   useSettings: (select: (state: { callsEnabled: boolean }) => unknown) =>
@@ -46,7 +50,15 @@ let root = createRoot(host);
 afterEach(async () => {
   await act(async () => root.unmount());
   root = createRoot(host);
-  f.state = { active: null, invites: {}, audio: {}, muted: false, error: null };
+  f.state = {
+    active: null,
+    invites: {},
+    audio: {},
+    muted: false,
+    extended: false,
+    sharing: false,
+    error: null,
+  };
   f.enabled = true;
   f.phase = "idle";
   vi.clearAllMocks();
@@ -199,4 +211,25 @@ it("ignores playback completion after remote audio is removed", async () => {
   expect(pause).toHaveBeenCalledOnce();
   expect(host.querySelector("audio")).toBeNull();
   expect(host.textContent).not.toContain("groupVoice.play");
+});
+
+it("asks for explicit consent before sharing a member's connection", async () => {
+  f.state.active = { joining: false, host: false };
+  const render = () =>
+    act(async () => root.render(createElement(GroupVoiceControls)));
+  await render();
+  expect(host.textContent).not.toContain("groupVoice.shareMedia");
+  f.state.extended = true;
+  await render();
+  const button = [...host.querySelectorAll("button")].find(
+    (item) => item.textContent === "groupVoice.shareMedia",
+  )!;
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  await click("groupVoice.shareMedia");
+  expect(f.share).toHaveBeenLastCalledWith(true);
+  f.state.sharing = true;
+  await render();
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  await click("groupVoice.shareMedia");
+  expect(f.share).toHaveBeenLastCalledWith(false);
 });

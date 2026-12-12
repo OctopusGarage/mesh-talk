@@ -99,6 +99,10 @@ startup acknowledgment. A numeric stdout fragment is not a framed identity;
 failed publication must retire the actual created child before reporting failure.
 A real held-write control must reject an exposed empty
 marker and retain its own child handle for cleanup before publication completes.
+For ignored-stdio fixtures that exchange an on-disk release marker, observe the
+marker itself within the existing deadline. Directory notifications can be lost
+on macOS and do not establish that a marker has been published. The backend
+fault fixture also requires the real leaf to acknowledge release over IPC.
 Ordinary leader exit starts
 owned-scope retirement. Retire remaining descendants and verify cleanup before
 returning the leader's exit status or releasing resources. This accommodates

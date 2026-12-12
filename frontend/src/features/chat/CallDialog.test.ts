@@ -21,6 +21,11 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("./DiagnosticsDialog", () => ({
+  DiagnosticsDialog: ({ initialTab }: { initialTab: string }) =>
+    createElement("div", { role: "dialog" }, "diagnostics:" + initialTab),
+}));
+
 function remoteStream(video: boolean) {
   const audioTrack = {
     kind: "audio",
@@ -195,6 +200,24 @@ it("keeps a failed call explanation until it is dismissed", async () => {
   expect(
     document.querySelector('[data-testid="call-check-connection"]'),
   ).not.toBeNull();
+});
+
+it("opens connection diagnostics from a failed call", async () => {
+  useCalls.setState({ phase: "idle", endedReason: "failed" });
+  await act(async () => root.render(createElement(CallDialog)));
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="call-check-connection"]',
+      )!
+      .click(),
+  );
+  expect(
+    document.querySelector('[data-testid="call-check-connection"]'),
+  ).toBeNull();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "diagnostics:help",
+  );
 });
 
 it("explains an unsupported media runtime without offering a network repair", async () => {

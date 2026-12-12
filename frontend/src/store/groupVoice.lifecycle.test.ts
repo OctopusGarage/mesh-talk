@@ -5,14 +5,17 @@ import {
   startGroupVoice,
   stopGroupVoice,
   muteGroupVoice,
+  shareGroupVoice,
   handleGroupVoiceSignal,
   parseGroupVoice,
   useGroupVoice,
 } from "./groupVoice";
+import { openVoiceFanout } from "./groupVoiceFanout";
 import { useAuth } from "./auth";
 import { useSettings } from "./settings";
 import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("./groupVoiceFanout", () => ({ openVoiceFanout: vi.fn() }));
 const sdp =
   "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=candidate:local 1 udp 1 127.0.0.1 4000 typ host";
 class Peer extends EventTarget {
@@ -386,12 +389,15 @@ describe("group voice lifecycle", () => {
         adaptive: true,
       });
       await flush();
-      const trial = Peer.all[1];
+      const trial = Peer.all[1] as MeasuredPeer;
+      trial.getStats.mockResolvedValueOnce(new Map());
       trial.connectionState = "connected";
       trial.onconnectionstatechange?.();
       trial.ontrack?.({ track: { kind: "audio" } });
       await flush();
       await vi.advanceTimersByTimeAsync(2000);
+      expect(sent().some(({ packet }) => packet?.kind === "route")).toBe(false);
+      await vi.advanceTimersByTimeAsync(350);
       expect(useGroupVoice.getState().audio.host).toBe(originalAudio);
       expect(old.close).not.toHaveBeenCalled();
       const decision = sent()
@@ -402,6 +408,13 @@ describe("group voice lifecycle", () => {
         connection: probe.connection,
       });
       if (improves) {
+        await vi.advanceTimersByTimeAsync(2500);
+        expect(
+          sent().filter(
+            ({ packet }) =>
+              packet?.kind === "route" && packet.phase === "select",
+          ),
+        ).toHaveLength(2);
         signal("host", "route", {
           phase: "ack",
           connection: probe.connection,
@@ -1306,4 +1319,554 @@ describe("group voice lifecycle", () => {
       error: null,
     });
   });
+});
+
+const protocol = "group-voice-1";
+function wire(kind: string, extra: object = {}) {
+  return JSON.stringify({
+    protocol,
+    group: "g",
+    meeting: "meeting",
+    kind,
+    ...extra,
+  });
+}
+
+function relayBackend(
+  extra: (command: string, args: Record<string, unknown>) => unknown = () =>
+    undefined,
+) {
+  vi.mocked(invoke).mockImplementation(async (command, args) => {
+    const input = fields(args);
+    if (command === "group_voice_member")
+      return membership.has(String(input.deviceId))
+        ? membership.get(String(input.deviceId))
+        : "account:" + input.deviceId;
+    return extra(command, input);
+  });
+}
+
+async function threePeers() {
+  await joinGroupVoice(invite(), "local", "owner");
+  signal("host", "roster", {
+    devices: ["host", "other", "local"],
+    revision: 1,
+  });
+  await flush();
+}
+
+function lastPacket(to: string, kind: string) {
+  return sent()
+    .reverse()
+    .find((x) => x.to === to && x.packet?.kind === kind)?.packet;
+}
+
+describe("group voice routes and distributed admission", () => {
+  it("admits distributed members into the shared session, dispatches controls, and announces departures", async () => {
+    const shared = {
+      close: vi.fn(),
+      sync: vi.fn(),
+      setSharing: vi.fn(),
+      control: vi.fn().mockResolvedValue(undefined),
+    };
+    let onConnected!: (value: boolean) => void;
+    let sendTrack!: Parameters<typeof openVoiceFanout>[3];
+    vi.mocked(openVoiceFanout).mockImplementation(
+      async (_scope, _self, _mic, send, connected) => {
+        onConnected = connected;
+        sendTrack = send;
+        return shared;
+      },
+    );
+    await startGroupVoice("g", "local", "owner", ["a", "b"], "distributed");
+    const meeting = lastPacket("a", "announce")!.meeting;
+    const distributed = (from: string, kind: string, payload = {}) =>
+      signal(from, kind, { protocol: "group-voice-2", ...payload }, meeting);
+    distributed("a", "join");
+    await flush();
+    distributed("b", "join");
+    await flush();
+    distributed("a", "ready", { revision: 2 });
+    await flush();
+    expect(Array.from(shared.sync.mock.calls.slice(-1)[0]![0])).toEqual([
+      "local",
+      "a",
+      "b",
+    ]);
+    expect(Peer.all).toHaveLength(0);
+    shareGroupVoice(true);
+    expect(shared.setSharing).toHaveBeenCalledWith(true);
+    expect(useGroupVoice.getState().sharing).toBe(true);
+    const control = { op: "want", hosts: [] } as const;
+    await sendTrack("b", { op: "want", hosts: [] });
+    expect(lastPacket("b", "track")).toMatchObject({ control });
+    distributed("a", "track", { control });
+    distributed("outsider", "track", { control });
+    await flush();
+    expect(shared.control).toHaveBeenCalledExactlyOnceWith("a", control);
+    onConnected(true);
+    expect(useGroupVoice.getState().connected).toBe(true);
+    distributed("b", "leave");
+    await flush();
+    expect(lastPacket("a", "roster")).toMatchObject({
+      devices: ["local", "a"],
+      revision: 3,
+    });
+    stopGroupVoice();
+    onConnected(true);
+    expect(useGroupVoice.getState().connected).toBe(false);
+    expect(shared.close).toHaveBeenCalledOnce();
+  });
+
+  it("closes late distributed setup after the meeting has already stopped", async () => {
+    let finish!: (value: Awaited<ReturnType<typeof openVoiceFanout>>) => void;
+    vi.mocked(openVoiceFanout).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const starting = startGroupVoice(
+      "g",
+      "local",
+      "owner",
+      ["a"],
+      "distributed",
+    );
+    await flush();
+    stopGroupVoice();
+    const fanout = {
+      close: vi.fn(),
+      sync: vi.fn(),
+      setSharing: vi.fn(),
+      control: vi.fn(),
+    };
+    finish(fanout);
+    await starting;
+    expect(fanout.close).toHaveBeenCalledOnce();
+    expect(lastPacket("a", "announce")).toBeUndefined();
+  });
+
+  it("adds only authorized member media mappings and retires the carrier grant on roster removal", async () => {
+    const credential = { username: "abcd", password: "0123456789abcdefghijkl" };
+    const ice =
+      sdp +
+      "\r\na=ice-ufrag:" +
+      credential.username +
+      "\r\na=ice-pwd:" +
+      credential.password;
+    class IcePeer extends Peer {
+      override createOffer = vi.fn(async () => ({ type: "offer", sdp: ice }));
+    }
+    vi.stubGlobal("RTCPeerConnection", IcePeer);
+    relayBackend((cmd) =>
+      cmd === "group_voice_media_grant" ? ["192.0.2.14", 4545] : undefined,
+    );
+    await threePeers();
+    const request = lastPacket("host", "assist");
+    expect(request).toMatchObject({
+      kind: "assist",
+      target: "other",
+      ...credential,
+    });
+    if (request?.kind !== "assist") throw new Error("missing mapping request");
+    const mapped = {
+      connection: request.connection,
+      target: "other",
+      address: "192.0.2.9",
+      port: 9000,
+    };
+    signal("outsider", "mapped", mapped);
+    signal("host", "mapped", { ...mapped, target: "local" });
+    await flush();
+    expect(lastPacket("other", "offer")).toBeUndefined();
+    signal("host", "mapped", mapped);
+    await flush();
+    expect(lastPacket("other", "offer")).toMatchObject({
+      sdp: expect.stringContaining("192.0.2.9 9000 typ relay"),
+    });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(lastPacket("host", "offer")).toMatchObject({ sdp: ice });
+    for (const target of ["host", "local", "outsider", "other"])
+      signal("host", "assist", {
+        target,
+        connection: "request",
+        ...credential,
+      });
+    await flush();
+    expect(lastPacket("host", "mapped")).toMatchObject({
+      address: "192.0.2.14",
+      port: 4545,
+      target: "other",
+    });
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([cmd]) => cmd === "group_voice_media_grant"),
+    ).toHaveLength(1);
+    signal("host", "roster", { devices: ["host", "local"], revision: 2 });
+    await flush();
+    expect(invoke).toHaveBeenCalledWith("group_voice_media_retire", {
+      owner: "owner",
+      group: "g",
+      meeting: "meeting",
+      device: "other",
+    });
+  });
+
+  it("opens a relayed invitation only as its addressed recipient and forwards opaque packets while admitted", async () => {
+    const previous = useAuth.getState().user;
+    useAuth.setState({
+      user: { id: "owner", username: "local", display_name: "Local" },
+    });
+    try {
+      relayBackend((cmd) =>
+        cmd === "group_voice_envelope" ? wire("announce") : undefined,
+      );
+      signal("other", "via", {
+        origin: "host",
+        target: "stranger",
+        sealed: "opaque",
+      });
+      await flush();
+      expect(invoke).not.toHaveBeenCalledWith(
+        "group_voice_envelope",
+        expect.anything(),
+      );
+      signal("other", "via", {
+        origin: "host",
+        target: "local",
+        sealed: "opaque",
+      });
+      await flush();
+      expect(Object.values(useGroupVoice.getState().invites)).toContainEqual(
+        expect.objectContaining({ host: "host", carrier: "other" }),
+      );
+      await threePeers();
+      signal("host", "via", {
+        origin: "host",
+        target: "other",
+        sealed: "opaque",
+      });
+      signal("host", "via", {
+        origin: "other",
+        target: "other",
+        sealed: "not-from-origin",
+      });
+      await flush();
+      expect(lastPacket("other", "via")).toMatchObject({
+        origin: "host",
+        target: "other",
+        sealed: "opaque",
+      });
+      expect(
+        sent().filter(({ packet }) => packet?.kind === "via"),
+      ).toHaveLength(1);
+      relayBackend((cmd) =>
+        cmd === "group_voice_envelope" ? wire("end") : undefined,
+      );
+      signal("other", "via", {
+        origin: "host",
+        target: "local",
+        sealed: "closing",
+        ending: true,
+      });
+      await flush();
+      expect(track.stop).toHaveBeenCalledOnce();
+    } finally {
+      useAuth.setState({ user: previous });
+    }
+  });
+
+  it("introduces an eligible referral, and carries the announcement when the host has no direct path", async () => {
+    relayBackend((cmd, args) => {
+      if (cmd === "group_voice_envelope") return "sealed";
+      if (cmd === "send_call_signal" && args.target === "new")
+        throw Error("direct unavailable");
+    });
+    await startGroupVoice("g", "local", "owner", ["a"], "mesh");
+    const meeting = lastPacket("a", "announce")!.meeting;
+    signal("a", "join", {}, meeting);
+    await flush();
+    membership.set("denied", null);
+    signal(
+      "a",
+      "introduce",
+      { devices: ["local", "a", "denied", "new"] },
+      meeting,
+    );
+    await flush();
+    expect(lastPacket("a", "via")).toMatchObject({
+      origin: "local",
+      target: "new",
+      sealed: "sealed",
+    });
+    expect(lastPacket("denied", "announce")).toBeUndefined();
+  });
+
+  it("asks the initial offerer to repair and rejects mismatched replacement credentials", async () => {
+    await startGroupVoice("g", "local", "owner", ["a"], "mesh");
+    const meeting = lastPacket("a", "announce")!.meeting;
+    signal("a", "join", {}, meeting);
+    await flush();
+    signal(
+      "a",
+      "offer",
+      { connection: "first", revision: 1, sdp, recovery: true },
+      meeting,
+    );
+    await flush();
+    const first = Peer.all[0];
+    first.connectionState = "failed";
+    first.onconnectionstatechange?.();
+    first.onconnectionstatechange?.();
+    await flush();
+    expect(lastPacket("a", "repair")).toMatchObject({
+      connection: "first",
+      revision: 1,
+    });
+    expect(
+      sent().filter(({ packet }) => packet?.kind === "repair"),
+    ).toHaveLength(1);
+    signal(
+      "a",
+      "offer",
+      {
+        connection: "bad",
+        replaces: "stale",
+        revision: 1,
+        sdp,
+        recovery: true,
+      },
+      meeting,
+    );
+    await flush();
+    expect(Peer.all).toHaveLength(1);
+    signal(
+      "a",
+      "offer",
+      {
+        connection: "repaired",
+        replaces: "first",
+        revision: 1,
+        sdp,
+        recovery: true,
+      },
+      meeting,
+    );
+    await flush();
+    expect(first.close).toHaveBeenCalledOnce();
+    expect(lastPacket("a", "answer")).toMatchObject({ connection: "repaired" });
+  });
+
+  it.each(["keep", "retire"] as const)(
+    "settles the answerer's %s decision without closing an unrelated leg",
+    async (decision) => {
+      await startGroupVoice("g", "local", "owner", ["a"], "mesh");
+      const meeting = lastPacket("a", "announce")!.meeting;
+      signal("a", "join", {}, meeting);
+      await flush();
+      signal(
+        "a",
+        "offer",
+        {
+          connection: "first",
+          revision: 1,
+          sdp,
+          recovery: true,
+          adaptive: true,
+        },
+        meeting,
+      );
+      await flush();
+      const first = Peer.all[0];
+      first.connectionState = "connected";
+      first.onconnectionstatechange?.();
+      first.ontrack?.({ track: { kind: "audio" } });
+      signal(
+        "a",
+        "offer",
+        {
+          connection: "trial",
+          replaces: "first",
+          revision: 1,
+          sdp,
+          recovery: true,
+          adaptive: true,
+          probe: "direct",
+        },
+        meeting,
+      );
+      await flush();
+      const trial = Peer.all[1];
+      expect(trial).toBeDefined();
+      expect(first.close).not.toHaveBeenCalled();
+      const route = (phase: string) =>
+        signal(
+          "a",
+          "route",
+          { connection: "trial", revision: 1, phase },
+          meeting,
+        );
+      if (decision === "retire") {
+        route("select");
+        await flush();
+        trial.connectionState = "connected";
+        trial.onconnectionstatechange?.();
+        trial.ontrack?.({ track: { kind: "audio" } });
+        await flush();
+        expect(lastPacket("a", "route")).toMatchObject({ phase: "ack" });
+        route("select");
+        await flush();
+      }
+      route(decision);
+      await flush();
+      expect(
+        decision === "keep" ? trial.close : first.close,
+      ).toHaveBeenCalledOnce();
+      expect(
+        decision === "keep" ? first.close : trial.close,
+      ).not.toHaveBeenCalled();
+    },
+  );
+});
+
+it("queues a third admission until the existing participant confirms the pending roster", async () => {
+  await startGroupVoice("g", "local", "owner", ["a", "b", "c", "d"], "mesh");
+  const meeting = lastPacket("a", "announce")!.meeting;
+  signal("a", "join", {}, meeting);
+  await flush();
+  for (const from of ["b", "c", "d"]) signal(from, "join", {}, meeting);
+  await flush();
+  expect(lastPacket("a", "roster")).toMatchObject({
+    revision: 2,
+    devices: ["local", "a", "b"],
+  });
+  expect(lastPacket("c", "roster")).toBeUndefined();
+  signal("d", "leave", {}, meeting);
+  signal("a", "ready", { revision: 2 }, meeting);
+  await flush();
+  expect(lastPacket("b", "roster")).toMatchObject({
+    revision: 3,
+    devices: ["local", "a", "b", "c"],
+  });
+  signal("a", "ready", { revision: 3 }, meeting);
+  signal("b", "ready", { revision: 3 }, meeting);
+  await flush();
+  expect(lastPacket("c", "roster")).toMatchObject({
+    revision: 3,
+    devices: ["local", "a", "b", "c"],
+  });
+  expect(lastPacket("d", "roster")).toBeUndefined();
+});
+
+it("honors a matching repair for the offerer and rejects stale credentials during replacement", async () => {
+  await joined();
+  const first = lastPacket("host", "offer");
+  if (first?.kind !== "offer") throw Error("missing initial offer");
+  signal("host", "answer", {
+    connection: first.connection,
+    revision: 1,
+    sdp,
+    recovery: true,
+  });
+  await flush();
+  signal("host", "repair", { connection: first.connection, revision: 2 });
+  await flush();
+  expect(Peer.all).toHaveLength(1);
+  signal("host", "repair", { connection: first.connection, revision: 1 });
+  await flush();
+  expect(Peer.all).toHaveLength(2);
+  expect(Peer.all[0].close).toHaveBeenCalledOnce();
+  expect(lastPacket("host", "offer")).toMatchObject({
+    replaces: first.connection,
+  });
+  Peer.all[1].connectionState = "connected";
+  Peer.all[1].onconnectionstatechange?.();
+  await vi.advanceTimersByTimeAsync(20000);
+  const replacement = lastPacket("host", "offer");
+  if (replacement?.kind !== "offer") throw Error("missing replacement");
+  signal("host", "answer", {
+    connection: replacement.connection,
+    revision: 1,
+    sdp,
+    recovery: true,
+  });
+  await flush();
+  signal("host", "repair", { connection: replacement.connection, revision: 1 });
+  await flush();
+  expect(Peer.all).toHaveLength(3);
+});
+
+it("retires a member relay grant that arrives after its requester leaves", async () => {
+  let finish!: (address: [string, number]) => void;
+  const grant = new Promise<[string, number]>((resolve) => {
+    finish = resolve;
+  });
+  relayBackend((cmd) =>
+    cmd === "group_voice_media_grant" ? grant : undefined,
+  );
+  await threePeers();
+  signal("other", "assist", {
+    target: "host",
+    connection: "pending",
+    username: "abcd",
+    password: "a".repeat(22),
+  });
+  await flush();
+  expect(invoke).toHaveBeenCalledWith(
+    "group_voice_media_grant",
+    expect.anything(),
+  );
+  signal("other", "leave");
+  await flush();
+  finish(["192.0.2.17", 12345]);
+  await flush();
+  expect(lastPacket("other", "mapped")).toBeUndefined();
+  expect(invoke).toHaveBeenCalledWith("group_voice_media_retire", {
+    owner: "owner",
+    group: "g",
+    meeting: "meeting",
+    device: "other",
+  });
+});
+
+it("rejects an invalid decrypted envelope before capture, and rejects invalid existing-peer answers", async () => {
+  const previous = useAuth.getState().user;
+  useAuth.setState({
+    user: { id: "owner", username: "local", display_name: "Local" },
+  });
+  try {
+    relayBackend((cmd) =>
+      cmd === "group_voice_envelope"
+        ? wire("announce", { meeting: "unrelated" })
+        : undefined,
+    );
+    signal("other", "via", {
+      origin: "host",
+      target: "local",
+      sealed: "wrong-meeting",
+    });
+    await flush();
+    expect(navigator.mediaDevices.getUserMedia).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith(
+      "group_voice_envelope",
+      expect.anything(),
+    );
+    await joined();
+    const first = lastPacket("host", "offer");
+    if (first?.kind !== "offer") throw Error("missing initial offer");
+    Peer.all[0].setRemoteDescription.mockRejectedValueOnce(
+      Error("unusable SDP"),
+    );
+    signal("host", "answer", {
+      connection: first.connection,
+      revision: 1,
+      sdp,
+    });
+    await flush();
+    expect(Peer.all[0].close).toHaveBeenCalledOnce();
+    expect(useGroupVoice.getState().error).toBe("groupVoice.failed");
+  } finally {
+    useAuth.setState({ user: previous });
+  }
 });

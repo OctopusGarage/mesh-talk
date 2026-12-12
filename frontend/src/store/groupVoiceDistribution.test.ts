@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   distributionPlan,
   createVoiceKey,
+  importVoiceKey,
   openVoiceFrame,
   sealVoiceFrame,
 } from "./groupVoiceDistribution";
@@ -78,4 +79,27 @@ it("rejects modified audio and a signature from a different speaker", async () =
   await expect(
     openVoiceFrame(alice.key, scope, 7, encrypted),
   ).rejects.toThrow();
+});
+
+it("round-trips an exported subscriber key and rejects invalid frame boundaries", async () => {
+  const key = await createVoiceKey();
+  const subscriber = await importVoiceKey(key.secret, key.publicKey);
+  const clear = Uint8Array.of(1, 2, 3);
+  const payload = await sealVoiceFrame(key.key, "room", 0xffffffff, clear);
+  expect(
+    new Uint8Array(
+      await openVoiceFrame(subscriber, "room", 0xffffffff, payload),
+    ),
+  ).toEqual(clear);
+  await expect(importVoiceKey("zz", key.publicKey)).rejects.toThrow(
+    "Invalid key encoding",
+  );
+  for (const sequence of [-1, 0x100000000, 0.5])
+    await expect(
+      sealVoiceFrame(key.key, "room", sequence, clear),
+    ).rejects.toThrow("Invalid frame number");
+  for (const length of [79, 1201])
+    await expect(
+      openVoiceFrame(subscriber, "room", 0, new Uint8Array(length)),
+    ).rejects.toThrow("Invalid media frame");
 });
