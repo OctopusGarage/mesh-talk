@@ -2,6 +2,29 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "directory-gateway-provenance",
+      "paths": [
+        "crates/mesh-talk-core/src/node/bridge_client.rs",
+        "crates/mesh-talk-core/src/discovery/roster.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["node::bridge_client::", "discovery::roster::"]
+        }
+      ],
+      "capability": {
+        "summary": "Bind gateway hints to the queried directory endpoint.",
+        "guide": "docs/network-design-reference.md",
+        "invariants": [
+          {
+            "name": "Only direct directory endpoints supply a proxy host. Preserve indirect member introductions.",
+            "reference": "docs/network-design-reference.md#3-design-philosophy-and-invariants"
+          }
+        ]
+      }
+    },
+    {
       "id": "delivery-file-card-replay",
       "paths": [
         "crates/mesh-talk-core/src/node/delivery_store.rs",

@@ -449,6 +449,11 @@ cross-network peer remains Online under the bounded tolerance. Shell, group
 counts, member headers and diagnostics consume the same account projection.
 Known names and signed avatars persist independently of these observation leases.
 
+A gateway hint contains a port on the responding office's host. Combine it
+with the queried IP only when the exact queried socket address has direct
+route evidence. Another direct address for the same office is insufficient.
+A proxied directory response still contributes ordinary member proofs.
+
 The explicitly negotiated `MTBD4Q`/`MTBD4R` directory extension carries the
 existing self-signed identity proof with the trusted directory's origin expiry.
 It preserves bounded pagination, gateway provenance, policy generation checks,

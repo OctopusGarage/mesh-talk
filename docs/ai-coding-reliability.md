@@ -1506,6 +1506,11 @@ Assert no stale mutation or plaintext publication, plus a valid positive path.
 The [desktop session owner](module-boundaries.md#2-feature-owners-and-shared-decisions)
 and [runtime admission](../src-tauri/src/runtime_admission.rs) define the shared seam.
 
+Bind host-relative directory hints to the queried endpoint. Authentication
+identifies the responder but cannot prove a forwarding host exposes the
+responder's other ports. Exercise direct and proxied directory replies with
+the same member and gateway assertions in the bridge client loopback tests.
+
 ## R07: Observation is not mutation ownership
 
 **Failure pattern:** a never-settling read leaves the UI busy forever; a timeout

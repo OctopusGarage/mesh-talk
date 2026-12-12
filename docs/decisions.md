@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Bind a gateway port to the directory connection
+
+Only a direct directory endpoint supplies the host for an advertised proxy
+port. A gateway can forward a directory connection without forwarding the
+responder's other ports. Keep member introductions from such responses and
+ignore the nested proxy hint. See [network design](network-design-reference.md).
+
 ## Preserve both delivery file card layouts
 
 The native delivery store reads historical encrypted file cards and cards

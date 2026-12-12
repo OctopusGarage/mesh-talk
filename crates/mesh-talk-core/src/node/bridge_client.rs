@@ -495,7 +495,9 @@ impl Node {
         let snapshot = {
             let mut roster = self.roster.lock().expect("roster lock not poisoned");
             let mut gateway_peer = None;
-            if let Some((id, port)) = gateway {
+            // A forwarded directory query authenticates the remote office, but
+            // its gateway port belongs to that office, not our first hop.
+            if let Some((id, port)) = gateway.filter(|_| relay.selected_route_is_direct()) {
                 for proof in proofs.iter().filter(|p| p.post_office && p.user_id == id) {
                     let addr = std::net::SocketAddr::new(relay.addr.ip(), port);
                     let known = roster.get(&id).is_some_and(|peer| {
@@ -2129,6 +2131,85 @@ mod tests {
             published.is_ok(),
             "a stalled relay must not delay a healthy introduction's publication"
         );
+    }
+
+    #[tokio::test]
+    async fn gateway_port_belongs_only_to_the_direct_directory_endpoint() {
+        use crate::postoffice::{federation::FederationDirectory, gateway::GatewayProof};
+        for direct in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let node = directory_client(temp.path());
+            let relay = DeviceIdentity::generate();
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let account = Account::generate();
+            let proof =
+                Announce::new_post_office_with_account(&relay, &account, "relay", addr.port());
+            {
+                let mut roster = node.roster.lock().unwrap();
+                if direct {
+                    roster.update(&proof, addr.ip(), &node.user_id());
+                } else {
+                    roster.update_gateway(&proof, addr.ip(), addr.port(), &node.user_id());
+                }
+            }
+            let remote = DeviceIdentity::generate();
+            let directory =
+                FederationDirectory::with_gateway(Arc::new(Mutex::new(Some(GatewayProof {
+                    announce: Announce::new_post_office_with_account(
+                        &remote,
+                        &Account::generate(),
+                        "hub",
+                        47479,
+                    ),
+                    proxy_port: 47477,
+                }))));
+            let member = DeviceIdentity::generate();
+            let member_proof =
+                Announce::new_with_account(&member, &Account::generate(), "member", 1);
+            directory
+                .shared()
+                .lock()
+                .unwrap()
+                .register(&member.public(), Some(&member_proof), true, Instant::now())
+                .unwrap();
+            let (ed, x) = relay.secret_bytes();
+            let office = Arc::new(Mutex::new(
+                crate::postoffice::PostOffice::open(&temp.path().join("office"), "pw", relay)
+                    .unwrap(),
+            ));
+            let server = tokio::spawn(
+                super::super::postbox::run_federated_relay_accept_loop_with_directory(
+                    DeviceIdentity::from_secret_bytes(ed, x),
+                    listener,
+                    office,
+                    Arc::new(std::collections::HashSet::new()),
+                    directory,
+                ),
+            );
+            assert_eq!(node.refresh_bridge_directory().await, 1);
+            server.abort();
+            let _ = server.await;
+            let roster = node.roster.lock().unwrap();
+            assert!(
+                roster
+                    .get(&member.user_id())
+                    .unwrap()
+                    .routes
+                    .iter()
+                    .any(|route| route.source == RouteSource::PostOffice && route.addr == addr)
+            );
+            let hub = roster.get(&remote.user_id());
+            assert_eq!(
+                hub.is_some(),
+                direct,
+                "a proxy only forwards its configured port"
+            );
+            if let Some(hub) = hub {
+                assert_eq!(hub.addr, std::net::SocketAddr::new(addr.ip(), 47477));
+                assert!(!hub.has_direct_route());
+            }
+        }
     }
 
     #[test]
