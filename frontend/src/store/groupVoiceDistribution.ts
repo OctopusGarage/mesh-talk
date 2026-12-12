@@ -43,19 +43,117 @@ export async function createVoiceKey() {
   );
   const pair = await crypto.subtle.generateKey(
     { name: "ECDSA", namedCurve: "P-256" },
-    true,
+    false,
     ["sign", "verify"],
   );
   return {
     key: { aes, sign: pair.privateKey, verify: pair.publicKey },
-    secret: hex(await crypto.subtle.exportKey("raw", aes)),
     publicKey: hex(await crypto.subtle.exportKey("raw", pair.publicKey)),
   };
 }
-export async function importVoiceKey(secret: string, publicKey: string) {
-  const aes = await crypto.subtle.importKey(
+// The outer authenticated signal may be readable after a later device-key
+// compromise. Its contents must never suffice to recover a publication key.
+const exchangeAlgorithm = { name: "ECDH", namedCurve: "P-256" };
+export async function createVoiceExchange() {
+  const pair = await crypto.subtle.generateKey(exchangeAlgorithm, false, [
+    "deriveBits",
+  ]);
+  return {
+    privateKey: pair.privateKey,
+    publicKey: hex(await crypto.subtle.exportKey("raw", pair.publicKey)),
+  };
+}
+type Exchange = Awaited<ReturnType<typeof createVoiceExchange>>;
+type Wrapped = { senderKey: string; wrappedKey: string; publicKey: string };
+
+async function wrappingKey(
+  local: Exchange,
+  remote: string,
+  scope: string,
+  listener: string,
+  publicKey: string,
+  usage: "wrapKey" | "unwrapKey",
+) {
+  const peer = await crypto.subtle.importKey(
     "raw",
-    bytes(secret),
+    bytes(remote),
+    exchangeAlgorithm,
+    false,
+    [],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "ECDH", public: peer },
+    local.privateKey,
+    256,
+  );
+  try {
+    const material = await crypto.subtle.importKey("raw", bits, "HKDF", false, [
+      "deriveKey",
+    ]);
+    const [sender, receiver] =
+      usage === "wrapKey"
+        ? [local.publicKey, remote]
+        : [remote, local.publicKey];
+    const encoder = new TextEncoder();
+    return crypto.subtle.deriveKey(
+      {
+        name: "HKDF",
+        hash: "SHA-256",
+        salt: encoder.encode("mesh-talk/group-voice-3/track-key"),
+        info: encoder.encode(
+          JSON.stringify([scope, listener, sender, receiver, publicKey]),
+        ),
+      },
+      material,
+      { name: "AES-KW", length: 256 },
+      false,
+      [usage],
+    );
+  } finally {
+    new Uint8Array(bits).fill(0);
+  }
+}
+
+// Each listener advertises a fresh key on join. A publisher uses a one-use
+// exchange key per wrap. Route repairs can resend the same wrapped key.
+export async function wrapVoiceKey(
+  publication: Awaited<ReturnType<typeof createVoiceKey>>,
+  scope: string,
+  listener: string,
+  receiverKey: string,
+): Promise<Wrapped> {
+  const sender = await createVoiceExchange();
+  const { key, publicKey } = publication;
+  const kek = await wrappingKey(
+    sender,
+    receiverKey,
+    scope,
+    listener,
+    publicKey,
+    "wrapKey",
+  );
+  const wrapped = await crypto.subtle.wrapKey("raw", key.aes, kek, "AES-KW");
+  return { senderKey: sender.publicKey, wrappedKey: hex(wrapped), publicKey };
+}
+export async function importVoiceKey(
+  receiver: Exchange,
+  scope: string,
+  listener: string,
+  { senderKey, wrappedKey, publicKey }: Wrapped,
+) {
+  const kek = await wrappingKey(
+    receiver,
+    senderKey,
+    scope,
+    listener,
+    publicKey,
+    "unwrapKey",
+  );
+  const aes = await crypto.subtle.unwrapKey(
+    "raw",
+    bytes(wrappedKey),
+    kek,
+    "AES-KW",
     "AES-GCM",
     false,
     ["decrypt"],

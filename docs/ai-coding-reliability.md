@@ -1950,6 +1950,12 @@ bindings and path/consent checks. Display metadata and frontend validation are
 not authorization. Bound queues and retained retry state as well as active work;
 do not remove backpressure to make a benchmark look faster.
 
+When distributing temporary media keys, check which recorded envelopes
+become readable if a long-term device key leaks later. Expiry limits delivery
+and cannot erase a retained ciphertext. The shared-route audio owner wraps
+keys before signaling. Exercise wrong-recipient, changed-scope and retirement
+cases in `groupVoiceDistribution.test.ts` and `groupVoiceFanout.test.ts`.
+
 Presentation classifiers shared with history/IPC consumers must tolerate absent
 legacy fields before calling string methods. A frontend static type does not
 validate older or partial projections. Keep unknown input as the existing

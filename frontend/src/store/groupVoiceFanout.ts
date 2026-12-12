@@ -3,6 +3,8 @@ import { listen } from "@tauri-apps/api/event";
 import { openGroupAudio } from "./groupAudioCodec";
 import {
   createVoiceKey,
+  createVoiceExchange,
+  wrapVoiceKey,
   distributionPlan,
   importVoiceKey,
   openVoiceFrame,
@@ -69,7 +71,12 @@ export async function openVoiceFanout(
   let publication: Publication | undefined, building: Publication | undefined;
   let roster = new Set<string>(),
     failureCount = 0;
-  const demand = new Map<string, string[]>();
+  let receiver: Awaited<ReturnType<typeof createVoiceExchange>> | undefined =
+    await createVoiceExchange();
+  const demand = new Map<
+    string,
+    Pick<Extract<TrackControl, { op: "want" }>, "hosts" | "receiverKey">
+  >();
   const pending = new Map<string, (g: Grant | null) => void>();
   const hosted = new Map<string, string>();
   const allocating = new Set<string>();
@@ -298,13 +305,34 @@ export async function openVoiceFanout(
     const v = version;
     let p: Publication | undefined, attempted: string | undefined;
     try {
-      const listeners = [...demand]
-        .filter(([d]) => roster.has(d))
-        .map(([device, h]) => ({
-          device,
-          failedHost: listenerFailures.get(device)?.host,
-          hosts: h.filter((x) => (avoided.get(x) ?? 0) < now()),
-        }));
+      const stream = self + "." + crypto.randomUUID();
+      const key = await createVoiceKey();
+      if (!live(v)) return;
+      // One bounded batch per publication. A malformed point must not prevent
+      // other listeners from receiving their grants, or trigger relay failover.
+      const prepared = await Promise.all(
+        [...demand].map(async ([device, request]) => {
+          try {
+            const wrapped = await wrapVoiceKey(
+              key,
+              scopeOf(stream),
+              device,
+              request.receiverKey,
+            );
+            return {
+              device,
+              wrapped,
+              failedHost: listenerFailures.get(device)?.host,
+              hosts: request.hosts.filter((x) => (avoided.get(x) ?? 0) < now()),
+            };
+          } catch {
+            if (demand.get(device) === request) demand.delete(device);
+            return null;
+          }
+        }),
+      );
+      if (!live(v)) return;
+      const listeners = prepared.filter((l) => l !== null);
       if (!listeners.length) return;
       const siteEntrances = offered()
         .filter((h) => h !== self)
@@ -331,10 +359,10 @@ export async function openVoiceFanout(
           plan.branches.splice(plan.branches.indexOf(b), 1);
         }
       p = {
-        stream: self + "." + crypto.randomUUID(),
+        stream,
         revision: 0,
         delegates: new Set(),
-        key: await createVoiceKey(),
+        key,
         routes: new Map(
           listeners.map((l) => [
             l.device,
@@ -403,14 +431,13 @@ export async function openVoiceFanout(
         retiring = old;
         releaseTimer = setTimeout(dropRetiring, 3000);
       }
-      for (const { device } of listeners) {
+      for (const { device, wrapped } of listeners) {
         const message = {
           op: "receive" as const,
           stream: p.stream,
           generation: p.revision,
           ticket: tickets[device],
-          secret: p.key.secret,
-          publicKey: p.key.publicKey,
+          ...wrapped,
         };
         p.messages.set(device, message);
       }
@@ -431,9 +458,11 @@ export async function openVoiceFanout(
     }
   }
   function want(to: string, retry = false, degraded = false) {
+    if (!receiver) return;
     lastWant.set(to, now());
     void send(to, {
       op: "want",
+      receiverKey: receiver.publicKey,
       hosts: offered(),
       ...(retry
         ? {
@@ -447,6 +476,17 @@ export async function openVoiceFanout(
   async function control(from: string, m: TrackControl) {
     if (closed || !roster.has(from) || from === self) return;
     if (m.op === "want") {
+      const previous = demand.get(from);
+      const request = { hosts: m.hosts, receiverKey: m.receiverKey };
+      if (previous && previous.receiverKey !== m.receiverKey) {
+        // A returning listener owns a new private key. Invalidate pending
+        // wraps and never resend the previous admission's cached grant.
+        version++;
+        publication?.messages.delete(from);
+        demand.set(from, request);
+        schedule();
+        return;
+      }
       const cached = publication?.messages.get(from);
       if (m.retry && publication && cached) {
         if (m.generation !== undefined && m.generation < cached.generation) {
@@ -474,7 +514,7 @@ export async function openVoiceFanout(
             });
           publication.routes.set(from, nextHost);
           publication.messages.set(from, message);
-          demand.set(from, m.hosts);
+          demand.set(from, request);
           await send(from, message);
           return;
         }
@@ -490,16 +530,16 @@ export async function openVoiceFanout(
       if (
         !m.retry &&
         cached &&
-        JSON.stringify(demand.get(from)) === JSON.stringify(m.hosts)
+        JSON.stringify(previous?.hosts) === JSON.stringify(m.hosts)
       ) {
         await send(from, cached);
         return;
       }
       if (
-        JSON.stringify(demand.get(from)) !== JSON.stringify(m.hosts) ||
+        JSON.stringify(previous?.hosts) !== JSON.stringify(m.hosts) ||
         m.retry
       ) {
-        demand.set(from, m.hosts);
+        demand.set(from, request);
         schedule();
       }
       return;
@@ -554,10 +594,16 @@ export async function openVoiceFanout(
       }
       return;
     }
-    if (m.op !== "receive" || m.generation <= (latest.get(from) ?? 0)) return;
+    if (
+      !receiver ||
+      m.op !== "receive" ||
+      m.generation <= (latest.get(from) ?? 0)
+    )
+      return;
     latest.set(from, m.generation);
     try {
-      const key = await importVoiceKey(m.secret, m.publicKey);
+      const key = await importVoiceKey(receiver, scopeOf(m.stream), self, m);
+      if (closed || latest.get(from) !== m.generation) return;
       const handle = await native<string>("connect", {
         stream: m.stream,
         ticket: m.ticket,
@@ -686,6 +732,8 @@ export async function openVoiceFanout(
     close() {
       if (closed) return;
       closed = true;
+      receiver = undefined;
+      demand.clear();
       version++;
       clearTimeout(timer);
       clearInterval(monitor);

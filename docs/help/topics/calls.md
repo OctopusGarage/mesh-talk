@@ -43,7 +43,8 @@ this before opening the microphone.
 The start button selects a shared-route meeting when four or more other devices
 are known. **Meeting options** also lets you choose **Shared routes** for up to
 eight devices, or **Compatible meeting** for up to four. Choose the compatible
-mode to include clients that predate distributed audio. Meeting mode stays fixed
+mode when someone uses an older client. Shared-route meetings require all
+participants to support the updated audio key exchange. Meeting mode stays fixed
 after the invitation is sent.
 
 In a shared-route meeting, each speaker publishes one encrypted audio track.

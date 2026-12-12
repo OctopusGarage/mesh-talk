@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Protect shared-route audio keys beyond the lifetime of signaling
+
+Use group-voice-3 for shared-route meetings. Wrap each publication key for the
+listener's temporary meeting key before sending any track grant. An archived
+relay envelope can be opened after compromise of the recipient device key.
+Keep four-device WebRTC meetings available for mixed versions. See the
+[media contract](network-design-reference.md#f-calls-live-signaling-and-separate-media).
+
 ## Ring the account and select one answering device
 
 Fan out one call invitation to the account’s known live device routes. The
