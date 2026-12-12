@@ -2,6 +2,25 @@
 
 Use the marketplace or a local ZIP to extend your personal libraries.
 
+## Save a single sticker
+
+Right-click a sticker or supported inline photo in chat and choose **Add to
+stickers**. You can also right-click a sticker in an installed pack. Open the
+heart in **Stickers** to send it from **My stickers**. No pack installation is
+required. The clock shows recently sent stickers. **View sticker pack** opens
+the installed pack or looks for its ID in your marketplace sources.
+
+Use **+** in My stickers to add PNG, JPEG, WebP or GIF images up to 3 MiB each.
+Search by label, drag to reorder or right-click to move an item to the front.
+Choose **Organize** for multiple removal and collection import or export.
+Keep exported files private because they contain the original images.
+If an import stops, earlier additions remain and you can retry safely.
+
+Saved images survive clearing ordinary chat history and uninstalling packs.
+Removing a sticker leaves existing messages intact. Appearance sync shares
+saved stickers and their order with linked devices. Recent sends stay on this
+device. Protected, recalled and timed messages cannot be added.
+
 ## Choose the right library
 
 - For themes, open **More → Settings → Appearance & language → Browse marketplace** and choose **Themes & wallpapers**. You can also browse avatars and stickers here.

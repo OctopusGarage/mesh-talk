@@ -299,6 +299,52 @@ bytes: an authorized reachable source must still retain them. The interface
 shows the fallback and transfer state while missing media is retried. Protected
 sending remains unavailable for stickers.
 
+## Personal stickers
+
+The signed-in local user and verified account own a private collection in
+the native profile's pack database. The picker and message menu use the same
+collection. Adding a sticker requires a complete authorized image or resolved
+legacy artwork. Protected, pending, failed, recalled and timed messages are
+ineligible. Local images use an `image:<sha256>` identity. A saved sticker
+retains its original media metadata. A new send uses the ordinary encrypted
+media path with its own message and receipt state.
+
+The checksum identifies the exact image bytes. Different sources can refer to
+one image. A pack revision can also supply different artwork under the same ID.
+New and replaced sticker archives index their members by checksum. Existing
+archives acquire this index on demand. A personal image can refer to an indexed
+member instead of a second private blob. The final pack that releases a still
+referenced image must materialize the checksum-verified bytes in the same
+transaction. Missing bytes abort the pack edit. Archive ZIPs, linked documents
+and chat history keep their separate retention contracts. Native pending
+transfer demand can select a personal image by checksum and size. The existing
+runtime cache and authenticated delivery checks remain authoritative.
+
+The catalog admits up to 2,048 rows including pending deletions, 2 MiB of
+metadata and 256 MiB of referenced images. Each image fits the existing 3 MiB
+sticker limit. Only the 24 latest distinct sends enter local recents. The
+picker pages 20 items and requests visible images on demand. Opening a message
+menu may read the eligible image. The feature adds no polling or startup image
+preload. Local edits serialize and compare the catalog revision before commit.
+
+Appearance sync uses one private customization document per image under
+`.sticker-v1-<sha256>`. A leading dot is outside the installable pack grammar.
+Payloads contain a bounded JSON header, a newline and original image bytes.
+The existing account-document writer and version order resolve concurrent
+publications. Local pending edits take precedence until acknowledged. Removal
+publishes a tombstone. Unrelated images merge independently. Rank travels
+with each saved image. Recents and last category stay local. Recovery uses
+the existing library owner and activation or sparse repair triggers.
+The shared account-document budgets still apply (128 MiB live and 4,096
+ordinary keys). Local acceptance does not guarantee remote publication.
+Organize shows pending changes while disabled, over quota or retrying.
+
+Portable collections start with `MTS1` and carry big-endian 32-bit length
+prefixed records in oldest-to-newest display order. Import verifies the
+checksum and metadata of each record and commits individually. A failure
+preserves previously imported entries and retry skips duplicates. Export
+includes saved images only and produces an unencrypted file.
+
 ## Account-scoped startup appearance
 
 Installed private packs belong to both the local user and the verified

@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep saved stickers independent of pack membership
+
+Preserve the original sticker ID and presentation on resend. Use the verified
+image checksum to deduplicate a user's saved items. Replacing or uninstalling
+a pack must preserve the saved bytes. Message Favorites, private sticker
+membership and delivery evidence have independent lifetimes. See
+[personal stickers](CUSTOMIZATION_PACKS.md#personal-stickers).
+
 ## Ring the account and select one answering device
 
 Fan out one call invitation to the account’s known live device routes. The

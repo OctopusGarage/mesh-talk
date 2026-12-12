@@ -1,3 +1,4 @@
+import { personal, type Saved } from "@/lib/personalStickers";
 import { forgetContactLastSeen } from "./presence";
 import { isNativeWindowMinimized } from "@/lib/nativeWindowVisibility";
 import {
@@ -562,6 +563,7 @@ export interface ChatState
     stickerId: string,
     fallback: string,
     expiresAtMs?: number | null,
+    saved?: Saved,
   ) => Promise<void>;
 }
 
@@ -2427,7 +2429,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     }
   },
 
-  sendSticker: async (stickerId, fallback, expiresAtMs) => {
+  sendSticker: async (stickerId, fallback, expiresAtMs, saved) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
     if (!lease.current()) return;
@@ -2435,12 +2437,13 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     if (!get().ready || !c) return;
     const catalog = usePacks.getState().packs;
     const packScope = usePacks.getState().scope;
+    const lib = personal(packScope);
     const packId = stickerPackId(stickerId, catalog);
     const entry = catalog.find((pack) => pack.id === packId);
     let installed;
     try {
       const pack =
-        entry && packId
+        !saved && entry && packId
           ? await usePacks
               .getState()
               .readPack(
@@ -2461,7 +2464,19 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         convKey(get().active!) !== convKey(c)
       )
         return;
-      installed = pack ? stickerById(stickerId, [pack]) : undefined;
+      installed = saved
+        ? await lib?.read(saved)
+        : pack
+          ? stickerById(stickerId, [pack])
+          : undefined;
+      if (saved && (!installed || installed.id !== stickerId))
+        throw new Error("Missing personal sticker");
+      if (
+        !lease.current() ||
+        !get().active ||
+        convKey(get().active!) !== convKey(c)
+      )
+        return;
       if (entry && !installed)
         throw new Error("Installed sticker artwork is unavailable");
     } catch (error) {
@@ -2508,7 +2523,13 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         if (!sending) return;
         // The ordinary file intent owns this immutable path through retry.
         transferred = true;
-        await sending;
+        if (
+          (await sending) &&
+          expiresAtMs == null &&
+          lease.current() &&
+          lib?.current()
+        )
+          void lib.add(installed, true).catch(() => {});
       } catch (error) {
         set({ error: `Couldn't send sticker: ${errorMessage(error)}` });
       } finally {

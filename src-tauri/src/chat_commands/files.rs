@@ -73,6 +73,7 @@ pub async fn register_sticker_source(
 
 #[derive(Debug, serde::Serialize)]
 pub struct PendingStickerSource {
+    checksum: String,
     file_conv: String,
     name: String,
     mime: String,
@@ -126,6 +127,7 @@ pub async fn pending_sticker_sources(
                 items: items
                     .into_iter()
                     .map(|media| PendingStickerSource {
+                        checksum: hex::encode(media.v2.checksum),
                         file_conv: hex::encode(media.v2.file_conv.as_bytes()),
                         name: media.v2.name,
                         mime: media.v2.mime,

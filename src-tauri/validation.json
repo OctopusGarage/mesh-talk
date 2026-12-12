@@ -513,6 +513,7 @@
       "id": "desktop-startup-identity",
       "paths": [
         "src-tauri/src/customization_packs.rs",
+        "src-tauri/src/customization_packs/personal.rs",
         "src-tauri/src/device_profile.rs",
         "src-tauri/src/chat_commands/state.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",

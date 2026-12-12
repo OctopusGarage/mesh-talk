@@ -1,3 +1,9 @@
+import { personal } from "./personalStickers";
+import {
+  prefix,
+  publishPersonal,
+  receivePersonal,
+} from "./personalStickerSync";
 import { startRecoveryRefresh } from "./recoveryRefresh";
 import { startInstalledStickerSources } from "./installedStickerSources";
 import {
@@ -84,6 +90,8 @@ export async function publishCustomizationPacksBeforeLink(
     scope.requireCurrent();
     await publish(owner, scope.account, change, scope.current);
   }, scope.current);
+  const lib = personal();
+  if (lib) await publishPersonal(lib, scope.current, true);
   for (const pack of await store.legacyPacks()) {
     scope.requireCurrent();
     const key = keyFor(pack.id);
@@ -134,6 +142,7 @@ export function startLinkedCustomizationPacks(
   const store = usePacks.getState();
   store.setScope(owner, scope.account, scope.session);
   const installedScope = usePacks.getState().scope;
+  const lib = personal();
   const stopStickerSources = startInstalledStickerSources(owner);
   const reconcile = async () => {
     if (!current()) return;
@@ -158,6 +167,7 @@ export function startLinkedCustomizationPacks(
           console.warn("Could not publish linked library; will retry", error);
         }
       }, current);
+      if (lib) await publishPersonal(lib, current);
       let after: AccountDocumentKey | null = null;
       for (let page = 0; page < 64; page++) {
         const result = await readWithDeadline(() =>
@@ -172,6 +182,10 @@ export function startLinkedCustomizationPacks(
         for (const meta of result.items) {
           if (meta.key.kind !== "customization_pack") continue;
           const id = meta.key.pack_id;
+          if (id.startsWith(prefix)) {
+            if (lib) await receivePersonal(lib, meta, current).catch(() => {});
+            continue;
+          }
           const version = documentVersion(meta);
           const persisted = usePacks.getState().linkedVersion(id);
           if (
@@ -209,6 +223,7 @@ export function startLinkedCustomizationPacks(
       }
     }
   };
+  const stopPersonal = lib?.onEdit(() => void reconcile());
   const unsubscribe = usePacks.subscribe((next, previous) => {
     if (
       next.localEditRevision !== previous.localEditRevision ||
@@ -226,6 +241,7 @@ export function startLinkedCustomizationPacks(
   return () => {
     active = false;
     stopStickerSources();
+    stopPersonal?.();
     unsubscribe();
     unlisten();
     stopRecovery();

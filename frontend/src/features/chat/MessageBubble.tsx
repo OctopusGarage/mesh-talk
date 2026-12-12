@@ -1,3 +1,4 @@
+import { MessageStickerActions } from "./PersonalStickerActions";
 import { decodeCodeBlock } from "@/lib/codeBlock";
 import {
   DEFAULT_CHAT_LAYOUT,
@@ -1069,6 +1070,13 @@ export function MessageBubble({
                       <Ellipsis className="h-3.5 w-3.5 opacity-70" />
                       {t("message.reactionsMore")}
                     </ContextMenuItem>
+                  )}
+                  {!readOnly && (
+                    <MessageStickerActions
+                      key={m.id}
+                      message={m}
+                      legacy={sticker}
+                    />
                   )}
                   {onCollect && canCollect(m) && (
                     <ContextMenuItem
