@@ -1,5 +1,8 @@
 {
   "meshDrive": {
+    "protect": "등록된 노드에 복사본 2개 유지",
+    "stopAuto": "자동 복사 중지",
+    "automatic": "자동",
     "resume": "복제본에서 복구 재개",
     "stores": "저장소 노드",
     "pin": "확인된 공개 키@IP:포트",

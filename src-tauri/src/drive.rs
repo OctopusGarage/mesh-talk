@@ -95,6 +95,10 @@ pub async fn owner_drive_send_copy(
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum RemoteAction {
+    Place {
+        id: String,
+        revision: i64,
+    },
     Resume {
         id: String,
         revision: i64,
@@ -217,6 +221,14 @@ pub async fn owner_drive_remote(
                 let result = match action {
                     RemoteAction::Save { .. } => {
                         unreachable!("save uses a separate blocking import")
+                    }
+                    RemoteAction::Place { id, revision } => {
+                        handle
+                            .drive_place(&id, revision, |commit| {
+                                session.authorize_at_lock_revision(runtime, lock, commit)
+                            })
+                            .await?;
+                        DrivePage::default()
                     }
                     RemoteAction::Resume { id, revision } => {
                         handle

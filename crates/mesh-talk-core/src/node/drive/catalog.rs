@@ -111,6 +111,7 @@ pub(super) fn list(
         entries,
         more,
         bytes,
+        protection: protection::status(c, owner)?,
         stores: stores::list(c, owner)?.stores,
         ..Default::default()
     })
@@ -159,6 +160,11 @@ pub(super) fn apply(
     use DriveAction::*;
     let now = super::super::node::now_millis() as i64;
     match action {
+        Protect {
+            id,
+            revision,
+            enabled,
+        } => protection::configure(c, owner, id, *revision, *enabled)?,
         AddStore { pin } => stores::register(c, owner, pin)?,
         RemoveStore { device } => stores::remove(c, owner, device)?,
         DeleteVersion { id, revision, old } => versions::discard(c, owner, id, *revision, old)?,
@@ -273,6 +279,10 @@ pub(super) fn apply(
                 .optional()?
                 .ok_or(LogError::StaleCursor)?;
             if matches!(action, Trash { .. } | Purge { .. }) {
+                c.execute(
+                    "DELETE FROM drive_policy_v1 WHERE owner=? AND id=?",
+                    params![owner, id],
+                )?;
                 let children = "SELECT EXISTS(SELECT 1 FROM drive_v1 WHERE owner=? AND parent=?)";
                 if folder && c.query_row(children, params![owner, id], |r| r.get::<_, bool>(0))? {
                     return Err(reject("Empty this folder and its trashed items first"));

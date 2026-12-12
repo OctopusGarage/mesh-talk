@@ -1,5 +1,8 @@
 {
   "meshDrive": {
+    "protect": "在已登记节点自动保留两份副本",
+    "stopAuto": "停止自动备份",
+    "automatic": "自动副本",
     "resume": "从多个副本续传修复",
     "stores": "独立存储节点",
     "pin": "已核实的公钥@IP:端口",

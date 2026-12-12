@@ -11,7 +11,10 @@ Members can explicitly retain a separately encrypted group file. Each host
 checks membership per read and can remove its own copy. This permits offline
 handoff without assigning group membership authority to the post office.
 An office publication has its own explicit reader list and no mailbox
-lifetime. See [Mesh Drive](mesh-drive.md).
+lifetime. Standalone storage uses explicit device pins without mailbox
+discovery. Placement is opt-in per object and runs on page access. A
+receipt confirms an earlier write and does not establish current durability.
+See [Mesh Drive](mesh-drive.md).
 
 ## Ring the account and select one answering device
 

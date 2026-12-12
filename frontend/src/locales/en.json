@@ -1,5 +1,8 @@
 {
   "meshDrive": {
+    "protect": "Keep 2 copies on registered nodes",
+    "stopAuto": "Stop automatic copies",
+    "automatic": "Auto",
     "resume": "Resume from replicas",
     "stores": "Storage nodes",
     "pin": "Verified public key@IP:port",

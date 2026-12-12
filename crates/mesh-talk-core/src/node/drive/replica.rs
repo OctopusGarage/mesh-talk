@@ -35,6 +35,19 @@ impl Node {
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
         let object = self.drive_object(id, revision)?;
+        if matches!(action, ReplicaAction::Release)
+            && self.drive_read(|c, owner| {
+                Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM drive_policy_v1 WHERE owner=? AND id=? AND device=?)",
+                params![owner, id, office],
+                |r| r.get::<_, bool>(0),
+            )?)
+            })?
+        {
+            return Err(invalid(
+                "Disable automatic copies before releasing this replica",
+            ));
+        }
         let opaque = opaque(&object, office)?;
         let len = object.size + object.size.div_ceil(256 * 1024) * 28;
         let root = self.drive_root();

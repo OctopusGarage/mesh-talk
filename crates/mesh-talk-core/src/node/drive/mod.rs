@@ -4,6 +4,7 @@ mod catalog;
 mod import;
 mod objects;
 mod portable;
+mod protection;
 mod replica;
 pub use replica::ReplicaAction;
 mod share;
@@ -22,6 +23,11 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum DriveAction {
+    Protect {
+        id: String,
+        revision: i64,
+        enabled: bool,
+    },
     Stores,
     AddStore {
         pin: String,
@@ -163,6 +169,8 @@ pub struct DrivePage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_key: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub protection: Vec<(String, u32)>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stores: Vec<(String, String)>,
     pub entries: Vec<DriveEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -247,6 +255,8 @@ fn setup(c: &Connection) -> Result<(), LogError> {
         size INTEGER NOT NULL,secret BLOB,digest BLOB,modified INTEGER NOT NULL,
         revision INTEGER NOT NULL DEFAULT 1,trash INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS drive_policy_v1(
+            owner TEXT NOT NULL,id TEXT NOT NULL,device TEXT NOT NULL,PRIMARY KEY(owner,id,device));
         CREATE TABLE IF NOT EXISTS drive_store_v1(
             owner TEXT NOT NULL,device TEXT NOT NULL,pin TEXT NOT NULL,PRIMARY KEY(owner,device));
         CREATE TABLE IF NOT EXISTS drive_sync_v1(
@@ -279,7 +289,7 @@ impl Node {
         let db = self.storage.database();
         if !db.read(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_store_v1')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_policy_v1')",
                 [],
                 |r| r.get::<_, bool>(0),
             )?)

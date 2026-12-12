@@ -205,3 +205,20 @@ and discards a torn or invalid tail. The ordered full digest must match
 before atomic replacement. A mismatched digest clears the partial download.
 Permanent deletion reclaims both files. Reserve space for a second encrypted
 body and the 64 MiB free-space floor.
+
+## Automatic placement
+
+After registering at least two standalone storage nodes, select a personal
+file and choose **Keep 2 copies on registered nodes**. This authorizes
+placement on the current set of registered devices. Later additions do not
+become eligible until you turn the option off and on. The encrypted catalog
+holds up to 128 policies. The counter measures receipts on eligible devices,
+without probing the present health of previously accepted replicas.
+
+Opening the containing page, including after enabling protection, attempts
+placement for up to four incomplete files in page order. One upload runs
+at a time, skipping existing receipts and trying the next registered device
+after a failure. Retry by revisiting the page. There is no idle worker.
+Stop automatic copies before releasing a protected replica. Stopping,
+trashing or replacing a file cancels future scheduling and leaves previously
+stored ciphertext in place. Release replicas separately before replacement.

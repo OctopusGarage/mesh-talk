@@ -1,5 +1,8 @@
 {
   "meshDrive": {
+    "protect": "登録ノードに2部を自動保存",
+    "stopAuto": "自動保存を停止",
+    "automatic": "自動",
     "resume": "複製から修復を再開",
     "stores": "ストレージノード",
     "pin": "確認済み公開鍵@IP:ポート",

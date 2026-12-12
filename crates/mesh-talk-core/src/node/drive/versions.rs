@@ -40,6 +40,10 @@ fn replace(
     restoring: bool,
 ) -> Result<(), LogError> {
     let new = next.id.to_string();
+    c.execute(
+        "DELETE FROM drive_policy_v1 WHERE owner=? AND id=?",
+        params![owner, id],
+    )?;
     let sql = "SELECT EXISTS(SELECT 1 FROM drive_replica_v1 WHERE owner=? AND id=?)";
     if c.query_row(sql, params![owner, id], |r| r.get::<_, bool>(0))? {
         return Err(reject(

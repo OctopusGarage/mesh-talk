@@ -31,6 +31,7 @@ interface Entry {
   modified: number;
 }
 interface Page {
+  protection?: [string, number][];
   stores?: [string, string][];
   entries: Entry[];
   more: boolean;
@@ -81,6 +82,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const [editor, edit] = useState<Editor>();
   const [value, setValue] = useState("");
   const [notice, notify] = useState("");
+  const protectedIds = new Map(page?.protection);
   const parent = trail[trail.length - 1]?.id ?? "";
   const mounted = useRef(false);
   useEffect(() => {
@@ -105,7 +107,49 @@ export default function Contents({ owner, accounts, channels }: Props) {
             : { op: "list", parent, query, trash, offset },
         })
     )
-      .then((result) => {
+      .then(async (result) => {
+        if (
+          active &&
+          !remote &&
+          !archive &&
+          !trash &&
+          result.protection?.length
+        ) {
+          const status = new Map(result.protection);
+          const jobs = result.entries
+            .filter((e) => (status.get(e.id) ?? 2) < 2)
+            .slice(0, 4);
+          if (jobs.length) {
+            setPage(result);
+            working(true);
+            try {
+              for (const entry of jobs) {
+                if (!active) return;
+                try {
+                  await invoke("owner_drive_remote", {
+                    owner,
+                    source: "office",
+                    device: "",
+                    action: {
+                      op: "place",
+                      id: entry.id,
+                      revision: entry.revision,
+                    },
+                  });
+                } catch (e) {
+                  if (active) fail(errorMessage(e));
+                }
+              }
+              if (active)
+                result = await invoke<Page>("owner_drive", {
+                  owner,
+                  action: { op: "list", parent, query, trash, offset },
+                });
+            } finally {
+              if (active) working(false);
+            }
+          }
+        }
         if (active) {
           setPage(result);
           if (!remote && !archive) setStores(result.stores ?? []);
@@ -161,6 +205,14 @@ export default function Contents({ owner, accounts, channels }: Props) {
     notify("");
     try {
       const ref = item ? { id: item.id, revision: item.revision } : {};
+      if (op === "protect" && item) {
+        await invoke("owner_drive", {
+          owner,
+          action: { op, ...ref, enabled: !protectedIds.has(item.id) },
+        });
+        reset();
+        return;
+      }
       if (op === "addStore" || op === "removeStore") {
         await invoke("owner_drive", {
           owner,
@@ -618,6 +670,12 @@ export default function Contents({ owner, accounts, channels }: Props) {
                     · {t("meshDrive.copies")} {entry.replicas}
                   </span>
                 )}
+                {!remote && protectedIds.has(entry.id) && (
+                  <span>
+                    {" "}
+                    · {t("meshDrive.automatic")} {protectedIds.get(entry.id)}/2
+                  </span>
+                )}
                 {entry.shared && !remote ? " · " + t("meshDrive.shared") : ""}
               </span>
               <span className="text-xs text-muted-foreground">
@@ -734,6 +792,19 @@ export default function Contents({ owner, accounts, channels }: Props) {
                     >
                       {t("meshDrive.versions")}
                     </Button>
+                    {(stores.length >= 2 || protectedIds.has(selected.id)) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void run("protect")}
+                      >
+                        {t(
+                          protectedIds.has(selected.id)
+                            ? "meshDrive.stopAuto"
+                            : "meshDrive.protect",
+                        )}
+                      </Button>
+                    )}
                     {selected.replicas > 0 && (
                       <Button
                         size="sm"

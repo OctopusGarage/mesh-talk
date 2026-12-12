@@ -56,11 +56,11 @@ pub(super) fn register(c: &Connection, owner: &str, pin: &str) -> Result<(), Log
 pub(super) fn remove(c: &Connection, owner: &str, device: &str) -> Result<(), LogError> {
     if c.execute(
         "DELETE FROM drive_store_v1 WHERE owner=?1 AND device=?2 AND NOT EXISTS
-        (SELECT 1 FROM drive_replica_v1 WHERE owner=?1 AND office=?2)",
+        (SELECT 1 FROM drive_replica_v1 WHERE owner=?1 AND office=?2) AND NOT EXISTS(SELECT 1 FROM drive_policy_v1 WHERE owner=?1 AND device=?2)",
         params![owner, device],
     )? != 1
     {
-        return Err(reject("Release stored copies before removing this node"));
+        return Err(reject("Disable automatic copies and release stored copies before removing this node"));
     }
     Ok(())
 }
@@ -178,10 +178,26 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         copy(ReplicaAction::Repair).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
-        let (second, other) = host(&n, root.path()).await;
-        n.drive_replica(&second, &id, 1, ReplicaAction::Retain, |commit| commit())
-            .await
-            .unwrap();
+        let protect = |enabled| {
+            run(
+                &n,
+                Protect {
+                    id: id.clone(),
+                    revision: 1,
+                    enabled,
+                },
+            )
+        };
+        assert!(protect(true).is_err());
+        let (_second, other) = host(&n, root.path()).await;
+        protect(true).unwrap();
+        for _ in 0..2 {
+            n.drive_place(&id, 1, |commit| commit()).await.unwrap();
+        }
+        assert_eq!(list(&n, false)[0].replicas, 2);
+        assert!(copy(ReplicaAction::Release).await.is_err());
+        protect(false).unwrap();
+        assert!(n.drive_place(&id, 1, |commit| commit()).await.is_err());
         let part = path.with_extension("partial");
         std::fs::write(&part, &bytes[..262200]).unwrap();
         std::fs::write(&path, b"untouched").unwrap();

@@ -1,5 +1,8 @@
 {
   "meshDrive": {
+    "protect": "Manter 2 cópias nos nós cadastrados",
+    "stopAuto": "Parar cópias automáticas",
+    "automatic": "Auto",
     "resume": "Retomar das réplicas",
     "stores": "Nós de armazenamento",
     "pin": "Chave pública verificada@IP:porta",

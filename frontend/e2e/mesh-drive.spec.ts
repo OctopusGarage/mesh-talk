@@ -16,6 +16,7 @@ test("Drive isolates library listings and resumes a local object from its receip
     };
     const initial = win.__TAURI_INTERNALS__.invoke;
     let resumed = false;
+    let placed = false;
     const key = "a".repeat(32);
     win.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
       if (cmd !== "owner_drive" && cmd !== "owner_drive_remote")
@@ -33,8 +34,17 @@ test("Drive isolates library listings and resumes a local object from its receip
         resumed = true;
         return {};
       }
+      if (
+        action.op === "place" &&
+        action.id === "draft" &&
+        action.revision === 3
+      ) {
+        placed = true;
+        return {};
+      }
       const remote = cmd === "owner_drive_remote";
       return {
+        protection: remote ? [] : [["draft", placed ? 2 : 1]],
         entries: [
           {
             id: "draft",
@@ -59,6 +69,7 @@ test("Drive isolates library listings and resumes a local object from its receip
   await page.getByRole("button", { name: "My drive", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("private.pdf")).toBeVisible();
+  await expect(dialog.getByText(/Auto 2\/2/)).toBeVisible();
   await dialog.getByText("private.pdf").click();
   await dialog.getByRole("button", { name: "Resume from replicas" }).click();
   await expect(dialog.getByText("repaired.pdf")).toBeVisible();

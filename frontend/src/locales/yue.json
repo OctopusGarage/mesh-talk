@@ -1,5 +1,8 @@
 {
   "meshDrive": {
+    "protect": "喺已登記節點自動保留兩份副本",
+    "stopAuto": "停止自動備份",
+    "automatic": "自動副本",
     "resume": "由多個副本續傳修復",
     "stores": "獨立儲存節點",
     "pin": "已核實嘅公鑰@IP:連接埠",

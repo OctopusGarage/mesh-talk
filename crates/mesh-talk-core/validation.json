@@ -22,6 +22,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "Automatic placement fills missing receipts only for explicitly protected objects on the original registered device set.",
+            "reference": "docs/mesh-drive.md#automatic-placement"
+          },
+          {
             "name": "Resumable repairs verify saved frames, tolerate a lost source and preserve the original until full authenticated publication.",
             "reference": "docs/mesh-drive.md#resumable-repair"
           },
