@@ -272,3 +272,43 @@ it("requires a second click to forget a trashed file's receipt without sending a
     host.remove();
   }
 });
+
+it("requires confirmation and keeps the current revision separate from the selected historical object", async () => {
+  const { DriveVersions } = await import("./DriveVersions");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const changed = vi.fn();
+  bridge.invoke.mockReset().mockResolvedValue({
+    entries: [{ id: "prior", revision: 1, size: 8, modified: 100 }],
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveVersions, {
+          owner: "me",
+          entry: { name: "draft", id: "head", revision: 4 },
+          working: vi.fn(),
+          onChange: changed,
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    const restore = () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((el) => el.textContent === i18n.t("meshDrive.restoreVersion"))!
+        .click();
+    await act(async () => restore());
+    expect(host.textContent).toContain(i18n.t("meshDrive.versionWarning"));
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => restore());
+    expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
+      owner: "me",
+      action: { op: "restoreVersion", id: "head", revision: 4, old: "prior" },
+    });
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

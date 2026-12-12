@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "versions": "Historial de versiones",
+    "replace": "Subir versión nueva",
+    "restoreVersion": "Restaurar versión",
+    "deleteVersion": "Eliminar versión",
+    "versionWarning": "La versión actual se conserva en el historial y se revoca el acceso compartido. Elimina antes las copias de la oficina postal.",
     "archive": "Archivos de grupo",
     "allGroups": "Todos los grupos en este dispositivo",
     "publish": "Publicar archivo en el grupo",

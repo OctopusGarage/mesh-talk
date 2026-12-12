@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "versions": "変更履歴",
+    "replace": "新しい版をアップロード",
+    "restoreVersion": "この版を復元",
+    "deleteVersion": "この版を削除",
+    "versionWarning": "現在の版を履歴に残し、共有を解除します。先に郵便局の複製を削除してください。",
     "archive": "グループファイル",
     "allGroups": "この端末の全グループ",
     "publish": "グループに公開",

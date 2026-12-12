@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "versions": "Version history",
+    "replace": "Upload a new version",
+    "restoreVersion": "Restore version",
+    "deleteVersion": "Delete version",
+    "versionWarning": "This keeps the current version in history and revokes its shares. Release office copies first.",
     "archive": "Group files",
     "allGroups": "All groups on this device",
     "publish": "Publish file to group",

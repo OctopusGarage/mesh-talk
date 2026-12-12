@@ -72,13 +72,32 @@ pub(super) fn export(
     target: &Path,
     check: &mut impl FnMut() -> Result<(), NodeError>,
 ) -> Result<NamedTempFile, NodeError> {
-    let mut source = File::open(root.join(record.id.to_string())).map_err(io)?;
     let mut file = NamedTempFile::new_in(
         target
             .parent()
             .ok_or_else(|| invalid("Missing destination"))?,
     )
     .map_err(io)?;
+    stream_verified(root, record, &mut file, check)?;
+    file.as_file().sync_all().map_err(io)?;
+    Ok(file)
+}
+
+pub(super) fn verify(
+    root: &Path,
+    record: &Object,
+    check: &mut impl FnMut() -> Result<(), NodeError>,
+) -> Result<(), NodeError> {
+    stream_verified(root, record, &mut std::io::sink(), check)
+}
+
+fn stream_verified(
+    root: &Path,
+    record: &Object,
+    file: &mut impl Write,
+    check: &mut impl FnMut() -> Result<(), NodeError>,
+) -> Result<(), NodeError> {
+    let mut source = File::open(root.join(record.id.to_string())).map_err(io)?;
     let key = EncryptionKey::from_derived_key(record.key);
     let mut digest = Sha256::new();
     let mut remaining = record.size;
@@ -100,6 +119,5 @@ pub(super) fn export(
     {
         return Err(invalid("Drive verification failed"));
     }
-    file.as_file().sync_all().map_err(io)?;
-    Ok(file)
+    Ok(())
 }

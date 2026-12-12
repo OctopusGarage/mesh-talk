@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "versions": "历史版本",
+    "replace": "上传新版本",
+    "restoreVersion": "恢复此版本",
+    "deleteVersion": "删除此版本",
+    "versionWarning": "当前版本将保留在历史记录里，现有分享会被撤销。请先删除邮局副本。",
     "archive": "群文件",
     "allGroups": "本机托管的所有群",
     "publish": "发布文件到群",

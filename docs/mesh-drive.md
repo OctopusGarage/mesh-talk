@@ -22,6 +22,20 @@ free space in addition to file storage. The drive initializes on demand,
 uses at most two desktop workers and reads pages of 100 entries. There is
 no periodic indexing task. Searches cover names across folders.
 
+## Version history
+
+Choose **Version history** on a personal file to upload replacement bytes
+under its current name. The previous body stays encrypted on this device.
+Restore verifies every block and the digest before swapping the current and
+historical objects. Neither action carries grants to the new head. Release
+office copies before replacing or restoring. Existing recipient downloads
+and separately published group copies remain independent.
+
+The catalog holds up to 32 previous versions per file and 4,096 per account
+on this device. Delete versions explicitly when the limit is reached.
+Trashing retains history. Permanent deletion queues every retained body for
+reclamation. The personal byte count includes trash and historical bodies.
+
 ## Sharing
 
 **Send a copy** queues an ordinary independent encrypted chat attachment.

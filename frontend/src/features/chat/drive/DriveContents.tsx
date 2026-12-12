@@ -1,3 +1,4 @@
+import { DriveVersions } from "./DriveVersions";
 import { DriveAccess } from "./DriveAccess";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,6 +40,7 @@ interface Props {
   channels: ChannelInfo[];
 }
 type Editor =
+  | "versions"
   | "access"
   | "retain"
   | "release"
@@ -569,6 +571,13 @@ export default function Contents({ owner, accounts, channels }: Props) {
                   </Button>
                 ) : (
                   <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => begin("versions")}
+                    >
+                      {t("meshDrive.versions")}
+                    </Button>
                     {peers.some((p) => p.post_office) &&
                       (["retain", "repair", "release"] as const).map((op) => (
                         <Button
@@ -648,7 +657,17 @@ export default function Contents({ owner, accounts, channels }: Props) {
             onClose={() => edit(undefined)}
           />
         )}
-        {editor && editor !== "access" && (
+        {editor === "versions" && selected && (
+          <DriveVersions
+            key={selected.id}
+            owner={owner}
+            entry={selected}
+            onChange={reset}
+            onClose={() => edit(undefined)}
+            working={working}
+          />
+        )}
+        {editor && editor !== "access" && editor !== "versions" && (
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {

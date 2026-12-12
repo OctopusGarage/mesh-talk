@@ -621,3 +621,127 @@ fn individual_revocation_requires_current_expiry_and_preserves_other_grants() {
         vec![("b".repeat(32), Some(expires))]
     );
 }
+
+#[test]
+fn versions_keep_old_bytes_revoke_grants_and_reject_stale_restores() {
+    let dir = tempfile::tempdir().unwrap();
+    let n = open(dir.path());
+    let path = dir.path().join("revision");
+    std::fs::write(&path, b"one").unwrap();
+    run(
+        &n,
+        Import {
+            parent: String::new(),
+            path: path.clone(),
+        },
+    )
+    .unwrap();
+    let id = list(&n, false).remove(0).id;
+    run(
+        &n,
+        Grant {
+            id: id.clone(),
+            revision: 1,
+            account: "b".repeat(32),
+            expires: super::super::node::now_millis() as i64 + 60_000,
+        },
+    )
+    .unwrap();
+    std::fs::write(&path, b"second").unwrap();
+    run(
+        &n,
+        Replace {
+            id: id.clone(),
+            revision: 1,
+            path: path.clone(),
+        },
+    )
+    .unwrap();
+    let head = list(&n, false).remove(0);
+    assert!(!head.shared);
+    assert_ne!(head.id, id);
+    assert_eq!(head.size, 6);
+    assert_eq!(head.revision, 2);
+    let old = run(
+        &n,
+        Versions {
+            id: head.id.clone(),
+            revision: 2,
+        },
+    )
+    .unwrap()
+    .entries;
+    assert_eq!(old.len(), 1);
+    assert_eq!(old[0].id, id);
+    assert!(n.drive_object(&id, 1).is_err());
+    let restore = || RestoreVersion {
+        id: head.id.clone(),
+        revision: 2,
+        old: id.clone(),
+    };
+    run(&n, restore()).unwrap();
+    assert!(run(&n, restore()).is_err());
+    assert_eq!(list(&n, false)[0].id, id);
+    assert!(n.drive_object(&id, 1).is_err());
+    let out = dir.path().join("restored");
+    run(
+        &n,
+        Export {
+            id: id.clone(),
+            revision: 3,
+            path: out.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(out).unwrap(), b"one");
+    std::fs::write(n.drive_root().join(&head.id), b"damaged").unwrap();
+    assert!(
+        run(
+            &n,
+            RestoreVersion {
+                id: id.clone(),
+                revision: 3,
+                old: head.id.clone()
+            }
+        )
+        .is_err()
+    );
+    run(
+        &n,
+        DeleteVersion {
+            id: id.clone(),
+            revision: 3,
+            old: head.id.clone(),
+        },
+    )
+    .unwrap();
+    assert!(!n.drive_root().join(head.id).exists());
+    run(
+        &n,
+        Replace {
+            id: id.clone(),
+            revision: 3,
+            path,
+        },
+    )
+    .unwrap();
+    let new_id = list(&n, false).remove(0).id;
+    run(
+        &n,
+        Trash {
+            id: new_id.clone(),
+            revision: 4,
+        },
+    )
+    .unwrap();
+    run(
+        &n,
+        Purge {
+            id: new_id.clone(),
+            revision: 5,
+        },
+    )
+    .unwrap();
+    assert!(!n.drive_root().join(id).exists());
+    assert!(!n.drive_root().join(new_id).exists());
+}

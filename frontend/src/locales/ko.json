@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "versions": "버전 기록",
+    "replace": "새 버전 업로드",
+    "restoreVersion": "버전 복원",
+    "deleteVersion": "버전 삭제",
+    "versionWarning": "현재 버전을 기록에 보관하고 공유를 해제합니다. 먼저 우체국 복사본을 삭제하세요.",
     "archive": "그룹 파일",
     "allGroups": "이 기기의 모든 그룹",
     "publish": "그룹에 파일 게시",

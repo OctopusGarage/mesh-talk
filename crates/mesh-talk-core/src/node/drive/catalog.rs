@@ -10,7 +10,7 @@ impl Node {
     pub(super) fn drive_cleanup(&self) -> Result<(), NodeError> {
         let ids = self.drive_read(|c, owner| {
             let mut stmt =
-                c.prepare("SELECT id FROM drive_pending_v1 WHERE owner=? AND process<>? LIMIT 16")?;
+                c.prepare("SELECT id FROM drive_pending_v1 WHERE owner=? AND process<>? LIMIT 32")?;
             let rows = stmt.query_map(params![owner, *PROCESS], |r| r.get::<_, String>(0))?;
             Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })?;
@@ -25,7 +25,8 @@ impl Node {
             Ok(c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM drive_pending_v1 WHERE owner=? AND id=?)
                 AND NOT EXISTS(SELECT 1 FROM drive_v1 WHERE owner=? AND id=?)
-                AND NOT EXISTS(SELECT 1 FROM drive_archive_v1 WHERE owner=?1 AND id=?2)",
+                AND NOT EXISTS(SELECT 1 FROM drive_archive_v1 WHERE owner=?1 AND id=?2)
+                AND NOT EXISTS(SELECT 1 FROM drive_version_v1 WHERE owner=?1 AND id=?2)",
                 params![owner, id, owner, id],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -69,7 +70,8 @@ pub(super) fn list(
 ) -> Result<DrivePage, LogError> {
     check_parent(c, owner, parent.clone(), "")?;
     let bytes = c.query_row(
-        "SELECT coalesce(sum(size),0) FROM drive_v1 WHERE owner=?",
+        "SELECT (SELECT coalesce(sum(size),0) FROM drive_v1 WHERE owner=?1) +
+        (SELECT coalesce(sum(size),0) FROM drive_version_v1 WHERE owner=?1)",
         [owner],
         |r| nonnegative(r, 0),
     )?;
@@ -155,6 +157,7 @@ pub(super) fn apply(
     use DriveAction::*;
     let now = super::super::node::now_millis() as i64;
     match action {
+        DeleteVersion { id, revision, old } => versions::discard(c, owner, id, *revision, old)?,
         Grant {
             id,
             revision,
@@ -286,6 +289,12 @@ pub(super) fn apply(
                     ));
                 }
                 if !folder {
+                    let queue = "INSERT INTO drive_pending_v1 SELECT owner,id,'' FROM drive_version_v1 WHERE owner=? AND head=?";
+                    c.execute(queue, params![owner, id])?;
+                    c.execute(
+                        "DELETE FROM drive_version_v1 WHERE owner=? AND head=?",
+                        params![owner, id],
+                    )?;
                     c.execute(
                         "INSERT INTO drive_pending_v1 VALUES(?,?,'')",
                         params![owner, id],

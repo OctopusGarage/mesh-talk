@@ -22,6 +22,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "Version swaps verify retained bytes, invalidate grants and reject stale revisions. Purge also reclaims history.",
+            "reference": "docs/mesh-drive.md#version-history"
+          },
+          {
             "name": "An independent host retains the contribution after the uploader disconnects. Removing a reader denies fresh group reads.",
             "reference": "docs/mesh-drive.md#group-files"
           },

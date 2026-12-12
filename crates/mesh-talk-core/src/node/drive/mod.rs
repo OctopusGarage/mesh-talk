@@ -6,6 +6,7 @@ mod objects;
 mod replica;
 pub use replica::ReplicaAction;
 mod share;
+mod versions;
 pub(crate) use share::{PREFIX, Request};
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,25 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum DriveAction {
+    Versions {
+        id: String,
+        revision: i64,
+    },
+    Replace {
+        id: String,
+        revision: i64,
+        path: PathBuf,
+    },
+    RestoreVersion {
+        id: String,
+        revision: i64,
+        old: String,
+    },
+    DeleteVersion {
+        id: String,
+        revision: i64,
+        old: String,
+    },
     ArchiveList {
         group: String,
         offset: u32,
@@ -205,6 +225,10 @@ fn setup(c: &Connection) -> Result<(), LogError> {
         size INTEGER NOT NULL,secret BLOB,digest BLOB,modified INTEGER NOT NULL,
         revision INTEGER NOT NULL DEFAULT 1,trash INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS drive_version_v1(
+            owner TEXT NOT NULL,head TEXT NOT NULL,id TEXT NOT NULL,revision INTEGER NOT NULL,
+            size INTEGER NOT NULL,secret BLOB NOT NULL,digest BLOB NOT NULL,modified INTEGER NOT NULL,
+            PRIMARY KEY(owner,id),UNIQUE(owner,head,revision));
         CREATE TABLE IF NOT EXISTS drive_archive_v1(
             owner TEXT NOT NULL,id TEXT NOT NULL,space TEXT NOT NULL,name TEXT NOT NULL,
             size INTEGER NOT NULL,secret BLOB NOT NULL,digest BLOB NOT NULL,modified INTEGER NOT NULL,
@@ -228,7 +252,7 @@ impl Node {
         let db = self.storage.database();
         if !db.read(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_archive_v1')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_version_v1')",
                 [],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -291,6 +315,25 @@ impl Node {
     ) -> Result<DrivePage, NodeError> {
         use DriveAction::*;
         match &action {
+            Versions { id, revision } => {
+                return self.drive_read(|c, owner| versions::list(c, owner, id, *revision));
+            }
+            Replace { id, revision, path } => {
+                return self.change_version(
+                    id,
+                    *revision,
+                    versions::VersionSource::Upload(path),
+                    &mut guard,
+                );
+            }
+            RestoreVersion { id, revision, old } => {
+                return self.change_version(
+                    id,
+                    *revision,
+                    versions::VersionSource::Restore(old),
+                    &mut guard,
+                );
+            }
             ArchiveList { group, offset } => return self.archive_list(group, *offset),
             ArchiveImport { group, path } => return self.archive_import(group, path, &mut guard),
             ArchiveRemove { group, id } => {
@@ -376,8 +419,13 @@ impl Node {
         if !published {
             return Err(NodeError::RequestConflict);
         }
-        if let Purge { id, .. } = action {
-            self.drive_remove_pending(&id)?;
+        match action {
+            Purge { id, .. } => {
+                self.drive_remove_pending(&id)?;
+                self.drive_cleanup()?;
+            }
+            DeleteVersion { old, .. } => self.drive_remove_pending(&old)?,
+            _ => {}
         }
         Ok(DrivePage::default())
     }
