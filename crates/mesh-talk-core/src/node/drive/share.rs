@@ -18,6 +18,7 @@ pub(crate) enum Request {
     List(u32),
     Group(String, u32),
     Get(String, i64),
+    Link(String, String),
     Retain(Uuid, u64),
     Retrieve(Uuid),
     Range(Uuid, u64, u64),
@@ -150,9 +151,13 @@ impl Node {
         public: &crate::identity::device::PublicIdentity,
         id: &str,
         revision: i64,
+        capability: Option<&str>,
     ) -> Option<Object> {
         let uuid = Uuid::parse_str(id).ok()?;
-        let audience = self.drive_audience(reader, public, Some(id), None).ok()?;
+        let audience = match capability {
+            Some(grant) => serde_json::to_string(&[grant]).ok()?,
+            None => self.drive_audience(reader, public, Some(id), None).ok()?,
+        };
         self.drive_read(|c,owner|{
             let sql="SELECT d.size,d.secret,d.digest FROM drive_v1 d JOIN drive_grant_v1 g
                 ON g.owner=d.owner AND g.id=d.id WHERE d.owner=?1 AND d.id=?2 AND d.revision=?3
@@ -204,10 +209,25 @@ impl Node {
                     }
                     ch.send(&serde_json::to_vec(&rows).ok()?).await.ok()?;
                 }
-                Request::Get(id, revision) => {
+                request @ (Request::Get(..) | Request::Link(..)) => {
+                    let (id, revision, capability) = match request {
+                        Request::Get(id, revision) => (id, revision, None),
+                        Request::Link(id, secret) => {
+                            let (publisher, object, reader) =
+                                (self.clone(), id.clone(), reader.clone());
+                            let (grant, revision) = tokio::task::spawn_blocking(move || {
+                                publisher.claim_link(&object, &reader, &secret)
+                            })
+                            .await
+                            .ok()??;
+                            (id, revision, Some(grant))
+                        }
+                        _ => return None,
+                    };
+                    let access = capability.clone();
                     let key = id.clone();
                     let record = tokio::task::spawn_blocking(move || {
-                        node.authorized_object(&who, &public, &key, revision)
+                        node.authorized_object(&who, &public, &key, revision, access.as_deref())
                     })
                     .await
                     .ok()??;
@@ -230,8 +250,9 @@ impl Node {
                             mesh_storage::decrypt_data(&frame[..len + 16], &nonce, &key).ok()?;
                         let public = ch.peer_identity().clone();
                         let (node, who, key) = (self.clone(), reader.clone(), id.clone());
+                        let access = capability.clone();
                         if !tokio::task::spawn_blocking(move || {
-                            node.authorized_object(&who, &public, &key, revision)
+                            node.authorized_object(&who, &public, &key, revision, access.as_deref())
                                 .is_some()
                         })
                         .await
@@ -363,12 +384,21 @@ impl Node {
         id: String,
         revision: i64,
         path: &Path,
+        guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        self.download_request(source, device, Request::Get(id, revision), path, guard)
+            .await
+    }
+    pub(super) async fn download_request(
+        &self,
+        source: &str,
+        device: &str,
+        request: Request,
+        path: &Path,
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
         timeout(TIME, async {
-            let mut ch = self
-                .drive_request(source, device, Request::Get(id, revision))
-                .await?;
+            let mut ch = self.drive_request(source, device, request).await?;
             let header = ch.recv().await.map_err(|_| unavailable())?;
             let (mut left, expected): (u64, [u8; 32]) =
                 serde_json::from_slice(&header).map_err(|_| unavailable())?;

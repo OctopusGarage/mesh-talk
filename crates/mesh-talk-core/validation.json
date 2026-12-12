@@ -22,6 +22,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "A link never lists the file. Its digest, account scope, expiry, single-use claim and revocation gate access before plaintext release.",
+            "reference": "docs/mesh-drive.md#temporary-links"
+          },
+          {
             "name": "Automatic placement fills missing receipts only for explicitly protected objects on the original registered device set.",
             "reference": "docs/mesh-drive.md#automatic-placement"
           },

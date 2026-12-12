@@ -1,5 +1,11 @@
 {
   "meshDrive": {
+    "createLink": "臨時連結",
+    "openLink": "開啟連結",
+    "linkInfo": "發佈者在線時，在 Mesh Talk 貼上連結。請保密。一次性連結開始傳輸即失效，中斷後無法重用。",
+    "bearer": "持有連結的任何節點",
+    "once": "僅限一次",
+    "used": "已使用",
     "protect": "在已登記節點自動保留兩份副本",
     "stopAuto": "停止自動備份",
     "automatic": "自動副本",
@@ -46,7 +52,7 @@
     "incoming": "與我分享 · 選擇線上裝置",
     "shared": "已分享",
     "title": "個人空間",
-    "local": "金鑰只保存在本機，不包含在備份中",
+    "local": "本機檔案 · 請單獨備份",
     "files": "檔案",
     "bin": "資源回收筒",
     "folder": "新增資料夾",

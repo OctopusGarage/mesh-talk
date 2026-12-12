@@ -181,24 +181,7 @@ pub(super) fn apply(
             {
                 return Err(reject("Invalid grant"));
             }
-            c.execute(
-                "DELETE FROM drive_grant_v1 WHERE owner=? AND expires<=?",
-                params![owner, now],
-            )?;
-            let counts="SELECT count(*),count(DISTINCT CASE WHEN length(account)=64 AND account<>? THEN account END)
-                FROM drive_grant_v1 WHERE owner=? AND NOT (id=? AND account=?)";
-            let (total, groups): (i64, i64) =
-                c.query_row(counts, params![account, owner, id, account], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })?;
-            if total >= 4096 || (account.len() == 64 && groups >= 128) {
-                return Err(reject("Drive grant limit reached"));
-            }
-            let sql = "INSERT OR REPLACE INTO drive_grant_v1 SELECT owner,id,?,? FROM drive_v1
-                WHERE owner=? AND id=? AND revision=? AND trash=0 AND secret IS NOT NULL";
-            if c.execute(sql, params![account, expires, owner, id, revision])? != 1 {
-                return Err(LogError::StaleCursor);
-            }
+            grant(c, owner, id, *revision, account, *expires)?;
         }
         RemoveGrant {
             id,
@@ -356,5 +339,38 @@ pub(super) fn reserve(c: &Connection, owner: &str, id: &str) -> Result<(), LogEr
         "INSERT INTO drive_pending_v1 VALUES(?,?,?)",
         params![owner, id, *PROCESS],
     )?;
+    Ok(())
+}
+
+pub(super) fn grant(
+    c: &Connection,
+    owner: &str,
+    id: &str,
+    revision: i64,
+    account: &str,
+    expires: i64,
+) -> Result<(), LogError> {
+    let now = super::super::node::now_millis() as i64;
+    if expires <= now {
+        return Err(reject("Expired grant"));
+    }
+    c.execute(
+        "DELETE FROM drive_grant_v1 WHERE owner=? AND expires<=?",
+        params![owner, now],
+    )?;
+    let counts="SELECT count(*),count(DISTINCT CASE WHEN length(account)=64 AND account<>? THEN account END)
+                FROM drive_grant_v1 WHERE owner=? AND NOT (id=? AND account=?)";
+    let (total, groups): (i64, i64) =
+        c.query_row(counts, params![account, owner, id, account], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?;
+    if total >= 4096 || (account.len() == 64 && groups >= 128) {
+        return Err(reject("Drive grant limit reached"));
+    }
+    let sql = "INSERT OR REPLACE INTO drive_grant_v1 SELECT owner,id,?,? FROM drive_v1
+                WHERE owner=? AND id=? AND revision=? AND trash=0 AND secret IS NOT NULL";
+    if c.execute(sql, params![account, expires, owner, id, revision])? != 1 {
+        return Err(LogError::StaleCursor);
+    }
     Ok(())
 }

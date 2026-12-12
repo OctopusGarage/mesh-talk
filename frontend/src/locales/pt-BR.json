@@ -1,5 +1,11 @@
 {
   "meshDrive": {
+    "createLink": "Link temporário",
+    "openLink": "Abrir link",
+    "linkInfo": "Cole o link no Mesh Talk com o emissor online. Mantenha-o privado. Links de uso único expiram ao iniciar a transferência, mesmo se interrompida.",
+    "bearer": "Qualquer par com o link",
+    "once": "Uso único",
+    "used": "Usado",
     "protect": "Manter 2 cópias nos nós cadastrados",
     "stopAuto": "Parar cópias automáticas",
     "automatic": "Auto",
@@ -46,7 +52,7 @@
     "incoming": "Compartilhados comigo · Escolher dispositivo",
     "shared": "Compartilhado",
     "title": "Meu disco",
-    "local": "Chaves apenas neste dispositivo · Fora do backup",
+    "local": "Arquivos locais · Backup separado",
     "files": "Arquivos",
     "bin": "Lixeira",
     "folder": "Nova pasta",

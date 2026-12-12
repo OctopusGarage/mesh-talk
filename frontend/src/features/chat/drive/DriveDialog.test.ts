@@ -423,3 +423,61 @@ it("offers explicit page sync for an online sibling outside the contact list", a
     useChat.setState(initial);
   }
 });
+
+it("issues a single-use link for the selected recipient and clears it on close", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const secret = "meshdrive://publisher/file#sensitive";
+  bridge.invoke.mockResolvedValue({ link: secret });
+  const { DriveLinks } = await import("./DriveLinks");
+  const { Dialog } = await import("@/components/ui/dialog");
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Dialog,
+          { open: true },
+          createElement(DriveLinks, {
+            owner: "me",
+            entry: { id: "file", name: "file.txt", revision: 4 },
+            targets: [
+              { id: "account/bob", label: "Bob" },
+              { id: "group/id", label: "Group" },
+            ],
+            close: () => {},
+          }),
+        ),
+      ),
+    );
+    const scope = document.querySelector("select")!;
+    expect(scope.options.length).toBe(2);
+    await act(async () => {
+      scope.value = "bob";
+      scope.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .find((e) => e.textContent === i18n.t("meshDrive.createLink"))!
+        .click(),
+    );
+    expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
+      owner: "me",
+      action: {
+        op: "createLink",
+        id: "file",
+        revision: 4,
+        recipient: "bob",
+        once: true,
+        expires: expect.any(Number),
+      },
+    });
+    expect(
+      document.querySelector<HTMLInputElement>("input[readonly]")?.value,
+    ).toBe(secret);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+  expect(document.querySelector("input[readonly]")).toBeNull();
+});

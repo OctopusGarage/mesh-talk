@@ -1,3 +1,4 @@
+import { DriveLinks } from "./DriveLinks";
 import { DriveBackup } from "./DriveBackup";
 import { DriveVersions } from "./DriveVersions";
 import { DriveAccess } from "./DriveAccess";
@@ -60,6 +61,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const ownAccount = useChat((s) => s.myAccountId);
   const ownDevice = useChat((s) => s.myId);
   const [pin, setPin] = useState("");
+  const [linkMode, setLinkMode] = useState<"create" | "open">();
   const [backup, setBackup] = useState(false);
   const [archive, setArchive] = useState(false);
   const [group, setGroup] = useState("");
@@ -361,6 +363,19 @@ export default function Contents({ owner, accounts, channels }: Props) {
         label: t("meshDrive.group") + " · " + c.name,
       })),
   ];
+  if (linkMode)
+    return (
+      <DriveLinks
+        owner={owner}
+        targets={targets}
+        entry={linkMode === "create" ? selected : undefined}
+        close={(saved) => {
+          setLinkMode(undefined);
+          reset();
+          if (saved) notify(t("meshDrive.saved"));
+        }}
+      />
+    );
   if (backup)
     return (
       <DialogContent>
@@ -425,6 +440,15 @@ export default function Contents({ owner, accounts, channels }: Props) {
               }}
             >
               {t("meshDrive.archive")}
+            </Button>
+          )}
+          {!moving && !remote && !archive && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setLinkMode("open")}
+            >
+              {t("meshDrive.openLink")}
             </Button>
           )}
           {archive && group && (
@@ -791,6 +815,13 @@ export default function Contents({ owner, accounts, channels }: Props) {
                       onClick={() => begin("versions")}
                     >
                       {t("meshDrive.versions")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setLinkMode("create")}
+                    >
+                      {t("meshDrive.createLink")}
                     </Button>
                     {(stores.length >= 2 || protectedIds.has(selected.id)) && (
                       <Button

@@ -2,6 +2,7 @@
 mod archive;
 mod catalog;
 mod import;
+mod links;
 mod objects;
 mod portable;
 mod protection;
@@ -34,6 +35,13 @@ pub enum DriveAction {
     },
     RemoveStore {
         device: String,
+    },
+    CreateLink {
+        id: String,
+        revision: i64,
+        expires: i64,
+        once: bool,
+        recipient: Option<String>,
     },
     GenerateKey,
     Backup {
@@ -166,6 +174,8 @@ pub struct DriveEntry {
 }
 #[derive(Default, Serialize)]
 pub struct DrivePage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_key: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -353,6 +363,7 @@ impl Node {
         use DriveAction::*;
         match &action {
             Stores => return self.drive_read(stores::list),
+            CreateLink { .. } => return self.make_link(&action, &mut guard),
             GenerateKey => {
                 return Ok(DrivePage {
                     recovery_key: Some(crate::recovery::key::RecoveryKey::generate().display()),

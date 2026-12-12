@@ -81,9 +81,26 @@ export function DriveAccess({
       <div className="max-h-44 overflow-auto">
         {page?.access?.map(([recipient, expires]) => {
           const office = expires === null;
-          const label = office
-            ? peers.find((p) => p.post_office && p.user_id === recipient)?.name
-            : targets.find((x) => x.id.endsWith("/" + recipient))?.label;
+          const [kind, scope] = recipient.split(":");
+          const label = ["link", "once", "used"].includes(kind)
+            ? [
+                t("meshDrive.createLink"),
+                scope === "*"
+                  ? t("meshDrive.bearer")
+                  : (targets.find((x) => x.id === "account/" + scope)?.label ??
+                    scope),
+                kind === "used"
+                  ? t("meshDrive.used")
+                  : kind === "once"
+                    ? t("meshDrive.once")
+                    : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")
+            : office
+              ? peers.find((p) => p.post_office && p.user_id === recipient)
+                  ?.name
+              : targets.find((x) => x.id.endsWith("/" + recipient))?.label;
           return (
             <div
               className="flex items-center gap-2 py-1"

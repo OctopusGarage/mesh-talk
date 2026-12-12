@@ -235,6 +235,48 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
         .find(|e| e.name == "visible")
         .unwrap()
         .id;
+    let make = |recipient, once, ttl| {
+        run(
+            &alice,
+            CreateLink {
+                id: id.clone(),
+                revision: 1,
+                recipient,
+                once,
+                expires: super::super::node::now_millis() as i64 + ttl,
+            },
+        )
+    };
+    assert!(make(None, true, -10).is_err());
+    let restricted = make(Some(charlie.account_id()), false, 60000)
+        .unwrap()
+        .link
+        .unwrap();
+    let once = make(Some(bob.account_id()), true, 60000)
+        .unwrap()
+        .link
+        .unwrap();
+    let link = make(None, false, 60000).unwrap().link.unwrap();
+    let destination = b.path().join("via-link");
+    assert!(
+        bob.drive_open_link(&restricted, &destination, |commit| commit())
+            .await
+            .is_err()
+    );
+    bob.drive_open_link(&once, &destination, |commit| commit())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&destination).unwrap(), bytes);
+    std::fs::remove_file(&destination).unwrap();
+    assert!(
+        bob.drive_open_link(&once, &destination, |commit| commit())
+            .await
+            .is_err()
+    );
+    bob.drive_open_link(&link, &destination, |commit| commit())
+        .await
+        .unwrap();
+    std::fs::remove_file(&destination).unwrap();
     assert!(
         bob.drive_browse(&source, &device, 0)
             .await
@@ -275,6 +317,11 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             .is_err()
     );
     assert!(!target.exists());
+    assert!(
+        bob.drive_open_link(&link, &destination, |commit| commit())
+            .await
+            .is_err()
+    );
     let group = alice
         .create_channel(
             "Drive group",

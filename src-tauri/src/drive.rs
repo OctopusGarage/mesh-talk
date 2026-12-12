@@ -95,6 +95,10 @@ pub async fn owner_drive_send_copy(
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum RemoteAction {
+    OpenLink {
+        link: String,
+        path: std::path::PathBuf,
+    },
     Place {
         id: String,
         revision: i64,
@@ -221,6 +225,14 @@ pub async fn owner_drive_remote(
                 let result = match action {
                     RemoteAction::Save { .. } => {
                         unreachable!("save uses a separate blocking import")
+                    }
+                    RemoteAction::OpenLink { link, path } => {
+                        handle
+                            .drive_open_link(&link, &path, |commit| {
+                                session.authorize_at_lock_revision(runtime, lock, commit)
+                            })
+                            .await?;
+                        DrivePage::default()
                     }
                     RemoteAction::Place { id, revision } => {
                         handle

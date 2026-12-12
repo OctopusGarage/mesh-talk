@@ -1,5 +1,11 @@
 {
   "meshDrive": {
+    "createLink": "Temporary link",
+    "openLink": "Open link",
+    "linkInfo": "Paste links in Mesh Talk while the publisher is online. Keep the link private. A single-use link is consumed when a transfer starts, even if interrupted.",
+    "bearer": "Any peer with the link",
+    "once": "Single use",
+    "used": "Used",
     "protect": "Keep 2 copies on registered nodes",
     "stopAuto": "Stop automatic copies",
     "automatic": "Auto",
@@ -46,7 +52,7 @@
     "incoming": "Shared with me · Choose an online device",
     "shared": "Shared",
     "title": "My drive",
-    "local": "Keys stay on this device · Excluded from backups",
+    "local": "Local files · Back up separately",
     "files": "Files",
     "bin": "Trash",
     "folder": "New folder",

@@ -222,3 +222,26 @@ after a failure. Retry by revisiting the page. There is no idle worker.
 Stop automatic copies before releasing a protected replica. Stopping,
 trashing or replacing a file cancels future scheduling and leaves previously
 stored ciphertext in place. Release replicas separately before replacement.
+
+## Temporary links
+
+Select a personal file and choose **Temporary link**. Select a recipient
+account or allow any authenticated Mesh Talk peer who holds the link.
+Links expire after one hour, one day or seven days. The default single-use
+setting consumes access when the publisher accepts the request. A failed
+or interrupted download requires another link. Clear the checkbox for
+repeat downloads until expiry. Select and copy the displayed URL before
+leaving. Send it privately. Paste it into **Open link** on a device that
+can reach the publisher, then choose a new destination. These are
+application links. They require no public HTTP server and do not work
+as browser downloads. The publishing device must be online and visible
+under its existing network policy.
+
+The fragment carries a random 256-bit secret. The encrypted catalog stores
+its digest, scope and expiry in the existing grant budget. Links never
+appear in discovery or a recipient's file list. A single-use claim commits
+before transmission. The server checks the authenticated reader, current
+grant, expiry and object revision before each block. **Access and replicas**
+shows link scope, use state and expiry. Revoke a link there, or use
+**Revoke all access** on the file. Neither operation removes copies that
+have already been saved.
