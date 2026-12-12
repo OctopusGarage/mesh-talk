@@ -15,6 +15,20 @@ pub(in crate::node) const IMAGE_FRAME_PROBE: &[u8] = b"MT-IMAGE-FRAME?1";
 pub(in crate::node) const IMAGE_FRAME_SUPPORTED: &[u8] = b"MT-IMAGE-FRAME!1";
 
 impl Node {
+    /// Device-local presentation geometry, independent of wire capability negotiation.
+    /// Read at most one MiB of a regular source file; never decode image pixels.
+    pub fn local_image_dimensions(path: &std::path::Path) -> Option<[u32; 2]> {
+        use std::io::Read;
+        if !std::fs::metadata(path).ok()?.is_file() {
+            return None;
+        }
+        let file = std::fs::File::open(path).ok()?;
+        let mut header = Vec::new();
+        file.take(1024 * 1024).read_to_end(&mut header).ok()?;
+        let format = image::guess_format(&header).ok()?;
+        display_dimensions(&header, format.to_mime_type())
+    }
+
     /// Probe only on an active image send, outside admission locks. A whole fanout
     /// shares one deadline; offline, unknown and large audiences keep legacy bytes.
     pub(in crate::node) async fn select_image_manifest(

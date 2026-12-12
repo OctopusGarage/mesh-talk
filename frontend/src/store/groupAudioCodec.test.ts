@@ -1,0 +1,193 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openGroupAudio } from "./groupAudioCodec";
+import { decodeMuLaw, FRAME_SAMPLES } from "./groupAudioCodecSamples";
+import { DISTRIBUTED_CAPACITY } from "./groupVoiceTrackPacket";
+
+function audioNode() {
+  return {
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    stop: vi.fn(),
+    start: vi.fn(),
+    onended: null as (() => void) | null,
+  };
+}
+
+const input = audioNode();
+const capture = {
+  ...audioNode(),
+  port: {
+    postMessage: vi.fn(),
+    close: vi.fn(),
+    onmessage: null as ((event: { data: Uint8Array }) => void) | null,
+  },
+};
+const context = {
+  currentTime: 0,
+  resume: vi.fn(async () => {}),
+  close: vi.fn(async () => {}),
+  audioWorklet: { addModule: vi.fn(async () => {}) },
+  createMediaStreamSource: vi.fn(() => input),
+  createBufferSource: vi.fn(audioNode),
+  createBuffer: vi.fn(() => ({ getChannelData: () => new Float32Array(160) })),
+};
+const frame = new Uint8Array(FRAME_SAMPLES).fill(255);
+const stream = {} as MediaStream;
+
+describe("group voice codec", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    context.currentTime = 0;
+    vi.stubGlobal(
+      "AudioContext",
+      class {
+        constructor() {
+          return context;
+        }
+      },
+    );
+    vi.stubGlobal(
+      "AudioWorkletNode",
+      class {
+        constructor() {
+          return capture;
+        }
+      },
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("decodes standard PCMU silence and peaks", () => {
+    expect(decodeMuLaw[255]).toBe(0);
+    expect(decodeMuLaw[128]).toBe(32124 / 32768);
+    expect(decodeMuLaw[0]).toBe(-32124 / 32768);
+  });
+
+  it("schedules reordered packets through wraparound with bounded lookahead and recovers after a gap", async () => {
+    const audio = await openGroupAudio(stream, vi.fn());
+    const play = (seq: number) => audio.play("alice", seq, frame);
+    play(0xfffffffe);
+    play(0);
+    play(0xffffffff);
+    play(0);
+    play(100);
+    const nodes = context.createBufferSource.mock.results;
+    expect(nodes).toHaveLength(3);
+    [0.06, 0.1, 0.08].forEach((time, i) =>
+      expect(nodes[i].value.start.mock.calls[0][0]).toBeCloseTo(time),
+    );
+    context.currentTime = 0.5;
+    for (const node of nodes) node.value.onended?.();
+    play(0xffffffff);
+    play(100);
+    expect(nodes).toHaveLength(4);
+    expect(nodes[3].value.start.mock.calls[0][0]).toBeCloseTo(0.56);
+    audio.close();
+  });
+
+  it("releases capture and scheduled audio on removal or close and ignores late callbacks", async () => {
+    const onFrame = vi.fn();
+    const audio = await openGroupAudio(stream, onFrame);
+    const deliver = capture.port.onmessage!;
+    deliver({ data: frame });
+    expect(onFrame).toHaveBeenCalledWith(frame);
+    expect(capture.port.postMessage).toHaveBeenCalledWith("consumed");
+    audio.play("a", 0, frame);
+    audio.play("b", 0, frame);
+    audio.play("b", 1, new Uint8Array(5));
+    audio.remove("a");
+    const nodes = context.createBufferSource.mock.results;
+    expect(nodes[0].value.stop).toHaveBeenCalledOnce();
+    expect(nodes[1].value.stop).not.toHaveBeenCalled();
+    audio.close();
+    audio.close();
+    deliver({ data: frame });
+    audio.play("b", 1, frame);
+    expect(nodes).toHaveLength(2);
+    expect(nodes[1].value.stop).toHaveBeenCalledOnce();
+    expect(onFrame).toHaveBeenCalledOnce();
+    expect(input.disconnect).toHaveBeenCalledOnce();
+    expect(capture.port.close).toHaveBeenCalledOnce();
+    expect(context.close).toHaveBeenCalledOnce();
+  });
+
+  it("closes the context when worklet setup fails", async () => {
+    context.audioWorklet.addModule.mockRejectedValueOnce(new Error("load"));
+    await expect(openGroupAudio(stream, vi.fn())).rejects.toThrow("load");
+    expect(context.close).toHaveBeenCalledOnce();
+    expect(input.connect).not.toHaveBeenCalled();
+  });
+
+  it("bounds the number of playback sources and reuses a slot after removal", async () => {
+    const audio = await openGroupAudio(stream, vi.fn());
+    try {
+      audio.remove("not-admitted");
+      for (let i = 0; i < DISTRIBUTED_CAPACITY; i++)
+        audio.play(`peer-${i}`, 0, frame);
+      audio.play("overflow", 0, frame);
+      expect(context.createBufferSource).toHaveBeenCalledTimes(
+        DISTRIBUTED_CAPACITY,
+      );
+      audio.remove("peer-0");
+      audio.play("overflow", 0, frame);
+      expect(context.createBufferSource).toHaveBeenCalledTimes(
+        DISTRIBUTED_CAPACITY + 1,
+      );
+    } finally {
+      audio.close();
+    }
+  });
+
+  it("releases the context when autoplay keeps resume pending", async () => {
+    vi.useFakeTimers();
+    try {
+      context.resume.mockImplementationOnce(() => new Promise(() => {}));
+      const rejected = expect(openGroupAudio(stream, vi.fn())).rejects.toThrow(
+        "timed out",
+      );
+      await vi.advanceTimersByTimeAsync(5000);
+      await rejected;
+      expect(context.close).toHaveBeenCalledOnce();
+      expect(input.connect).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("captures 20 ms frames at a fractional native rate and bounds in-flight frames", async () => {
+    const messages: Uint8Array[] = [];
+    const port = {
+      postMessage: (value: Uint8Array) => messages.push(value),
+      onmessage: null as ((event: { data: string }) => void) | null,
+    };
+    vi.stubGlobal("sampleRate", 44100);
+    vi.stubGlobal(
+      "AudioWorkletProcessor",
+      class {
+        port = port;
+      },
+    );
+    let processor!: { process(inputs: Float32Array[][]): boolean };
+    vi.stubGlobal(
+      "registerProcessor",
+      (_name: string, ctor: new () => typeof processor) => {
+        processor = new ctor();
+      },
+    );
+    await import("./groupAudioCodecWorklet.js?raw").then(
+      ({ default: script }) => Function(script)(),
+    );
+    const quantum = new Float32Array(128).fill(0.5);
+    for (let i = 0; i < 69; i++) {
+      const before = messages.length;
+      processor.process([[quantum]]);
+      if (messages.length > before) port.onmessage?.({ data: "consumed" });
+    }
+    expect(messages).toHaveLength(10);
+    expect(messages[0]).toEqual(new Uint8Array(160).fill(143));
+    for (let i = 0; i < 69; i++) processor.process([[quantum]]);
+    expect(messages).toHaveLength(12);
+    port.onmessage?.({ data: "close" });
+    expect(processor.process([[quantum]])).toBe(false);
+  });
+});

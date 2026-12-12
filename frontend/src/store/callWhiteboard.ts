@@ -22,6 +22,7 @@ type Phase =
 interface WhiteboardState {
   phase: Phase;
   available: boolean;
+  connectionLost: boolean;
   boardId: string | null;
   peerAccountId: string | null;
   localAuthor: WhiteboardAuthor;
@@ -50,7 +51,7 @@ export function createCallWhiteboard() {
     if (finishTimer !== null) clearTimeout(finishTimer);
     finishTimer = null;
   }
-  function close(preserve: boolean) {
+  function close(preserve: boolean, unexpected = false) {
     cancelFinishTimer();
     const previous = channel;
     channel = null;
@@ -62,18 +63,28 @@ export function createCallWhiteboard() {
           null;
       previous.close();
     }
-    const { phase } = store.getState();
+    const { phase, connectionLost } = store.getState();
+    const lost =
+      preserve &&
+      (connectionLost ||
+        (unexpected && phase !== "unavailable" && phase !== "ended"));
     if (
       preserve &&
       (phase === "active" || phase === "ending" || phase === "ended")
     )
-      store.setState({ phase: "ended", available: false, remotePreview: null });
+      store.setState({
+        phase: "ended",
+        available: false,
+        connectionLost: lost,
+        remotePreview: null,
+      });
     else
       store.setState({
         ...empty,
         peerAccountId: null,
         phase: "unavailable",
         available: false,
+        connectionLost: lost,
       });
   }
   function send(kind: string, fields: Record<string, unknown> = {}) {
@@ -95,14 +106,14 @@ export function createCallWhiteboard() {
       channel.send(data);
       return true;
     } catch {
-      close(true);
+      close(true, true);
       return false;
     }
   }
   // Ordered control must arrive or the board retires; previews may be discarded.
   function control(kind: string, fields?: Record<string, unknown>) {
     if (send(kind, fields)) return true;
-    close(true);
+    close(true, true);
     return false;
   }
   function add(
@@ -142,6 +153,7 @@ export function createCallWhiteboard() {
     ...empty,
     phase: "unavailable",
     available: false,
+    connectionLost: false,
     localAuthor: "caller",
     peerAccountId: null,
     invite() {
@@ -170,7 +182,7 @@ export function createCallWhiteboard() {
             get().boardId === endingBoard &&
             get().phase === "ending"
           )
-            close(true);
+            close(true, true);
         }, 5000);
         set({ phase: "ending", remotePreview: null });
       }
@@ -326,7 +338,7 @@ export function createCallWhiteboard() {
       return false;
     }
     channel = next;
-    store.setState({ localAuthor, peerAccountId });
+    store.setState({ localAuthor, peerAccountId, connectionLost: false });
     next.onopen = () => {
       if (channel === next) control("hello");
     };
@@ -334,7 +346,7 @@ export function createCallWhiteboard() {
       if (channel === next) receive(e.data);
     };
     next.onclose = next.onerror = () => {
-      if (channel === next) close(true);
+      if (channel === next) close(true, true);
     };
     if (next.readyState === "open") control("hello");
     return true;

@@ -9,6 +9,7 @@ pub mod serialization;
 mod tests;
 
 pub mod profile;
+pub(crate) mod space;
 
 /// Static source sites and numeric write counts for opt-in host diagnostics.
 pub const SQL_WORK_TARGET: &str = "mesh_talk::sql_write_work";

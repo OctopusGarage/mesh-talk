@@ -158,6 +158,13 @@ Ordinary Unicode emoji remain text; sending feedback must not resize sticker art
 This presentation choice does not change transport, consent, offer receipts,
 byte completion, retry authority or read-only/protected access.
 
+Before publishing a local optimistic ordinary image, the desktop reads at most
+1 MiB of the selected source header on the admitted blocking worker and derives
+orientation-correct dimensions using the core image reader. This demand-only
+presentation hint is independent of recipient capability negotiation. Admission
+is bounded to 16 requests and one active reader with a five-second observer
+deadline; the existing preview query owner retains permits through actual
+worker completion. Source failures leave the send eligible for normal admission.
 For ordinary image sends, the sender samples the already staged first chunk
 for display dimensions, applies EXIF orientation and limits the hint to
 16 megapixels. A confirmed MFM5 recipient can reserve the appropriate aspect
@@ -174,9 +181,36 @@ frame geometry as the renderer. Locally concealed and protected messages use
 the placeholder estimate even when the underlying media has known dimensions.
 Retain normal row measurement for wrapping, receipts, and viewport changes. Cold scrolling through new rows must preserve
 the direction of motion of messages already visible on screen.
-For manifests without image dimensions, receipt, decode and virtualized remount
-use the same reserved frame. Center the image at its original ratio within that frame
-without upscaling or cropping. Quoted thumbnails fit within 64 by 48 pixels and
+For manifests without image dimensions, the provisional frame lasts until
+source geometry becomes available. Successful decode fits the frame to the
+image at its original ratio without upscaling or cropping. Later authenticated
+geometry must update an already mounted row. Owned decoded pixels correct a
+stale source ratio, allowing for thumbnail rounding, so source replacement
+cannot leave permanent padding. Bounded, session-owned decoded
+geometry supports virtualized remounts. Each retained decode also records its
+last committed display frame: a remount during active scrolling must retain that
+frame, even if decoding has already discovered a different ratio. The same
+64-entry, session-owned URL cache owns both values; scroll settlement publishes
+the decoded ratio without another cache or background task.
+The conversation viewport owns reader
+anchor and live-edge correction when a previously unknown image changes height.
+Its existing observer tracks both the scroller and current item list; image load
+capture preserves the stationary reader anchor before geometry publication. Active
+wheel/touch gestures retain virtualizer compensation authority. The virtualizer
+scrolling context defers corrections to provisional legacy frames until the
+gesture ends, when the viewport restores the retained reader anchor before publication.
+A delayed stop notification must not adopt an already shifted layout. Restore
+the retained position before selecting the current first visible row, including
+a predecessor mounted after scrolling stops. Each image load rechecks this before
+decode; a previous stop capture cannot suppress it. Layout-owned corrections end
+the previous gesture window so their scroll events cannot replace that anchor;
+pending new reader input retains priority. Input immediately defers legacy
+geometry before the virtualizer reports movement. One replaceable 250ms quiet
+deadline keeps that deferral across short pauses; virtualizer activity can extend
+it. The deadline restores the current anchor before publishing deferred sizes,
+uses current loading/read-visibility rules, cancels on conversation change or
+unmount, and leaves no timer after settlement.
+Known metadata continues to define the first frame. Quoted thumbnails fit within 64 by 48 pixels and
 the lightbox retains full-size access. A bounded set of 64 decoded Blob URLs
 lets remounted rows skip the preparation surface. Transfer readiness
 must not swap an ordinary preview from a compact file card to an image row.
@@ -1662,6 +1696,22 @@ presence semantics. Hostnames reuse encrypted account-document persistence and t
 existing certified sibling transport; public discovery and profiles never carry
 them. See [private account synchronization](network-design-reference.md#g-linking-and-ongoing-account-synchronization).
 
+## Desktop license notices
+
+The About dialog owns a single secondary entry for licenses. It reads the local
+catalog only after navigation, aborts the read when closed, and releases expanded
+text and search state on exit. Startup, idle and ordinary messaging do no notice work.
+
+The Vite desktop notice plugin collects emitted application and worker modules,
+bundled font licenses, the project license and flag artwork sources. Tauri supplies
+the target triple for its pre-build hook. The builder adds normal Cargo dependencies
+for that target and deduplicates original legal texts. Browser-only builds contain
+renderer notices. The five tested macOS, Windows and Linux target manifests
+produced 0.76–0.84 MiB of local JSON (72–81 KiB gzip). This measures the catalog
+independently of installer compression. Keep upstream license files in their packages. When a publisher
+omits a license file, record its source in `frontend/scripts/notices/`. Validate
+target builds and the offline disclosure flow when changing these boundaries.
+
 ## Windows country flag presentation
 
 `frontend/src/lib/platform.ts` selects the Windows-only country-flag family before
@@ -1670,14 +1720,15 @@ Unicode coverage; `frontend/tailwind.config.js` prepends it to sans, display and
 mono stacks. Native title-bar selection stays independent. macOS and Linux keep
 their existing stacks and do not request the font.
 
-The bundled font's provenance and licenses live in `frontend/src/assets/fonts/`;
-the About dialog exposes artwork attribution and its CC BY 4.0 license link.
+The editable flag sheet and offline font builder live in `scripts/flags/`.
+The bundled font's reference sources and rebuild instructions live in
+[`frontend/src/assets/fonts/NOTICE.md`](../frontend/src/assets/fonts/NOTICE.md).
 Messages, storage, transport, clipboard and composer values retain original Unicode;
 there is no emoji-to-image conversion. Font failure falls back to readable system
 text via `font-display: swap`. New emoji outside the pinned font remain dependent
 on platform coverage; this is not a full cross-platform emoji implementation.
 
-Font work is demand-driven by matching visible glyphs: one 77 KiB-class local asset,
+Font work is demand-driven by matching visible glyphs: one 35 KiB-class local asset,
 no business-data writes, scans, timers or observers, and no per-message retained
 state. Browsers own decoded font lifetime. Platform selection tests and the
 country-flags browser scenario protect selection, local loading, ligature shaping

@@ -1,4 +1,4 @@
-//! Exact file-offer decisions transported only inside encrypted pairwise mailboxes.
+//! Exact file-offer decisions transported inside encrypted peer sessions and pairwise mailboxes.
 //! These signed controls never enter the public event projection or chat history.
 
 use super::{Node, ReceiveDecision};
@@ -10,6 +10,25 @@ use sha2::{Digest, Sha256};
 
 const FRAME: &[u8] = b"mesh-talk-file-consent-control-v1\0\0\0\0\0\0\0\0";
 const MAX_BYTES: usize = 1024;
+
+fn plain_completion(file: ConversationId, offer: EventId) -> EventId {
+    let mut hash = Sha256::new();
+    hash.update(b"mesh-talk/plain-file-completion/v1\0");
+    hash.update(file.as_bytes());
+    hash.update(offer.as_bytes());
+    EventId::new(hash.finalize().into())
+}
+
+fn expected_file_completion(
+    card: &super::delivery_store::FileCard,
+    offer: EventId,
+) -> Option<EventId> {
+    if card.transfer_mode == crate::file::TransferMode::PlainTcp {
+        Some(plain_completion(card.file_conversation, offer))
+    } else {
+        card.final_chunk
+    }
+}
 
 #[cfg(test)]
 pub(super) mod signature_observations {
@@ -279,6 +298,13 @@ impl Node {
             else {
                 continue;
             };
+            let parsed = self.files.lock().expect("files lock").manifest(file)?;
+            let plain_ready = parsed
+                .filter(|value| value.uses_verified_ranges())
+                .is_some_and(|value| {
+                    super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                        .completed_replica_available(&self.raw_receive_claims, &value)
+                });
             let delivery = self.delivery.lock().expect("delivery lock not poisoned");
             if self
                 .delivery_suspended
@@ -311,15 +337,20 @@ impl Node {
                 if delivery.manifest_event_erased(manifest) {
                     continue;
                 }
-                let completion = delivery
-                    .file_card(manifest)
-                    .and_then(|card| card.completion_binding.as_ref())
-                    .filter(|binding| {
+                let card = delivery.file_card(manifest).filter(|card| {
+                    card.completion_binding.as_ref().is_some_and(|binding| {
                         binding.owner_account == self.account_id()
                             && binding.source == *sender
                             && binding.certificate == proof.account_cert
                     })
-                    .and_then(|_| delivery.file_completion(manifest));
+                });
+                let completion = if card
+                    .is_some_and(|card| card.transfer_mode == crate::file::TransferMode::PlainTcp)
+                {
+                    plain_ready.then(|| plain_completion(file, manifest))
+                } else {
+                    card.and_then(|_| delivery.file_completion(manifest))
+                };
                 let payload = Decision {
                     file,
                     manifest,
@@ -365,7 +396,18 @@ impl Node {
         event: &Event,
         peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
-        self.accept_file_consent_control(event, peer, false)
+        self.accept_file_consent_control(event, peer, false, None)
+    }
+
+    pub(super) fn accept_exact_group_file_consent(
+        &self,
+        event: &Event,
+        peer: &PublicIdentity,
+        file: ConversationId,
+        manifest: EventId,
+    ) -> Result<(), LogError> {
+        self.accept_file_consent_control(event, peer, true, Some((file, manifest)))?;
+        Ok(())
     }
 
     fn accept_file_consent_control(
@@ -373,6 +415,7 @@ impl Node {
         event: &Event,
         peer: &PublicIdentity,
         direct: bool,
+        expected_offer: Option<(ConversationId, EventId)>,
     ) -> Result<bool, LogError> {
         if !event.ciphertext.starts_with(FRAME) {
             return Ok(false);
@@ -380,7 +423,8 @@ impl Node {
         let Some(payload) = Decision::open(event) else {
             return Ok(true);
         };
-        if payload.sender != self.identity.public()
+        if expected_offer.is_some_and(|offer| offer != (payload.file, payload.manifest))
+            || payload.sender != self.identity.public()
             || payload.recipient != *peer
             || payload
                 .sender_account
@@ -400,11 +444,18 @@ impl Node {
         }
         if let Some((original, row)) = group_offer {
             let invalid_completion = if let Some(id) = payload.completion {
-                let log = self.log.lock().expect("log lock");
-                let (count, last) = log.count_and_last_id(&payload.file)?;
-                let expected = super::files::validated_manifest(&row.plaintext)
-                    .map(|m| u64::from(m.chunk_count()));
-                Some(count) != expected || last != Some(id)
+                let expected = super::files::validated_manifest(&row.plaintext);
+                if expected
+                    .as_ref()
+                    .is_some_and(|value| value.uses_verified_ranges())
+                {
+                    id != plain_completion(payload.file, payload.manifest)
+                } else {
+                    let log = self.log.lock().expect("log lock");
+                    let (count, last) = log.count_and_last_id(&payload.file)?;
+                    Some(count) != expected.map(|manifest| u64::from(manifest.chunk_count()))
+                        || last != Some(id)
+                }
             } else {
                 false
             };
@@ -413,14 +464,7 @@ impl Node {
             {
                 return Ok(true);
             }
-            let accepted = {
-                let mut store = self.file_consent.lock().expect("file consent lock");
-                if direct {
-                    store.receive_direct_control(event.clone())?
-                } else {
-                    store.receive_control(event.clone())?
-                }
-            };
+            let accepted = self.record_file_consent_control(event, direct)?;
             if accepted {
                 self.file_pull_notify.notify_one();
                 self.note_file_change();
@@ -457,20 +501,13 @@ impl Node {
                 })
             })
             .filter(|card| {
-                payload
-                    .completion
-                    .is_none_or(|chunk| card.final_chunk == Some(chunk))
+                payload.completion.is_none_or(|chunk| {
+                    expected_file_completion(card, payload.manifest) == Some(chunk)
+                })
             })
             .map(|card| card.id);
         let Some(card) = card else { return Ok(true) };
-        let accepted = {
-            let mut store = self.file_consent.lock().expect("consent lock not poisoned");
-            if direct {
-                store.receive_direct_control(event.clone())?
-            } else {
-                store.receive_control(event.clone())?
-            }
-        };
+        let accepted = self.record_file_consent_control(event, direct)?;
         drop(delivery);
         if accepted {
             self.outgoing_file_consents
@@ -481,6 +518,15 @@ impl Node {
             self.note_file_progress_change();
         }
         Ok(true)
+    }
+
+    fn record_file_consent_control(&self, event: &Event, direct: bool) -> Result<bool, LogError> {
+        let mut store = self.file_consent.lock().expect("file consent lock");
+        if direct {
+            store.receive_direct_control(event.clone())
+        } else {
+            store.receive_control(event.clone())
+        }
     }
 
     /// Prefer an ordered signed answer. Legacy endpoints reconnect before their
@@ -507,7 +553,7 @@ impl Node {
                     return Ok(pending);
                 };
                 if self
-                    .accept_file_consent_control(&event, peer, true)
+                    .accept_file_consent_control(&event, peer, true, Some((file, manifest)))
                     .is_err()
                 {
                     return Ok(pending);
@@ -613,7 +659,7 @@ impl Node {
                     .as_ref()
                     .is_none_or(|id| id == &payload.recipient_account)
                 && payload.completion.is_some()
-                && payload.completion == file.final_chunk
+                && payload.completion == expected_file_completion(file, binding.event_id)
         }))
     }
 }

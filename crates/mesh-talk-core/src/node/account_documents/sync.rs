@@ -157,10 +157,11 @@ pub(in crate::node) struct DocumentSyncCursor {
     scope: DocumentSyncScope,
     pub(super) domain: usize,
     pub(super) after: Option<AccountDocumentKey>,
-    pub(super) digests: [[u8; 32]; 12],
+    pub(super) digests: [[u8; 32]; super::DOMAIN_COUNT],
     // The legacy digest remains access-only, even when the peer ignores the
     // optional operation probe. Its digest and continuation have a separate scope.
     operation_digest: [u8; 32],
+    call_history_supported: bool,
     personal_supported: bool,
     personal_upgrade: bool,
     personal_required: bool,
@@ -198,8 +199,9 @@ impl Default for DocumentSyncCursor {
             scope: DocumentSyncScope::All,
             domain: AccountDocumentDomain::GroupControl as usize,
             after: None,
-            digests: [[0; 32]; 12],
+            digests: [[0; 32]; super::DOMAIN_COUNT],
             operation_digest: [0; 32],
+            call_history_supported: false,
             personal_supported: false,
             personal_upgrade: false,
             personal_required: false,
@@ -554,7 +556,7 @@ impl DocumentSyncCursor {
     }
 }
 
-const DOMAINS: [AccountDocumentDomain; 12] = [
+const DOMAINS: [AccountDocumentDomain; super::DOMAIN_COUNT] = [
     AccountDocumentDomain::Draft,
     AccountDocumentDomain::ReadReceipt,
     AccountDocumentDomain::CustomizationPack,
@@ -567,6 +569,7 @@ const DOMAINS: [AccountDocumentDomain; 12] = [
     AccountDocumentDomain::GroupControl,
     AccountDocumentDomain::PublicProfile,
     AccountDocumentDomain::GroupActivity,
+    AccountDocumentDomain::CallHistory,
 ];
 fn category(domain: AccountDocumentDomain) -> SyncCategory {
     match domain {
@@ -578,6 +581,7 @@ fn category(domain: AccountDocumentDomain) -> SyncCategory {
         | AccountDocumentDomain::ChannelCustody
         | AccountDocumentDomain::GroupInventory
         | AccountDocumentDomain::GroupControl
+        | AccountDocumentDomain::CallHistory
         | AccountDocumentDomain::GroupActivity => SyncCategory::History,
         _ => SyncCategory::Appearance,
     }
@@ -825,6 +829,7 @@ impl Node {
                 }
             }
             let body = serde_json::to_vec(&DocumentComplete {
+                call_history: true,
                 domain,
                 next,
                 digest,
@@ -966,7 +971,7 @@ impl Node {
                 cursor.after = None;
                 continue;
             }
-            if (cursor.domain >= 10 && cursor.presentation_retry_at.is_some())
+            if ((10..12).contains(&cursor.domain) && cursor.presentation_retry_at.is_some())
                 || ((4..6).contains(&cursor.domain) && cursor.control_retry_at.is_some())
                 || (cursor.domain == 6 && cursor.custody_retry_at.is_some())
                 || (cursor.domain == 7 && cursor.inventory_retry_at.is_some())
@@ -979,7 +984,10 @@ impl Node {
                 cursor.after = None;
                 continue;
             }
-            if document_enabled(DOMAINS[cursor.domain], policy) {
+            if (DOMAINS[cursor.domain] != AccountDocumentDomain::CallHistory
+                || cursor.call_history_supported)
+                && document_enabled(DOMAINS[cursor.domain], policy)
+            {
                 eligible = true;
                 break;
             }
@@ -1451,6 +1459,7 @@ impl Node {
                     {
                         return Err(failure());
                     }
+                    cursor.call_history_supported = complete.call_history;
                     // The authenticated Noise channel and a fresh nonce bind the
                     // capability to this exact full peer and current exchange.
                     // A plain v5 response proves access support only.
@@ -1665,6 +1674,9 @@ impl Node {
                         cursor.digests[cursor.domain] = [0; 32];
                     }
                     let mut supported_mask = cursor.scope.mask();
+                    if !cursor.call_history_supported {
+                        supported_mask &= !(1 << AccountDocumentDomain::CallHistory as usize);
+                    }
                     if cursor.presentation_retry_at.is_some() {
                         supported_mask &= !((1 << AccountDocumentDomain::PublicProfile as usize)
                             | (1 << AccountDocumentDomain::GroupActivity as usize));
@@ -1755,6 +1767,11 @@ impl Node {
                 return Ok(());
             }
             let domain = meta.key.domain();
+            if let AccountDocumentKey::CallHistory { peer_account, .. } = &meta.key
+                && !personal_cut.allows(&node, &DocumentConversation::Account(peer_account.clone()))
+            {
+                return Ok(());
+            }
             let public_profile = domain == AccountDocumentDomain::PublicProfile;
             let private_control = meta.key.is_private_control();
             let changed = node
@@ -1771,6 +1788,9 @@ impl Node {
             }
             if changed {
                 node.documents_imported_domain(Some(domain));
+                if domain == AccountDocumentDomain::CallHistory {
+                    node.note_account_history_change();
+                }
                 if private_control {
                     node.delivery_status_notify.notify_waiters();
                     node.note_account_history_change();
@@ -4467,6 +4487,7 @@ mod group_control_tests {
             release_rx.await.unwrap();
             if !close {
                 let complete = DocumentComplete {
+                    call_history: true,
                     enabled: true,
                     domain: AccountDocumentDomain::GroupControl,
                     next: None,

@@ -1,3 +1,5 @@
+import { useSettings } from "@/store/settings";
+import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 import {
   concealmentKey,
   useConcealmentLookup,
@@ -34,8 +36,6 @@ import {
   selectionSource,
 } from "./favorites/selection";
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
-import { NotificationPermissionNotice } from "./NotificationPermissionNotice";
-import { useNotificationPermissionReminder } from "./useNotificationPermissionReminder";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
   useEffect,
@@ -97,7 +97,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { mentionsName } from "@/lib/mentions";
-import { formatDay } from "@/lib/format";
+import { useCalls } from "@/store/calls";
+import { formatDay, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { useAuth } from "@/store/auth";
@@ -153,7 +154,8 @@ function reachableGroupVoiceDevices(members: readonly ChannelMemberInfo[]) {
     .peers.filter(
       (peer) =>
         !peer.post_office &&
-        peer.directly_reachable !== false &&
+        (peer.directly_reachable !== false ||
+          peer.relay_call_available === true) &&
         (devices.has(peer.user_id) ||
           (peer.account_id && accounts.has(peer.account_id))),
     )
@@ -172,9 +174,6 @@ export function ConversationView() {
   const active = useChat((s) => s.active);
   const owner = useAuth((s) => s.user?.id ?? null);
   const authGeneration = useAuth((s) => s.generation);
-  const notificationReminder = useNotificationPermissionReminder(
-    `${owner}:${authGeneration}`,
-  );
   const receptionScope = useChat((s) => `${s.runEpoch}:${s.identityEpoch}`);
   const myAccountId = useChat((s) => s.myAccountId);
   const isPersonal = active?.kind === "account" && active.id === myAccountId;
@@ -203,9 +202,10 @@ export function ConversationView() {
   const deleteMessage = useChat((s) => s.deleteMessage);
   const [memberProfile, setMemberProfile] =
     useState<MemberProfileTarget | null>(null);
+  const dismissFailedSend = useChat((s) => s.dismissFailedSend);
   const [pendingDelete, setPendingDelete] = useState<{
     key: string;
-    id: string;
+    target: { id: string } | { clientId: string };
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => setMemberProfile(null), [active?.id]);
@@ -326,6 +326,7 @@ export function ConversationView() {
   const deletedContextIds = useChat((s) =>
     exactContext ? (s.deleted[key] ?? NO_IDS) : NO_IDS,
   );
+  const activeCallId = useCalls((s) => s.callId);
   const publications = activeChannel?.metadata?.announcement_history;
   const messages = useMemo(
     () =>
@@ -341,9 +342,12 @@ export function ConversationView() {
               publications,
               myAccountId,
             )
-          : historyMessages,
+          : activeCallId
+            ? historyMessages.filter((m) => m.call?.call_id !== activeCallId)
+            : historyMessages,
     [
       exactContext,
+      activeCallId,
       historyMessages,
       deletedContextIds,
       expiryNow,
@@ -372,12 +376,24 @@ export function ConversationView() {
   const bootFailed = useChat((s) => s.bootFailed);
   const myName = useAuth((s) => s.user?.display_name || s.user?.username || "");
 
+  const layout = useSettings((s) => s.chatLayout);
   const heightEstimates = useMemo(
     () =>
-      estimateMessageRowHeights(messages, (message) =>
-        isConcealed(concealmentKey(owner ?? undefined, key, message.id)),
+      estimateMessageRowHeights(
+        messages,
+        (message) =>
+          isConcealed(concealmentKey(owner ?? undefined, key, message.id)),
+        layout.chat_message_spacing,
+        layout.chat_text_size,
       ),
-    [messages, isConcealed, owner, key],
+    [
+      messages,
+      isConcealed,
+      owner,
+      key,
+      layout.chat_message_spacing,
+      layout.chat_text_size,
+    ],
   );
   const viewport = useConversationViewport(
     key,
@@ -386,6 +402,7 @@ export function ConversationView() {
     historyError,
     searchTarget,
     exactContext ? undefined : markMessagesViewed,
+    layout,
   );
 
   const {
@@ -633,11 +650,6 @@ export function ConversationView() {
           channelId={active.id}
         />
       )}
-      {notificationReminder.visible && (
-        <NotificationPermissionNotice
-          onDismiss={notificationReminder.dismiss}
-        />
-      )}
       {collection.error && (
         <p
           role="alert"
@@ -789,200 +801,255 @@ export function ConversationView() {
           </div>
         )}
         {messages.length > 0 && (
-          <Virtuoso
-            ref={viewport.virtuosoRef}
-            scrollerRef={viewport.scrollerRef}
-            // `key` resets all virtualization state (scroll pos, measured heights) when
-            // switching conversations — equivalent to the old `[messages.length, key]` reset.
-            key={exactContext ? `${key}:search:${searchTarget?.request}` : key}
-            data={messages}
-            // ReceptionStatus batches announcements; row mounts are silent.
-            role="log"
-            aria-live="off"
-            aria-label={t("conversation.messageLog", { name: headerName })}
-            className="h-full py-3"
-            // Keep a short conversation anchored to the bottom (just above the composer)
-            // instead of floating at the top with a large empty gap below it.
-            alignToBottom
-            // Start pinned to the newest message (chat opens at the bottom).
-            initialTopMostItemIndex={viewport.initialIndex}
-            atBottomStateChange={viewport.atBottomStateChange}
-            rangeChanged={({ startIndex }) => viewport.rangeChanged(startIndex)}
-            onScroll={viewport.onScroll}
-            onWheel={viewport.stopRestoring}
-            onTouchStart={viewport.stopRestoring}
-            onPointerDown={viewport.stopRestoring}
-            onKeyDown={viewport.stopRestoring}
-            onClickCapture={viewport.onClickCapture}
-            // A little tolerance so "at bottom" isn't lost to sub-pixel rounding.
-            atBottomThreshold={48}
-            heightEstimates={heightEstimates}
-            increaseViewportBy={400}
-            itemContent={(i, m) => {
-              if (m.announcement)
+          <InlineMediaScrollingContext.Provider value={viewport.isScrolling}>
+            <Virtuoso
+              ref={viewport.virtuosoRef}
+              scrollerRef={viewport.scrollerRef}
+              isScrolling={viewport.onScrollingChange}
+              // `key` resets all virtualization state (scroll pos, measured heights) when
+              // switching conversations — equivalent to the old `[messages.length, key]` reset.
+              key={
+                exactContext ? `${key}:search:${searchTarget?.request}` : key
+              }
+              data={messages}
+              // ReceptionStatus batches announcements; row mounts are silent.
+              role="log"
+              aria-live="off"
+              aria-label={t("conversation.messageLog", { name: headerName })}
+              className="h-full py-3"
+              // Keep a short conversation anchored to the bottom (just above the composer)
+              // instead of floating at the top with a large empty gap below it.
+              alignToBottom
+              // Start pinned to the newest message (chat opens at the bottom).
+              initialTopMostItemIndex={viewport.initialIndex}
+              atBottomStateChange={viewport.atBottomStateChange}
+              rangeChanged={({ startIndex }) =>
+                viewport.rangeChanged(startIndex)
+              }
+              onScroll={viewport.onScroll}
+              onWheel={viewport.stopRestoring}
+              onTouchStart={viewport.stopRestoring}
+              onPointerDown={viewport.stopRestoring}
+              onKeyDown={viewport.stopRestoring}
+              onClickCapture={viewport.onClickCapture}
+              onLoadCapture={viewport.onLoadCapture}
+              // A little tolerance so "at bottom" isn't lost to sub-pixel rounding.
+              atBottomThreshold={48}
+              heightEstimates={heightEstimates}
+              increaseViewportBy={400}
+              itemContent={(i, m) => {
+                if (m.call) {
+                  const { outgoing, video, outcome, seconds } = m.call;
+                  const duration =
+                    seconds == null
+                      ? null
+                      : [Math.floor(seconds / 60), seconds % 60]
+                          .map((n) => String(n).padStart(2, "0"))
+                          .join(":");
+                  return (
+                    <div className="py-2 text-center text-xs text-muted-foreground">
+                      {(!messages[i - 1] ||
+                        formatDay(messages[i - 1].wallClock) !==
+                          formatDay(m.wallClock)) && (
+                        <DaySeparator label={formatDay(m.wallClock)} />
+                      )}
+                      {[
+                        formatTime(m.wallClock),
+                        t(
+                          outgoing
+                            ? "call.historyOutgoing"
+                            : "call.historyIncoming",
+                        ),
+                        t(video ? "call.video" : "call.voice"),
+                        outcome === "completed"
+                          ? null
+                          : t(
+                              outcome === "failed"
+                                ? "call.failed"
+                                : "call.historyInterrupted",
+                            ),
+                        duration,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  );
+                }
+                if (m.announcement)
+                  return (
+                    <AnnouncementPublication
+                      channelId={active.id}
+                      value={m.announcement}
+                    />
+                  );
+                const prev = messages[i - 1];
+                const next = messages[i + 1];
+                const joins = (neighbor?: ChatMessage) =>
+                  !!neighbor &&
+                  !neighbor.announcement &&
+                  !neighbor.call &&
+                  neighbor.who === m.who &&
+                  neighbor.fromMe === m.fromMe &&
+                  formatDay(neighbor.wallClock) === formatDay(m.wallClock) &&
+                  Math.abs(neighbor.wallClock - m.wallClock) < 5 * 60_000;
+                const grouped = joins(prev) && !m.recalled && !prev?.recalled;
+                const showTime =
+                  !joins(next) || !!next?.recalled || !!m.failed || !!m.pending;
+                // Author name + avatar only earn their place in channels; in a 1:1 DM the
+                // conversation header already says who you're talking to, so the per-message
+                // author is redundant clutter (and would leak the raw device id).
+                const showAuthor = isChannel && !grouped;
+                // A date separator opens each new calendar day (and the very first item).
+                const showDay =
+                  !prev || formatDay(prev.wallClock) !== formatDay(m.wallClock);
+                const parent = m.replyTo ? (byId.get(m.replyTo) ?? null) : null;
+                const mentioned =
+                  isChannel && !m.fromMe && mentionsName(m.text, myName);
+                const authorMember = memberByDevice.get(m.who);
+                const authorIdentity = displayIdentity({
+                  accountId: roster.accountForMember(
+                    authorMember ?? { user_id: m.who },
+                  ),
+                  deviceId: m.who,
+                  fallbackName: authorMember?.name,
+                  accounts,
+                  peers,
+                  favorites,
+                });
+                const authorName = authorIdentity.name;
+                const authorAccount = authorIdentity.accountId;
                 return (
-                  <AnnouncementPublication
-                    channelId={active.id}
-                    value={m.announcement}
-                  />
+                  <div
+                    data-message-id={messageRowKey(m, i)}
+                    className={cn(
+                      "mx-auto max-w-[820px] px-0 pb-1 transition-colors duration-500 motion-reduce:transition-none",
+                      viewport.highlightedKey === messageRowKey(m, i) &&
+                        "rounded-md bg-signal/10",
+                    )}
+                  >
+                    {showDay && <DaySeparator label={formatDay(m.wallClock)} />}
+                    {collection.selecting && (
+                      <label className="mx-4 flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+                        <input
+                          type="checkbox"
+                          data-testid={`favorite-select-${m.id}`}
+                          checked={collection.selected.some(
+                            (item) => item.id === m.id,
+                          )}
+                          disabled={
+                            !canCollect(m) ||
+                            (collection.selected.length >=
+                              MAX_FAVORITE_MESSAGES &&
+                              !collection.selected.some(
+                                (item) => item.id === m.id,
+                              ))
+                          }
+                          onChange={() => collection.toggle(m)}
+                          className="h-4 w-4 accent-[hsl(var(--signal))]"
+                        />
+                        {t("messageFavorites.selectMessage", {
+                          text: isConcealed(
+                            concealmentKey(owner ?? undefined, key, m.id),
+                          )
+                            ? t("protectedMessage.localLabel")
+                            : messageSummary(m, t, packs).slice(0, 60),
+                        })}
+                      </label>
+                    )}
+                    <ArrivalBubble
+                      layout={layout}
+                      onForward={
+                        canForward(m)
+                          ? (message) =>
+                              setForwarding(forwardSource(active, [message]))
+                          : undefined
+                      }
+                      onLanReview={
+                        isTauri()
+                          ? (message) =>
+                              setReview({
+                                scope: reviewScope,
+                                source: selectionSource(active, [message]),
+                                expiresAt: message.expiresAtMs,
+                              })
+                          : undefined
+                      }
+                      onCollect={
+                        canCollect(m)
+                          ? (message) => collection.collect([message])
+                          : undefined
+                      }
+                      onSelectMessages={
+                        canCollect(m) ? collection.start : undefined
+                      }
+                      collected={!!m.id && savedMessageIds.has(m.id)}
+                      m={m}
+                      parent={parent}
+                      onNavigateToParent={(id) => void navigateReply(id)}
+                      parentNavigationPending={
+                        replyNavigation?.key === key &&
+                        replyNavigation.id === m.replyTo
+                      }
+                      parentAuthorName={
+                        parent ? replyAuthorName(parent) : undefined
+                      }
+                      showAuthor={showAuthor}
+                      grouped={grouped}
+                      showTime={showTime}
+                      isChannel={isChannel}
+                      isPersonal={isPersonal}
+                      readOnly={readOnly || !!exactContext}
+                      authorAvatarId={authorAccount ?? m.who}
+                      authorName={authorName}
+                      onViewAuthor={() =>
+                        setMemberProfile({
+                          name: authorName,
+                          canonicalName: authorIdentity.canonicalName,
+                          accountId: authorAccount,
+                          deviceId: m.who,
+                        })
+                      }
+                      fresh={() => motionOK && isFresh(m, i)}
+                      onMounted={() => isFresh.mounted(m, i)}
+                      reactions={
+                        m.id ? (reactionsByTarget.get(m.id) ?? []) : []
+                      }
+                      onMoreReactions={
+                        m.id && reactionRemainder[key]?.includes(m.id)
+                          ? () => setReactionTarget({ key, id: m.id! })
+                          : undefined
+                      }
+                      selfReactionId={selfReactionId}
+                      myName={myName}
+                      mentioned={mentioned}
+                      onReply={(message) => setReply({ key, message })}
+                      onReact={toggleReaction}
+                      onRetry={retry}
+                      onDelete={(msg) => {
+                        if (msg.id)
+                          setPendingDelete({ key, target: { id: msg.id } });
+                        else if (msg.failed && msg.clientId)
+                          setPendingDelete({
+                            key,
+                            target: { clientId: msg.clientId },
+                          });
+                      }}
+                      onRecall={(msg) => msg.id && void recallMessage(msg.id)}
+                      onReEdit={(text) =>
+                        setPrefill((p) => ({
+                          key: draftKey,
+                          text,
+                          n: (p?.n ?? 0) + 1,
+                        }))
+                      }
+                    />
+                  </div>
                 );
-              const prev = messages[i - 1];
-              const next = messages[i + 1];
-              const joins = (neighbor?: ChatMessage) =>
-                !!neighbor &&
-                !neighbor.announcement &&
-                neighbor.who === m.who &&
-                neighbor.fromMe === m.fromMe &&
-                formatDay(neighbor.wallClock) === formatDay(m.wallClock) &&
-                Math.abs(neighbor.wallClock - m.wallClock) < 5 * 60_000;
-              const grouped = joins(prev) && !m.recalled && !prev?.recalled;
-              const showTime =
-                !joins(next) || !!next?.recalled || !!m.failed || !!m.pending;
-              // Author name + avatar only earn their place in channels; in a 1:1 DM the
-              // conversation header already says who you're talking to, so the per-message
-              // author is redundant clutter (and would leak the raw device id).
-              const showAuthor = isChannel && !grouped;
-              // A date separator opens each new calendar day (and the very first item).
-              const showDay =
-                !prev || formatDay(prev.wallClock) !== formatDay(m.wallClock);
-              const parent = m.replyTo ? (byId.get(m.replyTo) ?? null) : null;
-              const mentioned =
-                isChannel && !m.fromMe && mentionsName(m.text, myName);
-              const authorMember = memberByDevice.get(m.who);
-              const authorIdentity = displayIdentity({
-                accountId: roster.accountForMember(
-                  authorMember ?? { user_id: m.who },
-                ),
-                deviceId: m.who,
-                fallbackName: authorMember?.name,
-                accounts,
-                peers,
-                favorites,
-              });
-              const authorName = authorIdentity.name;
-              const authorAccount = authorIdentity.accountId;
-              return (
-                <div
-                  data-message-id={messageRowKey(m, i)}
-                  className={cn(
-                    "mx-auto max-w-[820px] px-0 pb-1 transition-colors duration-500 motion-reduce:transition-none",
-                    viewport.highlightedKey === messageRowKey(m, i) &&
-                      "rounded-md bg-signal/10",
-                  )}
-                >
-                  {showDay && <DaySeparator label={formatDay(m.wallClock)} />}
-                  {collection.selecting && (
-                    <label className="mx-4 flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
-                      <input
-                        type="checkbox"
-                        data-testid={`favorite-select-${m.id}`}
-                        checked={collection.selected.some(
-                          (item) => item.id === m.id,
-                        )}
-                        disabled={
-                          !canCollect(m) ||
-                          (collection.selected.length >=
-                            MAX_FAVORITE_MESSAGES &&
-                            !collection.selected.some(
-                              (item) => item.id === m.id,
-                            ))
-                        }
-                        onChange={() => collection.toggle(m)}
-                        className="h-4 w-4 accent-[hsl(var(--signal))]"
-                      />
-                      {t("messageFavorites.selectMessage", {
-                        text: isConcealed(
-                          concealmentKey(owner ?? undefined, key, m.id),
-                        )
-                          ? t("protectedMessage.localLabel")
-                          : messageSummary(m, t, packs).slice(0, 60),
-                      })}
-                    </label>
-                  )}
-                  <ArrivalBubble
-                    onForward={
-                      canForward(m)
-                        ? (message) =>
-                            setForwarding(forwardSource(active, [message]))
-                        : undefined
-                    }
-                    onLanReview={
-                      isTauri()
-                        ? (message) =>
-                            setReview({
-                              scope: reviewScope,
-                              source: selectionSource(active, [message]),
-                              expiresAt: message.expiresAtMs,
-                            })
-                        : undefined
-                    }
-                    onCollect={
-                      canCollect(m)
-                        ? (message) => collection.collect([message])
-                        : undefined
-                    }
-                    onSelectMessages={
-                      canCollect(m) ? collection.start : undefined
-                    }
-                    collected={!!m.id && savedMessageIds.has(m.id)}
-                    m={m}
-                    parent={parent}
-                    onNavigateToParent={(id) => void navigateReply(id)}
-                    parentNavigationPending={
-                      replyNavigation?.key === key &&
-                      replyNavigation.id === m.replyTo
-                    }
-                    parentAuthorName={
-                      parent ? replyAuthorName(parent) : undefined
-                    }
-                    showAuthor={showAuthor}
-                    grouped={grouped}
-                    showTime={showTime}
-                    isChannel={isChannel}
-                    isPersonal={isPersonal}
-                    readOnly={readOnly || !!exactContext}
-                    authorAvatarId={authorAccount ?? m.who}
-                    authorName={authorName}
-                    onViewAuthor={() =>
-                      setMemberProfile({
-                        name: authorName,
-                        canonicalName: authorIdentity.canonicalName,
-                        accountId: authorAccount,
-                        deviceId: m.who,
-                      })
-                    }
-                    fresh={() => motionOK && isFresh(m, i)}
-                    onMounted={() => isFresh.mounted(m, i)}
-                    reactions={m.id ? (reactionsByTarget.get(m.id) ?? []) : []}
-                    onMoreReactions={
-                      m.id && reactionRemainder[key]?.includes(m.id)
-                        ? () => setReactionTarget({ key, id: m.id! })
-                        : undefined
-                    }
-                    selfReactionId={selfReactionId}
-                    myName={myName}
-                    mentioned={mentioned}
-                    onReply={(message) => setReply({ key, message })}
-                    onReact={toggleReaction}
-                    onRetry={retry}
-                    onDelete={(msg) =>
-                      msg.id && setPendingDelete({ key, id: msg.id })
-                    }
-                    onRecall={(msg) => msg.id && void recallMessage(msg.id)}
-                    onReEdit={(text) =>
-                      setPrefill((p) => ({
-                        key: draftKey,
-                        text,
-                        n: (p?.n ?? 0) + 1,
-                      }))
-                    }
-                  />
-                </div>
-              );
-            }}
-            // Stable per-row identity so reactions/edits don't remount unrelated rows.
-            computeItemKey={(i, m) => messageRowKey(m, i)}
-          />
+              }}
+              // Stable per-row identity so reactions/edits don't remount unrelated rows.
+              computeItemKey={(i, m) => messageRowKey(m, i)}
+            />
+          </InlineMediaScrollingContext.Provider>
         )}
         <AnimatePresence>
           {viewport.showJump && (
@@ -1049,8 +1116,13 @@ export function ConversationView() {
               disabled={deleting}
               onClick={() => {
                 if (!pendingDelete || pendingDelete.key !== key) return;
+                if ("clientId" in pendingDelete.target) {
+                  dismissFailedSend(pendingDelete.target.clientId);
+                  setPendingDelete(null);
+                  return;
+                }
                 setDeleting(true);
-                void deleteMessage(pendingDelete.id).finally(() => {
+                void deleteMessage(pendingDelete.target.id).finally(() => {
                   setDeleting(false);
                   setPendingDelete(null);
                 });
@@ -1154,6 +1226,7 @@ export function ConversationView() {
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
+          onAttachPlain={!isPersonal ? attachments.attachPlainFile : undefined}
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onCamera={attachments.openCamera}

@@ -51,6 +51,8 @@ changed most recently:
    all LAN multicast or merge subnets.
 4. **Offline delivery:** optional peer-operated post offices temporarily hold
    recipient-encrypted events, subject to capacity and a 30-day maximum age.
+   Explicitly selected plaintext attachments use signed plaintext custody grants.
+   See the [attachment transfer architecture](attachment-transfer.md).
 5. **Reconnection and group recovery:** authorized members with sharing enabled can
    supply retained messages and eligible file chunks, even without the original
    sender. A reachable source, receiving approval and retained content are required.
@@ -87,6 +89,36 @@ the same theme and licensed font into both current and versioned readers, keepin
 them self-contained under GitHub Pages project paths. Edit these sources rather
 than generated CSS or HTML. Application surfaces remain governed by
 [the desktop visual system](../frontend/DESIGN.md).
+
+The [Architecture gallery](../site/architecture/index.html) owns public,
+interactive explanations of the implementation. Lead with the system overview,
+follow it with a curated set of core and distinctive features, and keep feature
+diagrams discoverable by series in the catalog. Featured links reuse catalog
+pages. The network design reference
+and owning feature guides remain the behavior sources. Keep diagram definitions
+beside their standalone Archify output so the Pages build can publish the gallery
+without installing the authoring tool. Refresh a diagram when its cited behavior
+changes. Update the pinned repository revision and cited lines, then run Archify
+`finalize` for the diagram type with `--repo-root` and `--quality showcase`.
+Use a checkout whose origin resolves to the public GitHub repository for source
+links. After Archify verifies the generated file, run
+\`node tools/help/prepare-diagram.mjs site/architecture/<diagram>.html\` to remove
+unused drilldown navigation. The gallery and diagram header own navigation.
+Retain the prepared HTML and definition in the repository and
+keep local verification receipts outside `site/`.
+The gallery's `.gitattributes` marks standalone diagram HTML as generated for
+GitHub language statistics. Preserve the exception for the hand-authored gallery
+index and add an exception for any new hand-authored HTML page in this directory.
+
+The public build applies the shared site palette and diagram navigation to a
+copy of each viewer. The gallery and fresh viewer visits start in dark mode.
+Viewer theme links and saved explicit choices take precedence. The build removes promotional and local authoring controls,
+retains source evidence and export controls, and publishes a readable copy of
+the embedded software notices alongside the gallery. Use the built site to
+preview the public presentation.
+
+Use the [recurring diagram maintenance goal](evals/prompts/recurring-optimization-goals.md#architecture-diagram-maintenance)
+to review coverage, correct misleading diagrams, and refresh source evidence.
 
 The public site uses a deep blue-green ground, mint actions and generous spacing.
 Keep product imagery ahead of implementation detail: a centered introduction,
@@ -154,6 +186,13 @@ examples belong in the Marketplace section alongside avatar and sticker packs;
 make the marketplace and installation guide discoverable without making appearance
 the product's main story. Captures use deterministic demo data and must load all
 avatars and messages before publication. The public footer credits OctopusGarage.
+
+The landing page, repository introduction and public help overview identify
+Mesh-Talk as an open-source, decentralized LAN messenger. Put encrypted chat
+and file sharing, offline LAN operation and routed cross-subnet messaging in
+the opening copy. Explain optional post-office custody and authorized group
+history recovery in their own sections. The public help catalog supplies the
+summary used by the generated SoftwareApplication metadata and root AI index.
 
 The shared [language owner](../site/i18n.js) provides English, Simplified Chinese,
 Traditional Chinese, Japanese, Spanish, Cantonese, Portuguese and Korean

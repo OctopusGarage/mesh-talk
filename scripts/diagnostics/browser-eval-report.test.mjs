@@ -7,7 +7,7 @@ import { requiredBrowserPaths } from "../evals/browser-report.mjs";
 const complete = () => ({ stats: { expected: 1, unexpected: 0, skipped: 0, flaky: 0 }, errors: [], suites: [{ title: "portable-core.spec.ts", specs: [{ id: "fixture-id", title: "fixture case", ok: true, tests: [{ projectName: "chromium", status: "expected", results: [{ status: "passed", attachments: ["portable-browser-evidence", "portable-browser-screenshot", "trace"].map(name => ({ name, path: `/tmp/evidence/${name}` })) }] }] }] }] });
 test("portable matrix requires existing receipt and media cases in both tiers", async () => {
   const { requiredBrowserPaths } = await import("../evals/browser-report.mjs");
-  for (const [tier, count] of [["core", 99], ["extended", 100]]) {
+  for (const [tier, count] of [["core", 107], ["extended", 108]]) {
     const paths = requiredBrowserPaths(tier);
     assert.equal(paths.length, count);
     assert.ok(paths.some(path => path[0] === "browser-error-evidence.spec.ts" && path[1] === "browser evidence retains nested causes and preserves the strict error gate"));
@@ -34,17 +34,20 @@ test("portable matrix requires existing receipt and media cases in both tiers", 
     assert.ok(paths.some(path => path[0] === "automatic-delivery.spec.ts" && path[1] === "delivery recovery survives its receipt and returns focus safely, then retires on logout"));
     assert.equal(paths.filter(path => path[0] === "media-recovery.spec.ts").length, 1);
     assert.equal(paths.filter(path => path[0] === "media-lifecycle.spec.ts").length, 4);
-    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 9);
-    assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "scrolling upward through cold mixed image rows keeps visible messages moving in the gesture direction"));
-    for (const shape of ["portrait", "panorama", "square", "small"]) {
-      assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === `${shape} images fit their original proportions in a short window`));
+    assert.equal(paths.filter(path => path[0] === "media-scroll.spec.ts").length, 16);
+    assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === "legacy decode preserves the first visible message while reading history"));
+    for (const metadata of ["dimensioned", "legacy"]) {
+      assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === `scrolling upward through cold mixed ${metadata} image rows keeps visible messages moving in the gesture direction`));
+      for (const shape of ["portrait", "panorama", "square", "small"]) {
+        assert.ok(paths.some(path => path[0] === "media-scroll.spec.ts" && path[1] === `${shape} ${metadata} images fit their original proportions without padding in a short window`));
+      }
     }
     assert.equal(paths.filter(path => path[0] === "screenshot-portable.spec.ts").length, 11);
     assert.ok(paths.some(path => path[0] === "screenshot-portable.spec.ts" && path[1] === "two Enter events in one turn stage one attachment"));
     assert.ok(paths.some(path => path[0] === "screenshot-portable.spec.ts" && path[1] === "screenshot dismissal observes timely DOM commits and rejects missing or late transitions"));
     assert.ok(paths.some(path => path[0] === "screenshot-portable.spec.ts" && path[1] === "Enter sends a staged screenshot after capture loses input focus"));
     assert.ok(paths.some(path => path[0] === "screenshot-portable.spec.ts" && path[1] === "clipboard denial retains the edited screenshot for retry without staging"));
-    assert.equal(paths.filter(path => path[0] === "file-send-progress.spec.ts").length, 5);
+    assert.equal(paths.filter(path => path[0] === "file-send-progress.spec.ts").length, 6);
     assert.equal(paths.filter(path => path[0] === "directory-transfer.spec.ts").length, 3);
     assert.equal(paths.filter(path => path[0] === "attachment-approval.spec.ts").length, 4);
     assert.ok(paths.some(path => path[0] === "attachment-approval.spec.ts" && path[1] === "an expired previously ready attachment becomes unavailable"));
@@ -109,7 +112,7 @@ test("swapping evidence between viewports fails even when titles and revision ma
 test("isolated portable shards preserve the complete strict inventory and every failure", async () => {
   const { portableShards, mergePortableReports } = await import("../evals/portable-runner.mjs");
   const { validateBrowserReport } = await import("../evals/browser-report.mjs");
-  assert.equal(portableShards("win32"), 5);
+  assert.equal(portableShards("win32"), 6);
   assert.equal(portableShards("win32", 80), 4);
   assert.equal(portableShards("win32", 81), 5);
   for (const count of [0, -1, NaN, Infinity]) assert.throws(() => portableShards("win32", count), /inventory/);

@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How a protected message is revealed",
+    "locale": "en",
+    "output": "site/architecture/protected-messages.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "frontend",
+      "label": "Desktop viewer",
+      "sublabel": "Protected placeholder",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 95,
+          "end_line": 103,
+          "label": "Ordinary history and search projection"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "backend",
+      "label": "Desktop host",
+      "sublabel": "Exact-message authorization",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 130,
+          "end_line": 146,
+          "label": "Runtime and credential checks"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "database",
+      "label": "Encrypted history",
+      "sublabel": "Retained content",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 95,
+          "end_line": 103,
+          "label": "Protected body storage"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 253,
+      "label": "Ordinary reading"
+    },
+    {
+      "from": 283,
+      "to": 466,
+      "label": "Explicit reveal"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Request history",
+      "variant": "default",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Return protected placeholder",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    },
+    {
+      "id": "step-3",
+      "y": 305,
+      "label": "Request exact-message reveal",
+      "variant": "emphasis",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-4",
+      "y": 350,
+      "label": "Read after authorization",
+      "variant": "security",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Return retained body",
+      "variant": "return",
+      "from": "p2",
+      "to": "p1"
+    },
+    {
+      "id": "step-6",
+      "y": 440,
+      "label": "Reveal after current-state recheck",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Two reveal policies",
+      "items": [
+        "The message can require a deliberate click or the viewing device's existing app-lock authentication."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Changes during the prompt",
+      "items": [
+        "Recall, expiry, logout or runtime replacement prevent publication when the host rechecks authority."
+      ]
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 import { inlineImageFrame } from "@/lib/imageDimensions";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -48,9 +49,22 @@ import { ImageQrResult } from "./ImageQrResult";
 import { useVideoPoster } from "./mediaFile";
 import { useMediaPreviewSource } from "./useMediaPreviewSource";
 import { useImageViewport } from "./useImageViewport";
+import { InlineMediaScrollingContext } from "./inlineMediaScrolling";
 
 // A live URL that has already decoded can skip replaying its preparation surface.
-const decodedImages = new Set<string>();
+type DecodedImage = {
+  fileConv: string;
+  dimensions: [number, number];
+  presentation?: { frame: ReturnType<typeof inlineImageFrame> };
+  current: () => boolean;
+};
+const decodedImages = new Map<string, DecodedImage>();
+
+function rememberDecodedImage(url: string, image: DecodedImage) {
+  if (decodedImages.size >= 64 && !decodedImages.has(url))
+    decodedImages.delete(decodedImages.keys().next().value!);
+  decodedImages.set(url, image);
+}
 
 function useInlineImageDecode(
   fileConv: string,
@@ -60,22 +74,41 @@ function useInlineImageDecode(
   const [decoded, setDecoded] = useState<{
     url: string;
     selected?: boolean;
+    image: DecodedImage;
   } | null>(null);
   const [failedSelected, setFailedSelected] = useState<string | null>(null);
   const selectedPreview =
     localPreview?.current() && failedSelected !== localPreview.url
       ? localPreview
       : undefined;
-  const imageReady = !!url && (decoded?.url === url || decodedImages.has(url));
-  const imageSource = useRef<{ fileConv: string; url: string | null } | null>(
-    null,
+  const [selectedDecoded, setSelectedDecoded] = useState<{
+    url: string;
+    image: DecodedImage;
+  } | null>(null);
+  const ownedImage = (image: DecodedImage | undefined) =>
+    image?.fileConv === fileConv && image.current() ? image : undefined;
+  const canonicalImage = ownedImage(
+    decoded?.url === url ? decoded.image : decodedImages.get(url ?? ""),
   );
+  const selectedImage =
+    selectedPreview &&
+    ownedImage(
+      selectedDecoded?.url === selectedPreview.url
+        ? selectedDecoded.image
+        : decodedImages.get(selectedPreview.url),
+    );
+  const imageReady = !!url && !!canonicalImage;
+  const imageSource = useRef<{
+    fileConv: string;
+    url: string | null;
+    selectedUrl?: string;
+  } | null>(null);
   useLayoutEffect(() => {
-    imageSource.current = { fileConv, url };
+    imageSource.current = { fileConv, url, selectedUrl: selectedPreview?.url };
     return () => {
       imageSource.current = null;
     };
-  }, [fileConv, url]);
+  }, [fileConv, url, selectedPreview?.url]);
   const imageLease = captureChatOwnership();
   const currentImage = (image: HTMLImageElement) =>
     !!url &&
@@ -86,10 +119,13 @@ function useInlineImageDecode(
   const rememberImage = (event: SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
     if (!url || !currentImage(event.currentTarget) || !width || !height) return;
-    if (decodedImages.size >= 64 && !decodedImages.has(url))
-      decodedImages.delete(decodedImages.keys().next().value!);
-    decodedImages.add(url);
-    setDecoded({ url, selected: !!selectedPreview });
+    const image: DecodedImage = {
+      fileConv,
+      dimensions: [width, height],
+      current: imageLease.current,
+    };
+    rememberDecodedImage(url, image);
+    setDecoded({ url, selected: !!selectedPreview, image });
     if (selectedPreview?.current()) selectedPreview.release();
   };
   // An inline image whose codec the webview can't decode (e.g. HEIC outside Safari) fires
@@ -99,15 +135,39 @@ function useInlineImageDecode(
   const failImage = (event: SyntheticEvent<HTMLImageElement>) => {
     if (!url || !currentImage(event.currentTarget)) return;
     decodedImages.delete(url);
+    setDecoded(null);
     setFailedImageUrl(url);
   };
 
+  const rememberSelectedImage = (event: SyntheticEvent<HTMLImageElement>) => {
+    const target = event.currentTarget;
+    if (
+      !selectedPreview?.current() ||
+      !imageLease.current() ||
+      imageSource.current?.fileConv !== fileConv ||
+      imageSource.current.selectedUrl !== selectedPreview.url ||
+      target.getAttribute("src") !== selectedPreview.url ||
+      !target.naturalWidth ||
+      !target.naturalHeight
+    )
+      return;
+    const image: DecodedImage = {
+      fileConv,
+      dimensions: [target.naturalWidth, target.naturalHeight],
+      current: () => imageLease.current() && selectedPreview.current(),
+    };
+    rememberDecodedImage(selectedPreview.url, image);
+    setSelectedDecoded({ url: selectedPreview.url, image });
+  };
   const failSelectedImage = () => {
     if (selectedPreview?.current() && imageLease.current())
       setFailedSelected(selectedPreview.url);
   };
   return {
     imageReady,
+    decodedDimensions: canonicalImage?.dimensions ?? selectedImage?.dimensions,
+    decodedImage: canonicalImage ?? selectedImage,
+    rememberSelectedImage,
     selectedPreview,
     replacedSelectedPreview: decoded?.url === url && decoded.selected,
     imgFailed,
@@ -263,6 +323,9 @@ export function MediaPreview({
   );
   const {
     imageReady,
+    decodedDimensions,
+    decodedImage,
+    rememberSelectedImage,
     selectedPreview,
     replacedSelectedPreview,
     imgFailed,
@@ -276,10 +339,48 @@ export function MediaPreview({
     video || readOnly ? undefined : localPreview,
   );
   const frameClass = `relative ${outgoing && !video ? "w-48" : "w-80"} max-w-full overflow-hidden rounded-lg ${video ? "aspect-video bg-muted/40" : "aspect-[4/3] bg-card text-card-foreground ring-1 ring-inset ring-border"}`;
-  // A mounted message owns its first frame. Hydrating an optimistic row must
-  // not resize it beneath the reader; a fresh history mount reads durable metadata.
-  const [reservedDimensions] = useState(imageDimensions);
-  const frame = video ? undefined : inlineImageFrame(reservedDimensions);
+  const suppliedFrame = inlineImageFrame(imageDimensions);
+  const decodedFrame = inlineImageFrame(decodedDimensions);
+  // Header hints reserve space, but the owned displayed source settles its shape.
+  // Preserve matching hints through at most one decoded pixel of thumbnail rounding.
+  const matchingShape =
+    imageDimensions &&
+    decodedDimensions &&
+    Math.abs(
+      decodedDimensions[0] * imageDimensions[1] -
+        decodedDimensions[1] * imageDimensions[0],
+    ) <= Math.max(...imageDimensions);
+  const resolvedFrame = video
+    ? undefined
+    : suppliedFrame && (!decodedFrame || matchingShape)
+      ? suppliedFrame
+      : decodedFrame;
+  const scrolling = useContext(InlineMediaScrollingContext);
+  const [settledGeometry, setSettledGeometry] = useState({
+    fileConv,
+    frame:
+      scrolling && !suppliedFrame && decodedImage?.presentation
+        ? decodedImage.presentation.frame
+        : resolvedFrame,
+  });
+  const deferGeometry =
+    !suppliedFrame && scrolling && settledGeometry.fileConv === fileConv;
+  if (
+    !deferGeometry &&
+    (settledGeometry.fileConv !== fileConv ||
+      settledGeometry.frame?.width !== resolvedFrame?.width ||
+      settledGeometry.frame?.height !== resolvedFrame?.height)
+  ) {
+    setSettledGeometry({ fileConv, frame: resolvedFrame });
+  }
+  // The viewport publishes scrolling=false only after capturing its reading anchor.
+  // Legacy decode can then settle without moving rows against the active gesture.
+  const frame = deferGeometry ? settledGeometry.frame : resolvedFrame;
+  useLayoutEffect(() => {
+    // Decode readiness and displayed geometry have different commit points.
+    // Virtualized remounts must retain deferred geometry during the same gesture.
+    if (decodedImage) decodedImage.presentation = { frame };
+  }, [decodedImage, frame]);
   const frameStyle: CSSProperties | undefined = frame && {
     width: frame.width,
     aspectRatio: `${frame.width} / ${frame.height}`,
@@ -538,6 +639,7 @@ export function MediaPreview({
       <img
         key={selectedPreview.url}
         src={selectedPreview.url}
+        onLoad={rememberSelectedImage}
         onError={failSelectedImage}
         alt={displayName}
         draggable={false}

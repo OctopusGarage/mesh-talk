@@ -36,6 +36,14 @@ test("help discovery preserves canonical version scope and escapes metadata", as
     const markdown = await readFile(join(out, prefix, "index.md"), "utf8");
     assert.ok(markdown.includes(`${base}${prefix}connect.md`));
     assert.ok(markdown.includes("0.4.0"));
+    const article = await readFile(join(out, prefix, "connect.md"), "utf8");
+    assert.match(article, /^# Connect devices\n\nDocumentation source version: 0\.4\.0\./);
+    assert.ok(article.includes(`[Canonical HTML article](${base}${prefix}connect.html)`));
+    assert.match(
+      article,
+      /\[Latest Stable release\]\(https:\/\/github\.com\/OctopusGarage\/mesh-talk\/releases\/latest\)/,
+    );
+    assert.ok(article.includes("[Again](connect.md)"));
     const full = await readFile(join(out, prefix, "llms-full.txt"), "utf8");
     assert.ok(full.includes(`${base}${prefix}connect.html`));
     assert.ok(full.includes("not proof of a published Stable release"));
@@ -99,6 +107,17 @@ test("public site builds share the manual and honor a custom project subpath", a
   assert.match(html, /rel="describedby" type="text\/plain" href="llms.txt"/);
   assert.ok(html.includes(`<link rel="canonical" href="${url}"`));
   assert.doesNotMatch(html, /https:\/\/octopusgarage\.github\.io\/mesh-talk\//);
+  const description = html.match(
+    /<meta\s+name="description"\s+content="([^"]+)"/,
+  )?.[1];
+  assert.ok(description, "The landing page needs a search description");
+  assert.equal(
+    html.match(/<meta\s+property="og:description"\s+content="([^"]+)"/)?.[1],
+    description,
+  );
+  assert.match(description, /LAN messenger/i);
+  assert.match(description, /end-to-end encrypted/i);
+  assert.match(description, /across subnets over existing routes/i);
   const schema = JSON.parse(
     html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1],
   );
@@ -106,15 +125,14 @@ test("public site builds share the manual and honor a custom project subpath", a
   assert.equal(schema.url, url);
   assert.equal(schema.softwareVersion, undefined);
   assert.equal(schema.aggregateRating, undefined);
+  const manualOverview = data.topics.find((t) => t.id === "about-mesh-talk");
+  assert.equal(schema.description, manualOverview.summary);
   const overview = await readFile(join(out, "index.md"), "utf8");
-  assert.ok(
-    overview.includes(
-      data.topics.find((t) => t.id === "about-mesh-talk").body.split("\n")[0],
-    ),
-  );
+  assert.ok(overview.includes(manualOverview.body.split("\n")[0]));
   assert.ok(overview.includes(`${url}help/routed-networks.md`));
   assert.ok(overview.includes(`Documentation source version: ${data.version}`));
   const llms = await readFile(join(out, "llms.txt"), "utf8");
+  assert.ok(llms.includes(`> ${manualOverview.summary}\n`));
   assert.ok(llms.includes(`${url}index.md`));
   for (const topic of data.topics)
     assert.ok(llms.includes(`${url}help/${topic.id}.md`));
@@ -127,6 +145,46 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  assert.ok(locationSet.has(`${url}help/offline-office.html`));
+  assert.ok(llms.includes(`${url}help/offline-office.md`));
+  assert.ok(locationSet.has(`${url}architecture/index.html`));
+  assert.match(html, /href="architecture\/index\.html"/);
+  const gallery = await readFile(join(out, "architecture/index.html"), "utf8");
+  assert.ok(gallery.includes(`<link rel="canonical" href="${url}architecture/index.html"`));
+  const diagrams = [
+    ...gallery.matchAll(/href="([a-z]+(?:-[a-z]+)+)\.html"/g),
+  ].map(([, slug]) => slug);
+  const uniqueDiagrams = new Set(diagrams);
+  assert.equal(uniqueDiagrams.size, 23);
+  for (const slug of uniqueDiagrams) {
+    const diagram = await readFile(
+      join(out, "architecture", `${slug}.html`),
+      "utf8",
+    );
+    assert.match(diagram, /href="diagram-theme.css"/);
+    assert.match(diagram, /href="index.html">Architecture<\/a>/);
+    assert.match(diagram, /id="archify-source-evidence-data"/);
+    assert.match(
+      diagram,
+      /Mesh-Talk removed unused Archify drilldown navigation/,
+    );
+    assert.doesNotMatch(
+      diagram,
+      /function (?:navigateToParent|hrefWithFrom|renderDrilldowns)\(/,
+    );
+    assert.match(diagram, /id="archify-software-notices"/);
+    assert.doesNotMatch(
+      diagram,
+      /<footer class="page-feedback|<a class="diagram-guide-credit|<button id="code-analysis-info"/,
+    );
+  }
+  assert.match(gallery, /href="third-party-notices.txt"/);
+  const notices = await readFile(
+    join(out, "architecture", "third-party-notices.txt"),
+    "utf8",
+  );
+  assert.match(notices, /Apache License/);
+  assert.match(notices, /JetBrains Mono/);
   for (const topic of data.topics)
     assert.ok(locationSet.has(`${url}help/${topic.id}.html`));
   for (const location of locations) {

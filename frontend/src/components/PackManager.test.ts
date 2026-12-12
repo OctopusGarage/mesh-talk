@@ -2,14 +2,29 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import {
+  MAX_PACK_ZIP_BYTES,
+  type ThemePack,
+  type CustomizationPack,
+} from "@/lib/pack";
 import { PackManager } from "./PackManager";
 
 const state = vi.hoisted(() => ({
   generation: 0,
+  replaceFailure: undefined as Error | undefined,
   sources: new Map<string, unknown[]>(),
-  install: vi.fn(async () => {}),
+  install: vi
+    .fn<
+      (
+        bytes: Uint8Array,
+        validate: (pack: CustomizationPack) => void,
+        marketplace?: unknown,
+      ) => Promise<void>
+    >()
+    .mockResolvedValue(undefined),
   refresh: vi.fn(),
-  packs: [],
+  packs: [] as { id: string; name: string; kind: string; version: string }[],
+  remove: vi.fn(),
   scope: undefined as
     { owner: string; account: string; session: string } | undefined,
   load: vi.fn(),
@@ -25,6 +40,11 @@ vi.mock("@tauri-apps/api/core", async (original) => ({
       operation,
     }: { owner: string; operation: { kind: string; sources: unknown[] } },
   ) => {
+    if (operation.kind === "replace" && state.replaceFailure) {
+      const failure = state.replaceFailure;
+      state.replaceFailure = undefined;
+      throw failure;
+    }
     if (name !== "marketplace_sources") throw new Error("Unexpected command");
     if (
       operation.kind === "replace" ||
@@ -96,6 +116,18 @@ it("retires a local pack read when the active account changes", async () => {
       expect.any(Function),
     );
 
+    const validate = state.install.mock.lastCall![1];
+    expect(() =>
+      validate({
+        id: "stickers",
+        name: "Stickers",
+        version: "1.0.0",
+        format: 1,
+        kind: "sticker",
+        stickers: [],
+      }),
+    ).toThrow("packs.wrongType");
+
     state.refresh.mockClear();
     state.install.mockImplementationOnce(async () => {
       state.generation++;
@@ -109,12 +141,18 @@ it("retires a local pack read when the active account changes", async () => {
     await select();
     expect(state.install).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain("Local pack read failed");
+
+    file.size = MAX_PACK_ZIP_BYTES + 1;
+    file.arrayBuffer.mockClear();
+    await select();
+    expect(file.arrayBuffer).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Pack ZIP is too large");
   } finally {
     await act(async () => root.unmount());
   }
 });
 
-it("discards a marketplace download from the previous session before hashing or installing it", async () => {
+function mockMarketDownload() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   state.install.mockClear();
   const sha256 = "00".repeat(32);
@@ -159,6 +197,26 @@ it("discards a marketplace download from the previous session before hashing or 
         }),
     );
   vi.stubGlobal("fetch", fetchPack);
+  const finishDownload = () =>
+    act(async () =>
+      completeDownload({
+        ok: true,
+        url: `${origin}/marketplace/${file}`,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        }),
+      }),
+    );
+
+  return { listing, hash, origin, sha256, bytes, fetchPack, finishDownload };
+}
+
+it("discards a marketplace download from the previous session before hashing or installing it", async () => {
+  const { listing, hash, bytes, fetchPack, finishDownload } =
+    mockMarketDownload();
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
@@ -170,20 +228,6 @@ it("discards a marketplace download from the previous session before hashing or 
     )!;
     await act(async () => button.click());
     expect(fetchPack).toHaveBeenCalledTimes(2);
-
-    const finishDownload = () =>
-      act(async () =>
-        completeDownload({
-          ok: true,
-          url: `${origin}/marketplace/${file}`,
-          body: new ReadableStream({
-            start(controller) {
-              controller.enqueue(bytes);
-              controller.close();
-            },
-          }),
-        }),
-      );
 
     state.generation++;
     await finishDownload();
@@ -201,12 +245,92 @@ it("discards a marketplace download from the previous session before hashing or 
     );
     expect(state.refresh).toHaveBeenCalledOnce();
 
+    const validate = state.install.mock.lastCall![1];
+    const pack: ThemePack = {
+      ...listing,
+      kind: "theme",
+      format: 1,
+      base: "light",
+      colors: {},
+    };
+    expect(() => validate(pack)).not.toThrow();
+    expect(() => validate({ ...pack, name: "Impostor" })).toThrow(
+      "packs.listingMismatch",
+    );
+
     hash.mockResolvedValueOnce(new Uint8Array(32).fill(1).buffer);
     await act(async () => button.click());
     await finishDownload();
     expect(state.install).toHaveBeenCalledOnce();
     expect(host.textContent).toContain("packs.checksumFailed");
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("binds cross-market replacement to the previewed content and rejects modified releases", async () => {
+  const { listing, sha256, origin, bytes, fetchPack, finishDownload } =
+    mockMarketDownload();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    state.packs.push(listing);
+    state.marketplaceOrigin.mockReturnValue({
+      url: "https://previous.example/catalog.json",
+      sha256,
+    });
+    const click = async (label: string) => {
+      const control = Array.from(host.querySelectorAll("button")).find(
+        (item) => item.textContent === label,
+      );
+      expect(control).toBeDefined();
+      await act(async () => control!.click());
+    };
+    await act(async () =>
+      root.render(createElement(PackManager, { kind: "theme" })),
+    );
+    const beforeReplacement = fetchPack.mock.calls.length;
+    await click("packs.marketReplaceFromSource");
+    expect(host.textContent).toContain("packs.marketReplacingFrom");
+    await click("packs.marketCancel");
+    expect(host.textContent).not.toContain("packs.marketReplacingFrom");
+    await click("packs.marketReplaceFromSource");
+    state.contentToken.mockReturnValueOnce("changed");
+    await click("packs.marketConfirmReplacement");
+    expect(fetchPack).toHaveBeenCalledTimes(beforeReplacement);
+    state.contentToken.mockReturnValueOnce("changed");
+    await click("packs.marketConfirmReplacement");
+    await finishDownload();
+    expect(state.install).toHaveBeenLastCalledWith(
+      bytes,
+      expect.any(Function),
+      expect.objectContaining({ expected: "changed", allowSourceChange: true }),
+    );
+
+    state.marketplaceOrigin.mockReturnValue({
+      url: `${origin}/marketplace/catalog.json`,
+      sha256: "aa".repeat(32),
+    });
+    await act(async () =>
+      root.render(createElement(PackManager, { kind: "theme" })),
+    );
+    await click("packs.reinstall");
+    expect(host.textContent).toContain("packs.marketChangedRelease");
+    expect(fetchPack).toHaveBeenCalledTimes(beforeReplacement + 1);
+
+    const remove = host.querySelector<HTMLButtonElement>(
+      '[aria-label="packs.remove Example"]',
+    )!;
+    state.remove.mockRejectedValueOnce(new Error("Access denied"));
+    await act(async () => remove.click());
+    expect(host.textContent).toContain("Access denied");
+    state.refresh.mockClear();
+    await act(async () => remove.click());
+    expect(state.remove).toHaveBeenLastCalledWith(listing.id);
+    expect(state.refresh).toHaveBeenCalledOnce();
+  } finally {
+    state.packs.length = 0;
+    state.marketplaceOrigin.mockReset();
     await act(async () => root.unmount());
   }
 });
@@ -259,7 +383,7 @@ it("adds two independent markets, keeps same-ID listings visible, and removes on
         .find((item) => item.textContent === label)!
         .click(),
     );
-  async function add(url: string) {
+  async function preview(url: string) {
     const input = host.querySelector<HTMLInputElement>('input[type="url"]')!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(
@@ -273,6 +397,9 @@ it("adds two independent markets, keeps same-ID listings visible, and removes on
           new Event("submit", { bubbles: true, cancelable: true }),
         );
     });
+  }
+  async function add(url: string) {
+    await preview(url);
     await click("packs.marketAdd");
   }
   try {
@@ -291,6 +418,64 @@ it("adds two independent markets, keeps same-ID listings visible, and removes on
     expect(
       host.querySelectorAll('div[aria-label="packs.marketplace"] strong'),
     ).toHaveLength(3);
+    await click("packs.marketChangeLink");
+    expect(
+      host.querySelector<HTMLInputElement>('input[type="url"]')?.value,
+    ).toBe("https://first.example/catalog.json");
+    await click("packs.marketCancel");
+    expect(
+      host.querySelector<HTMLInputElement>('input[type="url"]')?.value,
+    ).toBe("");
+    request.mockRejectedValueOnce(new Error("preview unavailable"));
+    await preview("https://unavailable.example/catalog.json");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "preview unavailable",
+    );
+    await preview("https://second.example/catalog.json");
+    expect(host.textContent).toContain("packs.marketAlreadyAdded");
+    expect(select.selectedOptions[0].textContent).toBe(
+      "https://second.example/catalog.json",
+    );
+    await click("packs.marketChangeLink");
+    await preview("https://updated.example/catalog.json");
+    expect(host.textContent).toContain("packs.marketPreviousLink");
+    state.replaceFailure = new Error("source changed before save");
+    await click("packs.marketSaveLink");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "source changed before save",
+    );
+    expect(state.sources.get("market-test")).toContainEqual(
+      expect.objectContaining({ url: "https://first.example/catalog.json" }),
+    );
+    await click("packs.marketSaveLink");
+    expect(select.selectedOptions[0].textContent).toBe(
+      "https://updated.example/catalog.json",
+    );
+    const updated = Array.from(host.querySelectorAll("li")).find((row) =>
+      row.textContent?.includes("updated.example"),
+    )!;
+    const refresh = Array.from(updated.querySelectorAll("button")).find(
+      (button) => button.textContent === "packs.marketRefresh",
+    )!;
+    request.mockRejectedValueOnce(new Error("offline"));
+    await act(async () => refresh.click());
+    expect(host.textContent).toContain("packs.marketLastChecked");
+    expect(
+      host.querySelector('div[aria-label="packs.marketplace"] strong')
+        ?.textContent,
+    ).toContain("updated.example");
+    const beforeRetry = request.mock.calls.length;
+    await click("packs.retry");
+    expect(request).toHaveBeenCalledTimes(beforeRetry + 1);
+    expect(request.mock.lastCall?.[0].hostname).toBe("updated.example");
+    expect(host.textContent).not.toContain("packs.marketUnavailable");
+
+    state.replaceFailure = new Error("source changed before removal");
+    await click("packs.marketRemoveSource");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "source changed before removal",
+    );
+    expect(select.options).toHaveLength(4);
     await click("packs.marketRemoveSource");
     expect(select.options).toHaveLength(3);
     expect(

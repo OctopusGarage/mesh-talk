@@ -165,7 +165,7 @@ impl ChannelCheckpointStore {
             if prefer_retry && let Some(page)=retry_page(c,channel,kind,after_author.as_deref(),after_epoch.as_deref(),excluded)? {
                 return Ok(page);
             }
-            let ids=read_page(c,"SELECT p.event,e.stored_bytes FROM channel_pending p INDEXED BY channel_pending_new JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.kind=?3 AND p.reason=0 AND p.admitted=1 AND (?4 IS NULL OR p.event<>?4) ORDER BY p.ordinal,p.event LIMIT 64",params![b"MeshPartEventsV1".as_slice(),channel.as_bytes().as_slice(),kind as i64,excluded.as_ref().map(|id|id.as_bytes().as_slice())])?;
+            let ids=read_page(c,"SELECT p.event,e.encoded_bytes FROM channel_pending p INDEXED BY channel_pending_new JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.kind=?3 AND p.reason=0 AND p.admitted=1 AND (?4 IS NULL OR p.event<>?4) ORDER BY p.ordinal,p.event LIMIT 64",params![b"MeshPartEventsV1".as_slice(),channel.as_bytes().as_slice(),kind as i64,excluded.as_ref().map(|id|id.as_bytes().as_slice())])?;
             if !ids.is_empty() {
                 c.execute("UPDATE channel_pending_schedule SET prefer_retry=1 WHERE channel=?1 AND kind=?2",params![channel.as_bytes().as_slice(),kind as i64])?;
                 return Ok(PendingChannelPage{ids,more_work:true});
@@ -239,7 +239,7 @@ fn retry_page(
     };
     let mut ids = read_page(
         c,
-        "SELECT p.event,e.stored_bytes FROM channel_pending p INDEXED BY channel_pending_retry JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.author=?3 AND p.epoch=?4 AND p.kind=?5 AND p.reason=1 AND p.admitted=1 AND p.attempt_revision<?6 AND (?7 IS NULL OR p.event<>?7) ORDER BY p.attempt_revision,p.ordinal,p.event LIMIT 64",
+        "SELECT p.event,e.encoded_bytes FROM channel_pending p INDEXED BY channel_pending_retry JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.author=?3 AND p.epoch=?4 AND p.kind=?5 AND p.reason=1 AND p.admitted=1 AND p.attempt_revision<?6 AND (?7 IS NULL OR p.event<>?7) ORDER BY p.attempt_revision,p.ordinal,p.event LIMIT 64",
         params![
             b"MeshPartEventsV1".as_slice(),
             channel.as_bytes().as_slice(),
@@ -253,7 +253,7 @@ fn retry_page(
     if ids.is_empty() {
         ids = read_page(
             c,
-            "SELECT p.event,e.stored_bytes FROM channel_pending p INDEXED BY channel_pending_gap JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.author=?3 AND p.epoch=?4 AND p.kind=?5 AND p.reason=3 AND p.admitted=1 AND p.wake_at<=?6 AND (?7 IS NULL OR p.event<>?7) ORDER BY p.wake_at,p.ordinal,p.event LIMIT 64",
+            "SELECT p.event,e.encoded_bytes FROM channel_pending p INDEXED BY channel_pending_gap JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.author=?3 AND p.epoch=?4 AND p.kind=?5 AND p.reason=3 AND p.admitted=1 AND p.wake_at<=?6 AND (?7 IS NULL OR p.event<>?7) ORDER BY p.wake_at,p.ordinal,p.event LIMIT 64",
             params![
                 b"MeshPartEventsV1".as_slice(),
                 channel.as_bytes().as_slice(),

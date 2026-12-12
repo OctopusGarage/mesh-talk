@@ -9,6 +9,8 @@ const f = vi.hoisted(() => ({
     invites: {} as Record<string, { expires: number }>,
     audio: {} as Record<string, MediaStream>,
     muted: false,
+    extended: false,
+    sharing: false,
     error: null as null | string,
   },
   enabled: true,
@@ -17,6 +19,7 @@ const f = vi.hoisted(() => ({
   join: vi.fn(),
   mute: vi.fn(),
   stop: vi.fn(),
+  share: vi.fn(),
   set: vi.fn(),
 }));
 vi.mock("react-i18next", () => ({
@@ -32,6 +35,7 @@ vi.mock("@/store/groupVoice", () => ({
   joinGroupVoice: f.join,
   muteGroupVoice: f.mute,
   stopGroupVoice: f.stop,
+  shareGroupVoice: f.share,
 }));
 vi.mock("@/store/settings", () => ({
   useSettings: (select: (state: { callsEnabled: boolean }) => unknown) =>
@@ -46,7 +50,15 @@ let root = createRoot(host);
 afterEach(async () => {
   await act(async () => root.unmount());
   root = createRoot(host);
-  f.state = { active: null, invites: {}, audio: {}, muted: false, error: null };
+  f.state = {
+    active: null,
+    invites: {},
+    audio: {},
+    muted: false,
+    extended: false,
+    sharing: false,
+    error: null,
+  };
   f.enabled = true;
   f.phase = "idle";
   vi.clearAllMocks();
@@ -61,7 +73,7 @@ const click = async (label: string) =>
       )!
       .click(),
   );
-it("starts and joins invitations without resolving members for joins", async () => {
+it("resolves reachable devices when starting or joining a meeting", async () => {
   const members = vi.fn(() => ["peer"]);
   const render = () =>
     act(async () =>
@@ -81,8 +93,8 @@ it("starts and joins invitations without resolving members for joins", async () 
   f.state.invites.g = invite;
   await render();
   await click("groupVoice.join");
-  expect(f.join).toHaveBeenCalledWith(invite, "me", "owner");
-  expect(members).toHaveBeenCalledOnce();
+  expect(f.join).toHaveBeenCalledWith(invite, "me", "owner", ["peer"]);
+  expect(members).toHaveBeenCalledTimes(2);
   for (const conflict of ["disabled", "direct", "active"]) {
     f.enabled = conflict !== "disabled";
     f.phase = conflict === "direct" ? "active" : "idle";
@@ -110,7 +122,7 @@ it("keeps a visible join action from starting another meeting at expiry", async 
     expect(host.textContent).toContain("groupVoice.join");
     vi.setSystemTime(invite.expires);
     await click("groupVoice.join");
-    expect(f.join).toHaveBeenCalledWith(invite, "me", "owner");
+    expect(f.join).toHaveBeenCalledWith(invite, "me", "owner", []);
     expect(f.start).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(1000));
     expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(
@@ -120,6 +132,41 @@ it("keeps a visible join action from starting another meeting at expiry", async 
     vi.useRealTimers();
   }
 });
+it.each([
+  ["groupVoice.distributed", "distributed"],
+  ["groupVoice.compatible", "mesh"],
+] as const)(
+  "starts the mode selected from the meeting options (%s)",
+  async (label, mode) => {
+    document.body.append(host);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(GroupVoiceEntry, {
+            group: "g",
+            self: "me",
+            owner: "owner",
+            memberDevices: () => ["peer"],
+          }),
+        ),
+      );
+      await click("groupVoice.options");
+      const option = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === label,
+      )!;
+      await act(async () => option.click());
+      expect(f.start).toHaveBeenCalledExactlyOnceWith(
+        "g",
+        "me",
+        "owner",
+        ["peer"],
+        mode,
+      );
+    } finally {
+      host.remove();
+    }
+  },
+);
 it("offers host mute, leave, end and error dismissal", async () => {
   f.state.active = { joining: true, host: true };
   f.state.muted = true;
@@ -199,4 +246,25 @@ it("ignores playback completion after remote audio is removed", async () => {
   expect(pause).toHaveBeenCalledOnce();
   expect(host.querySelector("audio")).toBeNull();
   expect(host.textContent).not.toContain("groupVoice.play");
+});
+
+it("asks for explicit consent before sharing a member's connection", async () => {
+  f.state.active = { joining: false, host: false };
+  const render = () =>
+    act(async () => root.render(createElement(GroupVoiceControls)));
+  await render();
+  expect(host.textContent).not.toContain("groupVoice.shareMedia");
+  f.state.extended = true;
+  await render();
+  const button = [...host.querySelectorAll("button")].find(
+    (item) => item.textContent === "groupVoice.shareMedia",
+  )!;
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  await click("groupVoice.shareMedia");
+  expect(f.share).toHaveBeenLastCalledWith(true);
+  f.state.sharing = true;
+  await render();
+  expect(button.getAttribute("aria-pressed")).toBe("true");
+  await click("groupVoice.shareMedia");
+  expect(f.share).toHaveBeenLastCalledWith(false);
 });

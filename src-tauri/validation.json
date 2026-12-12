@@ -27,6 +27,39 @@
       }
     },
     {
+      "id": "linux-media-permissions",
+      "paths": ["src-tauri/src/linux_media_permissions.rs"],
+      "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],
+      "capability": {
+        "summary": "Ask for microphone and camera access in the Linux desktop webview.",
+        "guide": "docs/help/topics/calls.md#check-microphone-and-camera",
+        "invariants": [
+          {"name": "The trusted app document requests named devices from an unlocked session. User denial, navigation and a changed lock or session reject the pending request.", "reference": "docs/ai-coding-reliability.md"}
+        ]
+      }
+    },
+    {
+      "id": "desktop-site-call-configuration",
+      "paths": [
+        "src-tauri/src/privacy_commands.rs",
+        "src-tauri/src/runtime_bootstrap.rs",
+        "src-tauri/src/chat_commands/messaging.rs",
+        "src-tauri/src/chat_commands/models.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "call_ice_config_scopes_",
+            "registered_call_ice_config_requires_an_unlocked_session",
+            "registered_privacy_commands_authorize_and_persist_real_runtime",
+            "startup_relay_policy_rejects_authority_or_revision_change_during_policy_wait",
+            "chat_commands::models::tests::"
+          ]
+        }
+      ]
+    },
+    {
       "id": "desktop-download-projection",
       "paths": [
         "src-tauri/src/chat_commands/downloads.rs",
@@ -84,7 +117,7 @@
     },
     {
       "id": "desktop-group-voice-admission",
-      "paths": ["src-tauri/src/chat_commands/messaging.rs"],
+      "paths": ["src-tauri/src/chat_commands/messaging.rs", "src-tauri/src/chat_commands/conference.rs"],
       "capability": {
         "summary": "Gate live group-voice device admission on the experimental calls preference and the current signed group membership.",
         "guide": "docs/help/topics/calls.md",
@@ -1014,10 +1047,11 @@
     },
     {
       "id": "desktop-app-icon",
-      "paths": ["src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json"],
+      "paths": ["src-tauri/Info.plist", "src-tauri/src/app_icon.rs", "src-tauri/src/legacy_icon_wait.json", "src-tauri/src/app_icon_defaults.rs", "src-tauri/macos/default-icons/", "src-tauri/examples/native-icon-eval.rs", "src-tauri/examples/native-icon-eval.js", "scripts/ci/icon-native.py"],
       "consumers": ["frontend-app-icon"],
       "rust": [{"package": "mesh-talk", "filters": ["app_icon::"]}],
-      "escalation": ["Confirm native Dock presentation, Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart, and the Windows ShellLink on real installed applications."]
+      "node": ["scripts/diagnostics/macos-icon-package.test.mjs"],
+      "escalation": ["Run the real Dock plug-in host test including repeated same-preset redraws. After clearing an imported theme, inspect the same visible Launchpad item before restarting Dock. Then visually confirm the same macOS Launchpad item switches through Classic, Glacier, Aurora, Obsidian, Sorbet and Pearl with an imported theme active and the theme bytes stay intact. Verify the Dock tile automatically uses imported artwork on launch and exit, then clear the theme and check the selected preset returns. Confirm native Dock presentation; Linux full-color tray artwork and fallback in XFCE; Windows notification area scaling, unpinned running taskbar icon switching, reset and fallback after restart; and the Windows ShellLink on real installed applications."]
     },
     {
       "id": "desktop-settings",
@@ -1030,9 +1064,23 @@
       "rust": [
         {
           "package": "mesh-talk",
-          "filters": ["settings::", "config_store::", "history_storage::"]
+          "filters": ["settings::", "config_store::"]
+        },
+        {
+          "package": "mesh-talk-core",
+          "filters": ["history_data_"]
         }
       ],
+      "capability": {
+        "summary": "Persist account settings on this device and expose them through the active session.",
+        "guide": "docs/settings.md",
+        "invariants": [
+          {
+            "name": "Chat reading preferences retain legacy defaults and survive restart for their local account without publishing linked-device preferences or restarting runtime policies.",
+            "reference": "docs/settings.md"
+          }
+        ]
+      },
       "consumers": ["desktop-chat"],
       "escalation": [
         "Absent settings use defaults, unreadable or corrupt settings preserve the original file and stop activation, and installation update channels survive profile changes and stale legacy imports. Persisted settings and live policy application require frontend settings and native session/revision evidence. Same-profile restart consumes the retired storage close before reopen and at final cleanup, preserving retained-handle rejection, portable preferences, device-local paths and old applied-token invalidation without a release-delay sleep."
@@ -1173,7 +1221,7 @@
         }
       ],
       "escalation": [
-        "On macOS run the native-window-reopen-eval example with an isolated absolute data root and --hidden. Verify physical packaged Dock and tray Open/click restoration after close-to-tray and minimization, repeated activation, locked entry and hidden autostart. Mock runtime tests do not establish native visibility or focus.",
+        "On macOS run the native-window-reopen-eval example with an isolated absolute data root and --hidden. Click About in the packaged macOS application menu and verify that the shared About page displays the logical build version. Verify physical packaged Dock and tray Open/click restoration after close-to-tray and minimization, repeated activation, locked entry and hidden autostart. Mock runtime tests do not establish native visibility or focus.",
         "Verify registered main-window presentation IPC, queued hide/ack/fallback ordering and hidden launch. Preserve X11 placement and geometry; require actual packaged first-visible-frame evidence plus browser image/library readiness and unchanged visuals."
       ],
       "capability": {
@@ -1669,6 +1717,26 @@
       }
     },
     {
+      "id": "desktop-group-attachment-receipts",
+      "paths": ["src-tauri/src/chat_commands/files.rs"],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": ["owner_commands::tests::registered_group_attachment_receipts_require_current_owner_and_valid_selection"]
+        }
+      ],
+      "capability": {
+        "summary": "Read the latest signed recipient-device attachment milestones under current desktop ownership.",
+        "guide": "docs/attachment-transfer.md#push-pull-and-destination-selection",
+        "invariants": [
+          {
+            "name": "An exact local group offer and recipient-device page bind encrypted queries. Live chunk counts require the current signed acceptance, do not establish completion and are absent for unsupported or unreachable devices. Invalid cursors, replaced owners and locked runtimes cannot reveal receipt state.",
+            "reference": "docs/attachment-transfer.md#push-pull-and-destination-selection"
+          }
+        ]
+      }
+    },
+    {
       "id": "desktop-inline-media-preview",
       "paths": [
         "src-tauri/src/chat_commands/files.rs",
@@ -1679,6 +1747,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "chat_commands::files::tests::local_image_dimensions_requires_current_owner_and_reads_selected_source",
             "chat_commands::files::tests::preview_decode_wait_times_out_without_releasing_actual_work_capacity",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences",
             "commands::tests::attachment_ipc_enforces_bounded_queries_and_persists_receive_policy",
@@ -1691,7 +1760,7 @@
         }
       ],
       "capability": {
-        "summary": "Expose binary bounded media previews under existing runtime authority with bounded queue/decode admission.",
+        "summary": "Expose bounded media previews and pre-send local image geometry under current runtime authority and bounded worker admission.",
         "guide": "docs/module-boundaries.md#inline-media-presentation",
         "invariants": [
           {
@@ -1809,7 +1878,7 @@
         "src-tauri/src/shared_account_login/tests.rs"
       ],
       "capability": {
-        "summary": "Reject stale native TOTP preparation and install account policy through loopback device pairing.",
+        "summary": "Require the current Windows account password at enrollment start, confirm with TOTP alone, reject stale preparation and install policy through loopback device pairing.",
         "guide": "docs/ai-coding-reliability.md",
         "invariants": [
           {
@@ -1825,6 +1894,8 @@
             "shared_account_login::tests::actual_totp_",
             "shared_account_login::tests::totp_retry_unknown",
             "shared_account_login::tests::totp_equal_generation",
+            "shared_account_login::tests::collision_preflight_rejects_v4",
+            "shared_account_login::tests::discovery_fixture_",
             "shared_account_login::tests::v4_pairing_adopts_login"
           ]
         }

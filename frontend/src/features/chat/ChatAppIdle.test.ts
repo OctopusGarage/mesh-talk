@@ -77,6 +77,23 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("reads call preferences for the ready runtime after a cold login", async () => {
+  useAuth.setState({
+    user: { id: "alice", username: "alice", display_name: "Alice" },
+  });
+  await mount();
+  mocks.invoke.mockClear();
+  await act(async () =>
+    useChat.setState({
+      ready: true,
+      runEpoch: useChat.getState().runEpoch + 1,
+    }),
+  );
+  expect(
+    mocks.invoke.mock.calls.filter(([cmd]) => cmd === "get_app_settings"),
+  ).toHaveLength(1);
+});
+
 it("keeps the channel context and shell quiet through heartbeat and identical selection replacements", async () => {
   await mount();
   const calls = contexts().length;

@@ -1,0 +1,7 @@
+--- a/gst/gstregistry.c
++++ b/gst/gstregistry.c
+@@ -1913,3 +1913,3 @@
+     registry_file = g_build_filename (g_get_user_cache_dir (),
+-        "gstreamer-" GST_API_VERSION, GST_REGISTRY_FILE_NAME, NULL);
++        "mesh-talk/gstreamer-1.26", GST_REGISTRY_FILE_NAME, NULL);
+   }

@@ -29,13 +29,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
-/// Maximum raw file size for `send_file_*`. The `have` id-set is now STREAMED across
-/// multiple `ReqHave`/`RespHave` frames (see `node::session`), so the old one-frame
-/// id-set limit is gone; the real constraints are now (a) bounded memory — both sides
-/// stream chunk-by-chunk to/from disk (see `stage_file` / `assemble_file`), and (b)
-/// the relay's `MAX_HAVE_IDS_TOTAL` (200 000 ids). At 48 KiB/chunk that ceiling is
-/// ~9 GB; we cap at a conservative 4 GiB and reject only absurd sizes up front.
-pub(in crate::node) const MAX_FILE_SIZE: u64 = 4 * 1024 * 1024 * 1024;
+pub(in crate::node) use crate::file::MAX_TRANSFER_BYTES as MAX_FILE_SIZE;
 
 #[derive(Default)]
 pub(in crate::node) struct ProfileCompactionLeases {
@@ -212,6 +206,7 @@ pub struct HistoryEntry {
 /// bytes by `file_conv`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHistoryInfo {
+    pub transfer_mode: crate::file::TransferMode,
     pub image_dimensions: Option<[u32; 2]>,
     /// The per-file conversation holding the chunk events (pass to `read_file`/`save_file`).
     pub file_conv: ConversationId,
@@ -230,6 +225,8 @@ pub enum NodeError {
     /// Caller-supplied local data cannot be accepted.
     InvalidInput(String),
     RequestConflict,
+    /// No eligible live route accepted an ephemeral call signal.
+    CallRouteUnavailable,
     /// The host rejected a local operation under its owner guard.
     Authorization(String),
     /// `send_dm` to a `user_id` not in the roster.
@@ -251,6 +248,9 @@ impl std::fmt::Display for NodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NodeError::Linking(error) => write!(f, "device linking: {error}"),
+            NodeError::CallRouteUnavailable => {
+                write!(f, "no live call signaling route accepted the signal")
+            }
             NodeError::RequestConflict => {
                 write!(f, "message request conflicts with prior acceptance")
             }
@@ -475,7 +475,11 @@ pub struct Node {
     pub(in crate::node) group_file_notify: tokio::sync::Notify,
     pub(in crate::node) file_pull_cursor: std::sync::atomic::AtomicUsize,
     pub(in crate::node) file_pull_gate: tokio::sync::Mutex<()>,
+    pub(in crate::node) file_download_slots: tokio::sync::Semaphore,
+    pub(in crate::node) file_download_demand: tokio::sync::watch::Sender<u64>,
     pub(super) group_file_delivery: super::group_file_delivery::GroupFileDelivery,
+    /// Hint from actual relay replies. Kept only for this installed runtime.
+    pub(super) attachment_relay_notices: Mutex<super::files::AttachmentRelayNotices>,
     pub(in crate::node) relay_retry_after: Mutex<HashMap<String, std::time::Instant>>,
     pub(in crate::node) relay_drain_cursor: Mutex<HashMap<String, usize>>,
     pub(in crate::node) ui_changes: super::ui_state::UiChanges,
@@ -497,6 +501,12 @@ pub struct Node {
     pub(in crate::node) dm_ratchet: Mutex<DmRatchet>,
     /// Serializes every DM ratchet consumer and ordered recovery.
     pub(in crate::node) delivery: Mutex<super::delivery_store::DeliveryStore>,
+    /// Limits concurrent snapshot preparation. The profile owns accepted snapshots.
+    pub(in crate::node) raw_source_slots: Arc<tokio::sync::Semaphore>,
+    pub(in crate::node) raw_receive_claims: super::raw_receive_store::RawReceiveClaims,
+    pub(in crate::node) raw_send_claims: Mutex<HashSet<(ConversationId, [u8; 32])>>,
+    pub(in crate::node) raw_sources:
+        Mutex<HashMap<ConversationId, Arc<super::session::raw_file::Source>>>,
     pub(in crate::node) delivery_observations:
         Mutex<super::delivery_observation::DeliveryObservations>,
     /// Transient recipient Have counts for active outgoing file destinations.
@@ -559,6 +569,8 @@ pub struct Node {
     /// `profile_incoming`, the node owns BOTH ends (created in `open_with_account`) so the
     /// constructor signature is unchanged; the runtime claims the receiver once via
     /// [`Node::take_call_signal_receiver`]. Ephemeral — never touches the event log.
+    pub(in crate::node) relay_calls_enabled: std::sync::atomic::AtomicBool,
+    pub(in crate::node) relay_calls: Mutex<super::call::RelayCallClient>,
     pub(in crate::node) call_signal_incoming: super::runtime_delivery::CallInbox,
     pub(in crate::node) call_signal_rx:
         Mutex<Option<mpsc::UnboundedReceiver<crate::node::call::ReceivedCallSignal>>>,
@@ -1444,6 +1456,8 @@ impl Node {
             profiles,
             profile_incoming: profile_tx,
             profile_rx: Mutex::new(profile_rx),
+            relay_calls_enabled: Default::default(),
+            relay_calls: Default::default(),
             call_signal_incoming: call_signal_tx,
             call_signal_rx: Mutex::new(call_signal_rx),
             profile_receive_work: Mutex::new(profile_receive_work),
@@ -1488,7 +1502,10 @@ impl Node {
             group_file_notify: tokio::sync::Notify::new(),
             file_pull_cursor: std::sync::atomic::AtomicUsize::new(0),
             file_pull_gate: tokio::sync::Mutex::new(()),
+            file_download_slots: tokio::sync::Semaphore::new(super::serving::DOWNLOAD_SLOTS),
+            file_download_demand: tokio::sync::watch::channel(0).0,
             group_file_delivery: Default::default(),
+            attachment_relay_notices: Default::default(),
             relay_retry_after: Mutex::new(HashMap::new()),
             relay_drain_cursor: Mutex::new(HashMap::new()),
             ui_changes,
@@ -1501,6 +1518,12 @@ impl Node {
             sticker_sources: Mutex::new(Default::default()),
             dm_ratchet: Mutex::new(dm_ratchet),
             delivery: Mutex::new(delivery),
+            raw_source_slots: Arc::new(tokio::sync::Semaphore::new(
+                super::raw_source_store::MAX_SNAPSHOTS,
+            )),
+            raw_receive_claims: Default::default(),
+            raw_send_claims: Mutex::new(HashSet::new()),
+            raw_sources: Mutex::new(HashMap::new()),
             delivery_observations: Mutex::new(Default::default()),
             outgoing_file_acks: Mutex::new(HashMap::new()),
             outgoing_file_consents: Mutex::new(HashMap::new()),
@@ -1643,6 +1666,7 @@ impl Node {
         node.bootstrap_private_dm_controls().map_err(|error| {
             LogError::CorruptFile(format!("account control projection: {error}"))
         })?;
+        node.recover_raw_sources()?;
         observe_phase("business_node_ready");
         Ok(Arc::new(node))
     }
@@ -1922,6 +1946,7 @@ impl Node {
                 payload: None,
             }),
             None,
+            false,
             |_| Ok(()),
         )
     }
@@ -1941,19 +1966,27 @@ impl Node {
                 payload: Some((peer, wire)),
             }),
             None,
+            false,
             |_| Ok(()),
         )
     }
 
-    pub(in crate::node) fn append_event_if(
+    pub(in crate::node) fn append_file_chunk_if(
         &self,
         channel: ConversationId,
-        kind: EventKind,
         ciphertext: Vec<u8>,
         check: impl FnOnce(&super::delivery_store::DeliveryStore) -> Result<(), NodeError>,
     ) -> Result<u64, NodeError> {
-        self.append_event_checked(channel, kind, ciphertext, None, None, check)
-            .map(|(seq, _)| seq)
+        self.append_event_checked(
+            channel,
+            EventKind::Message,
+            ciphertext,
+            None,
+            None,
+            true,
+            check,
+        )
+        .map(|(seq, _)| seq)
     }
 
     pub(in crate::node) fn append_channel_control_from_source(
@@ -1962,9 +1995,60 @@ impl Node {
         kind: EventKind,
         ciphertext: Vec<u8>,
     ) -> Result<(), NodeError> {
-        self.append_event_checked(source.channel, kind, ciphertext, None, Some(source), |_| {
-            Ok(())
-        })?;
+        self.append_event_checked(
+            source.channel,
+            kind,
+            ciphertext,
+            None,
+            Some(source),
+            false,
+            |_| Ok(()),
+        )?;
+        Ok(())
+    }
+
+    pub(in crate::node) fn append_staged_chunks(
+        &self,
+        file: ConversationId,
+        chunks: &mut Vec<Vec<u8>>,
+        chain: &mut super::files::ChunkChain,
+    ) -> Result<(), NodeError> {
+        // A fresh unpublished file has its own author sequence and causal head.
+        // Recheck both at each batch boundary under the usual allocation locks.
+        let mut delivery = self.delivery.lock().expect("delivery lock");
+        self.recover_delivery(&mut delivery)?;
+        let log = self.log.lock().expect("log lock");
+        let (mut parents, clock) = log.prepare(&file)?;
+        let seq = log.next_sequence(
+            &file,
+            &Author::from_ed25519(self.identity.public().ed25519_pub),
+        )?;
+        let mut events = Vec::with_capacity(chunks.len());
+        for (i, bytes) in chunks.drain(..).enumerate() {
+            let offset = i as u64;
+            let seq = seq
+                .checked_add(offset)
+                .ok_or(crate::eventlog::LogError::RepositoryCounterExhausted)?;
+            let time = clock
+                .checked_add(offset)
+                .ok_or(crate::eventlog::LogError::RepositoryCounterExhausted)?;
+            let event = Event::new(
+                &self.identity,
+                file,
+                seq,
+                parents,
+                time,
+                now_millis(),
+                EventKind::Message,
+                bytes,
+            );
+            if !chain.accept_signed_header(&event) {
+                return Err(NodeError::File("invalid staged file chunk ancestry".into()));
+            }
+            parents = vec![event.id];
+            events.push(event);
+        }
+        log.repository()?.append_file_chunks(&events)?;
         Ok(())
     }
 
@@ -1975,6 +2059,7 @@ impl Node {
         ciphertext: Vec<u8>,
         profile: Option<super::profile_io::LocalProfilePublication<'_>>,
         source: Option<&super::channel::checkpoint::ChannelSource>,
+        is_file_chunk: bool,
         check: impl FnOnce(&super::delivery_store::DeliveryStore) -> Result<(), NodeError>,
     ) -> Result<(u64, EventId), NodeError> {
         if self
@@ -2091,6 +2176,8 @@ impl Node {
         if let Some((key, _, _)) = publication {
             log.append_profile_publication(event, &key)
                 .map_err(NodeError::Log)?;
+        } else if is_file_chunk {
+            log.append_file_chunk(event)?;
         } else {
             log.append(event).map_err(NodeError::Log)?;
         }

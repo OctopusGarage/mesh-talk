@@ -16,6 +16,33 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
 }) => {
   const base = new URL("./", hosted.url).href;
   await page.goto(hosted.url);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Serverless LAN chat Decentralized. Encrypted.",
+  );
+  await expect(page.locator(".hero__sub")).toContainText(
+    "open-source, decentralized LAN messenger",
+  );
+  const description = page.locator('meta[name="description"]');
+  await expect(description).toHaveAttribute(
+    "content",
+    /Decentralized.*end-to-end encrypted.*across subnets/,
+  );
+  await expect(page.locator('meta[property="og:description"]')).toHaveAttribute(
+    "content",
+    (await description.getAttribute("content"))!,
+  );
+  const crossNetwork = page.locator("#faq-networks");
+  await crossNetwork.locator("summary").click();
+  await expect(crossNetwork).toContainText("an existing route");
+  await crossNetwork
+    .getByRole("link", { name: "Explore cross-site connections." })
+    .click();
+  expect(new URL(page.url()).hash).toBe("#networks");
+  await expect(
+    page.locator("#networks").getByRole("link", {
+      name: "Read the cross-network setup guide.",
+    }),
+  ).toHaveAttribute("href", "help/routed-networks.html");
   await expect(
     page.locator('link[rel="alternate"][type="text/markdown"]'),
   ).toHaveAttribute("href", "index.md");
@@ -28,6 +55,9 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
       "{}",
   );
   expect(schema.name).toBe("Mesh-Talk");
+  expect(schema.description).toMatch(
+    /decentralized LAN messenger.*end-to-end encrypted.*across subnets over existing routes/,
+  );
   expect(schema.softwareVersion).toBeUndefined();
   for (const name of ["index.md", "llms.txt", "llms-full.txt", "sitemap.xml"]) {
     const response = await request.get(base + name);
@@ -36,7 +66,43 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
   }
   const markdown = await request.get(base + "index.md");
   expect(markdown.headers()["content-type"]).toContain("text/markdown");
-  expect(await markdown.text()).toContain("You create a local account");
+  const markdownText = await markdown.text();
+  expect(markdownText).toContain("You create a local account");
+  expect(markdownText).toContain("Connect across subnets or offices");
+  expect(markdownText).toContain("still hold the required message and keys");
+  expect(markdownText).toContain(
+    "Can our office keep group chat working when the internet goes down?",
+  );
+  const officeGuide = page.locator("#faq-offline");
+  await officeGuide.locator("summary").click();
+  await expect(officeGuide).toContainText("private group channels");
+  await expect(
+    officeGuide.getByRole("link", { name: "Set up an offline office." }),
+  ).toHaveAttribute("href", "help/offline-office.html");
+  const officePage = await request.get(base + "help/offline-office.html");
+  expect(officePage.status()).toBe(200);
+  expect(await officePage.text()).toContain(
+    'id="test-with-the-internet-uplink-disconnected"',
+  );
+  const evidenceLinks = [
+    "help/favorites.html#save-one-message-or-a-discussion",
+    "help/history.html#keep-an-unfinished-message",
+    "help/notifications.html#mute-a-group",
+    "help/calls.html#sketch-together-on-a-whiteboard",
+  ];
+  for (const href of evidenceLinks) {
+    await expect(page.locator(`a[href="${href}"]`)).toBeVisible();
+    const [path, anchor] = href.split("#");
+    const response = await request.get(base + path);
+    expect(response.status(), path).toBe(200);
+    expect(await response.text()).toContain(`id="${anchor}"`);
+  }
+  await expect(
+    page.getByRole("link", { name: "More ways to use Mesh-Talk" }),
+  ).toHaveAttribute(
+    "href",
+    "help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation",
+  );
   await page.goto(base + "help/about-mesh-talk.html");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "About Mesh-Talk",
@@ -52,6 +118,9 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
   await expect(page.locator("article")).toContainText(
     "not guaranteed permanent storage",
   );
+  await expect(
+    page.locator("#what-can-a-team-do-inside-a-conversation"),
+  ).toHaveText("What can a team do inside a conversation?");
   const version = await (await request.get(base + "help/version.json")).json();
   await page.goto(base + `help/v/${version.version}/about-mesh-talk.html`);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute(

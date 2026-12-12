@@ -1,0 +1,155 @@
+// The caller supplies the trusted main push identity. Query only GitHub metadata.
+import { setTimeout as delay } from "node:timers/promises";
+import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { archiveProfile } from "./windows-coverage.mjs";
+
+const sha = /^[a-f0-9]{40}$/;
+const macShards = archiveProfile("macos-remaining").partitions;
+const calledWorkflows = {
+  "ci.yml": ["dependency-acceptance.yml", "linux-workspace-consumer.yml", "windows-workspace.yml"],
+  "e2e-backend.yml": ["ci-scope.yml", "hidden-contacts-native.yml", "verified-platform-results.yml"],
+  "e2e-ui.yml": ["check-health.yml", "ui-shards.yml", "verified-platform-results.yml"],
+  "sanitizers.yml": ["ci-scope.yml"],
+};
+
+export async function candidateEvidence({ repo, before, after, read, now = Date.now, sleep = delay }, { file, gate, label }) {
+  const workflow = `.github/workflows/${file}`;
+  assert.ok(sha.test(before) && sha.test(after), "invalid push identity");
+  const main = await read(`git/commits/${after}`);
+  assert.deepEqual(main.parents.map(p => p.sha), [before], "expected one squash commit");
+  assert.ok(main.sha === after && sha.test(main.tree.sha), "invalid main tree");
+  // The comparison API caps its changed-file list at 300. An ambiguous list
+  // must select fresh work, including when a guarded file was renamed away.
+  const comparison = await read(`compare/${before}...${after}`);
+  assert.ok(Array.isArray(comparison.files) && comparison.files.length < 300, "incomplete changed-file list");
+  const owned = [file, ...calledWorkflows[file]].map(name => `.github/workflows/${name}`);
+  const policyChanged = path =>
+    owned.includes(path) || path.startsWith(".github/actions/") || path.startsWith("scripts/ci/");
+  for (const file of comparison.files) {
+    assert.ok(typeof file.filename === "string" &&
+      (file.status !== "renamed" || typeof file.previous_filename === "string"), "invalid changed path");
+    assert.ok(!policyChanged(file.filename) && !policyChanged(file.previous_filename ?? ""),
+      `CI implementation changed: ${file.filename}`);
+  }
+  const pulls = await read(`commits/${after}/pulls?per_page=100`);
+  assert.equal(pulls.length, 1, "expected one associated PR");
+  const [pr] = pulls;
+  assert.ok(pr.merged_at && pr.merge_commit_sha === after && pr.base.ref === "main" &&
+    pr.base.repo.full_name === repo && pr.head.repo.full_name === repo &&
+    Number.isSafeInteger(pr.number) && sha.test(pr.head.sha), "unverified PR provenance");
+
+  const latest = `actions/workflows/${file}/runs?event=pull_request&head_sha=${pr.head.sha}&per_page=1`;
+  const maxWaits = file === "e2e-ui.yml" ? 6 : 3;
+  let run;
+  for (let observation = 0; observation <= maxWaits; observation++) {
+    const [current] = (await read(latest)).workflow_runs;
+    assert.ok(current && Number.isSafeInteger(current.id) && current.path === workflow &&
+      current.repository.full_name === repo && current.head_repository.full_name === repo &&
+      current.event === "pull_request" && current.head_sha === pr.head.sha, "unverified PR run");
+    if (run) assert.ok(current.id === run.id && current.run_attempt === run.run_attempt, "PR run replaced while waiting");
+    run = current;
+    const age = now() - Date.parse(run.created_at);
+    assert.ok(age >= 0 && age <= 86400000, "PR evidence outside 24-hour window");
+    if (run.status !== "in_progress" || observation === maxWaits) break;
+    await sleep(15000);
+  }
+  assert.ok(run.status === "completed" && run.conclusion === "success", "latest PR run is not successful");
+  const page = await read(`actions/runs/${run.id}/jobs?filter=latest&per_page=100`);
+  assert.equal(page.jobs.length, page.total_count, "incomplete jobs response");
+  const gates = page.jobs.filter(job => job.name === gate);
+  assert.ok(gates.length === 1 && gates[0].conclusion === "success" &&
+    gates[0].run_attempt === run.run_attempt, "missing current attempt candidate gate");
+  const prefix = `Verified ${label} for PR ${pr.number} at `;
+  const receipts = gates[0].steps.filter(step => step.name.startsWith(prefix) && step.conclusion === "success");
+  assert.equal(receipts.length, 1, "missing full candidate receipt");
+  const candidate = receipts[0].name.slice(prefix.length);
+  assert.ok(sha.test(candidate), "invalid candidate SHA");
+  const commit = await read(`git/commits/${candidate}`);
+  assert.deepEqual(commit.parents.map(p => p.sha), [before, pr.head.sha], "candidate base or head changed");
+  assert.ok(commit.sha === candidate && commit.tree.sha === main.tree.sha, "candidate tree differs");
+  return { jobs: page.jobs, files: comparison.files, run, pr, candidate, url: `https://github.com/${repo}/actions/runs/${run.id}/attempts/${run.run_attempt}` };
+}
+
+export function requireJob(jobs, name, step) {
+  const matches = jobs.filter(job => job.name === name);
+  assert.equal(matches.length, 1, `expected one job: ${name}`);
+  const [job] = matches;
+  assert.equal(job.conclusion, "success", `unsuccessful job: ${name}`);
+  if (step) {
+    const steps = job.steps.filter(entry => entry.name === step);
+    assert.ok(steps.length === 1 && steps[0].conclusion === "success", `missing execution: ${step}`);
+  }
+  return job;
+}
+
+export function githubReader(repo, token) {
+  return async path => {
+    const response = await fetch(`https://api.github.com/repos/${repo}/${path}`, {
+      headers: { Authorization: `Bearer ${token}`, "User-Agent": "mesh-talk-ci" },
+      signal: AbortSignal.timeout(8000),
+    });
+    assert.ok(response.ok, `GitHub returned HTTP ${response.status}`);
+    return response.json();
+  };
+}
+
+const profiles = {
+  ci: {
+    file: "ci.yml", gate: "Full Rust CI candidate", label: "ci",
+    jobs: [
+      ["macOS remaining archive", "Produce sealed remaining workspace archive"],
+      ...macShards.map((shard) => [
+        `macOS remaining tests (${shard}/${macShards.length})`,
+        "Execute validated macOS partition",
+      ]),
+      ["checks (macos-latest)", "Collect exact execution union for the verified producer"],
+    ],
+  },
+  backend: {
+    file: "e2e-backend.yml", gate: "Full backend candidate", label: "backend",
+    jobs: ["Backend core (backend-a)", "Backend core (backend-b)"].flatMap(name =>
+      ["Run multi-process E2E", "Run large-folder enqueue regression", "Preserve backend evaluation evidence"].map(step => [name, step])),
+  },
+};
+
+export async function findMainResults(profile, options) {
+  const policy = profiles[profile];
+  assert.ok(policy, "unknown main CI profile");
+  const evidence = await candidateEvidence(options, policy);
+  // Only an uninterrupted first pass qualifies. A successful retry can mask
+  // exactly the load-dependent failure that an independent main run detects.
+  assert.equal(evidence.run.run_attempt, 1, "retried PR requires fresh main tests");
+  for (const [name, step] of policy.jobs) {
+    assert.equal(requireJob(evidence.jobs, name, step).run_attempt, 1);
+  }
+  const { run, candidate } = evidence;
+  const names = profile === "backend"
+    ? ["backend-core-windows-2022-1", "backend-core-macos-26-intel-1"]
+    : macShards.map((shard) => `macos-remaining-results-${shard}-${candidate}-${run.id}-1`);
+  for (const name of names) {
+    const page = await options.read(`actions/runs/${run.id}/artifacts?name=${name}`);
+    assert.ok(page.total_count === 1 && page.artifacts.length === 1 &&
+      page.artifacts[0].name === name && page.artifacts[0].expired === false, `missing receipt: ${name}`);
+  }
+  return evidence.url;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { GITHUB_REPOSITORY: repo, PUSH_BEFORE: before, GITHUB_SHA: after, GH_TOKEN, REUSE_MODE } = process.env;
+  let source = "";
+  let summary = "fresh execution";
+  const mode = REUSE_MODE || "enabled";
+  if (mode === "enabled" || mode === "observe") {
+    try {
+      const url = await findMainResults(process.argv[2], { repo, before, after, read: githubReader(repo, GH_TOKEN) });
+      if (mode === "enabled") source = url;
+      summary = source ? `reusing ${source}` : `eligible ${url}, running fresh`;
+    } catch (error) {
+      console.log("Running fresh:", error.message);
+    }
+  }
+  appendFileSync(process.env.GITHUB_OUTPUT, `source=${source}\n`);
+  appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Main ${process.argv[2]}: ${summary}.\n`);
+}

@@ -71,23 +71,24 @@ fn options(username: &str) -> Option<PasswordOptions> {
     Some(options)
 }
 
-fn clear_legacy(username: &str) {
-    let Ok(entry) = keyring::Entry::new(LEGACY_SERVICE, username) else {
-        return;
-    };
+fn clear_legacy(username: &str) -> Result<(), String> {
+    let entry = keyring::Entry::new(LEGACY_SERVICE, username).map_err(|e| e.to_string())?;
     match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => {}
-        Err(error) => log::warn!("failed to remove old saved-session credential: {error}"),
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
-fn clear_protected(username: &str) {
-    if let Some(options) = options(username) {
-        match delete_generic_password_options(options) {
-            Ok(()) => {}
-            Err(error) if error.code() == errSecItemNotFound => {}
-            Err(error) => log::warn!("failed to remove Touch ID credential: {error}"),
-        }
+fn clear_protected(username: &str) -> Result<(), String> {
+    let Some(options) = options(username) else {
+        return Ok(());
+    };
+    match delete_generic_password_options(options) {
+        Ok(()) => Ok(()),
+        // Without a Keychain access group this executable cannot own or resume
+        // a data-protection credential. Its standard Keychain still needs clearing.
+        Err(error) if error.code() == errSecItemNotFound || error.code() == -34018 => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
@@ -128,9 +129,8 @@ fn load_from(store: &impl CredentialStore, username: &str) -> Option<String> {
 }
 
 /// Delete both the standard item and the biometric unlock item.
-pub fn clear(username: &str) {
-    clear_protected(username);
-    clear_legacy(username);
+pub fn clear(username: &str) -> Result<(), String> {
+    clear_protected(username).and(clear_legacy(username))
 }
 
 #[cfg(test)]

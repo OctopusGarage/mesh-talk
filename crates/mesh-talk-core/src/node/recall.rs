@@ -37,14 +37,6 @@ pub const RECALL_WINDOW_MS: u64 = 2 * 60 * 1000;
 
 const RECALL_LOG_MAGIC: &[u8; 6] = b"MTRECL";
 
-/// Sticker artwork preserves message recall while ordinary attachments keep
-/// their existing contract. Validation prevents a filename alone granting it.
-fn recallable_manifest(bytes: &[u8]) -> bool {
-    super::files::validated_manifest(bytes).is_some_and(|manifest| {
-        manifest.protection().is_some() || crate::file::sticker::is_sticker_name(manifest.name())
-    })
-}
-
 /// The plaintext payload of a channel/DM `Delete` event: the message being recalled.
 /// Sealed like a reaction before it ships.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,7 +262,10 @@ impl Node {
                 .lock()
                 .expect("files mutex")
                 .entry_in(&acct_conv, target)?
-                .filter(|row| row.from == self.user_id() && recallable_manifest(&row.plaintext))
+                .filter(|row| {
+                    row.from == self.user_id()
+                        && super::files::validated_manifest(&row.plaintext).is_some()
+                })
                 .map(|row| row.wall_clock),
         };
         let Some(wall) = wall else {
@@ -295,6 +290,25 @@ impl Node {
             *target.as_bytes(),
         ));
         self.publish_account_control(control, authorize, || {
+            {
+                let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
+                if let Some(file) = delivery.file_card(target) {
+                    let active: Vec<_> = file
+                        .destinations
+                        .iter()
+                        .filter(|destination| destination.active)
+                        .map(|destination| destination.binding.event_id)
+                        .collect();
+                    let file_conversation = file.file_conversation;
+                    let direct = !file.transfer_mode.is_encrypted();
+                    for original in active {
+                        delivery.retire_file_destination(target, original)?;
+                    }
+                    if direct {
+                        self.reclaim_inactive_raw_source(&delivery, file_conversation);
+                    }
+                }
+            }
             self.record_my_recall(acct_conv, target, wall)?;
             self.publish_own_account_recall(target_account_id, target, wall)
         })
@@ -331,7 +345,7 @@ impl Node {
             .lock()
             .expect("received files lock")
             .entry_in(&channel, target)?
-            .is_some_and(|row| recallable_manifest(&row.plaintext));
+            .is_some_and(|row| super::files::validated_manifest(&row.plaintext).is_some());
         let wall = {
             let log = self.log.lock().expect("log mutex not poisoned");
             let event = log
@@ -374,10 +388,84 @@ impl Node {
         self.recalls
             .lock()
             .expect("recalls mutex not poisoned")
-            .record(conv, target, wall_clock)
+            .record_owned(conv, target, wall_clock)
             .map_err(NodeError::Log)?;
+        self.file_pull_notify.notify_one();
         self.note_ui_change();
         Ok(())
+    }
+
+    pub(super) async fn flush_plain_custody_withdrawals(&self) {
+        use futures_util::stream::{self, StreamExt};
+        use mesh_talk_protocol::plain_custody::{Frame, Withdrawal};
+        let now = now_millis();
+        if self
+            .recalls
+            .lock()
+            .expect("recall lock")
+            .expire_withdrawals(now)
+            .is_err()
+        {
+            return;
+        }
+        let mut relays = {
+            let roster = self.roster.lock().expect("roster lock");
+            self.post_office_candidates(&roster)
+        };
+        if !relays.is_empty() {
+            let cursor = self
+                .file_pull_cursor
+                .load(std::sync::atomic::Ordering::Relaxed)
+                / 8;
+            let offset = cursor % relays.len();
+            relays.rotate_left(offset);
+        }
+        stream::iter(
+            relays
+                .into_iter()
+                .filter(|relay| self.relay_send_allowed(&relay.public))
+                .take(3),
+        )
+        .for_each_concurrent(2, |relay| async move {
+            let peer = relay.public.ed25519_pub;
+            let pending = self
+                .recalls
+                .lock()
+                .expect("recall lock")
+                .withdrawals_for(&peer, now);
+            let Ok(pending) = pending else {
+                return;
+            };
+            for (file, expiry) in pending {
+                let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    let mut channel = self.privacy_dial(relay.addr, &relay.public).await.ok()?;
+                    if !self.relay_send_allowed(&relay.public) || expiry <= now_millis() {
+                        return None;
+                    }
+                    let notice = Withdrawal::issue(&self.account, *file.as_bytes(), expiry);
+                    super::session::raw_file::request_custody(
+                        &mut channel,
+                        &Frame::Withdraw(Box::new(notice)),
+                    )
+                    .await
+                    .ok()
+                })
+                .await;
+                if !matches!(result, Ok(Some(Frame::Withdrawn))) {
+                    break;
+                }
+                if self
+                    .recalls
+                    .lock()
+                    .expect("recall lock")
+                    .acknowledge_withdrawal(file, &peer)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .await;
     }
 
     /// Selected-row visibility. The caller supplies the author from its already

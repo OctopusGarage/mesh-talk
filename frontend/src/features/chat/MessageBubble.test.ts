@@ -2,8 +2,9 @@ import "@/lib/i18n";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import type { ChatLayout } from "@/lib/chatLayout";
 import type { ChatMessage } from "@/store/chat";
-import type { ReactionInfo } from "@/lib/types";
+import type { FileStatus, ReactionInfo } from "@/lib/types";
 import { MessageBubble } from "./MessageBubble";
 
 const concealment = vi.hoisted(() => ({ hidden: false }));
@@ -17,6 +18,107 @@ vi.mock("@/store/packs", () => ({
     select({ packs: [] }),
 }));
 vi.mock("./DeliveryFooter", () => ({ DeliveryFooter: () => null }));
+const attachmentStatus = vi.hoisted(() => ({
+  value: undefined as FileStatus | undefined,
+}));
+vi.mock("@/store/fileAvailability", async (original) => ({
+  ...(await original<typeof import("@/store/fileAvailability")>()),
+  useFileStatus: () => attachmentStatus.value,
+}));
+
+it("keeps an elapsed custody deadline distinct from file availability", () => {
+  attachmentStatus.value = {
+    file_conv: "file-a",
+    total: 8,
+    done: 3,
+    ready: false,
+    consent: "accepted",
+    transfer_mode: "plainTcp",
+    short_custody_deadline_ms: 1_800_000_000_000,
+    short_custody_elapsed: true,
+  };
+  try {
+    const html = renderReactions([], false, undefined, "", {
+      file: {
+        fileConv: "file-a",
+        size: 70000000,
+        name: "large.bin",
+        mime: "application/octet-stream",
+        media: false,
+      },
+    });
+    expect(html).toContain("Unencrypted transfer");
+    expect(html).toContain(
+      "The deadline under the current short-custody policy has passed.",
+    );
+    expect(html).toContain('aria-valuenow="37"');
+    expect(html).not.toContain("Attachment is unavailable");
+  } finally {
+    attachmentStatus.value = undefined;
+  }
+});
+
+it("shows pending group custody and historical body confirmation independently", () => {
+  attachmentStatus.value = {
+    file_conv: "file-a",
+    total: 8,
+    done: 8,
+    ready: true,
+    transfer_mode: "encrypted",
+    custody_confirmed: true,
+    group_custody_pending: true,
+  };
+  try {
+    const html = renderReactions([], false, undefined, "", {
+      fromMe: true,
+      file: {
+        fileConv: "file-a",
+        size: 70000000,
+        name: "large.bin",
+        mime: "application/octet-stream",
+        media: false,
+      },
+    });
+    expect(html).toContain('data-testid="file-custody-confirmed"');
+    expect(html).toContain('data-testid="group-file-custody-pending"');
+  } finally {
+    attachmentStatus.value = undefined;
+  }
+});
+
+it.each([
+  ["capacityUnavailable", "A post office reported insufficient space"],
+  ["shortCustodyUnsupported", "A post office did not advertise support"],
+  ["plainCustodyUnavailable", "A post office declined plaintext custody"],
+] as const)(
+  "shows the observed relay reply without treating the attachment as lost: %s",
+  (notice, copy) => {
+    attachmentStatus.value = {
+      file_conv: "file-a",
+      total: 8,
+      done: 3,
+      ready: false,
+      consent: "accepted",
+      relay_notice: notice,
+    };
+    try {
+      const html = renderReactions([], false, undefined, "", {
+        file: {
+          fileConv: "file-a",
+          size: 70000000,
+          name: "large.bin",
+          mime: "application/octet-stream",
+          media: false,
+        },
+      });
+      expect(html).toContain(copy);
+      expect(html).toContain('aria-valuenow="37"');
+      expect(html).not.toContain("Attachment is unavailable");
+    } finally {
+      attachmentStatus.value = undefined;
+    }
+  },
+);
 
 function renderReactions(
   reactions: ReactionInfo[],
@@ -24,6 +126,7 @@ function renderReactions(
   onMoreReactions?: () => void,
   text = "Message",
   content: Partial<ChatMessage> = {},
+  layout?: ChatLayout,
 ) {
   return renderToStaticMarkup(
     createElement(MessageBubble, {
@@ -36,6 +139,7 @@ function renderReactions(
         replyTo: null,
         ...content,
       },
+      layout,
       parent: null,
       showAuthor: false,
       isChannel: true,
@@ -229,5 +333,29 @@ it.each<[string, string, boolean]>([
     } finally {
       concealment.hidden = false;
     }
+  },
+);
+
+it.each([true, false])(
+  "places each sender on the selected side without changing authorship (%s)",
+  (fromMe) => {
+    const html = renderReactions(
+      [],
+      false,
+      undefined,
+      "Example",
+      { fromMe },
+      {
+        chat_message_side: "left",
+        chat_message_spacing: "compact",
+        chat_text_size: "larger",
+      },
+    );
+    const article =
+      html.match(/<div[^>]*data-testid="message-bubble"[^>]*>/)?.[0] ?? "";
+    expect(article.includes("flex-row-reverse")).toBe(!fromMe);
+    expect(html.includes("bg-bubble-own")).toBe(fromMe);
+    expect(html).toContain("text-[1.125rem]");
+    expect(html).toContain(fromMe ? "rounded-bl-sm" : "rounded-br-sm");
   },
 );

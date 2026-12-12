@@ -424,6 +424,14 @@ pub trait NetworkSyncStore {
         file: &ConversationId,
         manifest: &EventId,
     ) -> Result<Option<Event>, LogError>;
+    /// Volatile progress for the exact original sender, separate from signed consent.
+    fn group_file_progress(
+        &self,
+        _file: &ConversationId,
+        _manifest: &EventId,
+    ) -> Result<Option<crate::node::FileProgress>, LogError> {
+        Ok(None)
+    }
     /// Optional signed logical attachment identity; never part of public history.
     fn file_message_identity(
         &self,

@@ -140,7 +140,7 @@ test("created accounts retry entry without registering or typing their password 
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
   await expect(page.getByTestId("account-protection")).toContainText(
-    "saved securely",
+    "Your login is saved on this device.",
   );
   expect(
     await page.evaluate(
@@ -346,4 +346,50 @@ test("failed and rejected credential retries stay actionable until saving succee
   }
   await retry.click();
   await expect(notice).toBeHidden();
+});
+
+test("switches local accounts, suggests the return login and forgets it on sign-out", async ({
+  page,
+}) => {
+  await enterChat(page, "original");
+  const switchAccount = async () => {
+    await page.getByTestId("sidebar-overflow").click();
+    await page.getByTestId("sidebar-switch-account").click();
+    await expect(page.getByTestId("login-form")).toBeVisible();
+    await expect(page.getByTestId("login-password")).toHaveValue("");
+  };
+  const signIn = async () => {
+    await page.getByTestId("login-password").fill("password123");
+    await page.getByTestId("login-submit").click();
+    await waitForChatShell(page);
+  };
+  await switchAccount();
+  await page.getByTestId("login-username").fill("alternate");
+  await signIn();
+  await switchAccount();
+  await expect(page.getByTestId("login-username")).toHaveValue("original");
+  await signIn();
+  await page.getByTestId("sidebar-overflow").click();
+  await page.getByTestId("sidebar-sign-out").click();
+  await expect(page.getByTestId("login-username")).toHaveValue("");
+});
+
+test("saved credentials require only the second factor and allow retry", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem("fixture-saved-login", "code"),
+  );
+  await page.goto("/");
+  await expect(page.getByTestId("login-password")).toBeHidden();
+  const submit = page.getByRole("button", {
+    name: "Continue with saved login",
+  });
+  await expect(submit).toBeDisabled();
+  await page.locator("#totp").fill("wrong");
+  await submit.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.locator("#totp").fill("fixture-recovery-code");
+  await submit.click();
+  await waitForChatShell(page);
 });

@@ -69,7 +69,10 @@ vi.mock("@tauri-apps/plugin-opener", () => ({
 }));
 vi.mock("./ClearHistoryButton", () => ({ ClearHistoryButton: () => null }));
 vi.mock("./MediaPreview", () => ({ MediaPreview: () => null }));
-vi.mock("./ReceiveProgress", () => ({ ReceiveProgress: () => null }));
+vi.mock(import("./ReceiveProgress"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  ReceiveProgress: () => null,
+}));
 vi.mock("@/components/ui/dialog", () => {
   const Wrap = ({ children }: { children: ReactNode }) =>
     createElement("div", null, children);

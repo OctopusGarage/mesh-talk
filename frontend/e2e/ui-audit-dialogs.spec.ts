@@ -107,6 +107,13 @@ test("high-frequency dialogs fit the viewport and expose usable close targets", 
     await item.open();
     const surface = page.getByTestId(item.surface);
     await expect(surface).toBeVisible();
+    if (item.surface === "profile-dialog") {
+      expect(
+        await surface.evaluate(
+          (element) => getComputedStyle(element).overscrollBehaviorY,
+        ),
+      ).toBe("contain");
+    }
     await expectDialogFitsViewport(page, item.surface);
     await item.ready?.();
     // The history description can wrap by one line across system fonts; its

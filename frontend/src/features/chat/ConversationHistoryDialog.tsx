@@ -54,7 +54,11 @@ import {
 } from "@/store/chat";
 import { MediaPreview } from "./MediaPreview";
 import { fileGlyph } from "./mediaFile";
-import { ReceiveProgress } from "./ReceiveProgress";
+import {
+  AttachmentTransferModeLabel,
+  PostOfficeCustodyDeadline,
+  ReceiveProgress,
+} from "./ReceiveProgress";
 import { ClearHistoryButton } from "./ClearHistoryButton";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
@@ -568,6 +572,18 @@ export function ConversationHistoryDialog({
                               <span aria-hidden>·</span>
                               <span>{formatDay(m.wallClock)}</span>
                             </div>
+                            <AttachmentTransferModeLabel
+                              mode={
+                                m.file.transferMode ??
+                                statuses[m.file.fileConv]?.transfer_mode
+                              }
+                            />
+                            {!savedPaths[m.file.fileConv] &&
+                              !statuses[m.file.fileConv]?.ready && (
+                                <PostOfficeCustodyDeadline
+                                  status={statuses[m.file.fileConv]}
+                                />
+                              )}
                             {!savedPaths[m.file.fileConv] && (
                               <ReceiveProgress
                                 status={statuses[m.file.fileConv]}

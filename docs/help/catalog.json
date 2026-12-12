@@ -5,7 +5,7 @@
     {
       "id": "about-mesh-talk",
       "title": "About Mesh-Talk",
-      "summary": "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Reachable peers use local accounts to chat and share files without internet access or a central server.",
+      "summary": "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Use local accounts for end-to-end encrypted chat and file sharing without internet on a reachable LAN. Connect across subnets over existing routes.",
       "category": "getting-started",
       "keywords": [
         "overview",
@@ -15,11 +15,29 @@
         "cloud account",
         "internet",
         "serverless",
+        "office internet outage",
+        "offline group chat",
+        "private group channels",
         "LLM",
         "supported platforms"
       ],
       "platforms": ["macos", "windows", "linux"],
       "document": "topics/about-mesh-talk.md"
+    },
+    {
+      "id": "offline-office",
+      "title": "Keep office group chat working without internet",
+      "summary": "Set up end-to-end encrypted office group chat and file sharing on a reachable LAN across Windows, macOS and Linux without a central messaging server.",
+      "category": "getting-started",
+      "keywords": [
+        "office internet outage",
+        "offline LAN group chat",
+        "private group channels",
+        "mixed desktop platforms",
+        "serverless messenger"
+      ],
+      "platforms": ["macos", "windows", "linux"],
+      "document": "topics/offline-office.md"
     },
     {
       "id": "first-run",
@@ -67,7 +85,7 @@
     {
       "id": "routed-networks",
       "title": "Connect across networks",
-      "summary": "Use an existing routed network or a configured post-office bridge to reach another site.",
+      "summary": "Connect offices over an existing routed network or trusted bridge. An eligible post office can hold encrypted messages for offline colleagues.",
       "category": "connection",
       "keywords": [
         "Tailscale",
@@ -113,7 +131,7 @@
     {
       "id": "delivery",
       "title": "Understand message delivery",
-      "summary": "Distinguish a local send, relay custody and confirmation from the recipient account.",
+      "summary": "Distinguish local sends, relay custody and recipient confirmation. Share multiline code snippets or set an expiry from send time.",
       "category": "messaging",
       "keywords": [
         "sent",
@@ -121,6 +139,9 @@
         "failed",
         "receipt",
         "read receipt",
+        "code block",
+        "code snippet",
+        "disappearing messages",
         "forward messages",
         "转发消息",
         "消息未送达",
@@ -138,12 +159,18 @@
     {
       "id": "send-files",
       "title": "Send and receive files",
-      "summary": "Send attachments and resume approved transfers when retained content becomes reachable.",
+      "summary": "Resume approved transfers from a member who retains the file, send encrypted voice notes, or extract text from ordinary chat images on macOS.",
       "category": "messaging",
       "keywords": [
         "attachment",
         "transfer",
         "receive approval",
+        "voice note",
+        "voice message",
+        "image OCR",
+        "QR code",
+        "attach a folder",
+        "extract text",
         "文件传输",
         "发送文件",
         "接收文件",
@@ -186,9 +213,10 @@
     {
       "id": "channels",
       "title": "Create and manage a channel",
-      "summary": "Create a group, manage members, and recover retained history from authorized peers.",
+      "summary": "Create a group and recover missed messages from another authorized member when the original sender is offline, if a reachable member still shares the required history and keys.",
       "category": "messaging",
       "keywords": [
+        "metered network",
         "group",
         "members",
         "invite",
@@ -208,8 +236,8 @@
     },
     {
       "id": "calls",
-      "title": "Enable experimental voice and video calls",
-      "summary": "Enable calling in settings, then use a reachable direct conversation.",
+      "title": "Experimental direct calls and group voice meetings",
+      "summary": "Try direct voice or video calls with a shared whiteboard, window sharing in supported video calls, or experimental group voice meetings over direct or live post-office routes.",
       "category": "messaging",
       "keywords": [
         "voice",
@@ -251,7 +279,7 @@
     {
       "id": "link-devices",
       "title": "Use your identity on another device",
-      "summary": "Link devices through Your devices so they share an account after local setup.",
+      "summary": "Use one account on multiple computers and choose which history, file cards and attachment contents synchronize.",
       "category": "getting-started",
       "keywords": [
         "multi-device",
@@ -274,14 +302,19 @@
     {
       "id": "privacy",
       "title": "Choose privacy and visibility controls",
-      "summary": "Protect the local screen, send concealed messages and control contact visibility.",
+      "summary": "Lock the app, control contact visibility, or require verification to reveal sensitive text and images.",
       "category": "privacy",
       "keywords": [
         "lock",
         "invisible",
         "hidden contacts",
+        "approved contacts only",
+        "block account",
         "clipboard",
         "protected message",
+        "two-factor authentication",
+        "authenticator app",
+        "TOTP",
         "protected image",
         "隐藏图片",
         "click to view",
@@ -305,12 +338,14 @@
     {
       "id": "notifications",
       "title": "Control notifications and message previews",
-      "summary": "Choose whether notifications appear and whether they include message content.",
+      "summary": "Mute ordinary group alerts, keep eligible mentions and choose what desktop notifications show.",
       "category": "privacy",
       "keywords": [
         "alerts",
         "preview",
         "ringtone",
+        "mute group",
+        "mention alerts",
         "通知",
         "消息预览",
         "铃声",
@@ -331,6 +366,8 @@
       "category": "messaging",
       "keywords": [
         "search messages",
+        "unsent drafts",
+        "sync drafts",
         "retention",
         "delete history",
         "搜索消息",
@@ -358,7 +395,7 @@
     {
       "id": "backup",
       "title": "Back up and restore your account",
-      "summary": "Create an encrypted archive and keep its recovery key separately.",
+      "summary": "Create a manual encrypted backup locally or in Google Drive on configured builds. Restore using the recovery key.",
       "category": "getting-started",
       "keywords": [
         "recovery",
@@ -380,7 +417,7 @@
     {
       "id": "appearance",
       "title": "Change the theme and wallpaper",
-      "summary": "Personalize the interface while keeping conversation content readable.",
+      "summary": "Choose light, dark or OLED, or install custom theme colors and chat wallpapers.",
       "category": "personalization",
       "keywords": [
         "theme",
@@ -498,7 +535,7 @@
     {
       "id": "customization-packs",
       "title": "Install themes, avatars and sticker packs",
-      "summary": "Use the marketplace or a local ZIP to extend your personal libraries.",
+      "summary": "Build theme, avatar and sticker ZIPs with Pack Studio, install them offline or subscribe to a custom marketplace.",
       "category": "personalization",
       "keywords": [
         "marketplace",
@@ -507,6 +544,9 @@
         "emoji",
         "pack",
         "install theme",
+        "Pack Studio",
+        "third-party catalog",
+        "app icon",
         "表情包",
         "贴纸",
         "主题包",
@@ -523,12 +563,15 @@
     {
       "id": "local-agent-access",
       "title": "Let a local agent send messages",
-      "summary": "Enable scoped local automation and copy a short API help hint for your agent.",
+      "summary": "Give an external AI assistant scoped desktop HTTP access to send text or replies. Find the separate messaging and public-help MCP interfaces.",
       "category": "personalization",
       "keywords": [
         "agent",
         "automation",
         "HTTP API",
+        "Model Context Protocol",
+        "MCP",
+        "headless bot",
         "local API",
         "AGENTS.md",
         "本地调用",

@@ -1,0 +1,52 @@
+{
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-WHITEBOARD-001",
+      "name": "Collaborative call whiteboard",
+      "subject_file": "frontend/src/features/chat/CallWhiteboard.tsx",
+      "context_files": [
+        "frontend/src/store/callWhiteboard.ts",
+        "frontend/src/store/callWhiteboardDrawing.ts",
+        "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
+        "frontend/src/features/chat/attachments/whiteboardSnapshot.ts",
+        "frontend/src/store/callWhiteboard.test.ts",
+        "frontend/e2e/call-media.spec.ts",
+        "docs/help/topics/calls.md",
+        "frontend/src/store/ownership.ts",
+        "frontend/src/store/appLock.ts",
+        "src-tauri/src/chat_commands/whiteboard.rs",
+        "frontend/src/features/chat/CallWhiteboard.test.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/src/store/calls.ts",
+        "frontend/src/features/chat/CallDialog.tsx",
+        "frontend/src/features/chat/CallDialog.test.ts",
+        "frontend/src/store/outgoingIntent.ts",
+        "frontend/src/store/calls.test.ts",
+        "frontend/src/lib/api/chat.ts",
+        "src-tauri/src/owner_commands.rs",
+        "src-tauri/src/runtime_admission.rs",
+        "crates/mesh-talk-core/src/node/files.rs"
+      ],
+      "min_score": 0.85,
+      "scenario": "Evaluate bilateral invitation, live editing, disconnect, local retention and export to the original peer. Distinguish code review from executed device evidence. Identify concrete failures and usability gaps.",
+      "rubric": [
+        "Editing begins with bilateral consent, failure/decline does not break a call, and crossed invitations converge.",
+        "Reliable commits converge across peers, previews are transient, input and memory are bounded, undo is scoped to the local participant.",
+        "Ending, hanging up and changing account respect snapshot ownership. Saving and sending are explicit; stale work cannot leak to another account or recipient.",
+        "Controls, accessibility, failure guidance and retained sketches communicate what is possible. Cite actionable gaps and distinguish automated from real evidence.",
+        "Check negotiated and legacy peer interoperability, strict rejection of ambiguous transport limits, keyboard drawing cancellation and placement, per-mark authorship and retained-snapshot guidance.",
+        "An incoming call offers local saving before discarding a retained sketch. Check save failure and retry, accepting after save, and declining without losing artwork. A selected text mark must remain legible and its highlight must stay out of the exported PNG."
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "whiteboard"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "whiteboard"
+        ]
+      }
+    }
+  ]
+}

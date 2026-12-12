@@ -55,12 +55,12 @@ export function StickerThumb({
       decoding="async"
       width={48}
       height={48}
-      className="h-12 w-12"
+      className="aspect-square h-auto w-12 max-w-full object-contain"
       draggable={false}
     />
   ) : (
     <div
-      className="flex h-12 w-12 items-center justify-center text-2xl leading-none"
+      className="flex aspect-square w-12 max-w-full items-center justify-center text-2xl leading-none"
       aria-hidden="true"
     >
       {fallback}

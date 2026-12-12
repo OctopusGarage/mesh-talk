@@ -134,7 +134,7 @@ A sticker library:
 
 A sticker pack has 1–100 stickers. Each sticker ID is unique within its pack, uses lowercase letters, digits, underscores, or hyphens, and is at most 40 characters. `fallback` is required, at most eight Unicode code points, and appears when a recipient has not installed the same pack. New sends snapshot the selected sticker image and a short semantic label, then deliver them as encrypted media with a pack/sticker identity and fallback. Choose a concise label that describes the emotion or situation, such as `Wave` or `静下心`; it is used in conversation previews and quoted replies, not the source filename. Recipients do not need to install the pack to view the image. Older ID-only messages still depend on an installed matching pack. Google Noto is a removable 40-sticker pack available from the marketplace. Older unprefixed Noto messages retain emoji fallbacks when the pack is removed. Noto Favorites has been retired from the active catalog; existing installations and messages remain usable.
 
-Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open a chat's **Stickers → Manage sticker packs → Install ZIP** for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
+Package the files with a normal ZIP tool, keeping `manifest.json` at the root. Open **Settings → Appearance & language → Browse marketplace → Themes & wallpapers → Install ZIP** for a theme, open an avatar gallery and choose **Install ZIP** for an avatar library, or open **Manage sticker packs → Install ZIP** from the chat sticker pack chooser for stickers. The same screens show marketplace packs with their versions and **Install**, **Reinstall**, or **Replace** actions, plus **Remove** for installed packs. Invalid packs leave installed packs untouched.
 
 ### Build and check your ZIP
 
@@ -348,13 +348,15 @@ account synchronization do not delay a locally prepared appearance.
 
 Mesh Talk keeps a snapshot of the 15 ZIPs in `site/market/packs/` for offline tests. Desktop builds include none. This snapshot is not served by Mesh Talk Pages; update it from a reviewed marketplace release when updating the test snapshot. The two repositories have separate PRs and release schedules. Publish the marketplace PR before a Mesh Talk release that relies on its catalog.
 
+The chat sticker chooser searches installed pack names from local metadata. Switching packs loads only the selected artwork; opening **Manage sticker packs** mounts the marketplace browser. Closing management retires its catalog requests.
+
 ## Share a pack
 
 To share privately, send your ZIP to another Mesh-Talk user; they can install it locally. For public discovery, open the [Share a customization pack issue form](https://github.com/OctopusGarage/marketplace/issues/new?template=pack_submission.yml) with a preview, a link to your source repository, the ZIP's ID/version and validation output, and image rights/attribution. Issues are for proposals and review; opening one does not publish a pack to the marketplace. For a curated listing, submit a pull request to the marketplace repository with source artwork and a generated catalog entry. Maintainers review technical safety, licensing, attribution, and content before merging; Pages publishes it only after a merge to `main`. The marketplace issue form is the supported public proposal path.
 
 ### Subscribe to additional marketplaces
 
-In a theme, avatar or sticker pack manager, choose **Manage marketplaces**.
+In the appearance marketplace or a contextual pack browser, choose **Manage marketplaces**.
 Paste the public HTTPS URL of a `catalog.json`, preview it, then confirm.
 The official source is built in. Up to eight additional sources are saved for
 each local app user on this device. The source filter applies to the current
@@ -399,24 +401,70 @@ choose **Apply to desktop shortcut** to create or update the Mesh Talk custom
 shortcut, including after restoring the default. Open that shortcut to launch
 Mesh Talk. Application bundles and the system tray keep their bundled icons.
 
+### Built-in defaults on macOS
+
+Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacier**, **Aurora**, **Obsidian**, **Sorbet** and **Pearl** under **Default app icon**.
+Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
+The desktop app atomically saves the preset in its existing
+`default-app-icon.json` and posts a distributed notification. The signed
+`NSDockTilePlugIn` reads that preference when macOS attaches a tile and on a
+change notification. The Dock tile automatically uses saved custom desktop artwork
+when present. Clearing the custom artwork restores the selected built-in preset. Selecting the active preset again requests a fresh Dock redraw and preserves imported artwork.
+Launchpad can continue to show the built-in preset while the Dock shows the custom image.
+The running app
+restores imported Dock artwork before entering the native event loop. The
+normal theme restore at startup also reapplies it alongside the tray artwork. Tray and in-app
+artwork continue to use their existing theme owner. The plug-in performs no
+work on an idle timer. Earlier preview selections use the same preference.
+
+Obsidian retains the stored Graphite identifier so existing selections carry forward.
+The standard Tauri `beforeBundleCommand` prepares the six images, launcher icon
+and architecture-matched Dock plug-in through the existing icon packager. Tauri
+copies the prepared files into `Contents` before sealing the app or creating its
+DMG and updater payload. Local source builds need Python 3.9 or newer, Xcode
+command-line tools and `rsvg-convert` (`brew install librsvg`). The shared Stable
+and Nightly workflow installs that renderer. Windows and Linux skip preparation.
+No extra packaging command or user download is required.
+
+Nested signing uses the configured Tauri identity, including the existing Apple
+certificate environment inputs; temporary signing keychains are removed without
+logging passwords. App signing, updater signing and notarization retain their existing owners. Missing resources, mismatched
+metadata/architecture or invalid nested signatures fail package verification.
+The native collector checks the app inside the DMG and updater; portable release
+acceptance additionally compares the launcher and complete signed kit byte identity
+between those roles. Runtime switches leave installed bundle resources read-only.
+
+The packager's two-path command remains available for disposable native fixtures;
+it uses the same generator and deliberately applies a development signature.
+It is not a required installation step. Package-size comparison follows the
+[manual package budget](updates.md#manual-package-size-budgets).
+
+Run `python3 src-tauri/macos/default-icons/verify.py` on macOS 15. Its disposable
+bundle exercises preference restoration and preset redraws in Apple's Dock
+plug-in host. On macOS 15.4.1 the four host callbacks completed in 5–7 ms in
+one warm run. Visible Launchpad pixels, the active app's custom Dock image and
+notifications require separate visual acceptance. Standard packaged app, DMG and
+updater checks are also required; the host fixture does not establish actual
+installer or visible Launchpad behavior.
+
 ## Desktop app icon libraries
 
-Open **Settings → Appearance & language → App icon → Browse icon packs**. Choose a design
+Open **Settings → Appearance & language → Browse marketplace → App icon**. Choose a design
 to apply all artwork supplied by that design. macOS supports the Dock and menu
 bar status icon. Windows supports the Mesh Talk desktop shortcut, system tray,
 and live window icon, including the running taskbar button. Linux supports the
 tray and live window where the desktop environment displays them. The application logo in the sidebar, sign-in screen
 and About dialog can change on all three platforms.
 
-Each design may also specify optional `brandText` for the sidebar heading.
+Each design may also specify optional `brandText` for the application display name.
 It accepts up to 32 Unicode code points on one line. A missing or blank value
 uses the default Mesh-Talk heading.
 
 Each new theme can independently supply desktop, tray, brand and window
-artwork. A missing field restores that surface to its default. When tray
-customization is enabled, Windows scales down the window, desktop or brand
-artwork in that order, falling back to the supplied tray image. macOS and Linux
-use the tray image directly. Legacy packs
+artwork. The in-app logo uses brand artwork first, then desktop artwork, then its default. Other missing artwork uses the default for that surface. When tray
+customization is enabled, Windows and Linux scale down the window, desktop or
+brand artwork in that order, falling back to the supplied tray image. macOS
+uses the tray image directly for its template icon. Legacy packs
 continue to supply their primary image for the Dock or Windows shortcut.
 **Restore default** clears the active theme and refreshes an existing Mesh
 Talk shortcut to the default. Windows reports a partial application if it

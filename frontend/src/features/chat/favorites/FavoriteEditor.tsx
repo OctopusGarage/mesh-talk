@@ -136,6 +136,16 @@ export function FavoriteEditor({
                 placeholder={t("messageFavorites.descriptionPlaceholder")}
               />
             </label>
+            {!existing &&
+              draft.messages.some(
+                (message) =>
+                  message.file &&
+                  (message.expiresAtMs == null || message.expiresAtMs > clock),
+              ) && (
+                <p className="text-sm text-muted-foreground">
+                  {t("messageFavorites.attachmentBackupHint")}
+                </p>
+              )}
             <ol className="divide-y rounded-md border px-3">
               {draft.messages.map((message, index) => (
                 <li key={message.id ?? index} className="space-y-2 py-3">

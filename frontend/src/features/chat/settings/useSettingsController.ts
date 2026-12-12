@@ -12,11 +12,13 @@ import { privacyFromSettings } from "@/lib/privacySettings";
 import { asRingtoneId } from "@/lib/ringtones";
 import type { AppSettings } from "@/lib/types";
 import { useAuth } from "@/store/auth";
+import { useChat } from "@/store/chat";
 import { useSettings } from "@/store/settings";
 import { createSettingsDialogSession } from "../settingsDialogSession";
 import type { SettingsCategory } from "./model";
 import { DEFAULT_SCREENSHOT_SHORTCUTS } from "@/lib/screenshotShortcuts";
 import { captureOwner } from "@/store/ownership";
+import { readChatLayout } from "@/lib/chatLayout";
 import { readWithDeadline } from "@/lib/readDeadline";
 
 interface SettingError {
@@ -29,6 +31,11 @@ class AutostartRefreshError extends Error {}
 /** All pages share one acknowledged snapshot and the existing ordered save seam. */
 export function useSettingsController(open: boolean) {
   const owner = useAuth((s) => s.user?.id ?? null);
+  const runtimePhase = useChat((s) => {
+    if (!open) return "closed";
+    if (s.ready) return "ready";
+    return s.bootFailed ? "failed" : "starting";
+  });
   const generation = useAuth((s) => s.generation);
   const ownerKey = owner === null ? null : `${owner}:${generation}`;
   const [values, setValues] = useState<AppSettings | null>(null);
@@ -66,6 +73,7 @@ export function useSettingsController(open: boolean) {
     };
     setValues(next);
     const store = useSettings.getState();
+    store.setChatLayout(readChatLayout(next));
     store.setScreenshotShortcuts(
       next.screenshot_shortcuts ?? { ...DEFAULT_SCREENSHOT_SHORTCUTS },
     );
@@ -107,12 +115,15 @@ export function useSettingsController(open: boolean) {
   }, [ownerKey, install]);
 
   useEffect(() => {
-    if (open) reload();
+    if (open && runtimePhase !== "starting") reload();
     const current = session.current!;
     return () => current.invalidateView();
-  }, [open, reload]);
+  }, [open, reload, runtimePhase]);
 
-  const settings = open && loadedOwner === ownerKey ? values : null;
+  const settings =
+    open && runtimePhase !== "starting" && loadedOwner === ownerKey
+      ? values
+      : null;
   const clearError = (category: SettingsCategory) =>
     setErrors((previous) => ({ ...previous, [category]: undefined }));
 
@@ -184,6 +195,17 @@ export function useSettingsController(open: boolean) {
         ) {
           store.setScreenshotShortcuts(patch.screenshot_shortcuts);
           void store.syncScreenshotShortcuts();
+        }
+        if (
+          (patch.chat_message_side ||
+            patch.chat_message_spacing ||
+            patch.chat_text_size) &&
+          lease.current() &&
+          store.owner === lease.owner
+        ) {
+          store.setChatLayout(
+            readChatLayout({ ...store.chatLayout, ...patch }),
+          );
         }
         // Presets are normalized by the backend; never duplicate that policy in each page.
         try {

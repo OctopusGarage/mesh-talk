@@ -1,0 +1,166 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How trusted Post Offices cross LANs",
+    "locale": "en",
+    "output": "site/architecture/relay-federation.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "backend",
+      "label": "Sender",
+      "sublabel": "LAN A",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 838,
+          "end_line": 861,
+          "label": "Sender registration and deposit"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "messagebus",
+      "label": "Post Office A",
+      "sublabel": "First site",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 845,
+          "end_line": 863,
+          "label": "Trusted reconciliation"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "messagebus",
+      "label": "Post Office B",
+      "sublabel": "Second site",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 845,
+          "end_line": 863,
+          "label": "Origin and mailbox retention"
+        }
+      ]
+    },
+    {
+      "id": "p3",
+      "type": "backend",
+      "label": "Recipient",
+      "sublabel": "LAN B",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 850,
+          "end_line": 861,
+          "label": "Authorized mailbox recovery"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 343,
+      "label": "Opt-in reachability"
+    },
+    {
+      "from": 373,
+      "to": 556,
+      "label": "Encrypted mailbox"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Register eligible presence",
+      "variant": "default",
+      "from": "p3",
+      "to": "p2"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Reconcile trusted directories",
+      "variant": "security",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-3",
+      "y": 272,
+      "label": "Return fresh eligible presence",
+      "variant": "return",
+      "from": "p2",
+      "to": "p1"
+    },
+    {
+      "id": "step-4",
+      "y": 317,
+      "label": "Introduce a relay route",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Deposit opaque envelope",
+      "variant": "emphasis",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-6",
+      "y": 440,
+      "label": "Reconcile missing envelope",
+      "variant": "dashed",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-7",
+      "y": 485,
+      "label": "Pull authorized mailbox",
+      "variant": "default",
+      "from": "p3",
+      "to": "p2"
+    },
+    {
+      "id": "step-8",
+      "y": 530,
+      "label": "Return retained envelope",
+      "variant": "return",
+      "from": "p2",
+      "to": "p3"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Two independent lifetimes",
+      "items": [
+        "Directory freshness and mailbox retention use separate clocks. Forwarding keeps the original expiry and arrival age."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Cross-site scope",
+      "items": [
+        "Relay-independent V3 envelopes can reconcile across trusted offices. Legacy copies bind to one relay."
+      ]
+    }
+  ]
+}

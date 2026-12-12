@@ -130,7 +130,7 @@ where
                 },
                 peers: peers
                     .into_iter()
-                    .map(crate::chat_commands::PeerInfo::from)
+                    .map(|peer| crate::chat_commands::PeerInfo::for_node(&handle, peer))
                     .collect(),
                 people,
             })
@@ -529,6 +529,22 @@ pub struct AcceptedFile {
     file_conv: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AttachmentTransferMode {
+    Encrypted,
+    PlainTcp,
+}
+
+impl From<AttachmentTransferMode> for mesh_talk_core::file::TransferMode {
+    fn from(mode: AttachmentTransferMode) -> Self {
+        match mode {
+            AttachmentTransferMode::Encrypted => Self::Encrypted,
+            AttachmentTransferMode::PlainTcp => Self::PlainTcp,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn owner_enqueue_file<R: tauri::Runtime>(
     owner: String,
@@ -538,12 +554,19 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
     progress_key: Option<String>,
     expires_at_ms: Option<u64>,
     protection: Option<mesh_talk_core::node::MessageProtection>,
+    transfer_mode: Option<AttachmentTransferMode>,
     handle: tauri::AppHandle<R>,
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<AcceptedFile, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     validate_account(&account)?;
+    let plaintext = transfer_mode == Some(AttachmentTransferMode::PlainTcp);
+    if plaintext && protection.is_some() {
+        return Err(CommandError::InvalidInput(
+            "protected attachments use encrypted transfer".into(),
+        ));
+    }
     let cleanup_handle = handle.clone();
     let mut progress = crate::events::ProgressThrottle::new(
         handle,
@@ -583,6 +606,17 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
                             |accept| admission.authorize_accept(runtime, accept),
                         )
                         .await
+                } else if plaintext {
+                    handle
+                        .enqueue_plain_file_to_account_progress_expiring_if(
+                            &account,
+                            std::path::Path::new(&path),
+                            kind,
+                            on_progress,
+                            expires_at_ms,
+                            |accept| admission.authorize_accept(runtime, accept),
+                        )
+                        .await
                 } else {
                     handle
                         .enqueue_file_to_account_progress_expiring_if(
@@ -619,13 +653,8 @@ pub async fn owner_account_history<R: tauri::Runtime>(
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     validate_account(&account)?;
     let history = admission
-        .with_runtime(|runtime| {
-            Ok(runtime
-                .handle()
-                .account_history_since(&account, limit.min(500), since_ms)?
-                .into_iter()
-                .map(HistoryItem::from)
-                .collect())
+        .blocking(move |runtime, _| {
+            HistoryItem::account_history(&runtime.handle(), &account, limit, since_ms)
         })
         .await?;
     crate::app_lock::reject_if_locked(&handle)?;
@@ -1400,7 +1429,18 @@ mod tests {
                     crate::chat_commands::send_channel_message,
                     crate::chat_commands::react_channel,
                     crate::chat_commands::send_dm,
+                    crate::chat_commands::call_ice_servers,
                     crate::chat_commands::send_call_signal,
+                    crate::chat_commands::group_voice_fanout_candidates,
+                    crate::chat_commands::group_voice_fanout_open,
+                    crate::chat_commands::group_voice_fanout_connect,
+                    crate::chat_commands::group_voice_fanout_send,
+                    crate::chat_commands::group_voice_fanout_disconnect,
+                    crate::chat_commands::group_voice_fanout_close,
+                    crate::chat_commands::group_voice_media_grant,
+                    crate::chat_commands::group_voice_media_retire,
+                    crate::chat_commands::group_voice_envelope,
+                    crate::chat_commands::group_voice_member,
                     crate::chat_commands::react_dm,
                     crate::chat_commands::react_account,
                     crate::chat_commands::delete_message,
@@ -1414,6 +1454,8 @@ mod tests {
                     crate::chat_commands::set_attachment_global_auto,
                     crate::chat_commands::set_attachment_contact_auto,
                     crate::chat_commands::decide_attachment,
+                    crate::chat_commands::file_statuses,
+                    crate::chat_commands::group_attachment_receipts,
                     crate::chat_commands::send_file_dm,
                     crate::chat_commands::send_file_channel,
                     crate::chat_commands::save_file,
@@ -1889,6 +1931,190 @@ mod tests {
                 "{command}"
             );
         }
+    }
+
+    #[test]
+    fn registered_call_ice_config_requires_an_unlocked_session() {
+        use tauri::Manager;
+        let fixture = Fixture::new();
+        let handle = fixture.webview.app_handle();
+        crate::app_lock::lock_app(handle.state(), handle.state()).unwrap();
+        assert_eq!(
+            fixture
+                .invoke("call_ice_servers", serde_json::json!({"owner":"alice"}))
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+    }
+
+    #[test]
+    fn registered_call_ice_config_uses_only_the_enabled_site_source() {
+        const CASE: &str = "MESH_TALK_TEST_CALL_ICE_CASE";
+        let Some(case) = std::env::var_os(CASE) else {
+            let root = tempfile::tempdir().unwrap();
+            let config = root.path().join("ice.json");
+            std::fs::write(&config, r#"[{"urls":["stun:localhost:3478"]}]"#).unwrap();
+            let office = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+            let office_pin = format!(
+                "0123456789abcdef0123456789abcdef@{}",
+                office.local_addr().unwrap()
+            );
+            for case in [
+                "file",
+                "disabled",
+                "lan-only",
+                "directory",
+                "office",
+                "ambiguous",
+                "unconfigured",
+            ] {
+                let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+                child.args(["--exact", "owner_commands::tests::registered_call_ice_config_uses_only_the_enabled_site_source", "--nocapture"])
+                    .env(CASE, case)
+                    .env_remove("MESH_TALK_CALL_ICE_CONFIG")
+                    .env_remove("MESH_TALK_CALL_TURN_OFFICE");
+                if matches!(case, "file" | "disabled" | "lan-only" | "ambiguous") {
+                    child.env("MESH_TALK_CALL_ICE_CONFIG", &config);
+                } else if case == "directory" {
+                    child.env("MESH_TALK_CALL_ICE_CONFIG", root.path());
+                }
+                if matches!(case, "office" | "ambiguous") {
+                    child.env("MESH_TALK_CALL_TURN_OFFICE", &office_pin);
+                }
+                let result = child.output().unwrap();
+                assert!(
+                    result.status.success(),
+                    "{case}: {}{}",
+                    String::from_utf8_lossy(&result.stdout),
+                    String::from_utf8_lossy(&result.stderr)
+                );
+            }
+            return;
+        };
+        let case = case.to_str().unwrap();
+        let fixture = call_command_fixture(case != "disabled", case == "lan-only");
+        let result = fixture.invoke("call_ice_servers", serde_json::json!({"owner":"alice"}));
+        match case {
+            "file" => assert_eq!(
+                result.unwrap(),
+                serde_json::json!([{"urls":["stun:localhost:3478"]}])
+            ),
+            "directory" | "ambiguous" => assert_eq!(result.unwrap_err()["kind"], "invalid-input"),
+            _ => assert_eq!(result.unwrap(), serde_json::json!([])),
+        }
+    }
+
+    fn call_command_fixture(enabled: bool, physical_lan_only: bool) -> Fixture {
+        use tauri::Manager;
+        let fixture = Fixture::create_prepared(false, |root, owner| {
+            let path = crate::config_store::account_path(root, owner, "settings.json").unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                path,
+                serde_json::json!({"calls_enabled":enabled,"physical_lan_only":physical_lan_only})
+                    .to_string(),
+            )
+            .unwrap();
+        });
+        fixture
+            .webview
+            .state::<crate::settings::SettingsState>()
+            .activate("alice")
+            .unwrap();
+        fixture
+    }
+
+    #[test]
+    fn registered_group_voice_commands_enforce_scope_and_retire_handles() {
+        use serde_json::json;
+        let fixture = call_command_fixture(true, false);
+        let group = fixture
+            .invoke(
+                "create_channel",
+                json!({"name":"Conference IPC", "memberAccountIds":[]}),
+            )
+            .unwrap();
+        let node = fixture.node.0.blocking_read().as_ref().unwrap().handle();
+        node.set_relay_calls_enabled(true);
+        let device = node.user_id();
+        let meeting = "fixture-meeting";
+        let stream = format!("{device}.00000000-0000-0000-0000-000000000001");
+        let mut scope = json!({"owner":"alice","group":group,"meeting":meeting});
+        assert_eq!(
+            fixture
+                .invoke("group_voice_fanout_candidates", scope.clone())
+                .unwrap(),
+            json!([device])
+        );
+        scope["meeting"] = json!("");
+        assert_eq!(
+            fixture
+                .invoke("group_voice_fanout_candidates", scope.clone())
+                .unwrap(),
+            json!([])
+        );
+        scope["meeting"] = json!(meeting);
+
+        let mut open = json!({"owner":"alice","group":group,"meeting":meeting,"stream":stream,"host":"office","subscribers":[device],"publisherDevice":"wrong"});
+        assert_eq!(
+            fixture
+                .invoke("group_voice_fanout_open", open.clone())
+                .unwrap_err()["kind"],
+            "invalid-input"
+        );
+        open["publisherDevice"] = json!(device);
+        assert_eq!(
+            fixture
+                .invoke("group_voice_fanout_open", open.clone())
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+        open["host"] = json!(device);
+        open["subscribers"] = json!([]);
+        assert!(fixture.invoke("group_voice_fanout_open", open).is_err());
+        assert!(fixture.invoke("group_voice_fanout_connect", json!({"owner":"alice","group":group,"meeting":meeting,"stream":stream,"ticket":"invalid","mode":"subscribe"})).is_err());
+        assert!(
+            fixture
+                .invoke(
+                    "group_voice_fanout_send",
+                    json!({"owner":"alice","handle":"missing","sequence":1,"bytes":[1]})
+                )
+                .is_err()
+        );
+        fixture
+            .invoke(
+                "group_voice_fanout_disconnect",
+                json!({"owner":"alice","handle":"missing"}),
+            )
+            .unwrap();
+        fixture.invoke("group_voice_fanout_close", scope).unwrap();
+        fixture
+            .invoke(
+                "group_voice_media_retire",
+                json!({"owner":"alice","group":group,"meeting":meeting}),
+            )
+            .unwrap();
+        assert_eq!(
+            fixture
+                .invoke(
+                    "group_voice_member",
+                    json!({"groupId": group,"deviceId":"invalid"})
+                )
+                .unwrap(),
+            json!(null)
+        );
+        assert_eq!(
+            fixture
+                .invoke(
+                    "group_voice_member",
+                    json!({"groupId": group,"deviceId":device})
+                )
+                .unwrap(),
+            json!(node.account_id())
+        );
+        assert!(fixture.invoke("group_voice_media_grant", json!({"owner":"alice","group":group,"grant":{"meeting":meeting,"connection":"leg","origin":device,"target":device,"ice":{"username":"test","password":"x"}}})).is_err());
+        assert_eq!(fixture.invoke("group_voice_envelope", json!({"owner":"alice","request":{"group":group,"meeting":meeting,"peer":device,"direction":"open","data":"!"}})).unwrap_err()["kind"], "invalid-input");
+        assert!(fixture.invoke("group_voice_envelope", json!({"owner":"alice","request":{"group":group,"meeting":meeting,"peer":"0123456789abcdef0123456789abcdef","direction":"seal","data":"{}"}})).is_err());
     }
 
     #[test]
@@ -2786,6 +3012,50 @@ mod tests {
     }
 
     #[test]
+    fn registered_group_attachment_receipts_require_current_owner_and_valid_selection() {
+        use tauri::Manager;
+        let fixture = Fixture::new();
+        let valid = serde_json::json!({
+            "owner": "alice", "fileConv": "12".repeat(32), "manifest": "34".repeat(32),
+            "cursor": null,
+        });
+        let empty = fixture
+            .invoke("group_attachment_receipts", valid.clone())
+            .unwrap();
+        assert_eq!(
+            empty,
+            serde_json::json!({"entries": [], "next_cursor": null})
+        );
+        let mut wrong_owner = valid.clone();
+        wrong_owner["owner"] = serde_json::json!("replacement");
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", wrong_owner)
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+        let mut malformed_cursor = valid.clone();
+        malformed_cursor["cursor"] = serde_json::json!("00".repeat(33));
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", malformed_cursor)
+                .unwrap_err()["kind"],
+            "invalid-input"
+        );
+        crate::app_lock::lock_app(
+            fixture.webview.state::<AppState>(),
+            fixture.webview.state::<crate::app_lock::AppLock>(),
+        )
+        .unwrap();
+        assert_eq!(
+            fixture
+                .invoke("group_attachment_receipts", valid)
+                .unwrap_err()["kind"],
+            "authorization"
+        );
+    }
+
+    #[test]
     fn registered_group_file_sharing_override_requires_current_unlocked_runtime_and_cost() {
         use mesh_talk_core::node::NetworkCost;
         use tauri::Manager;
@@ -3627,6 +3897,64 @@ mod tests {
             )
             .unwrap();
         assert_eq!(history[0]["text"], "useful original");
+    }
+
+    #[test]
+    fn registered_plain_file_selection_stages_the_explicit_payload_mode() {
+        let fixture = Fixture::new();
+        let account = fixture.offline_peer();
+        let source = fixture.root.path().join("plain.bin");
+        let payload = b"one explicitly unencrypted attachment";
+        std::fs::write(&source, payload).unwrap();
+        let size = 64 * 1024 * 1024 + 1;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+        let mut args = serde_json::json!({
+            "owner": "alice",
+            "account": account,
+            "path": source,
+            "media": false,
+            "transferMode": "plainTcp"
+        });
+        args["protection"] = "authenticate".into();
+        assert!(fixture.invoke("owner_enqueue_file", args.clone()).is_err());
+        args.as_object_mut().unwrap().remove("protection");
+        let now_ms = || {
+            u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis(),
+            )
+            .unwrap()
+        };
+        let before = now_ms();
+        let accepted = fixture.invoke("owner_enqueue_file", args).unwrap();
+        let after = now_ms();
+        let file = accepted["fileConv"].as_str().unwrap();
+        let snapshot = fixture
+            .root
+            .path()
+            .join("accounts/alice/profile.direct-files")
+            .join(format!("source-{file}"));
+        // Plain TCP stages a randomized layout with padding and range proofs.
+        // The core layout tests verify reconstruction of the original payload.
+        assert!(std::fs::metadata(snapshot).unwrap().len() > size);
+
+        let statuses = fixture
+            .invoke("file_statuses", serde_json::json!({"fileConvs":[file]}))
+            .unwrap();
+        let status = &statuses[0];
+        assert_eq!(status["transfer_mode"], "plainTcp");
+        assert_eq!(status["custody_confirmed"], false);
+        assert_eq!(status["short_custody_elapsed"], false);
+        let retention = 3 * 24 * 60 * 60 * 1000;
+        let deadline = status["short_custody_deadline_ms"].as_u64().unwrap();
+        assert!((before + retention..=after + retention).contains(&deadline));
     }
 
     #[test]
@@ -6384,6 +6712,7 @@ mod tests {
                 target,
                 path.to_string_lossy().into_owned(),
                 false,
+                None,
                 None,
                 None,
                 None,

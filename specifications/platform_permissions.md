@@ -62,19 +62,9 @@ notifications).
 
 ### Permissions and Configurations
 
-1. **Entitlements**: `src-tauri/entitlements.plist` specifies the permissions required by
-   the application:
-   - App Sandbox (`com.apple.security.app-sandbox`)
-   - Network client access (`com.apple.security.network.client`)
-   - Network server access (`com.apple.security.network.server`)
-   - **Multicast networking** (`com.apple.developer.networking.multicast`) — required so
-     the sandbox permits the UDP multicast discovery (group `224.0.0.167`)
-   - Camera and microphone access (`com.apple.security.device.camera` and
-     `com.apple.security.device.audio-input`)
-   - File-system access for user-selected files
-     (`com.apple.security.files.user-selected.read-write`) — used by file send/save
+1. **Entitlements**: The directly distributed desktop app keeps its existing non-containerized storage and networking behavior. The hardened runtime uses the camera and audio-input entitlements for calls.
 
-2. **Code signing**: For local installation, follow the [ad-hoc macOS build instructions](deployment_guide.md#local-macos-source-package). For distributed packages, verify the release archive.
+2. **Code signing**: Local and release bundles use the same Tauri signing configuration. Release collection verifies the installed bundle identity inside the manual and updater payloads.
 
 3. **Minimum System Version**: Specifies the minimum macOS version required to run the application.
 

@@ -102,7 +102,7 @@ impl Node {
             } else {
                 manifest.name().to_owned()
             },
-            size: manifest.size(),
+            size: manifest.original_size(),
             mime: manifest.mime().to_owned(),
             file_conv: manifest.file_conv(),
             media: super::super::media_store::manifest_is_media(&manifest),

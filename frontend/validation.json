@@ -29,6 +29,41 @@
       ]
     },
     {
+      "id": "frontend-chat-layout",
+      "paths": [
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.test.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/DeliveryFooter.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/useConversationViewport.ts",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/e2e/chat-layout.spec.ts",
+        "docs/help/topics/appearance.md"
+      ],
+      "frontend": [
+        "src/features/chat/settings/ChatLayoutSettings.test.ts",
+        "src/features/chat/MessageBubble.test.ts",
+        "src/features/chat/useConversationViewport.test.ts",
+        "src/store/settings.test.ts",
+        "src/features/chat/settings/useSettingsController.test.ts",
+        "src/lib/localeParity.test.ts"
+      ],
+      "capability": {
+        "summary": "Apply device-local chat reading preferences to direct and channel history.",
+        "guide": "docs/help/topics/appearance.md#adjust-chat-layout",
+        "invariants": [
+          {
+            "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
+            "reference": "docs/help/topics/appearance.md#adjust-chat-layout"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-download-projection",
       "paths": [
         "frontend/src/lib/downloadProjection.ts",
@@ -96,6 +131,28 @@
       ]
     },
     {
+      "id": "frontend-desktop-license-notices",
+      "paths": [
+        "frontend/src/features/chat/LegalNotices.tsx",
+        "frontend/src/features/chat/AboutDialog.tsx",
+        "frontend/src/features/chat/AboutDialog.test.ts",
+        "frontend/scripts/desktop-notices.mjs",
+        "frontend/scripts/notices/",
+        "frontend/src/assets/fonts/artwork-sources.txt"
+      ],
+      "frontend": ["src/features/chat/AboutDialog.test.ts"],
+      "capability": {
+        "summary": "Show offline licenses and artwork sources from the current desktop build on demand.",
+        "guide": "docs/module-boundaries.md#desktop-license-notices",
+        "invariants": [
+          {
+            "name": "Opening About does not read notices. The local catalog contains license text for the shipped module and target dependency graph.",
+            "reference": "docs/module-boundaries.md#desktop-license-notices"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-windows-country-flags",
       "paths": [
         "frontend/src/features/chat/AboutDialog.tsx",
@@ -103,6 +160,7 @@
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"
@@ -224,12 +282,14 @@
       "paths": [
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
+        "frontend/src/lib/desktopScroll.ts",
         "frontend/src/components/ui/context-menu.tsx",
         "frontend/src/components/ui/context-menu.test.ts",
         "frontend/src/components/ui/focus-restoration.ts",
         "frontend/e2e/context-menu-focus.spec.ts",
         "frontend/e2e/helpers/ui-audit.ts",
         "frontend/e2e/helpers/sidebar-actions.ts",
+        "frontend/e2e/ui-audit-dialogs.spec.ts",
         "frontend/e2e/minimum-window.spec.ts"
       ],
       "frontend": [
@@ -509,7 +569,6 @@
         "frontend/src/lib/api/chat.ts",
         "frontend/src/store/chat.ts",
         "frontend/e2e/ui-visual-regression.spec.ts",
-        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/",
         "frontend/src/App.tsx",
         "frontend/src/index.css",
         "frontend/src/lib/initialPresentation.ts",
@@ -1050,6 +1109,7 @@
       "paths": [
         "frontend/src/App.tsx",
         "frontend/src/main.tsx",
+        "frontend/src/lib/desktopScroll.ts",
         "frontend/src/index.css",
         "frontend/src/vite-env.d.ts",
         "frontend/src/components/ErrorBoundary.tsx",
@@ -1069,6 +1129,8 @@
     {
       "id": "frontend-auth-screens",
       "paths": [
+        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/login-dark-1280x800.png",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
         "frontend/src/features/auth/LoginScreen.tsx",
         "frontend/src/features/auth/RestoreBackup.tsx",
         "frontend/src/components/ui/label.tsx",
@@ -1088,7 +1150,7 @@
         "src/lib/api.test.ts"
       ],
       "escalation": [
-        "Run login-recovery browser scenarios for create-and-enter, partial entry failure, password visibility, saved-login retry and optional backup; include minimum-window, macOS guidance and visual evidence. Post-entry assertions await the shared chat-shell readiness owner before their unchanged behavior deadlines; lazy startup keeps its existing platform budget. Actual OS Keychain prompts and restart resume require native evidence.",
+        "Run login-recovery browser scenarios for account switching and return to the previous login, create-and-enter, partial entry failure, password visibility, retrying saved login, entering only the second factor after the native store supplies the password, and optional backup; include minimum-window, macOS guidance and visual evidence. Post-entry assertions await the shared chat-shell readiness owner before their unchanged behavior deadlines; lazy startup keeps its existing platform budget. Actual OS Keychain prompts and restart resume require native evidence.",
         "Run e2e/device-enrollment.spec.ts for signed-out linking and narrow-window cancellation. Real discovery, certified source identity, encrypted credential transfer, publication and OS credential persistence require native cross-device evidence."
       ],
       "capability": {
@@ -1137,6 +1199,11 @@
     {
       "id": "frontend-marketplaces",
       "paths": [
+        "frontend/src/components/MarketplaceSourceControls.tsx",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.tsx",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.test.ts",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/ThemePicker.tsx",
         "frontend/src/components/PackManager.tsx",
         "frontend/src/components/PackManager.test.ts",
         "frontend/src/components/usePackMarketplaces.ts",
@@ -1146,18 +1213,22 @@
         "frontend/src/lib/marketplaceSources.test.ts"
       ],
       "frontend": [
+        "src/features/chat/settings/AppearanceMarketplace.test.ts",
         "src/components/PackManager.test.ts",
         "src/lib/marketplaceSources.test.ts",
         "src/lib/marketplace.test.ts",
         "src/store/packs.test.ts"
       ],
       "escalation": [
+        "Exercise both marketplace shortcuts in WebKit and Chromium at desktop and narrow widths. Check the dialog header, close action, keyboard focus and visible catalog controls.",
         "Exercise native custom HTTPS download, install, restart, failed refresh recovery and same-ID source replacement with two real publishers."
       ]
     },
     {
       "id": "frontend-pack-acceptance",
       "paths": [
+        "frontend/src/components/AvatarGallery.tsx",
+        "frontend/src/components/AvatarGallery.test.ts",
         "frontend/e2e/packs.spec.ts",
         "frontend/e2e/packs-empty.spec.ts",
         "frontend/e2e/stickers.spec.ts",
@@ -1166,7 +1237,7 @@
         "frontend/e2e/avatar-gallery-loading.spec.ts",
         "frontend/e2e/theme-contrast.spec.ts"
       ],
-      "frontend": ["src/lib/pack.test.ts", "src/lib/stickerPacks.test.ts"],
+      "frontend": ["src/components/AvatarGallery.test.ts", "src/lib/pack.test.ts", "src/lib/stickerPacks.test.ts"],
       "escalation": [
         "Pack browser scenario changes require their complete browser spec; unit tests alone do not prove installation or restart persistence."
       ]
@@ -1174,6 +1245,7 @@
     {
       "id": "frontend-composer-acceptance",
       "paths": [
+        "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png",
         "frontend/e2e/ui-audit-composer.spec.ts",
         "frontend/e2e/composer-layout.spec.ts"
       ],
@@ -1212,7 +1284,10 @@
     },
     {
       "id": "frontend-browser-fixture",
-      "paths": ["frontend/e2e/tauri-mock.ts"],
+      "paths": [
+        "frontend/e2e/tauri-mock.ts",
+        "frontend/e2e/helpers/browser-coverage.ts"
+      ],
       "frontend": ["src/lib/events.test.ts", "src/store/chat.test.ts"],
       "escalation": [
         "Shared mocked IPC changes require affected browser scenarios; mocks do not prove native transport or persistent cleanup."
@@ -1540,25 +1615,21 @@
         "frontend/src/lib/api/notifications.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.test.ts",
-        "frontend/src/features/chat/NotificationPermissionNotice.tsx",
-        "frontend/src/features/chat/useNotificationPermissionReminder.ts",
         "frontend/e2e/notification-permission.spec.ts",
-        "frontend/src/features/chat/settings/NotificationSettings.test.ts",
-        "frontend/src/features/chat/useNotificationPermissionReminder.test.ts"
+        "frontend/src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "frontend": [
         "src/lib/notify.test.ts",
         "src/features/chat/NotificationPermissionHelp.test.ts",
         "src/store/settings.test.ts",
-        "src/features/chat/settings/NotificationSettings.test.ts",
-        "src/features/chat/useNotificationPermissionReminder.test.ts"
+        "src/features/chat/settings/NotificationSettings.test.ts"
       ],
       "capability": {
-        "summary": "Explain OS notification authorization separately from saved preferences and offer nonblocking, dismissible messaging guidance.",
+        "summary": "Explain OS notification authorization separately from saved preferences and offer recovery in notification settings.",
         "guide": "docs/settings.md#system-notification-permission",
         "invariants": [
           {
-            "name": "Message submission never awaits permission; dismissal survives conversation navigation for the current login generation",
+            "name": "Message submission never checks notification permission or displays authorization guidance",
             "reference": "docs/settings.md#system-notification-permission"
           },
           {
@@ -1820,6 +1891,7 @@
       "id": "public-site-experience",
       "paths": [
         "site/index.html",
+        "site/architecture/",
         "site/landing.css",
         "site/site.js",
         "site/theme.css",
@@ -1850,6 +1922,8 @@
         "frontend/e2e/site-network-flow.spec.ts",
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
+        "tools/help/publish-diagrams.mjs",
+        "tools/help/prepare-diagram.mjs",
         "tools/help/discovery.mjs",
         "tools/help/discovery.test.mjs",
         "frontend/e2e/site-discovery.spec.ts",
@@ -1864,6 +1938,10 @@
         "invariants": [
           {
             "name": "The static site and current/versioned help share the public theme and self-hosted font; content, download destinations and guide navigation remain usable without JavaScript.",
+            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+          },
+          {
+            "name": "Visible landing copy and generated discovery metadata identify decentralized, encrypted LAN messaging and say that cross-subnet communication requires reachable routes. The public overview explains offline delivery and group history recovery.",
             "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
           },
           {
@@ -1988,6 +2066,10 @@
     {
       "id": "frontend-sticker-media",
       "paths": [
+        "frontend/src/features/chat/StickerThumb.tsx",
+        "frontend/src/features/chat/StickerThumb.test.ts",
+        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/StickerPicker.test.ts",
         "frontend/src/lib/stickerMedia.ts",
         "frontend/src/lib/stickerMedia.test.ts",
         "frontend/src/lib/directoryAttachment.ts",
@@ -2036,6 +2118,8 @@
         "frontend/src/features/chat/MessageBubble.media.test.ts"
       ],
       "frontend": [
+        "src/features/chat/StickerThumb.test.ts",
+        "src/features/chat/StickerPicker.test.ts",
         "src/lib/stickerMedia.test.ts",
         "src/lib/directoryAttachment.test.ts",
         "src/features/chat/MediaSticker.test.ts",
@@ -2227,13 +2311,24 @@
     {
       "id": "frontend-app-icon",
       "paths": [
+        "frontend/src/components/Logo.tsx",
+        "frontend/src/assets/default-icons/",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
+        "frontend/src/features/chat/settings/useAppIconSettings.ts",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
         "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
         "frontend/src/lib/appIconTheme.ts"
       ],
-      "frontend": ["src/features/chat/settings/AppIconSettings.test.ts", "src/lib/marketplace.test.ts", "src/lib/pack.test.ts"],
-      "escalation": ["Verify packaged macOS Dock and menu bar artwork, Windows and Linux tray and live window artwork, and Windows shortcut creation, update and launch. Verify brand fallback and unavailable OS surfaces."]
+      "frontend": [
+        "src/features/chat/settings/AppIconSettings.test.ts",
+        "src/features/chat/AboutDialog.test.ts",
+        "src/features/auth/LoginScreen.test.ts",
+        "src/lib/marketplace.test.ts",
+        "src/lib/pack.test.ts"
+      ],
+      "escalation": [
+        "Verify packaged macOS Dock and menu bar artwork, Windows and Linux tray and live window artwork, and Windows shortcut creation, update and launch. Verify brand fallback and unavailable OS surfaces."
+      ]
     },
     {
       "id": "frontend-settings-shell",
@@ -2244,6 +2339,7 @@
         "frontend/e2e/window-controls.spec.ts",
         "frontend/src/features/chat/SettingsDialog.tsx",
         "frontend/src/features/chat/settings/GeneralSettings.tsx",
+        "frontend/src/features/chat/settings/GeneralSettings.test.ts",
         "frontend/src/features/chat/settings/model.ts",
         "frontend/src/features/chat/settings/model.test.ts",
         "frontend/src/lib/settingsTranslations.test.ts",
@@ -2264,6 +2360,7 @@
         "src/features/chat/settingsDialogSession.test.ts",
         "src/lib/settingsTranslations.test.ts",
         "src/features/chat/SettingsDialog.test.ts",
+        "src/features/chat/settings/GeneralSettings.test.ts",
         "src/features/chat/settings/SettingsPage.test.ts"
       ],
       "capability": {
@@ -2404,6 +2501,7 @@
     {
       "id": "frontend-call-media",
       "paths": [
+        "frontend/src/lib/api/calls.ts",
         "frontend/src/lib/ringtones.ts",
         "frontend/src/lib/ringtones.test.ts",
         "frontend/src/features/chat/settings/NotificationSettings.tsx",
@@ -2415,11 +2513,27 @@
         "frontend/src/features/chat/settings/MediaDeviceCheck.tsx",
         "frontend/src/features/chat/settings/MediaDeviceCheck.test.ts",
         "frontend/e2e/media-device-check.spec.ts",
+        "frontend/e2e/group-voice-fanout.spec.ts",
+        "frontend/e2e/helpers/group-fanout-network.ts",
+        "frontend/e2e/helpers/group-fanout-renderer.ts",
+        "frontend/e2e/helpers/group-fanout-room.html",
+        "frontend/src/store/groupAudioCodec.test.ts",
+        "frontend/src/store/groupAudioCodec.ts",
+        "frontend/src/store/groupAudioCodecSamples.ts",
+        "frontend/src/store/groupAudioCodecWorklet.js",
+        "frontend/src/store/groupVoiceDistribution.test.ts",
+        "frontend/src/store/groupVoiceDistribution.ts",
+        "frontend/src/store/groupVoiceFanout.ts",
+        "frontend/src/store/groupVoiceTrackPacket.ts",
         "frontend/src/store/groupVoice.ts",
+        "frontend/src/store/groupVoiceMediaRoute.ts",
+        "frontend/src/store/groupVoiceQuality.ts",
+        "frontend/src/store/groupVoicePacket.ts",
         "frontend/src/store/groupVoice.test.ts",
         "frontend/src/store/groupVoice.lifecycle.test.ts",
         "frontend/src/features/chat/GroupVoiceControls.tsx",
         "frontend/src/features/chat/GroupVoiceControls.test.ts",
+        "frontend/src/store/directCallHistory.ts",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.test.ts",
@@ -2437,12 +2551,18 @@
         "frontend/e2e/helpers/call-media-harness.ts",
         "frontend/e2e/call-media.spec.ts",
         "frontend/e2e/call-readiness.spec.ts",
+        "frontend/e2e/call-media-turn.spec.ts",
+        "frontend/e2e/helpers/docker-chromium.sh",
+        "frontend/e2e/helpers/call-signaling-host.ts",
+        "frontend/e2e/helpers/group-voice-loss.ts",
         "frontend/e2e/call-media-physical.spec.ts",
         "docs/help/topics/calls.md"
       ],
       "frontend": [
         "src/lib/ringtones.test.ts",
         "src/features/chat/settings/NotificationSettings.test.ts",
+        "src/store/groupAudioCodec.test.ts",
+        "src/store/groupVoiceDistribution.test.ts",
         "src/store/groupVoice.test.ts",
         "src/store/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
@@ -2460,6 +2580,15 @@
         "summary": "Play remote voice and video through the shipped call dialog, preserve audio-only fallback, and release playback and capture on termination.",
         "guide": "docs/help/topics/calls.md#media-playback-and-cleanup",
         "invariants": [
+          {"name":"Eight enrolled devices can play all remote tracks; multiple listeners behind a common site relay consume one cross-site source stream. A receiver retry applies to its reported route and generation. A listener can use its reserved grant at another offered office. A loss report with no alternate preserves the active publication. A downstream grant can arrive after a directory refresh on both signaling legs. A retired generation cannot send new audio after roster withdrawal.","reference":"docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"},
+          {
+            "name": "Account calls display the authenticated account’s avatar across device selection and select one authenticated answering device. A lost pickup confirmation can be retried by the winner without reopening selection. Unreachable or declined branches retire independently, and sibling pickup releases losing devices' capture.",
+            "reference": "docs/help/topics/calls.md#answer-on-any-device"
+          },
+          {
+            "name": "A connected direct call checkpoints and finalizes one private summary using elapsed time from the first connection.",
+            "reference": "docs/help/topics/calls.md#direct-call-history"
+          },
           {
             "name": "Ringtone preview plays one local cycle and stops on replacement, view retirement, account change or calls being disabled.",
             "reference": "docs/settings.md#ringtone-preview"
@@ -2469,11 +2598,15 @@
             "reference": "docs/help/topics/calls.md#check-microphone-and-camera"
           },
           {
-            "name": "Direct-call whiteboards require peer consent, converge on independently drawn objects and owner-specific undo, preserve audio playback and export explicitly to the original conversation.",
+            "name": "Concurrent group voice legs share an in-flight owner-scoped ICE lookup. A retired leg cannot reuse the result. After a failed connection the original offerer replaces only that leg. The three-member media case checks resumed samples in both directions and continued playback at the unaffected participant. MESH_TALK_GROUP_CDP supplies one remote browser endpoint per additional participant for three- or four-device acceptance. A member-path run checks both selected UDP ports against real grants. The opt-in loss fixture drops RTP on this path while leaving the site TURN route available. With MESH_TALK_GROUP_TEST_TURN_URL, MESH_TALK_GROUP_TEST_TURN_USER and MESH_TALK_GROUP_TEST_TURN_PASSWORD configured for a test relay, the group controls browser case requires relay candidates, connected DTLS and advancing received audio at both endpoints.",
+            "reference": "docs/help/topics/calls.md#group-voice-meetings"
+          },
+          {
+            "name": "Direct-call whiteboards require peer consent, negotiate a locally configured reliable stream or validated in-band fallback, converge on independently drawn pointer and keyboard objects and owner-specific undo, preserve audio playback, keep text selection outside the artwork, allow saving a retained sketch before answering, and export explicitly to the original conversation.",
             "reference": "docs/help/topics/calls.md#sketch-together-on-a-whiteboard"
           },
           {
-            "name": "Connected video calls can replace their outgoing camera with one explicitly selected window, restore the camera when sharing stops, and release display capture on retirement.",
+            "name": "Connected video calls can replace their outgoing camera with one explicitly selected window on a host with a system picker, restore the camera when sharing stops, and release display capture on retirement. The viewer can expand the existing playback surface, restore it with Escape, and toggle a local preview without changing capture.",
             "reference": "docs/help/topics/calls.md#share-a-window"
           },
           {
@@ -2489,13 +2622,15 @@
             "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
           },
           {
-            "name": "Calls with only explicitly unavailable direct routes explain the limitation before capture; legacy unknown and routed candidates remain attemptable, and session-bound retries resolve current routes. Cross-LAN calls still require live direct authenticated signaling and an independent host-candidate media route; mailboxes provide neither signaling fallback nor TURN.",
+            "name": "Outgoing offers select the currently reachable devices of the intended account after media preparation. During ringing, newly reachable siblings may receive the live offer and unacknowledged offers may retry once. The offer delivery deadline covers a cold directory retry and its return receipt. The first acknowledgment starts a separate ringing deadline. Pickup or termination retires both paths. Calling requires a direct or negotiated live signaling route. Unknown legacy routes remain attemptable. A current call may gather trusted site ICE candidates, and both peers must negotiate a usable media path. Cancellation releases capture and discards credentials returned for a retired call.",
             "reference": "docs/network-design-reference.md#f-calls-live-signaling-and-separate-media"
           }
         ]
       },
       "escalation": [
-        "Run e2e/call-media.spec.ts for two independent group members joining from the controls with advancing inbound audio samples in both directions, real browser voice/video/fallback playback and hangup cleanup. Synthetic capture and substituted signaling do not establish native permissions, speaker audibility or physical cross-LAN acceptance.",
+        "Set MESH_TALK_GROUP_SDK_HOST to the core libtest binary for the two-member group browser scenario to use authenticated two-office signals and real membership queries. For relay-only media, supply MESH_TALK_GROUP_TEST_TURN_URL and MESH_TALK_GROUP_TEST_TURN_SECRET matching the test TURN service. See docs/post-office-federation.md for physical browser pairs, pinned deployed offices, per-site TURN URLs and explicit direct candidate pair verification.",
+        "Run e2e/call-media.spec.ts for two, three and four independent group members joining from the controls with advancing inbound audio samples on every leg, real browser voice/video/fallback playback and hangup cleanup. A participant without a camera must decode the other camera in either dialing direction. Synthetic capture and substituted signaling do not establish native permissions, speaker audibility or physical cross-LAN acceptance.",
+        "From frontend run MESH_TALK_TURN_MEDIA=1 npx playwright test e2e/call-media-turn.spec.ts --workers=1 with Docker. Confirm relay/relay ICE, bidirectional decoded media and the blocked-transit negative. The default fixture substitutes signaling IPC and uses fixture credentials. Set MESH_TALK_TURN_SDK_HOST to the core libtest executable to exercise the two-office Rust signaling and credential issuer together.",
         "Use opt-in call-media-physical.spec.ts with prepared SDK fixtures and exact LAN addresses (MESH_TALK_MEDIA_TOPOLOGY=lan) for two-machine voice/video acceptance, or Tailscale addresses for routed media evidence; check physical microphone, camera, acoustic playback and hangup in each claimed native WebView separately."
       ]
     },
@@ -2552,6 +2687,7 @@
         "frontend/e2e/download-remembered.spec.ts",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/ImageQrResult.tsx",
@@ -2609,7 +2745,7 @@
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Image rows without dimension metadata retain the same responsive frame through decode and virtualized remount; decoded pixels fit their original ratio without upscaling, and user scroll intent prevents stale anchor restoration.",
+            "name": "Image rows use available dimension metadata immediately; legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Input admits deferral before virtualizer movement; one cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration.",
             "reference": "docs/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -2634,6 +2770,7 @@
         "frontend/src/lib/imageClipboard.ts",
         "frontend/src/lib/imageClipboard.test.ts",
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/MediaPreview.test.ts",
@@ -2820,9 +2957,14 @@
       "id": "frontend-file-receive-progress",
       "paths": [
         "frontend/src/features/chat/ReceiveProgress.tsx",
-        "frontend/src/features/chat/ReceiveProgress.test.ts"
+        "frontend/src/features/chat/ReceiveProgress.test.ts",
+        "frontend/e2e/file-receive-controls.spec.ts",
+        "frontend/src/features/chat/MessageBubble.test.ts"
       ],
-      "frontend": ["src/features/chat/ReceiveProgress.test.ts"],
+      "frontend": [
+        "src/features/chat/ReceiveProgress.test.ts",
+        "src/features/chat/MessageBubble.test.ts"
+      ],
       "capability": {
         "summary": "Distinguish waiting for the first file chunk from active chunk reception without changing determinate progress counts.",
         "guide": "docs/help/topics/channels.md#file-delivery",
@@ -3123,7 +3265,7 @@
         "src/lib/localeParity.test.ts"
       ],
       "capability": {
-        "summary": "Optional account TOTP enrollment and login with session-local secrets and explicit publication retry.",
+        "summary": "Guided account TOTP enrollment with authenticator setup, user-selected recovery-code export, confirmation, and explicit publication retry.",
         "guide": "SECURITY.md#optional-account-two-factor-authentication",
         "invariants": [
           {
@@ -3139,11 +3281,24 @@
   ],
   "prScenarios": [
     {
+      "id": "frontend-chat-layout-acceptance",
+      "paths": [
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/useConversationViewport.ts",
+        "frontend/e2e/chat-layout.spec.ts"
+      ],
+      "browser": ["e2e/chat-layout.spec.ts"]
+    },
+    {
       "id": "frontend-windows-country-flags-acceptance",
       "paths": [
         "frontend/src/lib/platform.ts",
         "frontend/src/lib/platform.test.ts",
         "frontend/tailwind.config.js",
+        "scripts/flags/",
         "frontend/src/assets/fonts/",
         "frontend/e2e/country-flags.spec.ts",
         "frontend/src/index.css"
@@ -3182,6 +3337,7 @@
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/components/ui/dialog.test.ts",
         "frontend/e2e/helpers/sidebar-actions.ts",
+        "frontend/e2e/ui-audit-dialogs.spec.ts",
         "frontend/e2e/minimum-window.spec.ts"
       ],
       "browser": [
@@ -3242,7 +3398,11 @@
         "crates/mesh-talk-core/src/node/search.rs",
         "crates/mesh-talk-core/src/node/queries.rs"
       ],
-      "browser": ["e2e/chat.spec.ts", "e2e/hidden-contacts.spec.ts", "e2e/break-ui.spec.ts"]
+      "browser": [
+        "e2e/chat.spec.ts",
+        "e2e/hidden-contacts.spec.ts",
+        "e2e/break-ui.spec.ts"
+      ]
     },
     {
       "id": "frontend-delivery-details-acceptance",
@@ -3282,7 +3442,6 @@
     {
       "id": "frontend-visual",
       "paths": [
-        "frontend/e2e/ui-visual-regression.spec.ts-snapshots/",
         "frontend/src/App.tsx",
         "frontend/src/index.css",
         "frontend/src/components/",
@@ -3373,7 +3532,7 @@
     },
     {
       "id": "frontend-stickers-acceptance",
-      "paths": ["frontend/e2e/stickers.spec.ts"],
+      "paths": ["frontend/src/features/chat/StickerPicker.tsx", "frontend/e2e/stickers.spec.ts"],
       "browser": ["e2e/stickers.spec.ts"]
     },
     {
@@ -3409,7 +3568,8 @@
     },
     {
       "id": "frontend-composer-acceptance",
-      "paths": ["frontend/e2e/ui-audit-composer.spec.ts"],
+      "paths": [
+        "frontend/e2e/ui-audit-composer.spec.ts-snapshots/composer-stickers-dark-760x620.png","frontend/e2e/ui-audit-composer.spec.ts"],
       "browser": ["e2e/ui-audit-composer.spec.ts"]
     },
     {
@@ -3560,8 +3720,6 @@
         "frontend/src/lib/api/notifications.ts",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.test.ts",
-        "frontend/src/features/chat/NotificationPermissionNotice.tsx",
-        "frontend/src/features/chat/useNotificationPermissionReminder.ts",
         "frontend/e2e/notification-permission.spec.ts"
       ],
       "browser": [
@@ -3695,6 +3853,7 @@
       "id": "public-site-experience",
       "paths": [
         "site/index.html",
+        "site/architecture/",
         "site/landing.css",
         "site/site.js",
         "site/theme.css",
@@ -3725,6 +3884,8 @@
         "frontend/e2e/site-network-flow.spec.ts",
         "frontend/e2e/site-faq-motion.spec.ts",
         "tools/help/build-site.mjs",
+        "tools/help/publish-diagrams.mjs",
+        "tools/help/prepare-diagram.mjs",
         "tools/help/discovery.mjs",
         "tools/help/discovery.test.mjs",
         "frontend/e2e/site-discovery.spec.ts",
@@ -3786,6 +3947,24 @@
     {
       "id": "frontend-call-media-acceptance",
       "paths": [
+        "frontend/src/store/groupVoice.lifecycle.test.ts",
+        "frontend/src/store/groupVoice.test.ts",
+        "frontend/src/store/groupVoice.ts",
+        "frontend/src/store/groupVoiceDistribution.test.ts",
+        "frontend/src/store/groupVoiceDistribution.ts",
+        "frontend/src/store/groupVoiceFanout.ts",
+        "frontend/src/store/groupVoiceMediaRoute.ts",
+        "frontend/src/store/groupVoicePacket.ts",
+        "frontend/src/store/groupVoiceQuality.ts",
+        "frontend/src/store/groupVoiceTrackPacket.ts",
+        "frontend/src/store/groupAudioCodec.test.ts",
+        "frontend/src/store/groupAudioCodec.ts",
+        "frontend/src/store/groupAudioCodecSamples.ts",
+        "frontend/src/store/groupAudioCodecWorklet.js",
+        "frontend/e2e/group-voice-fanout.spec.ts",
+        "frontend/e2e/helpers/group-fanout-network.ts",
+        "frontend/e2e/helpers/group-fanout-renderer.ts",
+        "frontend/e2e/helpers/group-fanout-room.html",
         "frontend/src/store/calls.ts",
         "frontend/src/store/calls.test.ts",
         "frontend/src/features/chat/CallWhiteboard.tsx",
@@ -3803,13 +3982,14 @@
         "frontend/e2e/call-media-physical.spec.ts",
         "docs/help/topics/calls.md"
       ],
-      "browser": ["e2e/call-media.spec.ts", "e2e/call-readiness.spec.ts"]
+      "browser": ["e2e/group-voice-fanout.spec.ts", "e2e/call-media.spec.ts", "e2e/call-readiness.spec.ts"]
     },
     {
       "id": "frontend-inline-media-acceptance",
       "paths": [
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/MessageBubble.tsx",
@@ -3823,6 +4003,7 @@
         "frontend/src/features/chat/ReceiveProgress.tsx",
         "frontend/src/features/chat/ReceiveProgress.test.ts",
         "frontend/e2e/image-receiving.spec.ts",
+        "frontend/e2e/file-receive-controls.spec.ts",
         "frontend/e2e/video-player-layout.spec.ts",
         "frontend/e2e/fixtures/video-metadata.json",
         "frontend/e2e/media-message-presentation.spec.ts",
@@ -3852,6 +4033,7 @@
       "id": "frontend-image-live-text-acceptance",
       "paths": [
         "frontend/src/features/chat/MediaPreview.tsx",
+        "frontend/src/features/chat/inlineMediaScrolling.ts",
         "frontend/src/features/chat/useImageViewport.ts",
         "frontend/src/features/chat/useMediaPreviewSource.ts",
         "frontend/src/features/chat/MediaPreview.test.ts",

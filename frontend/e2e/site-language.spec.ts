@@ -15,7 +15,7 @@ const locales = [
 type Locale = (typeof locales)[number];
 const storageKey = "mesh-talk-site-language";
 const subtitle =
-  "Mesh-Talk is an open-source, decentralized LAN messenger. Chat and share files directly on macOS, Windows and Linux, even without internet access.";
+  "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Send end-to-end encrypted direct messages, group chats and files on a reachable LAN without internet or a central server. Connect across subnets and offices through existing routes.";
 let hosted: Awaited<ReturnType<typeof servePublicSite>>;
 
 async function dictionary(locale: Locale): Promise<Record<string, string>> {
@@ -39,19 +39,19 @@ async function expectLanguage(page: Page, locale: Locale) {
   await expect(page.locator("html")).toHaveAttribute("lang", locale);
   await expect(page.locator("#site-language")).toHaveValue(locale);
   await expect(page.locator(".hero h1")).toContainText(
-    strings["Your conversations."],
+    strings["Serverless LAN chat"],
   );
   await expect(page.locator(".hero h1 span")).toHaveText(
-    strings["On your terms."],
+    strings["Decentralized. Encrypted."],
   );
   await expect(page.locator(".hero__sub")).toHaveText(strings[subtitle]);
   await expect(page.locator("#marketplace h2")).toContainText(
-    strings["Your space."],
+    strings["Themes, avatars"],
   );
   await expect(page.locator("footer")).toContainText("© 2026 OctopusGarage");
   if (locale !== "en") {
     await expect(page.locator(".hero h1")).not.toContainText(
-      "Your conversations.",
+      "Serverless LAN chat",
     );
     await expect(page.locator(".hero__sub")).not.toHaveText(subtitle);
   }
@@ -301,7 +301,9 @@ test("an incomplete dictionary cannot leave a partially translated page", async 
   await page.goto(`${hosted.url}?lang=ja`);
   await expectLanguage(page, "ja");
   await page.route("**/locales/es.json", (route) =>
-    route.fulfill({ json: { "Your conversations.": "Partial translation" } }),
+    route.fulfill({
+      json: { "Serverless LAN chat": "Partial translation" },
+    }),
   );
   await page.locator("#site-language").selectOption("es");
   const japanese = await dictionary("ja");

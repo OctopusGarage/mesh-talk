@@ -118,11 +118,63 @@ export async function readPages(get, endpoint, key) {
   return rows;
 }
 
+function githubGet(endpoint) {
+  return JSON.parse(execFileSync("gh", ["api", "--method", "GET", endpoint], {
+    encoding: "utf8", maxBuffer: 64 * 1024 * 1024,
+  }));
+}
+
+// Walk first parents so commits introduced by a multi-parent merge aren't
+// counted as separate main pushes. Missing push evidence stays unknown.
+export async function mainPushHistory(repo, head, count, get = githubGet) {
+  assert.match(repo, /^[\w.-]+\/[\w.-]+$/u);
+  assert.match(head, /^[a-f0-9]{40}$/u);
+  assert.ok(Number.isInteger(count) && count > 0 && count <= 100);
+  const base = `repos/${repo}`;
+  const rows = [];
+  let sha = head;
+  while (sha && rows.length < count) {
+    const runs = await readPages(get, `${base}/actions/runs?branch=main&event=push&head_sha=${sha}`, "workflow_runs");
+    const attempts = [];
+    for (const run of runs) {
+      assert.ok(run.head_sha === sha && run.event === "push" && run.head_branch === "main");
+      assert.ok(Number.isSafeInteger(run.run_attempt) && run.run_attempt > 0);
+      const first = run.run_attempt === 1 ? run : await get(`${base}/actions/runs/${run.id}/attempts/1`);
+      assert.ok(first.id === run.id && first.head_sha === sha && first.run_attempt === 1);
+      attempts.push({ first, run });
+    }
+    const failures = attempts.filter(({ first }) => first.status === "completed" && first.conclusion !== "success")
+      .sort((a, b) => Date.parse(a.first.updated_at) - Date.parse(b.first.updated_at));
+    const firstFailure = failures[0];
+    let retryDelaySeconds = null;
+    if (firstFailure?.run.run_attempt >= 2) {
+      const { first, run } = firstFailure;
+      const retry = run.run_attempt === 2 ? run : await get(`${base}/actions/runs/${run.id}/attempts/2`);
+      assert.ok(retry.id === run.id && retry.head_sha === sha && retry.run_attempt === 2);
+      retryDelaySeconds = seconds(first.updated_at, retry.run_started_at);
+    }
+    const firstComplete = runs.length > 0 && attempts.every(({ first }) => first.status === "completed");
+    const green = runs.length > 0 && runs.every(run => run.status === "completed" && run.conclusion === "success");
+    const start = runs.map(run => run.created_at).sort()[0];
+    const end = runs.map(run => run.updated_at).sort().at(-1);
+    rows.push({ sha, workflows: runs.length, firstPass: failures.length ? false : firstComplete ? true : null,
+      firstFailedWorkflow: firstFailure?.run.name ?? null, retryDelaySeconds,
+      finalStatus: green ? "success" : runs.length && runs.every(run => run.status === "completed") ? "unsuccessful" : "unknown",
+      timeToGreenSeconds: green ? seconds(start, end) : null });
+    if (rows.length < count) {
+      const commit = await get(`${base}/git/commits/${sha}`);
+      assert.equal(commit.sha, sha);
+      sha = commit.parents[0]?.sha;
+    }
+  }
+  return rows;
+}
+
 export async function collectReport(repo, sha, { get, history = 0 } = {}) {
   assert.match(repo, /^[\w.-]+\/[\w.-]+$/u);
   assert.match(sha, /^[a-f0-9]{40}$/u);
   assert.ok(Number.isInteger(history) && history >= 0 && history <= 100, "history must be 0..100");
-  get ??= endpoint => JSON.parse(execFileSync("gh", ["api", "--method", "GET", endpoint], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }));
+  get ??= githubGet;
   const base = `repos/${repo}`;
   const runs = unique(await readPages(get, `${base}/actions/runs?head_sha=${sha}`, "workflow_runs"));
   for (const run of runs) {
@@ -155,6 +207,10 @@ export function formatReport(report) {
 
 async function main(args) {
   const [repo, sha, ...flags] = args;
+  if (flags[0] === "--main-push-history" && flags.length === 2) {
+    console.log(JSON.stringify(await mainPushHistory(repo, sha, Number(flags[1])), null, 2));
+    return;
+  }
   let history = 0, json = false;
   while (flags.length) {
     const flag = flags.shift();

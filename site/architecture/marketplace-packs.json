@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How customization packs are installed and used",
+    "locale": "en",
+    "output": "site/architecture/marketplace-packs.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "label": "Desktop pack manager",
+      "sublabel": "Reviews and installs",
+      "type": "frontend",
+      "sources": [
+        {
+          "path": "docs/CUSTOMIZATION_PACKS.md",
+          "line": 355,
+          "end_line": 372,
+          "label": "Subscription and selection"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "label": "Pack source",
+      "sublabel": "HTTPS catalog or local ZIP",
+      "type": "external",
+      "sources": [
+        {
+          "path": "docs/CUSTOMIZATION_PACKS.md",
+          "line": 150,
+          "end_line": 154,
+          "label": "Archive format and validation"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "label": "Local library",
+      "sublabel": "Available offline",
+      "type": "database",
+      "sources": [
+        {
+          "path": "docs/help/topics/customization-packs.md",
+          "line": 1,
+          "end_line": 16,
+          "label": "Installed themes, avatars and stickers"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 255,
+      "label": "Obtain a pack"
+    },
+    {
+      "from": 284,
+      "to": 379,
+      "label": "Validate and install"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "p0",
+      "to": "p1",
+      "label": "Select catalog item or local ZIP",
+      "variant": "default",
+      "y": 183
+    },
+    {
+      "id": "step-2",
+      "from": "p1",
+      "to": "p0",
+      "label": "Provide the chosen archive",
+      "variant": "return",
+      "y": 228
+    },
+    {
+      "id": "step-3",
+      "from": "p0",
+      "to": "p2",
+      "label": "Install the validated pack",
+      "variant": "security",
+      "y": 307
+    },
+    {
+      "id": "step-4",
+      "from": "p2",
+      "to": "p0",
+      "label": "Load installed assets offline",
+      "variant": "emphasis",
+      "y": 352
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Marketplace integrity",
+      "items": [
+        "Downloads must match the selected catalog entry and its SHA-256. Both downloaded and local archives pass format and image validation."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Sticker delivery",
+      "items": [
+        "New sends snapshot the chosen artwork and deliver it as encrypted media. Receiving a sticker does not install its pack."
+      ]
+    }
+  ]
+}

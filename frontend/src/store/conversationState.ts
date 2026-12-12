@@ -89,6 +89,7 @@ export const convKey = (c: Conversation) => `${c.kind}:${c.id}`;
 export function fromHistoryItem(h: HistoryItem): ChatMessage {
   return {
     id: h.id,
+    ...(h.call && { call: h.call }),
     ...(h.file_message_aliases?.length
       ? { fileMessageAliases: h.file_message_aliases }
       : {}),
@@ -110,6 +111,7 @@ export function fromHistoryItem(h: HistoryItem): ChatMessage {
           mime: h.file.mime,
           imageDimensions: h.file.image_dimensions,
           fileConv: h.file.file_conv,
+          transferMode: h.file.transfer_mode,
           media: h.file.media,
         }
       : null,
@@ -190,7 +192,17 @@ export function completeSendIntentState(
             ? undefined
             : (existing?.deliveryObservation ?? next.deliveryObservation),
         ...(next.file && existing?.file && !existing.metadataPending
-          ? { file: existing.file, metadataPending: false }
+          ? {
+              file: {
+                ...existing.file,
+                ...(existing.file.fileConv === next.file.fileConv &&
+                !existing.file.imageDimensions &&
+                next.file.imageDimensions
+                  ? { imageDimensions: next.file.imageDimensions }
+                  : {}),
+              },
+              metadataPending: false,
+            }
           : {}),
       }
     : null;
@@ -243,6 +255,17 @@ export function reconcileMessages(
       const old = m.id ? known.find((p) => p.id === m.id) : undefined;
       return {
         ...m,
+        ...(m.fromMe &&
+        !m.protection &&
+        !m.recalled &&
+        m.file &&
+        old?.file &&
+        m.file.fileConv &&
+        m.file.fileConv === old.file.fileConv &&
+        !m.file.imageDimensions &&
+        old.file.imageDimensions
+          ? { file: { ...m.file, imageDimensions: old.file.imageDimensions } }
+          : {}),
         // Preserve local arrival timing; history owns reception provenance.
         receivedAt: old?.receivedAt ?? m.receivedAt,
         arrivalKind: old?.arrivalKind ?? m.arrivalKind,

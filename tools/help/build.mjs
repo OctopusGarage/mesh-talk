@@ -200,7 +200,14 @@ export async function buildHelp({
           { id: t.id, projectHref, pageBase, summary: t.summary },
         ),
       );
-      await writeFile(join(dir, t.id + ".md"), t.body);
+      const canonical = new URL(t.id + ".html", pageBase);
+      const titleEnd = t.body.indexOf("\n");
+      await writeFile(
+        join(dir, t.id + ".md"),
+        t.body.slice(0, titleEnd) +
+          `\n\n${documentationScope(data.version)}\n\n[Canonical HTML article](${canonical}) · [Latest Stable release](https://github.com/OctopusGarage/mesh-talk/releases/latest)\n\n` +
+          t.body.slice(titleEnd + 1).trimStart(),
+      );
     }
     await writeFile(join(dir, "index.md"), markdownIndex(data, pageBase));
     await writeFile(join(dir, "llms-full.txt"), fullManual(data, pageBase));

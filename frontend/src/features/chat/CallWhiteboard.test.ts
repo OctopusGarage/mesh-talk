@@ -127,6 +127,49 @@ it("cancels the captured pointer and ignores a second pointer", async () => {
   expect(preview).toHaveBeenLastCalledWith(null);
 });
 
+it("cancels an unfinished keyboard stroke and commits a positioned arrow", async () => {
+  const canvas = surface();
+  const key = async (key: string, init: KeyboardEventInit = {}) => {
+    await act(async () => {
+      canvas.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        }),
+      );
+    });
+  };
+  await act(async () => canvas.focus());
+  await key("Escape");
+  await key("Enter", { ctrlKey: true });
+  await key("Enter", { repeat: true });
+  expect(preview).not.toHaveBeenCalled();
+  await key("Enter");
+  await key("ArrowDown");
+  await key("Escape");
+  expect(commit).not.toHaveBeenCalled();
+  expect(preview).toHaveBeenLastCalledWith(null);
+  await key("Enter");
+  await act(async () => canvas.blur());
+  expect(preview).toHaveBeenLastCalledWith(null);
+  expect(commit).not.toHaveBeenCalled();
+  await click("whiteboard.arrow");
+  await key(" ");
+  await key("ArrowRight", { shiftKey: true });
+  await key("Enter");
+  expect(commit).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      kind: "arrow",
+      points: [
+        { x: 800, y: 466 },
+        { x: 864, y: 466 },
+      ],
+    }),
+  );
+});
+
 it("places arrows and text using the selected tool", async () => {
   await click("whiteboard.arrow");
   const canvas = surface();
@@ -154,12 +197,33 @@ it("places arrows and text using the selected tool", async () => {
     )!.set!.call(input, "Design");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await act(async () => pointer(canvas, "pointerdown", 80, 90));
+  await act(async () => {
+    input.focus();
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        isComposing: true,
+        bubbles: true,
+      }),
+    );
+  });
+  expect(document.activeElement).toBe(input);
+  await act(async () =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    ),
+  );
+  expect(document.activeElement).toBe(canvas);
+  await act(async () =>
+    canvas.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    ),
+  );
   expect(commit).toHaveBeenLastCalledWith(
     expect.objectContaining({
       kind: "text",
       text: "Design",
-      points: [{ x: 80, y: 140 }],
+      points: [{ x: 800, y: 450 }],
     }),
   );
   expect(input.value).toBe("");
@@ -167,7 +231,7 @@ it("places arrows and text using the selected tool", async () => {
 
 it("previews committed artwork, saves locally, and sends once on explicit confirmation", async () => {
   await act(async () => useCallWhiteboard.setState({ phase: "ended" }));
-  await click("whiteboard.preview");
+  await click("whiteboard.export");
   expect(host.querySelector("img")?.src).toBe("blob:snapshot");
   expect(sendWhiteboardSnapshot).not.toHaveBeenCalled();
   await click("whiteboard.save");
@@ -183,6 +247,24 @@ it("previews committed artwork, saves locally, and sends once on explicit confir
   expect(revoke).toHaveBeenCalledWith("blob:snapshot");
 });
 
+it.each(["save", "send"] as const)(
+  "keeps the preview available when %s fails",
+  async (action) => {
+    await click("whiteboard.export");
+    const operation =
+      action === "save" ? saveWhiteboardSnapshot : sendWhiteboardSnapshot;
+    vi.mocked(operation).mockRejectedValueOnce(new Error("refused"));
+    await click(`whiteboard.${action}`);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      `whiteboard.${action}Error`,
+    );
+    expect(host.querySelector("img")?.src).toBe("blob:snapshot");
+    await click(`whiteboard.${action}`);
+    expect(operation).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  },
+);
+
 it("suppresses a late preview after the board is replaced", async () => {
   let finish!: (value: Blob) => void;
   vi.mocked(renderWhiteboardSnapshot).mockImplementationOnce(
@@ -191,7 +273,7 @@ it("suppresses a late preview after the board is replaced", async () => {
         finish = resolve;
       }),
   );
-  await click("whiteboard.preview");
+  await click("whiteboard.export");
   await act(async () => {
     useCallWhiteboard.setState({ boardId: "replacement" });
     finish(png);
@@ -204,14 +286,55 @@ it("blocks a stale account and allows retry after an export failure", async () =
   vi.mocked(renderWhiteboardSnapshot).mockRejectedValueOnce(
     new Error("decode"),
   );
-  await click("whiteboard.preview");
+  await click("whiteboard.export");
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-    "whiteboard.exportError",
+    "whiteboard.previewError",
   );
-  await click("whiteboard.preview");
+  await click("whiteboard.export");
   ownership.current = false;
   await click("whiteboard.send");
   expect(sendWhiteboardSnapshot).not.toHaveBeenCalled();
+});
+
+it("locates attributed marks on a disconnected retained sketch without editing it", async () => {
+  await act(async () =>
+    useCallWhiteboard.setState({
+      phase: "ended",
+      connectionLost: true,
+      objects: [
+        {
+          id: "callee-1",
+          order: 1,
+          author: "callee",
+          kind: "text",
+          color: "#112233",
+          width: 5,
+          points: [{ x: 24, y: 32 }],
+          text: "Retained",
+        },
+      ],
+    }),
+  );
+  expect(host.textContent).toContain("whiteboard.lost");
+  expect(host.querySelector('[data-testid="whiteboard-undo"]')).toBeNull();
+  await click("whiteboard.marks (1)");
+  const mark = host.querySelector<HTMLButtonElement>("ol button")!;
+  expect(mark.textContent).toContain("Retained");
+  const text = host.querySelector('[data-mark-id="callee-1"] text')!;
+  Object.defineProperty(text, "getBBox", {
+    value: () => ({ x: 24, y: 32, width: 110, height: 36 }),
+  });
+  await act(async () => mark.click());
+  expect(mark.getAttribute("aria-pressed")).toBe("true");
+  const outline = host.querySelector("svg[aria-hidden] rect")!;
+  expect(outline.getAttribute("x")).toBe("18");
+  expect(outline.getAttribute("width")).toBe("122");
+  expect(
+    host.querySelector('[data-testid="whiteboard-canvas"] [stroke-dasharray]'),
+  ).toBeNull();
+  await act(async () => mark.click());
+  expect(mark.getAttribute("aria-pressed")).toBe("false");
+  expect(host.querySelector("rect[stroke-dasharray]")).toBeNull();
 });
 
 it("holds a read-only finalizing board until the last operations arrive", async () => {
@@ -252,7 +375,7 @@ it("keeps an ended snapshot available after a canceled save or unsuccessful send
   await act(async () => useCallWhiteboard.setState({ phase: "ended" }));
   vi.mocked(saveWhiteboardSnapshot).mockResolvedValueOnce(null);
   vi.mocked(sendWhiteboardSnapshot).mockResolvedValueOnce(false);
-  await click("whiteboard.preview");
+  await click("whiteboard.export");
   await click("whiteboard.save");
   await click("whiteboard.send");
   expect(host.querySelector('[role="status"]')).toBeNull();
@@ -269,7 +392,7 @@ it("discards pending export errors when the board closes", async () => {
         fail = reject;
       }),
   );
-  await click("whiteboard.preview");
+  await click("whiteboard.export");
   await act(async () => root.render(null));
   await act(async () => fail(new Error("closed")));
   expect(host.textContent).toBe("");
@@ -298,6 +421,11 @@ it("renders committed and remote marks separately and only undoes local marks", 
   expect(
     canvas.querySelector("svg[aria-hidden] path")?.getAttribute("d"),
   ).toContain("M 10 10 L 70 50");
+  await click("whiteboard.marks (1)");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("ol button")!.click(),
+  );
+  expect(host.querySelector("svg[aria-hidden] g circle")).toBeTruthy();
   await click("whiteboard.undo");
   expect(undo).not.toHaveBeenCalled();
   await act(async () =>
@@ -402,3 +530,58 @@ it("rejects unsized surfaces and leaves a failed text label available for retry"
   expect(input.value).toBe("");
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
+
+it.each([
+  {
+    name: "wide hidden",
+    measured: new DOMRect(),
+    width: "1584",
+    x: "8",
+    y: "852",
+  },
+  {
+    name: "visible",
+    measured: new DOMRect(1600, 900, 110, 36),
+    width: null,
+    x: "1482",
+    y: "856",
+  },
+])(
+  "fits a $name retained label inside the exported picture",
+  async ({ measured, width, x, y }) => {
+    const measure = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue({
+        measureText: () => ({ width: 2200 }),
+      } as unknown as CanvasRenderingContext2D);
+    Object.defineProperty(SVGElement.prototype, "getBBox", {
+      configurable: true,
+      value: () => measured,
+    });
+    try {
+      await act(async () =>
+        useCallWhiteboard.setState({
+          objects: [
+            {
+              id: "edge",
+              order: 1,
+              author: "callee",
+              kind: "text",
+              color: "#112233",
+              width: 5,
+              points: [{ x: 1600, y: 900 }],
+              text: "A".repeat(128),
+            },
+          ],
+        }),
+      );
+      const label = host.querySelector('[data-mark-id="edge"] text')!;
+      expect(label.getAttribute("textLength")).toBe(width);
+      expect(label.getAttribute("x")).toBe(x);
+      expect(label.getAttribute("y")).toBe(y);
+    } finally {
+      Reflect.deleteProperty(SVGElement.prototype, "getBBox");
+      measure.mockRestore();
+    }
+  },
+);

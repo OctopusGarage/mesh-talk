@@ -32,7 +32,120 @@ env:
 
 jobs:
   scope:
-    uses: ./.github/workflows/ci-scope.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      profile: ${{ steps.scope.outputs.profile }}
+      macos_source: ${{ steps.evidence.outcome == 'success' && steps.evidence.outputs.source || '' }}
+      macos_required: ${{ steps.macos_scope.outputs.required || 'true' }}
+      macos_remaining_required: ${{ steps.macos_scope.outputs.remaining_required || 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: auto
+      - id: macos_scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=true
+          remaining_required=true
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            base="$(jq -r '.pull_request.base.sha // empty' "$GITHUB_EVENT_PATH")"
+            if [[ -z "$base" ]]; then
+              echo "Missing pull_request.base.sha in event payload" >&2
+              exit 1
+            fi
+            required=false
+            remaining_required=false
+            while IFS= read -r file; do
+              [[ -z "$file" ]] && continue
+              if [[ "$file" =~ ^(src-tauri/|crates/|Cargo.toml$|Cargo.lock$|\.cargo/|scripts/ci/|\.github/workflows/ci\.yml$|\.github/workflows/windows-workspace\.yml$|\.github/workflows/e2e-ui\.yml$) ]]; then
+                required=true
+              fi
+              if [[ "$file" =~ ^(scripts/ci/windows-coverage\.mjs|scripts/ci/macos-remaining-cli\.test\.mjs|scripts/diagnostics/windows-coverage\.test\.mjs|scripts/diagnostics/ci-latency\.test\.mjs|scripts/diagnostics/(main-first-failure|pr-first-failure|verified-main-results)\.test\.mjs|\.github/workflows/ci\.yml$|Cargo.toml$|Cargo.lock$|\.cargo/) ]]; then
+                remaining_required=true
+              fi
+            done < <(git diff --name-only --no-renames "$base" "$GITHUB_SHA")
+          fi
+          echo "required=$required" >> "$GITHUB_OUTPUT"
+          echo "remaining_required=$remaining_required" >> "$GITHUB_OUTPUT"
+      - id: macos_inputs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && steps.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
+        continue-on-error: true
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: node scripts/ci/macos-reuse-inputs.mjs
+      - id: evidence
+        if: steps.macos_inputs.outcome == 'success' && steps.macos_inputs.outputs.eligible == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
+        run: node scripts/ci/verified-main-results.mjs ci
+
+  verified-workspace:
+    needs: [scope]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.forced && !github.event.created && needs.scope.outputs.full == 'true' && vars.MAIN_CI_REUSE != 'off'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      linux_source: ${{ steps.linux_coverage.outcome == 'success' && steps.rust_evidence.outputs.linux || '' }}
+      windows_source: ${{ steps.windows_coverage.outcome == 'success' && steps.rust_evidence.outputs.windows || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: rust_evidence
+        continue-on-error: true
+        timeout-minutes: 4
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          REUSE_MODE: ${{ vars.MAIN_CI_REUSE }}
+        run: node scripts/ci/verified-rust-coverage.mjs
+      - name: Publish verified Linux coverage on the main commit
+        id: linux_coverage
+        timeout-minutes: 3
+        if: steps.rust_evidence.outcome == 'success' && steps.rust_evidence.outputs.linux != ''
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          disable_search: true
+          files: ${{ runner.temp }}/verified-linux-coverage/linux-0.lcov,${{ runner.temp }}/verified-linux-coverage/linux-1.lcov,${{ runner.temp }}/verified-linux-coverage/linux-2.lcov
+          name: verified-linux-workspace-${{ github.run_attempt }}
+          fail_ci_if_error: true
+      - name: Publish verified Windows coverage on the main commit
+        id: windows_coverage
+        timeout-minutes: 3
+        if: steps.rust_evidence.outcome == 'success' && steps.rust_evidence.outputs.windows != ''
+        continue-on-error: true
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
+        with:
+          version: v11.3.2
+          token: ${{ secrets.CODECOV_TOKEN }}
+          disable_search: true
+          files: ${{ runner.temp }}/verified-windows-coverage/windows-1.lcov,${{ runner.temp }}/verified-windows-coverage/windows-2.lcov,${{ runner.temp }}/verified-windows-coverage/windows-3.lcov,${{ runner.temp }}/verified-windows-coverage/windows-4.lcov,${{ runner.temp }}/verified-windows-coverage/windows-5.lcov,${{ runner.temp }}/verified-windows-coverage/windows-6.lcov,${{ runner.temp }}/verified-windows-coverage/windows-7.lcov,${{ runner.temp }}/verified-windows-coverage/windows-8.lcov
+          name: verified-windows-workspace-${{ github.run_attempt }}
+          fail_ci_if_error: true
+
 
   dependencies:
     needs: [scope]
@@ -44,7 +157,7 @@ jobs:
   checks:
     name: Linux native archive producer
     if: ${{ !cancelled() }}
-    needs: [scope]
+    needs: [scope, verified-workspace]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -57,6 +170,9 @@ jobs:
       manifestSha256: ${{ steps.archive.outputs.manifestSha256 }}
       archiveSha256: ${{ steps.archive.outputs.archiveSha256 }}
       rustVersion: ${{ steps.archive.outputs.rustVersion }}
+      producerAttempt: ${{ steps.stage_validation_tools.outputs.producer_attempt }}
+      binariesId: ${{ steps.linux_binaries.outputs.artifact-id }}
+      metadataId: ${{ steps.linux_metadata.outputs.artifact-id }}
       toolsArtifactId: ${{ steps.validation_tools.outputs.artifact-id }}
       toolsManifestSha: ${{ steps.stage_validation_tools.outputs.manifest_sha }}
     steps:
@@ -76,7 +192,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Verify Foundation registry pins and lock sources
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: python3 scripts/ci/foundation-consumer.py
 
       - name: Prepare hosted Linux build storage
@@ -102,7 +218,7 @@ jobs:
 
       # Tauri v2 system libraries (Linux only).
       - name: Install Tauri system dependencies (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: |
           sudo apt-get update -o Acquire::Retries=3 --error-on=any
           sudo apt-get install -y -o Acquire::Retries=3 \
@@ -119,11 +235,19 @@ jobs:
             patchelf \
             gdb
 
+      - name: Install debugger for current Linux measurements
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}
+        run: |
+          if ! command -v gdb; then
+            sudo apt-get update -o Acquire::Retries=3 --error-on=any
+            sudo apt-get install -y -o Acquire::Retries=3 gdb
+          fi
+
       - name: Install Rust toolchain
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt, llvm-tools-preview
+          components: llvm-tools-preview
 
       - name: Cache Rust build
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -135,20 +259,20 @@ jobs:
           cache-on-failure: true
 
       - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: |
-          npm ci --prefix frontend
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
 
       - name: Install cargo-llvm-cov and cargo-nextest
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: taiki-e/install-action@v2.90.3
         with:
           tool: cargo-llvm-cov@0.9.1,cargo-nextest@0.9.150
           fallback: none
 
       - name: Verify coverage accumulation with the actual tool
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         # These fixtures launch real Cargo/rustc processes and share this job's
         # package cache. Give each compiler contract exclusive execution.
         run: node --test --test-concurrency=1 scripts/ci/backend-coverage.test.mjs scripts/ci/native-host-coverage.test.mjs scripts/ci/rust-profile.test.mjs scripts/ci/linux-crash-diagnostics.test.mjs scripts/ci/linux-workspace-cli.test.mjs
@@ -164,25 +288,13 @@ jobs:
 
       # Tauri reads frontendDist, so build the frontend before any Cargo step.
       - name: Build frontend
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         working-directory: frontend
         run: npm run build
 
-      - name: Check built JavaScript for macOS 12 WKWebView
+      - name: Build headless node for current Linux measurements
         if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: frontend
-        run: npm run check:build-syntax
-
-      # Keep native lint, production builds and complete tests on every OS.
-      - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Build workspace
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: src-tauri
-        run: cargo build --workspace --locked
+        run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node
 
       - name: Look up idle baseline from the comparison commit
         if: ${{ steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
@@ -231,19 +343,16 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Workspace doctests (Linux)
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        run: cargo test --workspace --doc --locked
-
       - name: Produce sealed Linux workspace archive
         id: archive
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         run: bash scripts/ci/linux-workspace.sh produce "$RUNNER_TEMP/linux-workspace-archive" --github-output
       - name: Stage pinned Linux validation tools
         id: stage_validation_tools
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         shell: bash
         run: |
+          printf 'producer_attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/linux-validation-tools"
           cp "$(command -v cargo-nextest)" "$(command -v cargo-llvm-cov)" "$RUNNER_TEMP/linux-validation-tools/"
           cd "$RUNNER_TEMP/linux-validation-tools"
@@ -253,7 +362,7 @@ jobs:
           printf 'manifest_sha=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
       - name: Preserve pinned Linux validation tools
         id: validation_tools
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: linux-validation-tools-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -261,7 +370,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Preserve Linux binary archive
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        id: linux_binaries
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: linux-workspace-binaries-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -270,7 +380,8 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Preserve Linux archive metadata
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        id: linux_metadata
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: linux-workspace-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -299,8 +410,8 @@ jobs:
 
   linux-default-tests:
     name: Linux default tests (${{ matrix.shard }}/2)
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.checks.result == 'success' }}
-    needs: [scope, checks]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && needs.checks.result == 'success' }}
+    needs: [scope, verified-workspace, checks]
     strategy:
       fail-fast: false
       matrix:
@@ -310,6 +421,9 @@ jobs:
       kind: default
       shard: ${{ matrix.shard }}
       rust_version: ${{ needs.checks.outputs.rustVersion }}
+      producer_attempt: ${{ needs.checks.outputs.producerAttempt }}
+      binaries_id: ${{ needs.checks.outputs.binariesId }}
+      metadata_id: ${{ needs.checks.outputs.metadataId }}
       tools_artifact_id: ${{ needs.checks.outputs.toolsArtifactId }}
       tools_manifest_sha: ${{ needs.checks.outputs.toolsManifestSha }}
       manifest_sha: ${{ needs.checks.outputs.manifestSha256 }}
@@ -320,13 +434,16 @@ jobs:
 
   linux-ignored-tests:
     name: Linux ignored acceptance
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.checks.result == 'success' }}
-    needs: [scope, checks]
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && needs.checks.result == 'success' }}
+    needs: [scope, verified-workspace, checks]
     uses: ./.github/workflows/linux-workspace-consumer.yml
     with:
       kind: ignored
       shard: 0
       rust_version: ${{ needs.checks.outputs.rustVersion }}
+      producer_attempt: ${{ needs.checks.outputs.producerAttempt }}
+      binaries_id: ${{ needs.checks.outputs.binariesId }}
+      metadata_id: ${{ needs.checks.outputs.metadataId }}
       tools_artifact_id: ${{ needs.checks.outputs.toolsArtifactId }}
       tools_manifest_sha: ${{ needs.checks.outputs.toolsManifestSha }}
       manifest_sha: ${{ needs.checks.outputs.manifestSha256 }}
@@ -335,10 +452,92 @@ jobs:
       upstream_result: ${{ needs.scope.result }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
 
+  linux-static-quality:
+    name: Linux static quality checks
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+    needs: [scope, verified-workspace]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: ${{ needs.scope.outputs.full }}
+          upstream_result: ${{ needs.scope.result }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare Ubuntu archive source
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        shell: bash
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
+      - name: Install Tauri system dependencies (Linux)
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: |
+          sudo apt-get update -o Acquire::Retries=3 --error-on=any
+          sudo apt-get install -y -o Acquire::Retries=3 \
+            libc6 \
+            libgtk-3-0t64 \
+            libwebkit2gtk-4.1-0 \
+            libayatana-appindicator3-1 \
+            librsvg2-2 \
+            libstdc++6 \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            gdb
+      - name: Install Rust toolchain
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, llvm-tools-preview
+      - name: Cache Rust build
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          workspaces: . -> target
+          shared-key: workspace-checks-checks
+          cache-on-failure: true
+      - name: Install frontend dependencies
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        shell: bash
+        run: |
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
+      # Tauri reads frontendDist, so build the frontend before any Cargo step.
+      - name: Build frontend
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: frontend
+        run: npm run build
+      - name: Check built JavaScript for macOS 12 WKWebView
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: frontend
+        run: npm run check:build-syntax
+      - name: Clippy
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: src-tauri
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Workspace doctests (Linux)
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: cargo test --workspace --doc --locked
+
   checks-linux:
     name: checks (ubuntu-latest)
     if: ${{ !cancelled() }}
-    needs: [scope, dependencies, checks, linux-default-tests, linux-ignored-tests]
+    needs: [scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests, linux-static-quality]
+    permissions:
+      contents: read
+      actions: read
+    env:
+      MESH_LINUX_PRODUCER_ATTEMPT: ${{ needs.checks.outputs.producerAttempt }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -350,70 +549,111 @@ jobs:
         with:
           full: ${{ needs.scope.outputs.full }}
           upstream_result: ${{ needs.scope.result }}
+      - name: Verify scanner wrapper for scoped scanner changes
+        if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'gitleaks'
+        run: node --test scripts/diagnostics/ci-gitleaks.test.mjs
       - name: Require selected dependency acceptance
         if: steps.scope.outputs.full == 'false'
         env:
           PROFILE: ${{ steps.scope.outputs.profile }}
           DEPENDENCIES: ${{ needs.dependencies.result }}
         run: |
-          if [ "$PROFILE" = docs ]; then
+          if [ "$PROFILE" = docs ] || [ "$PROFILE" = gitleaks ]; then
             test "$DEPENDENCIES" = skipped
           else
             test "$DEPENDENCIES" = success
           fi
-      - name: Report documentation-only coverage through Codecov
-        if: steps.scope.outputs.full == 'false' && steps.scope.outputs.profile == 'docs'
+      - name: Report scoped non-product changes through Codecov
+        if: steps.scope.outputs.full == 'false' && (steps.scope.outputs.profile == 'docs' || steps.scope.outputs.profile == 'gitleaks')
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           version: v11.3.2
           run_command: empty-upload
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: true
-      - name: Require every actual Linux lane before collection
-        if: ${{ steps.scope.outputs.full == 'true' }}
+      - name: Accept verified Linux execution with the current resource build
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source != '' }}
         env:
+          SOURCE: ${{ needs.verified-workspace.outputs.linux_source }}
+          PRODUCER_RESULT: ${{ needs.checks.result }}
+          DEFAULT_RESULT: ${{ needs.linux-default-tests.result }}
+          IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
+          STATIC_RESULT: ${{ needs.linux-static-quality.result }}
+        run: |
+          test "$PRODUCER_RESULT" = success
+          test "$DEFAULT_RESULT" = skipped
+          test "$IGNORED_RESULT" = skipped
+          test "$STATIC_RESULT" = skipped
+          printf 'Accepted Linux execution and coverage from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Require every actual Linux lane before collection
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
+        env:
+          METADATA_ID: ${{ needs.checks.outputs.metadataId }}
           PRODUCER_RESULT: ${{ needs.checks.result }}
           CONSUMERS_RESULT: ${{ needs.linux-default-tests.result }}
           IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
+          STATIC_RESULT: ${{ needs.linux-static-quality.result }}
         run: |
+          [[ "$METADATA_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
           test "$PRODUCER_RESULT" = success
           test "$CONSUMERS_RESULT" = success
           test "$IGNORED_RESULT" = success
+          test "$STATIC_RESULT" = success
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
           node-version: 22
+      - name: Resolve successful Linux execution attempts on partial reruns
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && github.run_attempt != '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_PLATFORM: linux
+        run: &resolve_archive_attempts |
+          set -euo pipefail
+          pages="$RUNNER_TEMP/archive-jobs.json"
+          for attempt in 1 2 3; do
+            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$pages" &&
+              resolved=$(node scripts/ci/windows-coverage.mjs "resolve-${ARCHIVE_PLATFORM}-attempts" < "$pages"); then
+              printf '%s\n' "$resolved" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "Could not resolve $ARCHIVE_PLATFORM execution attempts (try $attempt/3)" >&2
+            if (( attempt < 3 )); then sleep "$((attempt * 5))"; fi
+          done
+          exit 1
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
-          name: linux-workspace-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-ids: ${{ needs.checks.outputs.metadataId }}
+          merge-multiple: true
           path: ${{ runner.temp }}/linux-workspace-metadata
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
-          name: linux-default-results-1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: linux-default-results-1-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_LINUX_SHARD_1_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/linux-default-results-1
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
-          name: linux-default-results-2-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: linux-default-results-2-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_LINUX_SHARD_2_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/linux-default-results-2
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         with:
-          name: backend-core-ubuntu-24.04-${{ github.run_attempt }}
+          name: backend-core-ubuntu-24.04-${{ env.MESH_LINUX_IGNORED_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/backend-eval-results
       - name: Collect exact Linux default and ignored execution
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' }}
         env:
           MESH_LINUX_PRODUCER_RESULT: ${{ needs.checks.result }}
           MESH_LINUX_CONSUMERS_RESULT: ${{ needs.linux-default-tests.result }}
           MESH_LINUX_IGNORED_RESULT: ${{ needs.linux-ignored-tests.result }}
+          MESH_LINUX_STATIC_RESULT: ${{ needs.linux-static-quality.result }}
           MANIFEST_SHA: ${{ needs.checks.outputs.manifestSha256 }}
           ARCHIVE_SHA: ${{ needs.checks.outputs.archiveSha256 }}
         run: node scripts/evals/backend-runner.mjs --collect-linux "$RUNNER_TEMP/linux-workspace-metadata" "$RUNNER_TEMP/linux-default-results-1" "$RUNNER_TEMP/linux-default-results-2" "$RUNNER_TEMP/backend-eval-results" "$MANIFEST_SHA" "$ARCHIVE_SHA"
       - name: Upload coverage to Codecov
-        if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == '' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
         # Dependabot PRs to dev cannot read the Actions CODECOV_TOKEN secret.
         # Their tests still run; only the unauthenticated upload is skipped.
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
@@ -438,7 +678,7 @@ jobs:
 
   macos-native:
     name: macOS native Host
-    if: ${{ !cancelled() && needs.scope.outputs.full == 'true' }}
+    if: ${{ !cancelled() && needs.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' }}
     needs: [scope]
     runs-on: macos-latest
     timeout-minutes: 90
@@ -462,7 +702,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt, llvm-tools-preview
+          components: llvm-tools-preview
 
       - name: Cache Rust build
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -477,7 +717,7 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         shell: bash
         run: |
-          npm ci --prefix frontend
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
 
       - name: Install cargo-llvm-cov and cargo-nextest
         if: ${{ steps.scope.outputs.full == 'true' }}
@@ -497,21 +737,13 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - name: Check built JavaScript for macOS 12 WKWebView
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: frontend
-        run: npm run check:build-syntax
-
-      # Keep native lint, production builds and complete tests on every OS.
-      - name: Clippy
+      # Keep a native compile gate in this lane, but avoid duplicating full
+      # build work that the coverage/test phase already performs.
+      # Static lint/format and dependency-policy gates run on Ubuntu jobs.
+      - name: Check workspace compile (macOS)
         if: ${{ steps.scope.outputs.full == 'true' }}
         working-directory: src-tauri
-        run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - name: Build workspace
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        working-directory: src-tauri
-        run: cargo build --workspace --locked
+        run: cargo check --workspace --locked
 
       # Native Host coverage is independent of the remaining-workspace archive.
       - name: Test + coverage (macOS)
@@ -523,9 +755,6 @@ jobs:
           NEXTEST_TEST_THREADS: 4
         run: |
           bash ../scripts/ci/workspace-coverage.sh macos-host
-          # The independent archive lane owns every remaining default target.
-          # Stable Rust doctests retain their original separate check.
-          cargo test --workspace --doc
 
       - name: Verify native notification submission without prompting
         id: notification_control
@@ -541,6 +770,7 @@ jobs:
           coverage_environment="$(cargo llvm-cov show-env --sh)"
           eval "$coverage_environment"
           node ../scripts/ci/notification-native.mjs
+          python3 ../scripts/ci/icon-native.py
           cargo llvm-cov report --lcov --output-path lcov.info
 
       - name: Upload test timing diagnostics
@@ -562,14 +792,14 @@ jobs:
         with:
           version: v11.3.2
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: src-tauri/lcov.info
+          files: src-tauri/lcov.info,src-tauri/native-icons.lcov
           name: workspace-macos-latest-${{ github.run_attempt }}
           # Branch protection requires codecov/patch; surface upload failures in CI too.
           fail_ci_if_error: true
 
   macos-remaining-build:
     name: macOS remaining archive
-    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' }}
+    if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
     needs: [scope]
     runs-on: macos-latest
     timeout-minutes: 90
@@ -603,6 +833,9 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '2'
           CARGO_INCREMENTAL: '0'
+          # Cargo timings are expensive on hosted macOS. Keep full timing
+          # evidence on main; avoid paying that cost on every PR candidate.
+          MESH_ARCHIVE_TIMINGS: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
         shell: bash
         run: |
           set -o pipefail
@@ -634,15 +867,13 @@ jobs:
           name: macos-remaining-metadata-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/macos-remaining-archive/manifest.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-0.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-1.json
-            ${{ runner.temp }}/macos-remaining-archive/inventory-2.json
+            ${{ runner.temp }}/macos-remaining-archive/inventory-*.json
             ${{ runner.temp }}/macos-remaining-archive/feature-resolution.json
           retention-days: 14
           if-no-files-found: error
 
   macos-remaining-tests:
-    name: macOS remaining tests (${{ matrix.shard }}/2)
+    name: macOS remaining tests (${{ matrix.shard }}/5)
     if: ${{ !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.full == 'true' && needs.macos-remaining-build.result == 'success' }}
     needs: [scope, macos-remaining-build]
     runs-on: macos-latest
@@ -650,7 +881,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4, 5]
     env:
       MESH_MACOS_PRODUCER_ATTEMPT: ${{ needs.macos-remaining-build.outputs.producerAttempt }}
       CARGO_INCREMENTAL: '0'
@@ -676,7 +907,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.macos-remaining-build.outputs.metadataId }}
           path: ${{ runner.temp }}/macos-remaining-archive
-      - name: Execute validated four-worker partition
+      - name: Execute validated macOS partition
         env:
           CARGO_BUILD_JOBS: '2'
           RUST_TEST_THREADS: '4'
@@ -713,8 +944,30 @@ jobs:
         with:
           full: ${{ needs.scope.outputs.full }}
           upstream_result: ${{ needs.scope.result }}
+      - name: Accept verified PR partitions and require fresh native coverage
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_source != '' }}
+        env:
+          SOURCE: ${{ needs.scope.outputs.macos_source }}
+          NATIVE_RESULT: ${{ needs.macos-native.result }}
+          PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+        run: |
+          test "$NATIVE_RESULT" = success
+          test "$PRODUCER_RESULT" = skipped
+          test "$CONSUMERS_RESULT" = skipped
+          printf 'macOS remaining workspace tests passed in %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Accept native-only macOS validation when remaining archive is unnecessary
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required != 'true' && needs.scope.outputs.macos_source == '' }}
+        env:
+          NATIVE_RESULT: ${{ needs.macos-native.result }}
+          PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+        run: |
+          test "$NATIVE_RESULT" = success
+          test "$PRODUCER_RESULT" = skipped
+          test "$CONSUMERS_RESULT" = skipped
       - name: Require every actual macOS lane before collection
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' && github.run_attempt == '1' }}
         env:
           NATIVE_RESULT: ${{ needs.macos-native.result }}
           PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
@@ -724,60 +977,120 @@ jobs:
           test "$PRODUCER_RESULT" = success
           test "$CONSUMERS_RESULT" = success
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           node-version: 22
       - name: Resolve successful shard attempts on partial reruns
-        if: ${{ steps.scope.outputs.full == 'true' && github.run_attempt != '1' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' && github.run_attempt != '1' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          ARCHIVE_PLATFORM: macos
+        run: *resolve_archive_attempts
+      - name: Require producer and resolved shard evidence on partial reruns
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' && github.run_attempt != '1' }}
+        env:
+          NATIVE_RESULT: ${{ needs.macos-native.result }}
+          PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+          MESH_MACOS_SHARD_1_ATTEMPT: ${{ env.MESH_MACOS_SHARD_1_ATTEMPT }}
+          MESH_MACOS_SHARD_2_ATTEMPT: ${{ env.MESH_MACOS_SHARD_2_ATTEMPT }}
+          MESH_MACOS_SHARD_3_ATTEMPT: ${{ env.MESH_MACOS_SHARD_3_ATTEMPT }}
+          MESH_MACOS_SHARD_4_ATTEMPT: ${{ env.MESH_MACOS_SHARD_4_ATTEMPT }}
+          MESH_MACOS_SHARD_5_ATTEMPT: ${{ env.MESH_MACOS_SHARD_5_ATTEMPT }}
         run: |
-          set -euo pipefail
-          pages="$RUNNER_TEMP/macos-jobs.json"
-          for attempt in 1 2 3; do
-            if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=10" > "$pages" &&
-              resolved=$(node scripts/ci/windows-coverage.mjs resolve-macos-attempts < "$pages"); then
-              printf '%s\n' "$resolved" >> "$GITHUB_ENV"
-              exit 0
-            fi
-            echo "Could not resolve macOS shard attempts (try $attempt/3)" >&2
-            if (( attempt < 3 )); then sleep "$((attempt * 5))"; fi
-          done
-          exit 1
+          test "$NATIVE_RESULT" = success
+          test "$PRODUCER_RESULT" = success
+          case "$CONSUMERS_RESULT" in
+            success|abandoned) ;;
+            *) exit 1 ;;
+          esac
+          [[ "$MESH_MACOS_SHARD_1_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_2_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_3_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_4_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MESH_MACOS_SHARD_5_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 1
+      - id: normalize_macos_consumers
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
+        env:
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+        run: |
+          if [[ "$GITHUB_RUN_ATTEMPT" != '1' && "$CONSUMERS_RESULT" == "abandoned" ]]; then
+            echo "result=success" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=$CONSUMERS_RESULT" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           artifact-ids: ${{ needs.macos-remaining-build.outputs.metadataId }}
           path: ${{ runner.temp }}/macos-remaining-metadata
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           name: macos-remaining-results-1-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_1_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-1
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         with:
           name: macos-remaining-results-2-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_2_ATTEMPT || github.run_attempt }}
           path: ${{ runner.temp }}/macos-remaining-results-2
+      - uses: actions/download-artifact@v8
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
+        with:
+          name: macos-remaining-results-3-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_3_ATTEMPT || github.run_attempt }}
+          path: ${{ runner.temp }}/macos-remaining-results-3
+      - uses: actions/download-artifact@v8
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
+        with:
+          name: macos-remaining-results-4-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_4_ATTEMPT || github.run_attempt }}
+          path: ${{ runner.temp }}/macos-remaining-results-4
+      - uses: actions/download-artifact@v8
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
+        with:
+          name: macos-remaining-results-5-${{ github.sha }}-${{ github.run_id }}-${{ env.MESH_MACOS_SHARD_5_ATTEMPT || github.run_attempt }}
+          path: ${{ runner.temp }}/macos-remaining-results-5
       - name: Collect exact execution union for the verified producer
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required == 'true' && needs.scope.outputs.macos_remaining_required == 'true' && needs.scope.outputs.macos_source == '' }}
         env:
           MESH_MACOS_NATIVE_RESULT: ${{ needs.macos-native.result }}
           MESH_MACOS_PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
-          MESH_MACOS_CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+          MESH_MACOS_CONSUMERS_RESULT: ${{ steps.normalize_macos_consumers.outputs.result }}
           MANIFEST_SHA: ${{ needs.macos-remaining-build.outputs.manifestSha256 }}
           ARCHIVE_SHA: ${{ needs.macos-remaining-build.outputs.archiveSha256 }}
-        run: node scripts/ci/windows-coverage.mjs collect-macos-remaining "$RUNNER_TEMP/macos-remaining-metadata" "$RUNNER_TEMP/macos-remaining-results-1" "$RUNNER_TEMP/macos-remaining-results-2" "$MANIFEST_SHA" "$ARCHIVE_SHA"
+        run: node scripts/ci/windows-coverage.mjs collect-macos-remaining "$RUNNER_TEMP/macos-remaining-metadata" "$RUNNER_TEMP/macos-remaining-results-1" "$RUNNER_TEMP/macos-remaining-results-2" "$RUNNER_TEMP/macos-remaining-results-3" "$RUNNER_TEMP/macos-remaining-results-4" "$RUNNER_TEMP/macos-remaining-results-5" "$MANIFEST_SHA" "$ARCHIVE_SHA"
+      - name: Accept reduced macOS scope when PR changes are non-native
+        if: ${{ steps.scope.outputs.full == 'true' && needs.scope.outputs.macos_required != 'true' }}
+        env:
+          NATIVE_RESULT: ${{ needs.macos-native.result }}
+          PRODUCER_RESULT: ${{ needs.macos-remaining-build.result }}
+          CONSUMERS_RESULT: ${{ needs.macos-remaining-tests.result }}
+        run: |
+          test "$NATIVE_RESULT" = skipped
+          test "$PRODUCER_RESULT" = skipped
+          test "$CONSUMERS_RESULT" = skipped
 
   windows:
     if: ${{ !cancelled() }}
-    needs: [scope]
+    needs: [scope, verified-workspace]
     uses: ./.github/workflows/windows-workspace.yml
     with:
+      verified_source: ${{ needs.verified-workspace.outputs.windows_source }}
       full: ${{ needs.scope.outputs.full }}
       upstream_result: ${{ needs.scope.result }}
       diagnostic_timing: ${{ inputs.diagnostic_timing || false }}
     secrets: inherit
+
+  candidate:
+    name: Full Rust CI candidate
+    needs: [scope, checks-linux, checks-macos, windows]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      needs.scope.result == 'success' && needs.scope.outputs.full == 'true' &&
+      needs.checks-linux.result == 'success' && needs.checks-macos.result == 'success' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verified ci for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
+        run: echo "Full Rust CI passed on the PR merge candidate."
 
   verify:
     name: verify

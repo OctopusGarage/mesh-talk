@@ -82,8 +82,8 @@ and retain the existing `dev` required `verify` compatibility context, whose Lin
 producer requires actual selected npm acceptance. That exception cannot authorize
 main or release acceptance. Source and all platform checks are
 individually required for main; Windows requires its build producer and all archive
-consumers. Release acceptance uses the same direct names plus its main-only
-checks, including ASan and mutation-runner acceptance. A newer failed, pending or
+consumers. Release acceptance requires the exact-source workspace CI, Gitleaks and CodeQL
+checks listed in the [release policy](updates.md#publish-nightly-builds). A newer failed, pending or
 missing check still rejects the exact source. Stable repeats this strict check
 immediately before public container upload and final release publication, after
 lengthy preparation; Nightly retains its final strict recheck. To inspect a migration, run

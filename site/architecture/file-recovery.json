@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How file transfers resume from retained chunks",
+    "locale": "en",
+    "output": "site/architecture/file-recovery.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "actor-0",
+      "type": "backend",
+      "label": "Recipient",
+      "sublabel": "Approved transfer",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 944,
+          "end_line": 960
+        }
+      ]
+    },
+    {
+      "id": "actor-1",
+      "type": "messagebus",
+      "label": "Eligible holder",
+      "sublabel": "Authorized peer or Post Office",
+      "sources": [
+        {
+          "path": "docs/help/topics/channels.md",
+          "line": 191,
+          "end_line": 213
+        }
+      ]
+    },
+    {
+      "id": "actor-2",
+      "type": "frontend",
+      "label": "Local file view",
+      "sublabel": "Availability and export",
+      "sources": [
+        {
+          "path": "docs/help/topics/send-files.md",
+          "line": 25,
+          "end_line": 45
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 254,
+      "label": "After reconnecting"
+    },
+    {
+      "from": 284,
+      "to": 422,
+      "label": "Complete and save"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 183,
+      "label": "Request missing encrypted chunks",
+      "variant": "emphasis",
+      "from": "actor-0",
+      "to": "actor-1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Return available retained chunks",
+      "variant": "return",
+      "from": "actor-1",
+      "to": "actor-0"
+    },
+    {
+      "id": "step-3",
+      "y": 307,
+      "label": "Expose contents after verification",
+      "variant": "emphasis",
+      "from": "actor-0",
+      "to": "actor-2"
+    },
+    {
+      "id": "step-4",
+      "y": 351,
+      "label": "Request export to a chosen path",
+      "variant": "default",
+      "from": "actor-2",
+      "to": "actor-0"
+    },
+    {
+      "id": "step-5",
+      "y": 395,
+      "label": "Report completed local save",
+      "variant": "return",
+      "from": "actor-0",
+      "to": "actor-2"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Alternate sources",
+      "items": [
+        "A reachable sharing member can supply authorized retained group attachments. An eligible Post Office can return encrypted chunks it still holds."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Three separate milestones",
+      "items": [
+        "A file card can arrive before any bytes. Verified contents become available after recovery. Saving a separate copy to a chosen path is a further action."
+      ]
+    }
+  ]
+}

@@ -189,6 +189,11 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 - Document executed validation commands in every PR; ensure `make test` passes
   locally or through its matching CI workspace suite before merge.
 
+When a user asks for the same macOS version as production, install the published
+Stable artifact for their architecture. A locally rebuilt app with the same
+bundle identifier can have a different executable signature and entitlements.
+Identify local development builds explicitly before replacing an installed release.
+
 ## Commit & Pull Request Guidelines
 
 - Before changing product versions or release automation, read [the version lifecycle](docs/updates.md#version-ownership-and-lifecycle).
@@ -222,7 +227,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
   Use `make pr-check` for the same cheap static phase; missing current coverage
   evidence reports its explicit generation command and never starts suites implicitly.
   CI runs after publication; full-scope candidates retain cross-platform execution.
-  Only the proven [documentation scope](docs/ci-maintenance.md#documentation-only-pr-scope)
+  Only the proven [scoped PR profiles](docs/ci-maintenance.md#documentation-only-pr-scope)
   may omit unrelated product tests. All required checks must pass on the current PR head before merging. Creating a PR does not certify test acceptance.
 - To run comprehensive checks locally before publication, use
   `./scripts/create-pr.sh --full-preflight <selectors/specs> -- <gh pr create options>`.

@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 #[path = "tests/message_actions.rs"]
 mod message_actions;
 
+mod member_voice;
 #[path = "tests/message_action_reference.rs"]
 mod message_action_reference;
 
@@ -160,6 +161,18 @@ fn install(node: &Node, event: &Event) {
     node.log.lock().unwrap().append(event.clone()).unwrap();
     node.process_channel(event.conversation_id);
     settle_group_metadata(node, event.conversation_id);
+}
+
+impl Node {
+    /// Install the same signed group genesis at the sites selected by the fixture.
+    pub(crate) fn install_voice_group_for_test(&self, other: &Node, both: bool) -> ConversationId {
+        let genesis = legacy_group(self, other);
+        install(self, &genesis);
+        if both {
+            install(other, &genesis);
+        }
+        genesis.conversation_id
+    }
 }
 
 #[test]

@@ -296,11 +296,22 @@ impl EventRepository {
                 rowid.ok_or(LogError::StaleCursor)?,
                 true,
             )?;
-            if body.len() != header.stored_bytes {
-                return Err(corrupt("stored event length disagrees with body"));
-            }
             let mut prefix = vec![0; length.min(header.ciphertext_bytes)];
-            body.read_at_exact(&mut prefix, offset)?;
+            if body.len() == header.stored_bytes {
+                body.read_at_exact(&mut prefix, offset)?;
+            } else {
+                if body
+                    .len()
+                    .checked_sub(8)
+                    .and_then(|n| n.checked_add(header.ciphertext_bytes))
+                    != Some(header.stored_bytes)
+                {
+                    return Err(corrupt("stored event length disagrees with body"));
+                }
+                let mut extent = [0; 8];
+                body.read_at_exact(&mut extent, offset)?;
+                self.read_extent(c, header, u64::from_le_bytes(extent), &mut prefix)?;
+            }
             Ok(prefix)
         })
     }

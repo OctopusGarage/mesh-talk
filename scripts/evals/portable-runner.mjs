@@ -75,7 +75,7 @@ export function partitionIdentity(env = process.env) {
   assert.equal(env.EVAL_SOURCE_SHA, execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(), "Source revision mismatch");
   assert.ok(["core", "extended"].includes(env.EVAL_TIER), "Missing portable tier");
   return { sourceSha: env.EVAL_SOURCE_SHA, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT,
-    tier: env.EVAL_TIER, browser: "webkit", platform: "darwin" };
+    tier: env.EVAL_TIER, browser: "webkit", platform: process.platform };
 }
 export function validatePartitions(manifests, identity) {
   assert.equal(manifests.length, 2, "Missing WebKit partitions");

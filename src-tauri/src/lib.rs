@@ -19,6 +19,8 @@ pub mod account_profile;
 mod account_security;
 mod announcement_reminders;
 mod app_icon;
+#[cfg(target_os = "macos")]
+mod app_icon_defaults;
 pub mod app_lock;
 pub mod avatars;
 mod background_command;
@@ -43,6 +45,8 @@ mod integrations;
 mod lan_review;
 mod lan_review_http;
 mod linked_account;
+#[cfg(any(target_os = "linux", test))]
+mod linux_media_permissions;
 pub mod logger;
 mod marketplace;
 pub mod message_favorites;
@@ -196,6 +200,8 @@ pub fn run_tauri_configured(
                 log::warn!("Cannot restore main window on repeated launch: {error}");
             }
         }));
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(crate::tray::application_menu);
     // Extensions come after single-instance, which must remain the first plugin.
     let builder = extend(builder)
         // Restore window size/position across launches (clamps off-screen geometry).
@@ -207,13 +213,25 @@ pub fn run_tauri_configured(
                 )
                 .build(),
         );
+    // WKWebView can expose getDisplayMedia on older macOS even though the
+    // system window picker (SCContentSharingPicker) is unavailable.
+    #[cfg(target_os = "macos")]
+    let builder = if objc2::available!(macos = 14.0) {
+        builder
+    } else {
+        builder.plugin(
+            tauri::plugin::Builder::<tauri::Wry, ()>::new("system-window-picker")
+                .js_init_script("Object.defineProperty(window, '__MESH_TALK_SYSTEM_WINDOW_PICKER__', { value: false });")
+                .build(),
+        )
+    };
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(
         tauri_plugin_global_shortcut::Builder::new()
             .with_handler(crate::screenshot_shortcuts::handle_shortcut)
             .build(),
     );
-    builder
+    let app = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
@@ -278,6 +296,8 @@ pub fn run_tauri_configured(
             // would otherwise show the traditional title bar. Drop their native decorations
             // so the app provides its own (custom window controls live in the frontend).
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                linux_media_permissions::install(&window)?;
                 #[cfg(not(target_os = "macos"))]
                 let _ = window.set_decorations(false);
                 // The window-state plugin restores saved pixel sizes without
@@ -366,6 +386,8 @@ pub fn run_tauri_configured(
                 marketplace::download_marketplace_resource,
                 marketplace::sources::marketplace_sources,
                 app_icon::get_app_icon_theme,
+                #[cfg(target_os = "macos")]
+                app_icon::set_default_app_icon,
                 app_icon::set_app_icon_theme,
                 app_icon::create_app_icon_shortcut,
                 crate::window_visibility::initial_presentation_ready,
@@ -406,6 +428,7 @@ pub fn run_tauri_configured(
                 commands::login,
                 account_security::account_totp_status,
                 account_security::account_totp_begin,
+                account_security::account_totp_save_recovery,
                 account_security::account_totp_confirm,
                 account_security::account_totp_disable,
                 account_security::account_totp_cancel,
@@ -459,8 +482,18 @@ pub fn run_tauri_configured(
                 crate::chat_commands::my_id,
                 crate::chat_commands::list_peers,
                 crate::chat_commands::send_dm,
+                crate::chat_commands::call_ice_servers,
                 crate::chat_commands::send_call_signal,
                 crate::chat_commands::group_voice_member,
+                crate::chat_commands::group_voice_envelope,
+                crate::chat_commands::group_voice_fanout_candidates,
+                crate::chat_commands::group_voice_fanout_open,
+                crate::chat_commands::group_voice_fanout_connect,
+                crate::chat_commands::group_voice_fanout_send,
+                crate::chat_commands::group_voice_fanout_disconnect,
+                crate::chat_commands::group_voice_fanout_close,
+                crate::chat_commands::group_voice_media_grant,
+                crate::chat_commands::group_voice_media_retire,
                 crate::chat_commands::history,
                 crate::chat_commands::account_id,
                 crate::chat_commands::publish_avatar,
@@ -508,6 +541,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_file_channel,
                 crate::chat_commands::save_file,
                 crate::chat_commands::file_statuses,
+                crate::chat_commands::group_attachment_receipts,
                 crate::chat_commands::media_migration_warning,
                 crate::chat_commands::attachment_receive_policy,
                 crate::chat_commands::set_attachment_global_auto,
@@ -521,6 +555,7 @@ pub fn run_tauri_configured(
                 crate::chat_commands::read_file,
                 crate::chat_commands::read_media,
                 crate::chat_commands::read_media_preview,
+                crate::chat_commands::local_image_dimensions,
                 crate::chat_commands::react_dm,
                 crate::chat_commands::react_channel,
                 crate::chat_commands::search,
@@ -646,24 +681,26 @@ pub fn run_tauri_configured(
             // A failed launch must be a non-zero exit, not a silent success.
             log::error!("Error while running tauri application: {e}");
             std::process::exit(1);
-        })
-        .run(move |app, event| {
-            #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-            if matches!(event, tauri::RunEvent::Ready) {
-                app_icon::restore_app_icon_theme(app.clone());
-            }
-            if matches!(event, tauri::RunEvent::Ready)
-                && let Some(started) = desktop_start.take()
-            {
-                crate::diagnostics::record_desktop_ready(started.elapsed());
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(event, tauri::RunEvent::Reopen { .. })
-                && let Err(error) = crate::window_visibility::restore_main(app)
-            {
-                log::warn!("Cannot restore main window on macOS reopen: {error}");
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         });
+    #[cfg(target_os = "macos")]
+    app_icon::restore_custom_dock_before_run(app.handle());
+    app.run(move |app, event| {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        if matches!(event, tauri::RunEvent::Ready) {
+            app_icon::restore_app_icon_theme(app.clone());
+        }
+        if matches!(event, tauri::RunEvent::Ready)
+            && let Some(started) = desktop_start.take()
+        {
+            crate::diagnostics::record_desktop_ready(started.elapsed());
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(event, tauri::RunEvent::Reopen { .. })
+            && let Err(error) = crate::window_visibility::restore_main(app)
+        {
+            log::warn!("Cannot restore main window on macOS reopen: {error}");
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    });
 }

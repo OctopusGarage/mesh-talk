@@ -262,7 +262,15 @@ impl Node {
                 return Ok(Vec::new());
             }
         }
-        Ok(cards
+        Ok(self.file_chain_candidates(cards, &chain))
+    }
+
+    pub(in crate::node) fn file_chain_candidates(
+        &self,
+        cards: Vec<FileCard>,
+        chain: &super::files::ChunkChain,
+    ) -> Vec<(FileCard, EventId)> {
+        cards
             .into_iter()
             .filter_map(|card| {
                 let binding = card.completion_binding.as_ref()?;
@@ -277,7 +285,7 @@ impl Node {
                 let final_chunk = chain.last?;
                 Some((card, final_chunk))
             })
-            .collect())
+            .collect()
     }
 
     /// Called only after all chunk AEAD/hashes/checksum and saved-content synchronization.
@@ -405,12 +413,35 @@ impl Node {
             self.prune_channel_file_replicas();
             return Ok(true);
         }
-        let _ = self
+        let queued = self
             .log
             .lock()
-            .expect("log lock not poisoned")
-            .drop_conversation(&conversation);
+            .expect("log lock")
+            .start_file_cleanup(conversation)?;
+        drop(store);
+        if queued {
+            self.finish_file_cleanup(conversation)?;
+        }
         Ok(true)
+    }
+
+    pub(in crate::node) fn finish_file_cleanup(
+        &self,
+        file: ConversationId,
+    ) -> Result<(), NodeError> {
+        while !self.runtime_work.is_closed() {
+            // Drop the node lock between commits so foreground work can proceed.
+            if self
+                .log
+                .lock()
+                .expect("log lock")
+                .repository()?
+                .advance_attachment_retirement(file)?
+            {
+                break;
+            }
+        }
+        Ok(())
     }
 
     fn is_channel_file_replica(
@@ -530,7 +561,11 @@ impl Node {
                 if book.revision()? != revision || log.repository()?.metadata(&file)? != source {
                     return Err(crate::eventlog::LogError::StaleCursor.into());
                 }
-                log.drop_conversation(&file)?;
+                let queued = log.start_file_cleanup(file)?;
+                drop(log);
+                if queued {
+                    self.finish_file_cleanup(file)?;
+                }
             }
         }
         Ok(())

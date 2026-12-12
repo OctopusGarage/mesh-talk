@@ -12,7 +12,12 @@ vi.mock("@/store/packs", () => ({
     readPack: fixture.read,
   })),
 }));
-import { useThemePreview, usePackRequest, usePack } from "./usePack";
+import {
+  useAvatarCover,
+  useThemePreview,
+  usePackRequest,
+  usePack,
+} from "./usePack";
 import { usePacks } from "@/store/packs";
 const container = document.createElement("div");
 const root = createRoot(container);
@@ -133,4 +138,24 @@ it("projects only a remembered theme preview while visible", async () => {
   expect(preview.value).toBeUndefined();
   await act(async () => previewRoot.unmount());
   vi.unstubAllGlobals();
+});
+
+it("omits an avatar cover when a replaced library has another kind", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const previewRoot = createRoot(container);
+  function CoverProbe() {
+    return createElement("span", null, useAvatarCover("one", true) ?? "empty");
+  }
+  try {
+    usePacks.setState({
+      packs: [{ id: "one", kind: "theme" } as CustomizationPack],
+    });
+    fixture.read.mockResolvedValue({ kind: "theme" });
+    await act(async () => previewRoot.render(createElement(CoverProbe)));
+    expect(fixture.read).toHaveBeenCalledOnce();
+    expect(container.textContent).toBe("empty");
+  } finally {
+    await act(async () => previewRoot.unmount());
+    vi.unstubAllGlobals();
+  }
 });

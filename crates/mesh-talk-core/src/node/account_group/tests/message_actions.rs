@@ -412,7 +412,7 @@ fn stage_action_wal(
             Some(crate::node::message_actions::MessageActionTarget {
                 original: log.get(target).unwrap().unwrap().clone(),
                 expires_at_ms: None,
-                protected_file: false,
+                validated_file: false,
             })
         }
         crate::node::message_actions::MessageActionInput::React { .. } => None,

@@ -19,9 +19,17 @@ fn next_ticket(c: &Connection, account: &[u8; 32]) -> Result<i64, LogError> {
     Ok(ticket)
 }
 pub(super) fn enqueue_on(c: &Connection, file: ConversationId) -> Result<(), LogError> {
+    enqueue(c, file, false)
+}
+
+fn enqueue(c: &Connection, file: ConversationId, refresh_ticket: bool) -> Result<(), LogError> {
     let account = active(c)?;
     let ticket = next_ticket(c, &account)?;
-    c.execute("INSERT INTO file_download_pending VALUES(?1,?2,?3,1) ON CONFLICT(account,file) DO UPDATE SET revision=revision+1",params![account.as_slice(),file.as_bytes().as_slice(),ticket])?;
+    c.execute(
+        "INSERT INTO file_download_pending VALUES(?1,?2,?3,1) ON CONFLICT(account,file)
+         DO UPDATE SET revision=revision+1,ticket=CASE WHEN ?4 THEN excluded.ticket ELSE file_download_pending.ticket END",
+        params![account.as_slice(), file.as_bytes().as_slice(), ticket, refresh_ticket],
+    )?;
     Ok(())
 }
 impl IndexedFileBook {
@@ -29,7 +37,7 @@ impl IndexedFileBook {
         self.profile.database().transaction(|c| {
             self.check(c)?;
             let live:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM file_book_bindings WHERE account=?1 AND file=?2 AND offers>0)",params![self.account.as_slice(),file.as_bytes().as_slice()],|r|r.get(0))?;
-            if live {enqueue_on(c,file)?;}
+            if live {enqueue(c,file,true)?;}
             Ok(())
         })
     }
@@ -72,6 +80,49 @@ impl IndexedFileBook {
     pub(crate) fn download_preparation_pending(&self) -> Result<bool, LogError> {
         self.profile.database().read(|c| {self.check(c)?;Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM file_download_scan WHERE account=?1 AND done=0) OR EXISTS(SELECT 1 FROM retained_events WHERE domain=?2 AND commit_ordinal>COALESCE((SELECT after_commit FROM file_receive_scan WHERE account=?1),-1))",params![self.account.as_slice(),b"MeshPartEventsV1".as_slice()],|r|r.get(0))?)})
     }
+    pub(crate) fn download_ticket_frontier(&self) -> Result<i64, LogError> {
+        self.profile.database().read(|c| {
+            self.check(c)?;
+            Ok(c.query_row(
+                "SELECT next_ticket FROM file_download_scan WHERE account=?1",
+                [self.account.as_slice()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    /// Read a bounded page of one demand observation without rotating tickets.
+    /// The returned cursor advances only over examined tickets.
+    pub(crate) fn download_ticket_page(
+        &self,
+        start: i64,
+        end: i64,
+    ) -> Result<(Vec<FileDownload>, i64), LogError> {
+        const PAGE: usize = 8;
+        self.profile.database().read(|c| {
+            self.check(c)?;
+            let mut statement = c.prepare_cached(
+                "SELECT ticket,file,revision FROM file_download_pending
+                 WHERE account=?1 AND ticket>=?2 AND ticket<?3 ORDER BY ticket,file LIMIT ?4",
+            )?;
+            let mut rows =
+                statement.query(params![self.account.as_slice(), start, end, PAGE as i64])?;
+            let mut jobs = Vec::with_capacity(PAGE);
+            let mut next = start;
+            while let Some(row) = rows.next()? {
+                next = row.get::<_, i64>(0)?.saturating_add(1);
+                jobs.push(FileDownload {
+                    file: ConversationId::new(blob(row, 1)?),
+                    revision: row.get(2)?,
+                });
+            }
+            if jobs.len() < PAGE {
+                next = end;
+            }
+            Ok((jobs, next))
+        })
+    }
+
     pub(crate) fn claim_downloads(&self) -> Result<Vec<FileDownload>, LogError> {
         self.profile.database().transaction(|c| {
             self.check(c)?;

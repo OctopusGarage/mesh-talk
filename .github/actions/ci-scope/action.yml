@@ -9,7 +9,7 @@ inputs:
     default: success
 outputs:
   profile:
-    description: Independently validated full, docs, help or frontend acceptance.
+    description: Independently validated full, docs, gitleaks, help or frontend acceptance.
     value: ${{ steps.scope.outputs.profile }}
   full:
     description: Whether this source requires full product verification.

@@ -138,7 +138,7 @@ assert!(std::env::var_os("MESH_IGNORED_FAIL").is_none(),"actual ignored failure"
   write("driver.mjs", `import {produce,prepareArchive,consume} from ${JSON.stringify(new URL("./windows-coverage.mjs", import.meta.url).href)};
 import {runArchivedBackend,runCargo} from ${JSON.stringify(new URL("../evals/backend-runner.mjs", import.meta.url).href)};
 import assert from "node:assert/strict";
-import {writeFileSync,existsSync,mkdirSync,watch,readFileSync,readdirSync} from 'node:fs';
+import {writeFileSync,existsSync,mkdirSync,watchFile,unwatchFile,readFileSync,readdirSync} from 'node:fs';
 const [mode,directory,output,trust]=process.argv.slice(2);
 const fixtureRuntime=process.platform==='linux'?undefined:{kind:'generic-archive-fixture',platform:process.platform,arch:process.arch,root:process.cwd(),qualification:'not-native-linux'};
 try { if(mode==='produce') writeFileSync(output,JSON.stringify(await produce(directory,{profile:'linux-workspace',fixtureRuntime}))); else if(mode==='default') await consume(Number(process.env.MESH_DEFAULT_SHARD),directory,output,{...JSON.parse(trust),profile:'linux-workspace',fixtureRuntime}); else if(mode==='pre-aborted') {
@@ -148,21 +148,21 @@ try { if(mode==='produce') writeFileSync(output,JSON.stringify(await produce(dir
  assert.equal(existsSync(process.cwd()+'/target/llvm-cov-target'),false,'pre-aborted API must not extract');
  } else if(mode==='abort-extract') {
  mkdirSync(output,{recursive:true}); const controller=new AbortController(); let readyPid,readinessFailure;
- assert.equal(process.env.MESH_EXTRACTION_READY,output+'/extraction-ready');
+ const readinessMarker=process.env.MESH_EXTRACTION_READY;
+ assert.equal(readinessMarker,output+'/extraction-ready');
  const observeReadiness=()=>{if(readyPid!==undefined)return;try {
-   if(!existsSync(process.env.MESH_EXTRACTION_READY))return;
-   const text=readFileSync(process.env.MESH_EXTRACTION_READY,'utf8').trim();const pid=Number(text);
+   if(!existsSync(readinessMarker))return;
+   const text=readFileSync(readinessMarker,'utf8').trim();const pid=Number(text);
    assert.ok(Number.isSafeInteger(pid)&&pid>0&&String(pid)===text,'complete private readiness acknowledgment required');
    readyPid=pid;controller.abort();
  } catch(error) {readinessFailure=error;controller.abort(error);}};
- const watcher=watch(output,(_event,file)=>{if(String(file)==='extraction-ready')observeReadiness();});
- watcher.on('error',error=>{readinessFailure=error;controller.abort(error);});
+ watchFile(readinessMarker,{interval:25},observeReadiness);
  const deadline=Number(process.env.MESH_FIXTURE_DEADLINE_MS);assert.ok(Number.isSafeInteger(deadline)&&deadline>Date.now());
  // Safety only: reserve joined retirement inside the unchanged outer command budget.
  const watchdog=setTimeout(()=>controller.abort(new Error('extraction readiness deadline')),Math.max(1,deadline-Date.now()-5000));
  observeReadiness();
  try { await assert.rejects(runArchivedBackend(directory,output,{...JSON.parse(trust),fixtureRuntime,signal:controller.signal}),/interrupted/); }
- finally {clearTimeout(watchdog);watcher.close();}
+ finally {clearTimeout(watchdog);unwatchFile(readinessMarker,observeReadiness);}
  if(readinessFailure)throw readinessFailure;
  assert.ok(Number.isSafeInteger(readyPid),'missing actual materialization readiness must fail');
  const rows=readFileSync(output+'/progress.jsonl','utf8').trim().split('\\n').map(JSON.parse);
@@ -243,7 +243,7 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   const defaultEvents = [];
   for (const shard of [1, 2]) {
     const defaultOutput = join(root, `evidence/default-${shard}`);
-    const defaultResult = phase("default", defaultOutput, JSON.stringify(trust), { ...env, MESH_DEFAULT_SHARD: String(shard) });
+    const defaultResult = phase("default", defaultOutput, JSON.stringify(trust), { ...env, MESH_DEFAULT_SHARD: String(shard), MESH_LINUX_PRODUCER_ATTEMPT: "1", GITHUB_RUN_ATTEMPT: String(shard) });
     assert.doesNotMatch(defaultResult.stderr, /^\s*(?:Compiling|Checking) /mu);
     defaultEvents.push(...readFileSync(join(defaultOutput, "execution.jsonl"), "utf8").trim().split("\n").map(JSON.parse));
     renameSync(target, join(root, `target/default-${shard}-output`));
@@ -263,7 +263,7 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   phase("loader-control", join(root, "evidence/loader-control"), JSON.stringify(trust));
   renameSync(target, join(root, "target/loader-control-output"));
   const output = join(root, "evidence/ignored-results");
-  const result = phase("consume", output, JSON.stringify(trust));
+  const result = phase("consume", output, JSON.stringify(trust), { ...env, MESH_LINUX_PRODUCER_ATTEMPT: "1", GITHUB_RUN_ATTEMPT: "2" });
   assert.doesNotMatch(result.stderr, /^\s*(?:Compiling|Checking) /mu);
   const receipt = JSON.parse(readFileSync(join(output, "receipt.json"), "utf8"));
   const backendReport = JSON.parse(readFileSync(join(output, "report.json"), "utf8"));
@@ -272,7 +272,7 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   assert.equal(receipt.kind, "linux-ignored"); assert.equal(receipt.executedTests, 12, "Bridge is derived, not a duplicated four-case constant");
   assert.equal(receipt.schema, process.platform === "linux" ? 2 : "linux-archive-fixture-v1");
 
-  const authority = { ...trust, sourceSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, fixtureRuntime: process.platform === "linux" ? undefined : { qualification: "not-native-linux" } };
+  const authority = { ...trust, sourceSha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, executionAttempts: ["1", "2"], ignoredExecutionAttempt: "2", fixtureRuntime: process.platform === "linux" ? undefined : { qualification: "not-native-linux" } };
   assert.equal(verifyArchivedBackendEvidence(artifact, output, authority).executedTests, 12);
   const fullAuthority={...authority,jobResults:{producer:"success",consumers:"success",ignored:"success"}};
   const defaultOutputs=[1,2].map(shard=>join(root,`evidence/default-${shard}`));
@@ -280,6 +280,8 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   for(const field of ["producer","consumers","ignored"]) for(const status of ["failure","cancelled","skipped",""]) await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,jobResults:{...fullAuthority.jobResults,[field]:status}}));
   await assert.rejects(collectLinuxWorkspace(artifact,[defaultOutputs[0],defaultOutputs[0]],output,fullAuthority));
   await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,runAttempt:"2"}));
+  await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,executionAttempts:["2","2"]}), /Wrong shard execution attempt/u);
+  await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,{...fullAuthority,ignoredExecutionAttempt:"1"}), /Wrong ignored execution attempt/u);
   const defaultCoverage=join(defaultOutputs[0],"coverage.lcov"),defaultBytes=readFileSync(defaultCoverage);
   writeFileSync(defaultCoverage,"corrupted");await assert.rejects(collectLinuxWorkspace(artifact,defaultOutputs,output,fullAuthority));writeFileSync(defaultCoverage,defaultBytes);
   const defaultReceipt=join(defaultOutputs[0],"receipt.json"),defaultReceiptBytes=readFileSync(defaultReceipt);
@@ -320,4 +322,33 @@ exec "$MESH_ARCHIVE_REAL_CARGO" "$@"
   assert.ok(Object.values(report.suites).every(row => !row.passed));
   assert.equal(existsSync(join(root,"mesh-env-path-injected")),false,"temporary paths must stay literal data");
   t.diagnostic(process.platform === "linux" ? "Actual native Linux ignored archive/loader coverage qualified; full product qualification remains" : "Darwin archive/loader protocol only; Linux ABI/full product evidence remains unqualified");
+});
+
+test("backend main reuse keeps both release checks and the full native workflow", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/e2e-backend.yml", import.meta.url), "utf8");
+  const job = id => workflow.split(`\n  ${id}:\n`)[1].split(/^  [\w-]+:\n/m)[0];
+  const lookup = job("verified-backend");
+  assert.match(lookup, /if: github.event_name == 'push' && github.ref == 'refs\/heads\/main'/);
+  assert.match(lookup, /source: .*steps.verify.outcome == 'success' && steps.verify.outputs.source \|\| ''/);
+  assert.match(lookup, /run: node scripts\/ci\/verified-main-results.mjs backend/);
+  const matrix = job("backend-platform");
+  assert.match(matrix, /name: Backend core \(\$\{\{ matrix.lane \}\}\)/);
+  assert.match(matrix, /- os: windows-2022\n\s+lane: backend-a\n\s+runner: windows-2022/);
+  assert.match(matrix, /- os: macos-26-intel\n\s+lane: backend-b\n\s+runner: ubuntu-latest/);
+  assert.match(matrix, /runs-on: .*needs.verified-backend.outputs.source == '' && needs.scope.outputs.full == 'true' && matrix.runner/);
+  const steps = matrix.split(/^      - /m).slice(1);
+  const report = steps.find(value => value.startsWith("name: Record verified PR backend results"));
+  assert.match(report, /env.VERIFIED_SOURCE != ''/);
+  assert.match(report, /\$VERIFIED_SOURCE.*GITHUB_STEP_SUMMARY/);
+  for (const step of steps.slice(2).filter(value => value !== report))
+    assert.match(step, /steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == ''/);
+  assert.match(job("native-core"), /verified_sources: .*needs.verified-native.outputs.sources/);
+  assert.doesNotMatch(job("relay-idle-hour"), /verified-backend|VERIFIED_SOURCE/);
+  const receipt = job("verified-pr-backend");
+  assert.match(receipt, /name: Full backend candidate/);
+  assert.match(receipt, /name: Verified backend for PR \$\{\{ github.event.pull_request.number \}\} at \$\{\{ github.sha \}\}/);
+  assert.match(receipt, /!cancelled\(\) && github.event_name == 'pull_request'/);
+  assert.match(receipt, /needs.scope.outputs.full == 'true'/);
+  for (const required of ["scope", "backend-platform", "native-core"])
+    assert.ok(receipt.includes(`needs.${required}.result == 'success'`));
 });

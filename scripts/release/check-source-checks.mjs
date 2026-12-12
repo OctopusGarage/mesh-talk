@@ -5,7 +5,12 @@ import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
-export function pendingSourceChecks(checks, openAlerts, { repo, sha, runs } = {}) {
+export function pendingSourceChecks(
+  checks,
+  openAlerts,
+  { repo, sha, runs } = {},
+  { allowUnsuccessful = false } = {},
+) {
   assert.ok(Array.isArray(openAlerts) && openAlerts.length === 0, "main has unresolved code scanning alerts");
   assert.match(repo ?? "", /^[\w.-]+\/[\w.-]+$/, "source repository is required");
   assert.match(sha ?? "", /^[a-f\d]{40}$/, "source SHA is required");
@@ -13,7 +18,12 @@ export function pendingSourceChecks(checks, openAlerts, { repo, sha, runs } = {}
   assert.ok(Array.isArray(checks), "source checks must be an array");
   // Preserve the latest same-source check veto across all suites. Trusted main
   // provenance adds evidence requirements; it never hides a newer failure.
-  const pending = pendingSuccessfulChecks(checks, releaseSourceChecks);
+  const pending = pendingSuccessfulChecks(
+    checks,
+    releaseSourceChecks,
+    "github-actions",
+    { allowUnsuccessful },
+  );
   for (const path of new Set(Object.values(releaseSourceWorkflows))) {
     const latest = runs.filter(run => run.path === path && run.event === "push" && run.head_branch === "main"
       && run.head_sha === sha && run.repository?.full_name === repo && run.head_repository?.full_name === repo)
@@ -26,11 +36,24 @@ export function pendingSourceChecks(checks, openAlerts, { repo, sha, runs } = {}
     assert.ok(Number.isSafeInteger(latest.id) && latest.id > 0
       && Number.isSafeInteger(latest.run_attempt) && latest.run_attempt > 0
       && Number.isSafeInteger(latest.check_suite_id) && latest.check_suite_id > 0, "invalid source workflow identity");
-    assert.equal(latest.conclusion, "success", `required source workflow not successful: ${path}`);
+    if (latest.conclusion !== "success") {
+      if (allowUnsuccessful) {
+        pending.push(...names);
+        continue;
+      }
+      assert.equal(latest.conclusion, "success", `required source workflow not successful: ${path}`);
+    }
     // A successful failed-jobs-only rerun retains earlier successful jobs in this
     // suite. The completed latest attempt attests the suite without requiring
     // every successful job to execute again.
-    pending.push(...pendingSuccessfulChecks(checks.filter(check => check.check_suite?.id === latest.check_suite_id), names));
+    pending.push(
+      ...pendingSuccessfulChecks(
+        checks.filter(check => check.check_suite?.id === latest.check_suite_id),
+        names,
+        "github-actions",
+        { allowUnsuccessful },
+      ),
+    );
   }
   return [...new Set(pending)];
 }
@@ -45,7 +68,7 @@ export async function waitForSourceChecks(readState, { timeoutMs = 4 * 60 * 60 *
   const deadline = now() + timeoutMs;
   for (;;) {
     const state = await readState();
-    const pending = pendingSourceChecks(state.checks, state.openAlerts, state);
+    const pending = pendingSourceChecks(state.checks, state.openAlerts, state, { allowUnsuccessful: true });
     if (pending.length === 0) return;
     const remaining = deadline - now();
     assert.ok(remaining > 0, `Timed out waiting for required source checks: ${pending.join(", ")}`);
@@ -79,7 +102,7 @@ async function main() {
     const state = await readState();
     requireSourceChecks(state.checks, state.openAlerts, state);
   }
-  console.log("Current-source CI, health, E2E and security checks passed; main has no open scanning alerts.");
+  console.log("Current-source workspace CI and security checks passed; main has no open scanning alerts.");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

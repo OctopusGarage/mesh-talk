@@ -2543,6 +2543,100 @@ async fn exchange_receive_result(
 }
 
 #[tokio::test]
+async fn incremental_receive_skips_only_exact_recent_direct_wrappers() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let remote = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Direct source",
+        47475,
+    );
+    let (node, _, _) = super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let conversation =
+        super::super::conversation::dm_conversation_id(&node.identity.public(), &remote.public());
+    let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+    let direct = Event::new(
+        &remote,
+        conversation,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![42; 48 * 1024],
+    );
+    let missing = Event::new(
+        &remote,
+        conversation,
+        2,
+        vec![direct.id],
+        2,
+        0,
+        EventKind::Message,
+        vec![43; 48 * 1024],
+    );
+    let direct_outer = mailbox.wrap(&direct).unwrap();
+    office.ingest(direct_outer.clone()).unwrap();
+    office.ingest(mailbox.wrap(&missing).unwrap()).unwrap();
+    node.log
+        .lock()
+        .unwrap()
+        .append_durable(direct.clone())
+        .unwrap();
+    node.remember_direct_attachment_chunks([
+        (direct.author, direct.id),
+        // A missing or evicted body cannot certify the mailbox record.
+        (missing.author, missing.id),
+    ]);
+    let before = office.state.body_read_counts();
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    let after = office.state.body_read_counts();
+    assert_eq!(
+        after.0 - before.0,
+        1,
+        "only the absent body needs a relay GET"
+    );
+    assert!(node.log.lock().unwrap().has(&missing.id).unwrap());
+    assert!(
+        node.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .retained_seen_selected(mailbox.id(), &[direct_outer.id], &node.log.lock().unwrap())
+            .unwrap()
+            .contains(&direct_outer.id),
+        "the standard retained hint must record the exact authenticated wrapper"
+    );
+
+    // The durable proof is always checked again even after an exact match.
+    node.log
+        .lock()
+        .unwrap()
+        .drop_conversation(&conversation)
+        .unwrap();
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert!(office.state.body_read_counts().0 > after.0);
+    assert!(node.log.lock().unwrap().has(&direct.id).unwrap());
+}
+
+#[tokio::test]
 async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     let directory = tempfile::tempdir().unwrap();

@@ -1,8 +1,9 @@
 import { cp, readFile, writeFile } from "node:fs/promises";
-import { resolve, join, sep } from "node:path";
+import { basename, resolve, join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { escapeHtml } from "./render.mjs";
 import { buildHelp } from "./build.mjs";
+import { isDiagramPage, publishDiagrams } from "./publish-diagrams.mjs";
 import { repositoryRoot } from "./load.mjs";
 import {
   publicationBase,
@@ -33,10 +34,28 @@ export async function buildPublicSite({
   });
   const overview = data.topics.find((topic) => topic.id === "about-mesh-talk");
   if (!overview) throw Error("Missing about-mesh-talk manual topic");
+  const diagramSource = join(source, "architecture");
   await cp(source, destination, {
     recursive: true,
-    filter: (path) => path !== join(source, "market"),
+    filter: (path) =>
+      path !== join(source, "market") &&
+      !(
+        path.startsWith(diagramSource + sep) &&
+        (isDiagramPage(basename(path)) ||
+          path.endsWith(".json") ||
+          path.endsWith(".gitattributes"))
+      ),
   });
+  await publishDiagrams(diagramSource, join(destination, "architecture"));
+  const galleryPath = join(destination, "architecture/index.html");
+  const gallery = await readFile(galleryPath, "utf8");
+  await writeFile(
+    galleryPath,
+    gallery.replace(
+      'href="https://octopusgarage.github.io/mesh-talk/architecture/index.html"',
+      () => `href="${escapeHtml(new URL("architecture/index.html", base).href)}"`,
+    ),
+  );
   // A static host serves this page at the missing URL, at any nesting depth.
   const recoveryPath = join(destination, "404.html");
   const recovery = await readFile(recoveryPath, "utf8");
@@ -97,6 +116,7 @@ export async function buildPublicSite({
     sitemap([
       base,
       new URL("help/index.html", base),
+      new URL("architecture/index.html", base),
       ...data.topics.map((topic) => new URL(`help/${topic.id}.html`, base)),
     ]),
   );

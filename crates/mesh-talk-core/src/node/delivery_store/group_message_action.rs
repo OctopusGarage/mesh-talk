@@ -252,7 +252,7 @@ mod tests {
             target: recall.then(|| MessageActionTarget {
                 original: target.clone(),
                 expires_at_ms: None,
-                protected_file: false,
+                validated_file: false,
             }),
             parents: vec![target.id],
             admitted_at_ms: 1_001,

@@ -1,0 +1,327 @@
+# Attachment transfer architecture
+
+This reference describes ordinary file attachments in private and group conversations,
+from the offer through verified delivery and export. For user controls, see
+[Send files](help/topics/send-files.md). The
+[network contracts](network-design-reference.md#ordinary-file-custody) own routing,
+authorization and custody invariants. The [decision log](decisions.md#chunk-addressed-file-transfer-protocol-v2)
+records compatibility choices. The [performance requirements](performance-requirements.md#outgoing-file-preparation)
+own regression budgets and measurement requirements.
+
+## Shared lifecycle
+
+1. **Stage and offer.** The sender prepares a profile-owned source and sends a
+   signed manifest bound to the conversation and exact file revision. The manifest
+   binds the transfer mode, byte length, chunk layout and whole-file checksum.
+   Ordinary files and encoded folder payloads have a 64 GiB limit.
+2. **Authorize and check capacity.** The recipient's persisted decision is scoped
+   to the offer and revision. A retry rechecks current entitlement. A capacity
+   preview can influence route selection, while the storage owner makes the final
+   admission decision. Plaintext receivers and post offices reserve space for native
+   payloads. Signed transfers estimate remaining payload and record overhead, then
+   check admission as records arrive. Both modes charge the post office's shared budget.
+3. **Transfer and recover.** The same durable receive queue admits bounded work and
+   selects the reader for the manifest mode. It observes retained progress through a
+   shared interface. Each reader persists the evidence it can validate after restart.
+   Sender retries use the retained source and recipient state. Recipients retry work
+   that their durably retained data still lacks. Reachability and authorization are
+   checked again before further transfer.
+4. **Complete and save.** The receiver records attachment completion and
+   publishes a verified copy when saving. The completion and export evidence
+   below describe what each stage confirms.
+
+The shared implementation includes [receive admission and completion](../crates/mesh-talk-core/src/node/serving.rs),
+[foreground and background private route selection](../crates/mesh-talk-core/src/node/delivery_runtime.rs),
+[consent and completion proof selection](../crates/mesh-talk-core/src/node/file_consent.rs),
+and [retained progress, storage estimates and export publication](../crates/mesh-talk-core/src/node/files.rs).
+Foreground and scheduled delivery have separate handshake and retry orchestration.
+Payload framing, durable checkpoint formats, multisource scheduling and custody
+storage follow their respective transport paths.
+
+## Payload modes
+
+Both modes are available for ordinary files in private and group conversations.
+The plaintext menu action selects a single file. Folder packaging uses the
+encrypted attachment path. Encryption is the default. A plaintext selection
+applies to one send and its retries. The signed manifest fixes the transfer mode.
+
+| Aspect | Encrypted | Plaintext (`PlainTcp`) |
+| --- | --- | --- |
+| On the wire | Indexed AES-GCM payloads in signed events, carried over authenticated Noise TCP for direct transfers. | Noise establishes identity and frames requests, proofs and receipts. Exact-length file bytes travel outside Noise framing on that same attachment TCP connection. Each active source can have its own connection. |
+| Chunks | Fixed 48 KiB nominal payload chunks. The signature binds each record to the author and sequence. | Staging fixes the size at 48 KiB for small files. Above that floor it rounds `ceil(file bytes / 8192)` up to a power of two and caps it at 256 KiB. Each MFM7 signed digest page covers up to 256 chunks. |
+| Sender and receiver storage | The participants keep ciphertext extents in native transfer packs and signed record metadata in the profile database. Existing inline records remain readable. | The sender retains a profile-owned snapshot and signed index. The receiver retains a preallocated part file, a digest index and a durable bitmap. |
+| Post-office storage | Recipient-encrypted mailbox records. The relay uses opaque mailbox identifiers. | The relay serves plaintext payload files under signed custody grants. The body is readable by the relay and on the payload route. Grants are stored in the relay's encrypted profile. |
+| Resume proof | Committed signed records and their indexed extents. Sequential recovery can use a durable contiguous prefix. | Synced file ranges and original-author digest pages recorded in the durable bitmap. |
+
+New ordinary file offers using PlainTcp carry an endpoint-private MFM8 card.
+The source snapshot holds shuffled extents, random padding and selected
+AES-GCM-protected prefixes. The first nonempty logical extent always has a
+protected prefix. Other bytes can remain readable or identifiable. The
+post office receives the embedded MFM7 signed-range description and retains
+the transfer snapshot. The private card binds that description to the
+restore layout, key, original name, length and SHA-256. Recipients verify the
+original before publishing an export. Resumption and replica service use
+snapshot offsets. Earlier MFM7 bodies and media keep their existing layout.
+An older recipient needs MFM8 support to open a new mixed file card.
+
+Legacy `Raw` leaves out the separate AES-GCM payload layer and still carries
+payload inside Noise. Legacy MFM6 PlainTcp uses per-chunk digests delivered by the
+authenticated original author. MFM7 binds digest pages to the author's signature,
+manifest layout and page index, so a replica can serve the original proof.
+Unsupported peers cannot accept a mode they cannot decode. Encrypted and legacy
+Raw manifests never fall back to sending plaintext on the wire.
+
+## Push, pull and destination selection
+
+| Situation | Who initiates the work |
+| --- | --- |
+| File card | The sender publishes the offer and signed manifest. A group offer is synchronized to reachable members. |
+| Private attachment bytes | Each eligible destination device has an independent job. The immediate send tries devices in order and the background scheduler can advance several jobs. A job tries a permitted direct route first, then eligible post-office alternatives. The sender can open the direct connection. The receiver requests missing plaintext ranges, or encrypted sync exchanges missing records. The receiver can also initiate recovery. |
+| Ordinary group attachment bytes | Each accepting member pulls its own missing pieces from authorized sources. Several members can pull concurrently and request different parts. Eligible automatic inline images can also be actively distributed. |
+| Optional offline custody | The sender schedules custody for the destination. It synchronizes encrypted mailbox records or offers a plaintext grant so the post office can request missing ranges. The recipient retrieves the contents when ready. |
+
+Each destination assembles its own complete copy. An authorized group member
+can serve ranges it already holds while other members download. For PlainTcp,
+replica-enabled recipients prefer different starting digest pages based on their
+position in the current group, excluding the author. Each recipient can claim
+any missing page when its preferred page is unavailable. The page preference
+does not require a coordinator or a live post office. Encrypted recovery
+spreads replica probes across eligible devices and reserves an active author
+lane when that author is eligible. Encrypted records still commit in signed
+parent order. Neither mode uses unsolicited payload broadcasting or a global
+partition lease.
+Direct LAN delivery works without a post office. If no authorized source is
+reachable, the transfer waits and can resume when one returns.
+
+The originating group sender can open a bounded page of signed recipient-device
+receipts for the exact retained offer. Opening a page reads retained controls
+and asks reachable group member devices over authenticated connections, up to
+16 devices with at most four concurrent queries. A compatible device may
+report its durably retained chunk count in the same encrypted reply. The
+sender shows the live sample only beside the matching retained acceptance.
+The visible expanded page refreshes every three seconds while a device is
+pending or reporting live progress. An empty page or one with accepted devices
+whose progress is unavailable checks every ten seconds so a returning device
+can start reporting. Closing the page or hiding the desktop stops
+that refresh. Timeouts leave retained receipts intact. Older devices can answer the original signed
+receipt request. An acceptance grants
+consent. Completion requires the device's verified durable receive
+acknowledgment. For ordinary encrypted files, saving verifies the full file
+and records that evidence. Progress samples do not substitute for that signed
+completion.
+
+## Source selection and assembly
+
+The durable receive queue rotates pending pages and starts files that fit one
+ordinary storage batch first within the selected page. Two file jobs can run
+concurrently. When both slots are busy with bulk work, a newly queued,
+authorized small file can displace the newer bulk turn. The displaced job
+retains its durable ticket and resume state. Once its previous worker retires,
+the same pass can admit it again behind the small file. A resumed turn gets
+an uninterrupted grace period before another promotion may displace it, and
+the older bulk turn continues throughout. When a slot is free, small work can
+start immediately. A coalesced demand wake captures an upper ticket bound and
+retains the unexamined part of each bounded page between promotions. The
+desktop runtime drives file jobs independently.
+
+| Source | Encrypted | PlainTcp |
+| --- | --- | --- |
+| Original author | Direct signed record recovery. | Direct native byte-range service. |
+| Eligible group member | Signed records the authenticated member is entitled to share and still retains. | Retained, verified ranges and original-author digest pages, subject to current group sharing policy. |
+| Authorized post office | Offline retrieval through the recipient's opaque mailbox. A committed record updates the same durable progress as a direct pull. | The post office can serve retained, verified ranges to the exact recipient under a current grant, including before it has the complete body. |
+| Certified same-account device | Uses the separate linked-device attachment exchange under current account policy. | Uses that exchange with the original signed range index. |
+
+**Encrypted.** An ordinary direct push first tries original-author pages with
+up to eight individually framed chunks and a shared durable write. The sender
+uses legacy reconciliation if the peer or attachment cannot use those pages.
+Direct recovery rotates up to three eligible candidates and runs at most two
+concurrently. Sources claim the earliest missing indices they advertise.
+Shared claims prevent duplicate requests and keep adjacent records together
+for a durable write when a source has a contiguous run.
+One source can pipeline 32 frames. Multiple sources start at four each and
+adapt within the 32-index availability ceiling. Each connection can advance four
+windows per turn. Resume uses a qualified original-author prefix or bounded
+inventory or range reconciliation when the retained history is irregular.
+The receiver verifies identity, signature and lineage, syncs the ciphertext pack
+and commits up to eight contiguous records in one index transaction. An active buffered batch flushes
+on the 200 ms deadline or interruption. Out-of-order and special admission paths
+retain their per-event checks. Mailbox retrieval is separately scheduled and
+wakes direct recovery when newly retained records change what is missing.
+Above the legacy 200,000-ID inventory boundary, a compatible original author can
+continue from the durable prefix using the sequential path. Replicas and older
+peers can use bounded range reconciliation. Export streams the retained chunks in
+order through authenticated decryption and final file integrity verification.
+See [signed transfer serving](../crates/mesh-talk-core/src/node/serving.rs),
+[sequential recovery](../crates/mesh-talk-core/src/node/session/linear_file.rs)
+and the [payload pack](../crates/mesh-talk-core/src/eventlog/repository/attachment_payload.rs).
+
+**PlainTcp.** A receive can admit up to two participant and two post-office
+connections. The original author has first preference in the participant list.
+The first validated source starts immediately. Other admitted handshakes can join
+while ranges are still missing. Each connection retains its own setup deadlines.
+The receiver leases disjoint digest pages and requests only missing ranges the
+source advertises. Requests adapt to the
+observed receive, verification and checkpoint time with an approximately one-second
+target. Each adjustment can halve or double the batch size, within the 256-chunk
+ceiling. The signed chunk layout stays fixed. Receivers validate its chunk size
+against the protocol's file-size rule. Changing that rule for existing offers
+would break compatibility, so runtime tuning adjusts request batches. Each lane
+writes its ranges at their final offsets in the same part file, verifies each
+digest and syncs the data and proof before advancing the shared bitmap. A failed
+lane releases unfinished work for another eligible source. One owner checks the
+whole-file SHA-256 and publishes the result before acknowledging completion. If final
+verification finds checkpoint damage, intact signed ranges can retain their progress.
+Parallel receivers dispatch proof writes, file sync and bitmap persistence
+to blocking workers. While one lane waits on a checkpoint, another can read and
+verify disjoint ranges. Bitmap publication stays serialized. A cancelled receiver
+retains its local claim and runtime access until outstanding writes retire.
+If export later detects corruption in a published cache, revalidate the cache,
+persist download demand and discard the damaged copy. A destination write
+failure preserves valid retained bytes. Compatible participant links also
+report durable checkpoints and a bounded final verification phase. Older
+peers use the original request and completion frames.
+Publication and recall cleanup retain only the exact file's claim during
+filesystem work. The receiver checks the claim again before acknowledging a
+finished publish. Other files can still report progress and admit work.
+
+When native reception stops before completion, the opt-in receive-work
+report distinguishes route interruption, changed authorization, and local
+storage failures. It aggregates counts without file, path or source identifiers.
+A surviving source can still finish the file without recording a failed download.
+
+Active PlainTcp transfers use bounded control writes and reads, native payload
+operations and checkpoint waits. A source waiting for more work uses the
+control idle budget. While the receiver waits for ranges owned by other
+sources, advancing durable checkpoints can renew a bounded wait. Repeated
+ranges and checkpoints leave the current deadline in place. The final phase
+allows time for the whole-file scan, publication and delivery of the receipt.
+For older peers, an ordered request reaching EOF or a complete set of ranges
+sent on one connection is a verification hint. If
+the source closes while the receiver finishes a resumed file, the next
+exchange can confirm the published result. Initial best-effort delivery and
+group relay work retain explicit scheduler turns and can resume from durable
+ranges. Native range operations keep their per-operation ceilings to bound
+policy admission and cancellation. A synchronous filesystem call may delay
+the surrounding task until the operating system returns.
+See the [signed range layout](../crates/mesh-talk-core/src/file/verified_ranges.rs),
+[parallel receiver](../crates/mesh-talk-core/src/node/session/raw_file/parallel.rs)
+and [receive store](../crates/mesh-talk-core/src/node/raw_receive_store.rs).
+
+## Duplicate work and completion
+
+| Boundary | Evidence and deduplication |
+| --- | --- |
+| Sending to a device | Check its current manifest-bound completion before retrying. Encrypted direct sync can query durable possession of the final signed event. A plaintext receiver can report `AlreadyComplete` or request only its missing ranges. |
+| Receiving bytes | Plaintext leases each digest page once per active download and skips checkpointed ranges. Encrypted pulls claim each author and sequence within a round and skip locally retained events. |
+| Retrieving from post offices | Opaque mailbox fetches claim each mailbox and outer record ID in flight. For a bounded set of recent direct commits, the participant can match the exact mailbox wrapper to a still-retained inner record and skip its body. Simultaneous first requests and unknown wrapper IDs can still overlap. Durable admission retains one inner record. |
+| Reconnecting | An interruption can replay bytes received before the last durable checkpoint. Every retry rechecks the current manifest, authorization and retained progress. |
+
+An offer confirms that a file card can be synchronized. A custody receipt
+confirms that the post office holds data for the destination. Private delivery
+settles per device through a matching completion control or the direct payload
+protocol. PlainTcp returns `Done` after whole-file verification and local
+publication. Encrypted direct delivery uses durable confirmation of the final
+signed record. Group attachment outcomes are per recipient. Saving has its own
+device-local verified publication. Both payload readers write to a unique
+temporary destination file before length checking, syncing and publishing it.
+See [device-local attachment exports](ARCHITECTURE.md#device-local-attachment-exports)
+for save intent and receipt ownership.
+
+## Offline custody, retention and recall
+
+An indexed post office serving PlainTcp records a signed grant that binds the
+publisher, exact manifest, recipient device, relay and expiry. One relay can
+retain one plaintext body for multiple grants from the same publisher and
+manifest. The relay physically reserves storage, resumes unfinished acquisition
+from its durable state and acknowledges complete custody after verification and
+sync. A group dispatch settles on the first relay that confirms exact custody
+for the current request. Candidate setup can overlap, while only one candidate
+can publish the payload for that recipient job. Alternatives stop when custody
+is confirmed.
+One slow relay cannot delay settling a successful alternative. Encrypted
+attachments use recipient-encrypted mailbox admission and retrieval under the
+same aggregate storage budget. An encrypted group upload that ends its turn
+after a durable acknowledgment of newly submitted mailbox records resumes
+at the initial three-second interval. Attempts without such progress retain
+the existing exponential backoff.
+
+Both private and group attachments above 64 MiB have three days of eligible
+post-office custody from the signed file offer. An earlier message expiry
+takes precedence. PlainTcp carries the deadline in the signed grant. Encrypted
+payloads use a marked, per-file short-retention mailbox. The file card and
+controls use the ordinary mailbox. When federation is enabled, the sender
+advances both body mailboxes on the selected relay. Group dispatch explicitly
+checks durable possession in both scopes. Private dispatch advances the local
+exchange before the federated exchange and explicitly checks durable possession
+in the final scope. The receiver opens the short mailbox after
+acceptance using the existing download worker. Retries and federated copies
+keep the original deadline. The post office uses its existing maintenance
+worker to reclaim expired bodies in bounded daily batches. A running relay
+can hold naturally expired bytes until the next UTC day boundary or until
+active I/O releases them. A signed PlainTcp withdrawal makes the affected
+grants eligible on the next maintenance turn after active I/O retires. Capacity
+pressure can evict custody sooner.
+
+Encrypted short custody needs a compatible sender, recipient, and admitting
+post office. Direct transfer stays available. Grants and unmarked ciphertext
+from earlier versions remain subject to their original rules. The desktop file
+card displays the signed transfer mode and derives the policy deadline from
+retained offer metadata. It refreshes with the existing visible-file snapshot.
+A displayed body confirmation describes an earlier relay acknowledgment for
+a recipient. Group pending state describes a local dispatch awaiting confirmation.
+See
+[plaintext custody](../crates/mesh-talk-core/src/postoffice/plain_custody.rs)
+and [relay metadata privacy](post-office-metadata-privacy.md).
+
+Recall withdraws sender-owned availability and stops further eligible transfer
+as the withdrawal reaches the responsible source. For PlainTcp custody, a durable
+withdrawal is retried when known relays reconnect and prevents grant replay during
+its lifetime. Files already saved by recipients are under their ownership. See
+[the recall decision](decisions.md#recall-ordinary-file-messages). Offline delivery
+requires a reachable authorized source that still has the needed bytes when the
+recipient returns.
+
+## Native I/O and performance
+
+| Platform | PlainTcp sender | PlainTcp receiver |
+| --- | --- | --- |
+| Linux | `sendfile` from the source snapshot. | `splice` from socket through a pipe into the part file. Payload stays in kernel space on this path. The kernel or filesystem can copy internally. |
+| macOS | `sendfile` from the source snapshot. | TCP fills a bounded writable view of the part file. A socket-to-page copy remains. |
+| Windows | Overlapped `TransmitFile` from an independently opened snapshot handle. | TCP fills a bounded writable view of the part file. A socket-to-page copy remains. |
+
+PlainTcp avoids an application payload staging buffer on the wire path across
+these platforms. It still uses socket buffers and file-backed pages. Verification
+reads the data and consumes CPU, memory bandwidth and potentially disk I/O.
+Receive needs at most one view per lane of up to 4 MiB plus a chunk across a
+window boundary. Linux also keeps one pipe per lane. Encrypted delivery uses
+bounded application buffers for chunk crypto, framing and verification.
+Unix native file operations hand off the multithreaded runtime scheduler while
+the transfer retains the staging claim. A kernel file syscall can still finish
+after the caller's nominal deadline. Windows cancellation retires the channel
+and leaves the outstanding request and its capacity with the completion worker.
+Windows checkpoints and file publication use same-volume write-through moves.
+Both paths avoid a full-file heap allocation. Bitmap, retained proof, index
+and disk use still grow with the amount of data. See the
+[platform I/O rationale](decisions.md#chunk-addressed-file-transfer-protocol-v2).
+
+Larger files amortize connection setup and expose sustained network, CPU and
+storage costs. Staging, checkpoints and whole-file verification grow with the
+bytes processed. Available sources and competing jobs can change the effective
+throughput. See the [measurement contract and historical baselines](performance-requirements.md#outgoing-file-preparation).
+
+## Verification entry points
+
+- The [group loopbacks](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
+  cover both payload modes from offer to verified export without any post office
+  route, and settlement when a second relay stalls. Exercise direct LAN separately
+  from relay and WAN cases when measuring first-byte and completion latency.
+- The [native loopback suite](../crates/mesh-talk-core/tests/raw_file_transfer.rs)
+  covers dual-mode transfer and export, large PlainTcp integrity chunks, and
+  PlainTcp offline custody across sender shutdown and relay restart. To run its
+  three native cases on a target OS, use
+  `cargo test -p mesh-talk-core --test raw_file_transfer -- --ignored`.
+- The [attachment capability selectors](../crates/mesh-talk-core/validation.json)
+  identify focused proof, interruption, restore and save tests and the native
+  evidence required for changes. Windows, macOS and Linux native I/O should be
+  exercised on the target OS. Record tested paths and outstanding platform or
+  topology evidence with the change.

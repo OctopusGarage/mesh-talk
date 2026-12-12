@@ -17,6 +17,7 @@ use tokio::{
 };
 
 pub(super) const MAX_TCP_CONNECTIONS: usize = 8;
+const MAX_CONFERENCE_CONTROLS: usize = 16;
 pub(super) const MAX_WATCH_CONNECTIONS: usize = 4;
 pub(super) const MAX_DIRECTION_CONNECTIONS: usize = MAX_TCP_CONNECTIONS - 1;
 const IDLE_TTL: Duration = Duration::from_secs(15);
@@ -129,6 +130,8 @@ impl AuthenticationWaiter {
 pub(in crate::node) enum AuthenticationAdmission {
     Backpressure,
     RouteProgress,
+    /// Direct DM and receipt delivery only uses endpoints with current evidence.
+    RecipientDelivery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,6 +327,7 @@ pub(in crate::node) struct SessionPool {
     total: Arc<Semaphore>,
     outbound: Arc<Semaphore>,
     watches: Arc<Semaphore>,
+    conference_controls: Arc<Semaphore>,
     historical: Arc<Semaphore>,
     inbound: Arc<Semaphore>,
     idle: Arc<Mutex<Vec<Idle>>>,
@@ -350,6 +354,7 @@ impl Default for SessionPool {
             total: Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS)),
             outbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
             watches: Arc::new(Semaphore::new(MAX_WATCH_CONNECTIONS)),
+            conference_controls: Arc::new(Semaphore::new(MAX_CONFERENCE_CONTROLS)),
             historical: Arc::new(Semaphore::new(2)),
             inbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
             idle: Arc::new(Mutex::new(Vec::new())),
@@ -480,7 +485,7 @@ impl SessionPool {
     ) -> Result<AuthenticationLease, TransportError> {
         let admission_wait = match admission {
             AuthenticationAdmission::Backpressure => CAPACITY_WAIT,
-            AuthenticationAdmission::RouteProgress => {
+            AuthenticationAdmission::RouteProgress | AuthenticationAdmission::RecipientDelivery => {
                 CAPACITY_WAIT + self.authentication_timeout(&key.identity, key.address)
             }
         };
@@ -785,6 +790,12 @@ impl SessionPool {
             return Ok(permits);
         }
         self.acquire(&self.outbound).await
+    }
+
+    /// After Noise authentication a parked conference control connection owns
+    /// one dedicated lease. Ordinary RPC and mailbox watch budgets stay available.
+    pub(in crate::node) fn conference_control_permit(&self) -> Option<OwnedSemaphorePermit> {
+        self.conference_controls.clone().try_acquire_owned().ok()
     }
 
     /// Parked mailbox notification sockets have their own fixed budget. They
@@ -1298,6 +1309,26 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn conference_control_leases_preserve_mailbox_and_ordinary_connection_capacity() {
+        let pool = SessionPool::default();
+        let mut controls = Vec::new();
+        for _ in 0..MAX_CONFERENCE_CONTROLS {
+            controls.push(pool.conference_control_permit().unwrap());
+        }
+        assert!(pool.conference_control_permit().is_none());
+        let ordinary: Vec<_> = (0..MAX_DIRECTION_CONNECTIONS)
+            .map(|_| pool.try_outbound().unwrap())
+            .collect();
+        let mut watches = Vec::new();
+        for _ in 0..MAX_WATCH_CONNECTIONS {
+            watches.push(pool.watch_outbound().await.unwrap())
+        }
+        drop(controls.pop());
+        assert!(pool.conference_control_permit().is_some());
+        assert_eq!(ordinary.len(), MAX_DIRECTION_CONNECTIONS);
+    }
 
     #[tokio::test]
     async fn parked_mailbox_watches_preserve_normal_capacity_and_release_on_drop() {

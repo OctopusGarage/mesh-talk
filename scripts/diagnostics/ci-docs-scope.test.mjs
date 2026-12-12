@@ -37,6 +37,7 @@ async function fixture(
       JSON.stringify({ schema: 1, contracts: [] }),
     );
   }
+  await writeFile(path.join(root, ".gitleaks.toml"), "initial");
   await mkdir(path.join(root, "docs"), { recursive: true });
   await writeFile(path.join(root, "docs/story.md"), "old");
   for (const directory of ["frontend", "tools/help"]) {
@@ -551,3 +552,17 @@ for (const directory of ["tools/help", "frontend"]) {
     });
   }
 }
+
+test("only a regular scanner config edit on a same-repository main PR is scoped", async (t) => {
+  const edit = (root) =>
+    writeFile(path.join(root, ".gitleaks.toml"), "updated");
+  const f = await fixture(t, edit);
+  assert.equal((await resolve(f)).profile, "gitleaks");
+  f.event.pull_request.head.repo.full_name = "fork/repo";
+  assert.equal((await resolve(f)).full, true);
+  const mixed = await fixture(t, async (root) => {
+    await edit(root);
+    await writeFile(path.join(root, "app.rs"), "fn main() {}");
+  });
+  assert.equal((await resolve(mixed)).full, true);
+});

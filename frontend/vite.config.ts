@@ -1,10 +1,12 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath, URL } from "node:url";
+import { desktopNotices } from "./scripts/desktop-notices.mjs";
 import { loadHelp } from "../tools/help/load.mjs";
 
 // https://vitejs.dev/config/
 export default defineConfig(() => {
+  const notices = desktopNotices();
   return {
     define: {
       "import.meta.env.VITE_BUNDLED_PACK_IDS": JSON.stringify(""),
@@ -12,6 +14,7 @@ export default defineConfig(() => {
     publicDir: false,
     plugins: [
       react(),
+      notices.plugin,
       {
         name: "mesh-talk-help-content",
         async buildStart() {
@@ -21,6 +24,7 @@ export default defineConfig(() => {
         },
       },
     ],
+    worker: { plugins: () => [notices.worker()] },
     resolve: {
       // Hooks and the renderer must share a runtime, including linked or
       // accidentally duplicated dependency trees in build caches.

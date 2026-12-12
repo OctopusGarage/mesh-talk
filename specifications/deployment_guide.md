@@ -288,20 +288,17 @@ machine. Keep the previous application recoverable until that launch succeeds.
 
 #### Local macOS source package
 
-After `make dev`, run this from the repository root when installing locally
-without Developer ID credentials:
-
-```bash
-python3 scripts/build-retention.py run -- node frontend/node_modules/@tauri-apps/cli/tauri.js build \
-  --config '{"bundle":{"macOS":{"signingIdentity":"-","entitlements":null,"hardenedRuntime":false}}}'
-```
-
-This explicitly selects an ad-hoc development package without restricted
-entitlements or the hardened runtime. The override applies to this command;
-`make tauri-build` retains the distribution configuration. The resulting app and
-DMG are under `target/release/bundle/`. Install and verify them using the steps
-above. This local package is not Developer ID signed or notarized; use the
-verified release workflow for distribution.
+Run `make tauri-build` from the repository root after `make dev`. Local and release
+builds sign the complete app using the same configuration. The default ad-hoc
+signature binds the configured bundle identifier and resources. The normal Tauri
+bundle hook also includes all four default app icons and the signed Dock plug-in;
+no separate preview packager is needed. Install Python 3.9 or newer and the image
+renderer (`brew install librsvg`) alongside Xcode command-line tools. The generator
+reads the product version through the existing Node version owner. Both ARM64 and
+Intel packages include matching native code; Universal source bundles include both.
+Missing tools or incomplete kits stop packaging. See
+[macOS built-in icons](../docs/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos). Release archive
+authentication and notarization have separate requirements.
 
 #### Code Signing (for distribution)
 

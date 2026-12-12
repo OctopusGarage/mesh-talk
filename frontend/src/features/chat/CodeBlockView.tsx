@@ -40,7 +40,7 @@ export function CodeBlockView({
         tabIndex={0}
         aria-label={t("codeBlock.compose")}
         className={cn(
-          "m-0 overflow-auto whitespace-pre p-3 font-mono text-[13px] leading-5 [tab-size:4]",
+          "m-0 overflow-auto whitespace-pre p-3 font-mono text-[0.93em] leading-[1.54] [tab-size:4]",
           expanded ? "max-h-[70vh]" : "max-h-64",
         )}
       >

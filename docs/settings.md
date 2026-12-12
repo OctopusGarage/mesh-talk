@@ -18,7 +18,7 @@ an accessible horizontal navigation strip.
 | Group                   | Category              | Controls                                                                                                      |
 | ----------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------- |
 | Experience              | App behavior          | Launch at OS login and close-to-tray behavior.                                                                |
-| Experience              | Appearance & language | Display language, themes, theme wallpapers and wallpaper visibility.                                          |
+| Experience              | Appearance & language | Display language, themes, wallpapers, desktop icon and chat layout.                                          |
 | Experience              | Notifications & calls | Notifications, message previews, experimental calling, ringtone and microphone/camera checks.                 |
 | Experience              | Shortcuts             | Screenshot bindings, opt-in global registration, registration status and reset.                               |
 | Privacy & data          | Privacy & security    | Privacy preset, lock/sign-in, clipboard protection, hidden contacts and related permission summaries.         |
@@ -51,7 +51,8 @@ account scope; they do not change a contact's public signed nickname.
 
 Local history retention, download destinations, autostart, close-to-tray,
 stay-signed-in, update channel, OS authorization, local-agent grants, screenshot
-shortcuts and device sync selection remain local.
+shortcuts and device sync selection remain local. [Chat layout](help/topics/appearance.md#adjust-chat-layout)
+uses the native profile on this device for message side, spacing and text size.
 
 Imported linked-device preferences may strengthen local privacy protections,
 but do not silently weaken them. Weaker imported preview, lock, clipboard
@@ -203,21 +204,15 @@ show **Open system settings**, manual instructions and **Check again**. Opening
 settings always requires a click; failures retain the manual recovery path.
 
 Permission is observed when notifications are enabled, when opening their settings
-page, on window focus/visibility restoration, and after submitting an outgoing
-message. Concurrent observations share pending work but settled results are never
+page and on window focus/visibility restoration while that page is open. Concurrent observations share pending work but settled results are never
 used as permanent authorization. Startup and passive observations do not prompt.
 Closing the originating view or replacing its account invalidates a request that
 has not yet reached native prompting; a system dialog already started cannot be
 recalled by closing the view.
 
-After submitting text, a sticker or a file to another person or group, blocked,
-undecided or limited permission produces a dismissible notice below the
-conversation header. Message admission and delivery never await permission. A
-stalled permission check cannot hold the composer; incoming history and updates
-to an existing outgoing intent do not trigger the reminder. Dismissal lasts for
-the login generation, including conversation changes. Disabling notifications
-hides guidance without changing the saved preview preference. Messages sent to
-yourself do not trigger a reply-notification reminder.
+Sending messages never checks notification permission or shows authorization guidance.
+On macOS, undecided authorization offers both a native request and system settings.
+If permissions appear enabled for another copy, quit and reopen the installed app from Applications.
 
 macOS uses the installed application's `UNUserNotificationCenter` for permission
 observation, explicit authorization and delivery. All three operations share the
@@ -367,14 +362,12 @@ not show an assumed Ask/Automatic choice as the persisted setting.
 
 ## Retention and backup
 
-History & backup shows the logical file size of the current local profile's
-history, indexes and settings. Subfolders, including attachment and migration
-archives, are excluded; so are backups saved elsewhere. A backup saved directly
-inside this profile folder is included. This is an on-demand metadata observation, not a recursive disk
-scan or history decryption. It visits at most 4,096 direct directory entries,
-uses constant memory, and labels a truncated observation as a lower bound.
-The displayed size can change during concurrent writes. Refresh and retry remain
-scoped to the current settings session; no background polling is added.
+History & backup shows the logical size of retained sent messages, received
+messages and file cards for this account, including group conversations. The
+on-demand measurement reads the three published transcript counters. Attachment
+contents, transfer chunks, independently retained Favorites, downloads, database
+overhead and backup files are excluded. Clearing transcript rows reduces this
+figure even when the database keeps disk space for reuse.
 
 At 1 GiB the page suggests reviewing retention or creating a backup. It never
 changes retention or deletes data on its own. Forever remains the default.

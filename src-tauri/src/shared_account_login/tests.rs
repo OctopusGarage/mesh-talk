@@ -473,21 +473,26 @@ async fn native_login_persistence_keeps_auth_order_after_cancellation_and_rechec
 }
 
 async fn start(root: &Path, owner: &str, name: &str, password: &str) -> NodeRuntime {
-    // Bind once: the runtime retains the OS-assigned discovery endpoint.
-    NodeRuntime::start(
-        root,
-        owner,
-        name,
+    use mesh_talk_core::node::{RuntimeConfig, RuntimeStartup};
+
+    // The fixture sends one unicast challenge. Keep its exact loopback endpoint
+    // through launch instead of sharing a wildcard LAN discovery socket.
+    let socket = tokio::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let startup = RuntimeStartup::bounded(RuntimeConfig {
+        base_dir: root,
+        account_id: owner,
+        display_name: name,
         password,
-        0,
-        |_| {},
-        |_| {},
-        |_| {},
-        |_| {},
-        |_| {},
-    )
-    .await
-    .unwrap()
+        discovery_port: socket.local_addr().unwrap().port(),
+        post_office_enabled: true,
+        candidate_source: None,
+    })
+    .with_discovery_socket(socket);
+    NodeRuntime::start_owned(startup, |_| Ok(()), |launch| launch(name))
+        .await
+        .unwrap()
 }
 
 async fn initialize(fixture: &Fixture) -> AccountAccessSnapshot {
@@ -517,7 +522,10 @@ async fn discover(source: &NodeRuntime, target: &NodeRuntime) -> std::io::Result
                 .cached_peer_snapshot_async()
                 .await?
                 .iter()
-                .any(|peer| peer.public.user_id() == source.user_id())
+                .any(|peer| {
+                    peer.public.user_id() == source.user_id()
+                        && peer.account_id.as_deref() == Some(source.account_id())
+                })
             {
                 return Ok(());
             }
@@ -539,6 +547,18 @@ async fn discovery_fixture_reports_peer_cache_failure_before_its_deadline() {
     let target = Fixture::new("discovery-target", "target-password").await;
     let source_guard = source.node.0.read().await;
     let target_guard = target.node.0.read().await;
+    // Linux permits another reusable wildcard socket to bind the same port
+    // as a multicast listener, splitting unicast traffic across both sockets.
+    #[cfg(target_os = "linux")]
+    for runtime in [&source_guard, &target_guard] {
+        let port = runtime.as_ref().unwrap().discovery_port();
+        assert_eq!(
+            mesh_talk_core::transport::net::discovery_socket(port)
+                .expect_err("the fixture must own its loopback discovery port")
+                .kind(),
+            std::io::ErrorKind::AddrInUse,
+        );
+    }
     let cache = target
         .root
         .path()
@@ -846,6 +866,16 @@ async fn v4_pairing_adopts_login_preserving_storage_device_and_encrypted_history
         .unwrap();
     assert_eq!(received.generation, 1);
     assert_eq!(received.totp.unwrap().secret, [7; 20]);
+    assert!(matches!(
+        target
+            .app
+            .auth_service()
+            .identity_manager()
+            .begin_account_totp_if_disabled(&info.user.name, &info.password, 3000),
+        Err(mesh_talk_core::identity::errors::IdentityError::TotpAlreadyEnabled)
+    ));
+    let uri = crate::account_security::authenticator_uri(&info.user, "TEST");
+    assert!(uri.starts_with("otpauth://totp/Mesh-Talk:%46%65%64%65%72%65%72?")); // Federer
     assert!(received.consumed_recovery.is_empty());
     assert_eq!(received.last_step, None);
     assert_eq!(received.failures, 0);
@@ -1410,6 +1440,75 @@ async fn explicit_joiner_category_choices_override_source_full_sync_default() {
 }
 
 #[tokio::test]
+async fn actual_totp_recovery_export_checks_enrollment_after_picker_and_writes_only_codes() {
+    use crate::account_security::{mutate, save_pending_recovery};
+    let fixture = Fixture::new("totp-export", "private-password").await;
+    let owner = fixture.admission.lease().owner().to_owned();
+    let save = |picker: Picker| {
+        save_pending_recovery(
+            owner.clone(),
+            fixture.app.clone(),
+            fixture.node.clone(),
+            picker,
+        )
+    };
+    type Picker = Box<dyn FnOnce() -> Option<tauri_plugin_dialog::FilePath> + Send>;
+    use tauri::Manager;
+    let shell = tauri::test::mock_builder()
+        .manage(fixture.app.clone())
+        .manage(fixture.node.clone())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let unavailable = crate::account_security::account_totp_save_recovery(
+        owner.clone(),
+        shell.handle().clone(),
+        shell.state(),
+        shell.state(),
+    )
+    .await
+    .unwrap_err();
+    assert!(unavailable.to_string().contains("Enrollment expired"));
+    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
+    let setup = mutate(
+        owner.clone(),
+        None,
+        None,
+        0,
+        fixture.app.clone(),
+        fixture.node.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(!save(Box::new(|| None)).await.unwrap());
+    let output = fixture.root.path().join("recovery.txt");
+    let choose = || {
+        let path = output.clone();
+        Box::new(move || Some(path.into())) as Picker
+    };
+    let missing = fixture.root.path().join("missing").join("codes.txt");
+    assert!(save(Box::new(move || Some(missing.into()))).await.is_err());
+    assert!(!output.exists());
+    assert!(save(choose()).await.unwrap());
+    let text = std::fs::read_to_string(&output).unwrap();
+    let codes: Vec<String> = serde_json::from_value(setup["recovery_codes"].clone()).unwrap();
+    assert_eq!(text.lines().skip(3).collect::<Vec<_>>(), codes);
+    assert!(!text.contains(setup["manual_seed"].as_str().unwrap()));
+    let app = fixture.app.clone();
+    let path = output.clone();
+    std::fs::write(&output, "preserve").unwrap();
+    assert!(
+        save(Box::new(move || {
+            app.session().clear();
+            Some(path.into())
+        }))
+        .await
+        .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(output).unwrap(), "preserve");
+    fixture.stop().await;
+}
+
+#[tokio::test]
 async fn actual_totp_begin_preparation_does_not_block_logout_or_release_stale_secrets() {
     let fixture = Fixture::new("totp-stalled-begin", "private-password").await;
     fixture.app.app_lock().set_identity_verifier(|| Ok(()));
@@ -1528,7 +1627,6 @@ async fn actual_totp_confirm_preparation_cannot_commit_after_logout() {
         let value = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) & 0x7fff_ffff;
         format!("{:06}", value % 1_000_000)
     };
-    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
     let (entered, started) = std::sync::mpsc::channel();
     let (release, resume) = std::sync::mpsc::channel();
     crate::account_security::PREPARATION_PAUSES
@@ -1746,4 +1844,86 @@ async fn linked_adoption_only_treats_a_missing_record_as_optional() {
     std::fs::remove_file(&file).unwrap();
     std::fs::create_dir(&file).unwrap();
     assert!(matches!(read().await, Err(CommandError::Io(_))));
+}
+
+#[tokio::test]
+async fn actual_totp_identity_retry_and_confirm() {
+    use crate::account_security::mutate;
+    use crate::commands::CommandError;
+    let fixture = Fixture::new("totp-password-retry", "private-password").await;
+    let action = |password: Option<&str>, code: Option<String>, kind| {
+        mutate(
+            fixture.admission.lease().owner().to_owned(),
+            password.map(str::to_owned),
+            code,
+            kind,
+            fixture.app.clone(),
+            fixture.node.clone(),
+        )
+    };
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert!(matches!(
+            action(None, None, 0).await,
+            Err(CommandError::AuthenticationRequired(_))
+        ));
+        assert!(matches!(
+            action(Some("wrong-password"), None, 0).await,
+            Err(CommandError::Auth(_))
+        ));
+    }
+    assert!(matches!(
+        action(None, Some("123456".into()), 1).await,
+        Err(CommandError::EnrollmentExpired(_))
+    ));
+    #[cfg(target_os = "macos")]
+    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
+    let setup = action(Some("private-password"), None, 0).await.unwrap();
+    assert!(
+        setup["otpauth_uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("otpauth://totp/")
+    );
+    let step = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        / 30;
+    let code = {
+        let slot = fixture.app.totp_pending.lock().unwrap();
+        let secret = slot.as_ref().unwrap().enrollment.secret.as_ref();
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret);
+        let tag = ring::hmac::sign(&key, &step.to_be_bytes());
+        let bytes = tag.as_ref();
+        let offset = (bytes[19] & 15) as usize;
+        let value = u32::from_be_bytes(bytes[offset..offset + 4].try_into().unwrap()) & 0x7fff_ffff;
+        format!("{:06}", value % 1_000_000)
+    };
+    assert!(matches!(
+        action(None, Some("invalid".into()), 1).await,
+        Err(CommandError::InvalidEnrollmentCode(_))
+    ));
+    action(None, Some(code.clone()), 1).await.unwrap();
+    assert!(matches!(
+        action(None, Some(code), 1).await,
+        Err(CommandError::EnrollmentExpired(_))
+    ));
+    assert!(
+        fixture
+            .app
+            .auth_service()
+            .identity_manager()
+            .export_account_security("totp-password-retry", "private-password")
+            .unwrap()
+            .totp
+            .is_some()
+    );
+    #[cfg(target_os = "macos")]
+    fixture.app.app_lock().set_identity_verifier(|| Ok(()));
+    assert!(matches!(
+        action(Some("private-password"), None, 0).await,
+        Err(CommandError::TotpAlreadyEnabled(_))
+    ));
+    fixture.stop().await;
 }

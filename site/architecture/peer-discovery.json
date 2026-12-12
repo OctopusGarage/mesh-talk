@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How discovery leads to an authenticated route",
+    "locale": "en",
+    "output": "site/architecture/peer-discovery.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "label": "Local node",
+      "sublabel": "Requests a candidate",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/routed-network-discovery.md",
+          "line": 63,
+          "end_line": 76,
+          "label": "Routed query and candidate checks"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "label": "Route inventory",
+      "sublabel": "Origin and freshness",
+      "type": "database",
+      "sources": [
+        {
+          "path": "docs/routed-network-discovery.md",
+          "line": 72,
+          "end_line": 76,
+          "label": "Retained route evidence"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "label": "Peer device",
+      "sublabel": "Signs and authenticates",
+      "type": "backend",
+      "sources": [
+        {
+          "path": "docs/network-design-reference.md",
+          "line": 801,
+          "end_line": 824,
+          "label": "Transport identity and route admission"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 300,
+      "label": "On an eligible routed network"
+    },
+    {
+      "from": 329,
+      "to": 469,
+      "label": "When opening a direct session"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "from": "p0",
+      "to": "p2",
+      "label": "Send nonce-bound query",
+      "variant": "default",
+      "y": 183
+    },
+    {
+      "id": "step-2",
+      "from": "p2",
+      "to": "p0",
+      "label": "Return signed announcement",
+      "variant": "security",
+      "y": 228
+    },
+    {
+      "id": "step-3",
+      "from": "p0",
+      "to": "p1",
+      "label": "Record verified candidate",
+      "variant": "default",
+      "y": 273
+    },
+    {
+      "id": "step-4",
+      "from": "p0",
+      "to": "p1",
+      "label": "Read eligible route",
+      "variant": "default",
+      "y": 352
+    },
+    {
+      "id": "step-5",
+      "from": "p0",
+      "to": "p2",
+      "label": "Authenticate with Noise",
+      "variant": "security",
+      "y": 397
+    },
+    {
+      "id": "step-6",
+      "from": "p2",
+      "to": "p0",
+      "label": "Establish authenticated session",
+      "variant": "return",
+      "y": 442
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "LAN discovery also supplies candidates",
+      "items": [
+        "Signed LAN announcements and successful routed probes can supply addresses. A mailbox hint alone does not establish direct reachability."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "Separate identity and reachability",
+      "items": [
+        "Discovery records an observation. Transport verifies the expected device and account binding on the actual connection."
+      ]
+    }
+  ]
+}
