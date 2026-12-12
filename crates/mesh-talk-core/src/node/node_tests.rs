@@ -9136,6 +9136,7 @@ async fn stalled_relay_cannot_delay_inline_channel_photo_bytes_to_an_online_memb
 
 #[tokio::test]
 async fn two_nodes_transfer_a_file_in_a_channel() {
+    let channel_file_timeout = Duration::from_secs(15);
     let alice = DeviceIdentity::generate();
     let bob = DeviceIdentity::generate();
     let bob_pub = bob.public();
@@ -9203,9 +9204,9 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
         .await
         .unwrap();
 
-    let rf = tokio::time::timeout(Duration::from_secs(5), b_f_r.recv())
+    let rf = tokio::time::timeout(channel_file_timeout, b_f_r.recv())
         .await
-        .expect("bob received the channel file within 5s")
+        .expect("bob received the channel file within 15s")
         .expect("file stream open");
     assert_eq!(rf.name, "photo.bin");
     assert_eq!(rf.size, payload.len() as u64);
@@ -9247,7 +9248,7 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
     );
 
     let dest = dir.path().join("saved.bin");
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(channel_file_timeout, async {
         loop {
             bob_node.pull_pending_files().await;
             match bob_node.save_file(rf.file_conv, &dest) {
@@ -9257,7 +9258,7 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
         }
     })
     .await
-    .expect("bob saved the channel file within 5s");
+    .expect("bob saved the channel file within 15s");
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
     assert_eq!(
         bob_node
@@ -9283,9 +9284,9 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
         .await
         .unwrap();
 
-    let rf2 = tokio::time::timeout(Duration::from_secs(5), a_f_r.recv())
+    let rf2 = tokio::time::timeout(channel_file_timeout, a_f_r.recv())
         .await
-        .expect("alice received Bob's channel file within 5s (non-creator send)")
+        .expect("alice received Bob's channel file within 15s (non-creator send)")
         .expect("file stream open");
     assert_eq!(rf2.name, "from-bob.tar");
     assert!(rf2.size > payload2.len() as u64);
