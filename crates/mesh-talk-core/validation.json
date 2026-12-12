@@ -3244,7 +3244,7 @@
             "plaintext_verification_can_finish_after_the_control_idle_deadline",
             "legacy_plaintext_can_finish_after_the_control_idle_deadline",
             "slow_staged_io_yields_the_worker_to_independent_network_tasks",
-            "cancelled_native_send_retires_the_channel_and_returns_capacity",
+            "transport::channel::",
             "download_priority_snapshot_includes_new_requests_without_rotating_tickets",
             "download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst",
             "successive_small_attachments_advance_and_resume_yielded_bulk",
