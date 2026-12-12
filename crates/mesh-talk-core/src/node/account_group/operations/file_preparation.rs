@@ -587,7 +587,7 @@ impl Node {
                 .map_err(NodeError::Log)?;
             let mut asset_hash = Sha256::new();
             asset_hash.update(b"mesh-talk-account-group-file-asset-v1");
-            let (mut manifest, file_conv, native) = if transfer_mode.is_encrypted() {
+            let (mut manifest, file_conv, native, layout) = if transfer_mode.is_encrypted() {
                 let (manifest, file_conv) = node.stage_file_with_chunks(
                     source_path,
                     kind,
@@ -598,16 +598,16 @@ impl Node {
                         asset_hash.update(ciphertext);
                     },
                 )?;
-                (manifest, file_conv, None)
+                (manifest, file_conv, None, None)
             } else {
                 let (manifest, file, snapshot) =
                     node.stage_file_raw(source_path, kind, transfer_mode, on_progress)?;
                 let ready = crate::node::raw_receive_store::PreparedRawReplica::split(
-                    snapshot,
+                    snapshot.snapshot,
                     manifest.v2.size,
                 )
                 .map_err(|error| NodeError::Log(error.into()))?;
-                (manifest, file, Some(ready))
+                (manifest, file, Some(ready), snapshot.layout)
             };
             let mut unaccepted = native
                 .is_none()
@@ -617,7 +617,13 @@ impl Node {
             if protection.is_some() {
                 node.validate_staged_protected_image(&manifest)?;
             }
-            let body = if native.is_some() {
+            let body = if let Some(layout) = layout {
+                crate::file::snapshot_layout::encode_card(
+                    &manifest,
+                    &layout,
+                    &node.identity.public().ed25519_pub,
+                )
+            } else if native.is_some() {
                 crate::file::FileManifestV6 {
                     inner: crate::node::files::outgoing_manifest_bytes(&manifest),
                     mode: transfer_mode,
@@ -744,8 +750,8 @@ impl GroupFileLogical {
         let logical = Self {
             name: manifest.name().to_owned(),
             mime: manifest.mime().to_owned(),
-            size: manifest.size(),
-            checksum: manifest.checksum(),
+            size: manifest.original_size(),
+            checksum: manifest.original_checksum(),
             kind: manifest.kind()?,
             expires_at_ms: crate::expiry::deadline(encoded),
             protection: manifest.protection(),

@@ -8,6 +8,7 @@ pub(crate) const MAX_TRANSFER_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 pub mod crypto;
 pub(crate) mod directory;
 pub mod manifest;
+pub mod snapshot_layout;
 pub mod sticker;
 pub(crate) mod verified_ranges;
 

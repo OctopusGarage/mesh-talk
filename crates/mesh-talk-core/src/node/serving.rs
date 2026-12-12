@@ -1777,7 +1777,10 @@ impl Node {
                 .expect("received files lock")
                 .entry(offer)
                 .map_err(|_| NativePullFailure::LocalStorage)?
-                .map(|row| sha2::Sha256::digest(row.plaintext).into())
+                .and_then(|row| {
+                    crate::file::snapshot_layout::custody_manifest(&row.plaintext)
+                        .map(|public| sha2::Sha256::digest(public.as_ref()).into())
+                })
         };
         let direct = original
             .into_iter()

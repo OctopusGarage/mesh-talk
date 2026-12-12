@@ -73,6 +73,10 @@ pub(in crate::node) fn file_transfer_fingerprint(
             hash.update(author);
         }
     }
+    if let Some(layout) = manifest.snapshot_layout() {
+        hash.update(b"MFM8");
+        hash.update(bincode::serialize(layout).ok()?);
+    }
     Some(hash.finalize().into())
 }
 use crate::eventlog::LogError;
@@ -87,6 +91,11 @@ use sha2::{Digest, Sha256};
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::sync::Arc;
+
+pub(in crate::node) struct StagedRaw {
+    pub(in crate::node) snapshot: tempfile::NamedTempFile,
+    pub(in crate::node) layout: Option<crate::file::snapshot_layout::SnapshotLayout>,
+}
 
 // Allow for signed event headers and indexes in both receive and relay estimates.
 pub(super) fn estimated_signed_attachment_storage(payload: u64, chunks: u64) -> u64 {
@@ -136,7 +145,8 @@ pub(crate) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     let (dimensions, bytes) = crate::file::manifest::split_image_frame(bytes)?;
     let mut manifest = if bytes.starts_with(b"MFP") {
         crate::file::decode_manifest(bytes)?
-    } else if bytes.starts_with(b"MFM6") || bytes.starts_with(b"MFM7") {
+    } else if bytes.starts_with(b"MFM6") || bytes.starts_with(b"MFM7") || bytes.starts_with(b"MFM8")
+    {
         // Versioned mode wrappers preserve the inner manifest geometry.
         crate::file::decode_manifest(bytes)?
     } else if let Some(body) = bytes.strip_prefix(b"MFM4") {
@@ -165,7 +175,7 @@ pub(crate) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     {
         return None;
     }
-    if manifest.size() > MAX_FILE_SIZE
+    if !manifest.within_transfer_limit()
         || (manifest.uses_verified_ranges()
             && manifest.chunk_size().map(|size| size as usize)
                 != Some(crate::file::verified_ranges::chunk_bytes(manifest.size())))
@@ -682,7 +692,7 @@ impl Node {
         host: ConversationId,
         target_account: Option<String>,
         mode: crate::file::TransferMode,
-        prepared: (FileManifestV3, tempfile::NamedTempFile, Option<u64>),
+        prepared: (FileManifestV3, StagedRaw, Option<u64>),
         authorize: &mut impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<crate::eventlog::EventId, NodeError> {
         use super::delivery_store::OutgoingDelivery;
@@ -690,12 +700,19 @@ impl Node {
         let mut accepted = None;
         let (inner_manifest, snapshot, expires_at_ms) = prepared;
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
+        let StagedRaw { snapshot, layout } = snapshot;
         let mut snapshot = Some(snapshot);
         let manifest = crate::file::FileManifestV6 {
             inner: outgoing_manifest_bytes(&inner_manifest),
             mode,
         };
-        let mode_bytes = if mode == crate::file::TransferMode::PlainTcp {
+        let mode_bytes = if let Some(layout) = &layout {
+            crate::file::snapshot_layout::encode_card(
+                &inner_manifest,
+                layout,
+                &self.identity.public().ed25519_pub,
+            )
+        } else if mode == crate::file::TransferMode::PlainTcp {
             manifest.encode_verified_ranges(&self.identity.public().ed25519_pub)
         } else {
             manifest.encode()
@@ -1430,7 +1447,7 @@ impl Node {
             .ok_or_else(|| NodeError::File("participant runtime is stopping".into()))?;
         let node = Arc::clone(self);
         let path = path.to_owned();
-        let (manifest, file, copy) = permit
+        let (manifest, file, copy, layout) = permit
             .spawn_blocking(move || {
                 let (manifest, file, raw) = node.stage_file_raw(
                     &path,
@@ -1438,21 +1455,30 @@ impl Node {
                     crate::file::TransferMode::PlainTcp,
                     on_progress,
                 )?;
-                let copy =
-                    super::raw_receive_store::PreparedRawReplica::split(raw, manifest.v2.size)
-                        .map_err(|error| NodeError::Log(error.into()))?;
-                Ok::<_, NodeError>((manifest, file, copy))
+                let copy = super::raw_receive_store::PreparedRawReplica::split(
+                    raw.snapshot,
+                    manifest.v2.size,
+                )
+                .map_err(|error| NodeError::Log(error.into()))?;
+                Ok::<_, NodeError>((manifest, file, copy, raw.layout))
             })
             .await
             .map_err(|error| NodeError::File(format!("stage group attachment: {error}")))?
             .into_inner()?;
         self.await_channel_metadata(channel).await?;
         super::expiry_policy::validate_outgoing(expires_at_ms)?;
-        let bytes = crate::file::FileManifestV6 {
-            inner: outgoing_manifest_bytes(&manifest),
-            mode: crate::file::TransferMode::PlainTcp,
-        }
-        .encode_verified_ranges(&self.identity.public().ed25519_pub);
+        let bytes = match layout {
+            Some(layout) => crate::file::snapshot_layout::encode_card(
+                &manifest,
+                &layout,
+                &self.identity.public().ed25519_pub,
+            ),
+            None => crate::file::FileManifestV6 {
+                inner: outgoing_manifest_bytes(&manifest),
+                mode: crate::file::TransferMode::PlainTcp,
+            }
+            .encode_verified_ranges(&self.identity.public().ed25519_pub),
+        };
         let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
         let mut copy = Some(copy);
         let id = self.enqueue_channel_payload_if(
@@ -1676,7 +1702,7 @@ impl Node {
         kind: FileKind,
         mode: crate::file::TransferMode,
         on_progress: impl FnMut(FileProgress) + Send + 'static,
-    ) -> Result<(FileManifestV3, ConversationId, tempfile::NamedTempFile), NodeError> {
+    ) -> Result<(FileManifestV3, ConversationId, StagedRaw), NodeError> {
         let permit = self
             .runtime_work
             .admit()
@@ -1696,7 +1722,7 @@ impl Node {
         kind: FileKind,
         mode: crate::file::TransferMode,
         mut on_progress: impl FnMut(FileProgress),
-    ) -> Result<(FileManifestV3, ConversationId, tempfile::NamedTempFile), NodeError> {
+    ) -> Result<(FileManifestV3, ConversationId, StagedRaw), NodeError> {
         let file = std::fs::File::open(path).map_err(|e| NodeError::File(format!("open: {e}")))?;
         let size = file
             .metadata()
@@ -1714,18 +1740,44 @@ impl Node {
         let key = FileKey::generate();
         let file_nonce = generate_file_nonce();
         let file_conv = crate::channel::new_channel_id();
+        let mut reader = BufReader::new(file);
+        let mut snapshot = self
+            .prepare_raw_source()
+            .map_err(|e| NodeError::File(format!("open snapshot: {e}")))?;
+        let mixed = mode == crate::file::TransferMode::PlainTcp && kind == FileKind::File;
+        let layout = if mixed {
+            let layout = crate::file::snapshot_layout::SnapshotLayout::stage(
+                &mut reader,
+                size,
+                &mut snapshot,
+                || {
+                    if self.runtime_work.is_closed() {
+                        return Err(std::io::ErrorKind::Interrupted.into());
+                    }
+                    Ok(())
+                },
+            )
+            .map_err(|e| NodeError::File(format!("prepare attachment layout: {e}")))?;
+            reader = BufReader::new(
+                snapshot
+                    .reopen()
+                    .map_err(|e| NodeError::File(format!("open staged ranges: {e}")))?,
+            );
+            Some(layout)
+        } else {
+            None
+        };
+        let size = reader
+            .get_ref()
+            .metadata()
+            .map_err(|e| NodeError::File(format!("inspect snapshot: {e}")))?
+            .len();
         let chunk_size = if mode == crate::file::TransferMode::PlainTcp {
             crate::file::verified_ranges::chunk_bytes(size)
         } else {
             CHUNK_SIZE
         };
         let chunk_count = size.div_ceil(chunk_size as u64).max(1) as u32;
-
-        use std::io::Write as _;
-        let mut reader = BufReader::new(file);
-        let mut snapshot = self
-            .prepare_raw_source()
-            .map_err(|e| NodeError::File(format!("open snapshot: {e}")))?;
         let mut whole = Sha256::new();
         let mut chunk_hashes: Vec<[u8; 32]> = Vec::with_capacity(chunk_count as usize);
         let mut image_dimensions = None;
@@ -1749,9 +1801,11 @@ impl Node {
             {
                 image_dimensions = image_frame::display_dimensions(plain, &mime);
             }
-            snapshot
-                .write_all(plain)
-                .map_err(|e| NodeError::File(format!("write snapshot: {e}")))?;
+            if !mixed {
+                snapshot
+                    .write_all(plain)
+                    .map_err(|e| NodeError::File(format!("write snapshot: {e}")))?;
+            }
             whole.update(plain);
             chunk_hashes.push(chunk_hash(plain));
             on_progress(FileProgress {
@@ -1801,7 +1855,7 @@ impl Node {
             .as_file()
             .sync_all()
             .map_err(|error| NodeError::File(format!("sync direct attachment: {error}")))?;
-        Ok((manifest, file_conv, snapshot))
+        Ok((manifest, file_conv, StagedRaw { snapshot, layout }))
     }
 
     pub(in crate::node) async fn stage_file_for_host_blocking(
@@ -2583,10 +2637,23 @@ impl Node {
             .expect("files mutex not poisoned")
             .manifest(file_conv)?
             .ok_or_else(|| NodeError::File("unknown file".into()))?;
-        if manifest.size() > super::media_store::MAX_INLINE_MEDIA_BYTES {
+        if manifest.original_size() > super::media_store::MAX_INLINE_MEDIA_BYTES {
             return Err(NodeError::File(
                 "file exceeds inline read budget; save it to disk".into(),
             ));
+        }
+        if let Some(layout) = manifest.snapshot_layout() {
+            let store = super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone());
+            let path = store
+                .completed_cache_path(&self.raw_receive_claims, file_conv)
+                .ok_or_else(|| NodeError::File("attachment snapshot unavailable".into()))?;
+            let mut snapshot = std::fs::File::open(path)
+                .map_err(|error| NodeError::File(format!("open attachment snapshot: {error}")))?;
+            let mut bytes = Vec::new();
+            layout
+                .restore(&mut snapshot, &mut bytes, || Ok(()))
+                .map_err(|error| NodeError::File(format!("restore attachment: {error}")))?;
+            return Ok(bytes);
         }
         let chunks = self.chunk_ids(file_conv)?;
         if chunks.total != u64::from(manifest.chunk_count()) {
@@ -2746,7 +2813,25 @@ impl Node {
             && let Some(source) = store.completed_cache_path(&self.raw_receive_claims, file_conv)
         {
             let mut checksum_mismatch = false;
-            let published = publish_attachment_export(dest, manifest.size(), |part| {
+            let published = publish_attachment_export(dest, manifest.original_size(), |part| {
+                if let Some(layout) = manifest.snapshot_layout() {
+                    let mut reader =
+                        std::fs::File::open(&source).map_err(|e| NodeError::File(e.to_string()))?;
+                    let mut output = std::fs::OpenOptions::new()
+                        .write(true)
+                        .truncate(true)
+                        .open(part)
+                        .map_err(|e| NodeError::File(e.to_string()))?;
+                    return layout
+                        .restore(&mut reader, &mut output, || Ok(()))
+                        .map_err(|e| {
+                            checksum_mismatch = matches!(
+                                e.kind(),
+                                std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof
+                            );
+                            NodeError::File(format!("restore attachment: {e}"))
+                        });
+                }
                 let length = std::fs::metadata(&source)
                     .map_err(|e| NodeError::File(format!("inspect retained attachment: {e}")))?
                     .len();

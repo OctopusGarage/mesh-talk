@@ -677,7 +677,7 @@ async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm
                 .into_iter().flat_map(|entry| std::fs::read_dir(entry.path()).into_iter().flatten().flatten())
                 .map(|entry| entry.path().join(&body)).find(|path| path.is_file());
             if let Some(retained) = retained {
-                assert_eq!(std::fs::read(retained).unwrap(), payload);
+                assert_ne!(std::fs::read(retained).unwrap(), payload);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;

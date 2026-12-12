@@ -836,7 +836,7 @@ pub(in crate::node) fn note_message_reception(
         } else {
             ContentKind::Attachment
         };
-        (kind, manifest.size())
+        (kind, manifest.original_size())
     } else {
         let envelope = (!group)
             .then(|| super::DmEnvelope::decode(&entry.plaintext))
