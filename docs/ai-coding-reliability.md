@@ -2942,6 +2942,10 @@ may never repeat an already completed transition. Arm blocking test gates after
 bootstrap so observation cannot create a setup dependency cycle. The selected-source
 and queued-source controls in `node/account_group/tests/` retain the real page,
 live-child and settlement predicates rather than substituting aggregate status.
+For a held Control page followed by Inventory recovery, establish the initial
+owner-signed Inventory on the receiver before the hold. The selected-source
+Control fixture compares the exact owner and receiver metadata and name both
+before and after the operation. A role page alone does not prove this baseline.
 An inbound-only source cannot converge a bidirectional union digest through
 one-way reads. Keep the required receiver owners live during preparation, or
 finish symmetric repair after all initial publications before measuring. Bind

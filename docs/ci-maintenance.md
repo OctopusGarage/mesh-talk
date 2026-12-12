@@ -51,7 +51,9 @@ release-gates and release-reuse regressions own these producer/consumer boundari
 ### Respond to a main push failure
 
 For **CI workflow** failures on `main`, dispatch the **Main CI recovery**
-workflow with the failed CI run ID. Its summary links the original completed
+workflow with the failed CI run ID. Read the downloaded run JSON through
+`MESH_FAILED_RUN` and match its ID to the dispatch input. GitHub owns the
+dispatch payload at `GITHUB_EVENT_PATH`. The recovery summary links the original completed
 workflow and failed jobs and steps. For supported Rust steps it extracts failing
 Nextest case names from a bounded log scan. Test assertions need investigation
 on their original attempt. The response may request a single targeted retry only
@@ -213,6 +215,14 @@ in full Linux Chromium; their separate job retains only its unique built-asset
 and syntax checks. The non-instrumented ASan archive protocol executes once before
 the required sanitizer producer, while actual instrumentation controls remain on
 every consumer. Pure syntax does not establish either runtime contract.
+
+Rust CI builds the Vite distribution and checks WKWebView syntax once on
+Ubuntu in parallel with scope classification. The build independently verifies
+scope. Only full runs upload `frontend/dist` for one day. The two Linux build
+jobs, Windows workspace and macOS Host restore that exact same-run artifact ID
+before native compilation. Do not copy node_modules or Rust outputs. Keep the
+independent macOS remaining archive free of this dependency. Match each
+coverage proof to the step in the job actually performing the check.
 
 The two Ubuntu native sessions share a release build within one workflow run.
 Each checks the producer artifact ID, manifest digest, clean source, platform,

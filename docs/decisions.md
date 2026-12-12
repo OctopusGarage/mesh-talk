@@ -62,6 +62,13 @@ workflow and its time to rerun even when the final attempt succeeds. Use the
 [timing report](testing-feedback-loop.md) to evaluate changes against actual
 time to green. The [CI maintenance guide](ci-maintenance.md) owns failure triage.
 
+## Keep first-pass Rust evidence independent across platforms
+
+A retry on another platform may leave successful jobs in the final run under
+new IDs. Preserve those results only after the final candidate gate and the
+[original execution checks](pr-merge-flow.md) establish that the platform and
+its shared inputs never reran. Missing proof selects fresh verification.
+
 ## Reuse Linux workspace archives on partial CI reruns
 
 A Linux test shard can rerun against the successful producer from the same source

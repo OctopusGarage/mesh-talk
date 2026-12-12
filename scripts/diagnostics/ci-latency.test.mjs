@@ -760,13 +760,14 @@ test("macOS archives start independently and retain the complete native Host own
   const producer = workflowJob(ci, "macos-remaining-build");
   const consumers = workflowJob(ci, "macos-remaining-tests");
   const collector = workflowJob(ci, "checks-macos");
-  assert.match(linux, /^    needs: \[scope, verified-workspace\]$/mu);
-  for (const block of [native, producer]) assert.match(block, /^    needs: \[scope\]$/mu);
+  assert.match(linux, /^    needs: \[scope, verified-workspace, frontend\]$/mu);
+  assert.match(native, /^    needs: \[scope, frontend\]$/mu);
+  assert.match(producer, /^    needs: \[scope\]$/mu);
   assert.match(linux, /name: Linux native archive producer/u);
   assert.doesNotMatch(linux, /matrix:|needs:.*macos/u);
   assert.match(native, /runs-on: macos-latest/u);
   assert.match(native, /needs\.scope\.outputs\.full == 'true'/u);
-  for (const command of ["cargo check --workspace --locked", "npm ci --prefix frontend", "npm run build"]) assert.ok(native.includes(command), command);
+  for (const command of ["cargo check --workspace --locked", "Restore workspace frontend"]) assert.ok(native.includes(command), command);
   assert.doesNotMatch(native, /cargo test --workspace --doc/u);
   for (const excluded of ["cargo clippy --workspace --all-targets -- -D warnings", "npm run check:build-syntax"]) assert.ok(!native.includes(excluded), excluded);
   assert.match(native, /workspace-coverage\.sh macos-host\n/u);
@@ -796,7 +797,7 @@ test("macOS archives start independently and retain the complete native Host own
   assert.match(consumers, /RUST_TEST_THREADS: '4'/u);
   assert.doesNotMatch(consumers, /rust-cache|cargo install/u);
   assert.match(consumers, /consume-macos-remaining .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
-  assert.match(linux, /^    needs: \[scope, verified-workspace\]$/mu);
+  assert.match(linux, /^    needs: \[scope, verified-workspace, frontend\]$/mu);
   for (const block of [native, producer]) {
     assert.match(block, /shared-key: workspace-checks-checks/u);
     assert.doesNotMatch(block, /^          key:/mu);
@@ -987,7 +988,7 @@ test("native workspace jobs retain their own builds, doctests and platform cover
       assert.ok(build.includes("cargo check --workspace --locked"));
       assert.match(build, /working-directory: src-tauri/u);
       assert.match(build, /steps\.scope\.outputs\.full == 'true'/u);
-      assert.ok(block.indexOf("name: Build frontend") < block.indexOf("name: Check workspace compile (macOS)"));
+      assert.ok(block.indexOf("name: Restore workspace frontend") < block.indexOf("name: Check workspace compile (macOS)"));
     }
     assert.deepEqual(
       [...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map((match) => match[1].trim()),
@@ -1000,7 +1001,7 @@ test("native workspace jobs retain their own builds, doctests and platform cover
     if (name !== "Workspace doctests (Linux)") assert.match(boundary,/working-directory: src-tauri/u);
     assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
   }
-  assert.ok(staticQuality.indexOf("name: Build frontend") < staticQuality.indexOf("name: Clippy"));
+  assert.ok(staticQuality.indexOf("name: Restore workspace frontend") < staticQuality.indexOf("name: Clippy"));
   const linux=workflowJob(workflow,"checks");
   assert.match(step(linux,"Produce sealed Linux workspace archive"),/linux-workspace.sh produce/u);
   assert.doesNotMatch(linux,/workspace-coverage.sh linux|name: Upload coverage to Codecov/u);
@@ -1209,7 +1210,7 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
     }
   }
   const linuxProducer = workflowJob(ci, "checks");
-  for (const name of ["Install frontend dependencies", "Build frontend", "Install Tauri system dependencies (Linux)"]) {
+  for (const name of ["Restore workspace frontend", "Install Tauri system dependencies (Linux)"]) {
     assert.ok(step(linuxProducer, name).includes("needs.verified-workspace.outputs.linux_source == ''"), name);
   }
   const headless = step(linuxProducer, "Build headless node for current Linux measurements");
@@ -1238,4 +1239,26 @@ test("Linux native sessions share one verified build while Windows builds indepe
   }).status;
   assert.equal(gate({}), 0);
   for (const invalid of [{ RESULT: "failure" }, { RESULT: "skipped" }, { ARTIFACT: "" }, { MANIFEST: "abc" }]) assert.notEqual(gate(invalid), 0);
+});
+
+test("one scoped frontend build feeds all four native workspace consumers", () => {
+  const ci = read("ci.yml"), producer = workflowJob(ci, "frontend");
+  assert.match(producer, /full: auto/u);
+  assert.match(producer, /cache: npm/u);
+  assert.match(producer, /npm run check:build-syntax/u);
+  assert.match(producer, /path: frontend\/dist\//u);
+  assert.match(producer, /if-no-files-found: error/u);
+  for (const block of [...["checks", "linux-static-quality", "macos-native"].map(id => workflowJob(ci,id)),
+    workflowJob(read("windows-workspace.yml"), "build")]) {
+    assert.doesNotMatch(block, /npm ci|npm run build|cache: npm/u);
+    const guard = step(block, "Require workspace frontend artifact ID");
+    const restore = step(block, "Restore workspace frontend");
+    assert.ok(block.indexOf(guard) < block.indexOf(restore));
+    assert.match(restore, /artifact-ids: .*?(needs.frontend.outputs.artifact|inputs.frontend_artifact)/u);
+    assert.match(restore, /path: frontend\/dist/u);
+    const script = guard.match(/run: '(.+)'/u)[1];
+    for (const id of ["", "0", "1,2", "123"]) {
+      assert.equal(spawnSync("bash", ["-c", script], { env: { ARTIFACT: id } }).status === 0, id === "123");
+    }
+  }
 });

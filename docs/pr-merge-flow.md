@@ -17,10 +17,10 @@ See [CI maintenance](ci-maintenance.md) for scope and runner policy and [Git sta
 ## Post-merge test results
 
 On a single, non-forced squash push to main, CI and Backend E2E can verify a
-successful first-attempt PR workflow against the actual checkout and identical
+successful first-attempt PR jobs against the actual checkout and identical
 Git tree. The verifier checks a full-candidate receipt, executed steps and
 retained result artifacts for the selected jobs. A missing receipt, expired
-artifact, failed or retried candidate, different tree, or unavailable API
+artifact, failed final candidate, different tree, or unavailable API
 selects the original execution path. The accepted result links to the original
 PR run. Main never downloads or runs a PR executable through this mechanism.
 
@@ -48,10 +48,20 @@ or a CI helper selects fresh work for the affected workflow. Incomplete change
 lists also select fresh work. The first merge of new verification code exercises
 its fresh path. Measure reuse on a subsequent eligible merge.
 
+For Rust CI, a successful partial rerun on an unrelated platform can retain
+first-pass evidence. GitHub may copy jobs under new IDs. Compare the original
+and latest successful steps, run, head SHA and start and finish timestamps for
+every required job on that platform. A changed interval, unsuccessful first
+attempt, or incomplete job list requires fresh execution. Linux includes the
+separate static checks and both archive and idle evidence. Windows includes all
+eight partitions. Both require the shared frontend producer. The final gate
+must still certify the exact candidate and the additional macOS input rule
+still applies.
+
 Rust coverage imports use immutable artifacts from the successful PR jobs,
 check the archive and coverage digests, and read only the receipt and LCOV
 data. Each platform falls back independently if its reports cannot be validated
-and published to Codecov for the main commit. With verified Linux coverage, main builds only the headless node from the locked workspace for its idle measurement. Frontend installation, Tauri dependencies and the full workspace build run on the fresh path. Linux browser reuse stages its
+and published to Codecov for the main commit. With verified Linux coverage, main builds only the headless node from the locked workspace for its idle measurement. The Linux producer only restores the frontend and installs Tauri dependencies on the fresh path. Linux browser reuse stages its
 verified LCOV before skipping the four shards. The original PR owns the HTML
 report. Main links that report and publishes coverage for the main SHA. Security
 analysis, deployment and release authorization retain their main workflows.
