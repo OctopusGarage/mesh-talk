@@ -113,7 +113,10 @@ Press **Escape** or use the close button to return to the conversation.
 ## Take a photo
 
 Open **Camera** in the message tools. Choose **Send a picture** for an existing picture or **Take photo** for a new one. Allow camera
-access when prompted. With multiple cameras, choose the camera below the preview.
+access when prompted. When multiple cameras are available, hover over an icon above the preview or
+focus it with the keyboard to see the full device name and purpose. Select the
+laptop for the built-in camera, the scan frame for a top-down Desk View, or the
+camera for a standard view. A recognized iPhone has a phone icon.
 Take a photo, then choose **Retake** or **Use photo**. The confirmed photo joins
 pending attachments; add text if needed, then press **Send**.
 

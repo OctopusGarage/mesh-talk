@@ -1975,8 +1975,12 @@
     "retry": "再試行",
     "capturing": "撮影中…",
     "switchCamera": "カメラを切り替える",
-    "badgeBuiltin": "内蔵",
-    "badgeContinuity": "iPhone",
+    "sources": {
+      "builtin": "内蔵カメラ",
+      "desk": "デスクビュー · 机の上を真上から撮影",
+      "continuity": "iPhone のカメラを使用",
+      "external": "通常のカメラ映像"
+    },
     "disconnected": "カメラが切断されました。内蔵カメラを使用するには再試行するか、写真を選択してください。"
   },
   "groupVoice": {

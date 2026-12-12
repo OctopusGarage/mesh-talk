@@ -1975,8 +1975,12 @@
     "retry": "Tentar novamente",
     "capturing": "Capturando…",
     "switchCamera": "Trocar câmera",
-    "badgeBuiltin": "Integrada",
-    "badgeContinuity": "iPhone",
+    "sources": {
+      "builtin": "Câmera integrada",
+      "desk": "Vista superior · Mostre a mesa de cima",
+      "continuity": "Usar a câmera do iPhone",
+      "external": "Visão normal da câmera"
+    },
     "disconnected": "A câmera foi desconectada. Tente novamente para usar a câmera integrada ou escolha uma foto."
   },
   "groupVoice": {

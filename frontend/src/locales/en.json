@@ -1975,8 +1975,12 @@
     "retry": "Retry",
     "capturing": "Capturing…",
     "switchCamera": "Switch camera",
-    "badgeBuiltin": "Built-in",
-    "badgeContinuity": "iPhone",
+    "sources": {
+      "builtin": "Built-in camera",
+      "desk": "Desk View · Show your desk from above",
+      "continuity": "Use your iPhone camera",
+      "external": "Standard camera view"
+    },
     "disconnected": "The camera was disconnected. Retry to use the built-in camera, or choose a photo."
   },
   "groupVoice": {

@@ -1975,8 +1975,12 @@
     "retry": "重试",
     "capturing": "正在拍摄…",
     "switchCamera": "切换摄像头",
-    "badgeBuiltin": "内置",
-    "badgeContinuity": "iPhone",
+    "sources": {
+      "builtin": "电脑内置摄像头",
+      "desk": "桌上视角 · 俯拍桌面和实物",
+      "continuity": "使用 iPhone 摄像头",
+      "external": "普通取景 · 拍摄镜头前的画面"
+    },
     "disconnected": "相机已断开连接。重试以使用内置相机，或选择一张照片。"
   },
   "groupVoice": {
