@@ -1026,6 +1026,13 @@ a cursor is only a replay hint, bound checkpoint frequency while preserving
 fairness across restarts, exact owner fences and retry after checkpoint failure.
 An in-memory cursor must not acknowledge a failed required checkpoint or override
 a newer durable cursor written by another owner.
+
+For page-triggered placement, rotate on actual attempts, including failures.
+Retire unstarted jobs when navigating away, preserving the native operation
+that already owns the slot. The [drive dialog test](../frontend/src/features/chat/drive/DriveDialog.test.ts)
+holds an upload across navigation and checks that a failing first batch
+cannot starve later eligible files.
+
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and
 generation, while preserving durable demand before any preparation can mutate

@@ -222,9 +222,15 @@ holds up to 128 policies. The counter measures receipts on eligible devices,
 without probing the present health of previously accepted replicas.
 
 Opening the containing page, including after enabling protection, attempts
-placement for up to four incomplete files in page order. One upload runs
-at a time, skipping existing receipts and trying the next registered device
-after a failure. Retry by revisiting the page. There is no idle worker.
+placement for up to four incomplete files. Files without a recent attempt
+go first, with page order breaking ties. The sidebar remembers up to 128
+attempts in memory during the current session. This lets later files make
+progress even when earlier files repeatedly fail. One upload runs at a
+time, skipping existing receipts and trying the next registered device
+after a failure. You can browse during placement. Leaving the page retires
+its remaining jobs once the current file finishes. Only the most recent
+waiting page can start new uploads. Retry by revisiting the page.
+There is no idle worker.
 Stop automatic copies before releasing a protected replica. Stopping,
 trashing or replacing a file cancels future scheduling and leaves previously
 stored ciphertext in place. Release replicas separately before replacement.

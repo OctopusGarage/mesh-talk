@@ -78,6 +78,12 @@ test("Drive isolates library listings and resumes a local object from its receip
   await drive.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("private.pdf")).toBeVisible();
+  const stores = dialog.getByText("Storage nodes", { exact: true });
+  await stores.click();
+  await expect(
+    dialog.getByRole("textbox", { name: "Verified public key@IP:port" }),
+  ).toBeVisible();
+  await stores.click();
   await expect(dialog.getByText(/Auto 2\/2/)).toBeVisible();
   await dialog.getByText("private.pdf").click();
   await dialog.getByRole("button", { name: "Resume from replicas" }).click();

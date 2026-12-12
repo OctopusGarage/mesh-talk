@@ -11,7 +11,7 @@
     "automatic": "자동",
     "resume": "복제본에서 복구 재개",
     "stores": "저장소 노드",
-    "pin": "확인된 공개 키@IP:포트",
+    "storeAddress": "확인된 공개 키@IP:포트",
     "addStore": "추가 또는 수정",
     "removeStore": "삭제",
     "linked": "내 연결 기기",

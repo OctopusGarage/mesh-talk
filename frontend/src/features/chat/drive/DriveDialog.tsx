@@ -1,3 +1,4 @@
+import { DrivePlacement } from "./drivePlacement";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { HardDrive } from "lucide-react";
@@ -16,6 +17,8 @@ interface Props {
 export function DriveDialog(props: Props) {
   const { t } = useTranslation();
   const ready = useChat((s) => s.ready);
+  const [uploading, setUploading] = useState<string>();
+  const [placement] = useState(() => new DrivePlacement(setUploading));
   const [visible, show] = useState(false);
   return (
     <Dialog open={visible} onOpenChange={show}>
@@ -34,7 +37,7 @@ export function DriveDialog(props: Props) {
         <Suspense
           fallback={<span role="status">{t("meshDrive.loading")}</span>}
         >
-          <Contents {...props} />
+          <Contents {...props} placement={placement} uploading={uploading} />
         </Suspense>
       )}
     </Dialog>

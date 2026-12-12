@@ -21,6 +21,10 @@
           {
             "name": "Late personal results cannot replace a remote listing.",
             "reference": "docs/mesh-drive.md#sharing"
+          },
+          {
+            "name": "Placement attempts at most four files per visit, rotates past failures and retires superseded work without blocking navigation.",
+            "reference": "docs/mesh-drive.md#automatic-placement"
           }
         ]
       }

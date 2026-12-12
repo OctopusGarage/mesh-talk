@@ -11,7 +11,7 @@
     "automatic": "Auto",
     "resume": "Resume from replicas",
     "stores": "Storage nodes",
-    "pin": "Verified public key@IP:port",
+    "storeAddress": "Verified public key@IP:port",
     "addStore": "Add or update",
     "removeStore": "Remove",
     "linked": "My linked devices",

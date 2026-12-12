@@ -1,3 +1,4 @@
+import type { DrivePlacement } from "./drivePlacement";
 import { DriveLinks } from "./DriveLinks";
 import { DriveBackup } from "./DriveBackup";
 import { DriveVersions } from "./DriveVersions";
@@ -39,6 +40,8 @@ interface Page {
   bytes: number;
 }
 interface Props {
+  placement: DrivePlacement;
+  uploading?: string;
   owner: string;
   accounts: AccountInfo[];
   channels: ChannelInfo[];
@@ -54,7 +57,13 @@ type Editor =
   | "rename"
   | "send"
   | "purge";
-export default function Contents({ owner, accounts, channels }: Props) {
+export default function Contents({
+  owner,
+  accounts,
+  channels,
+  placement,
+  uploading,
+}: Props) {
   const { t, i18n } = useTranslation();
   const [days, setDays] = useState(7);
   const peers = useChat((s) => s.peers);
@@ -78,6 +87,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const [page, setPage] = useState<Page>();
   const [stores, setStores] = useState<[string, string][]>([]);
   const [error, fail] = useState("");
+  const [placing, setPlacing] = useState<Set<string>>();
   const [busy, working] = useState(false);
   const [selected, select] = useState<Entry>();
   const [moving, move] = useState<Entry>();
@@ -95,6 +105,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   }, []);
   useEffect(() => {
     let active = true;
+    let cancelWaiting: (() => void) | undefined;
     (remote
       ? invoke<Page>("owner_drive_remote", {
           owner,
@@ -109,61 +120,60 @@ export default function Contents({ owner, accounts, channels }: Props) {
             : { op: "list", parent, query, trash, offset },
         })
     )
-      .then(async (result) => {
-        if (
-          active &&
-          !remote &&
-          !archive &&
-          !trash &&
-          result.protection?.length
-        ) {
-          const status = new Map(result.protection);
-          const jobs = result.entries
-            .filter((e) => (status.get(e.id) ?? 2) < 2)
-            .slice(0, 4);
-          if (jobs.length) {
-            setPage(result);
-            working(true);
-            try {
-              for (const entry of jobs) {
-                if (!active) return;
-                try {
-                  await invoke("owner_drive_remote", {
-                    owner,
-                    source: "office",
-                    device: "",
-                    action: {
-                      op: "place",
-                      id: entry.id,
-                      revision: entry.revision,
-                    },
-                  });
-                } catch (e) {
-                  if (active) fail(errorMessage(e));
-                }
-              }
-              if (active)
-                result = await invoke<Page>("owner_drive", {
+      .then((result) => {
+        if (!active) return;
+        setPage(result);
+        if (!remote && !archive) setStores(result.stores ?? []);
+        if (remote || archive || trash || !result.protection?.length) return;
+        const jobs = placement.batch(
+          result.entries,
+          new Map(result.protection),
+        );
+        if (!jobs.length) return;
+        const reserved = new Set(jobs.map((entry) => entry.id));
+        setPlacing(reserved);
+        cancelWaiting = placement.schedule(async () => {
+          try {
+            for (const entry of jobs) {
+              if (!active) return;
+              placement.record(entry.id);
+              try {
+                await invoke("owner_drive_remote", {
                   owner,
-                  action: { op: "list", parent, query, trash, offset },
+                  source: "office",
+                  device: "",
+                  action: {
+                    op: "place",
+                    id: entry.id,
+                    revision: entry.revision,
+                  },
                 });
-            } finally {
-              if (active) working(false);
+              } catch (e) {
+                if (active) fail(errorMessage(e));
+              }
             }
+            if (!active) return;
+            const updated = await invoke<Page>("owner_drive", {
+              owner,
+              action: { op: "list", parent, query, trash, offset },
+            });
+            if (active) setPage(updated);
+          } catch (e) {
+            if (active) fail(errorMessage(e));
+          } finally {
+            if (active) setPlacing(undefined);
           }
-        }
-        if (active) {
-          setPage(result);
-          if (!remote && !archive) setStores(result.stores ?? []);
-        }
+        });
       })
       .catch((e) => {
         if (active) fail(errorMessage(e));
       });
     return () => {
       active = false;
+      cancelWaiting?.();
     };
   }, [
+    placement,
     owner,
     parent,
     query,
@@ -180,6 +190,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
     select(undefined);
     edit(undefined);
     setPage(undefined);
+    setPlacing(undefined);
     fail("");
     notify("");
     reload((n) => n + 1);
@@ -222,7 +233,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
             op === "addStore" ? { op, pin: pin.trim() } : { op, device: store },
         });
         setPin("");
-        reload((n) => n + 1);
+        reset();
         return;
       }
       if (op === "sync" && sibling && page) {
@@ -541,44 +552,46 @@ export default function Contents({ owner, accounts, channels }: Props) {
           </select>
         )}
         {!remote && !archive && !moving && (
-          <details className="text-sm">
-            <summary className="cursor-pointer">
-              {t("meshDrive.stores")}
-            </summary>
-            <form
-              className="flex gap-2 my-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run("addStore");
-              }}
-            >
-              <Input
-                required
-                maxLength={200}
-                aria-label={t("meshDrive.pin")}
-                placeholder={t("meshDrive.pin")}
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-              />
-              <Button type="submit" size="sm">
-                {t("meshDrive.addStore")}
-              </Button>
-            </form>
-            {stores.map(([id, address]) => (
-              <div className="flex items-center gap-2" key={id}>
-                <span className="break-all">
-                  {address.split("@")[1]} · {id}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void run("removeStore", undefined, id)}
-                >
-                  {t("meshDrive.removeStore")}
+          <fieldset disabled={!!placing || !!uploading} className="min-w-0">
+            <details className="text-sm">
+              <summary className="cursor-pointer">
+                {t("meshDrive.stores")}
+              </summary>
+              <form
+                className="flex gap-2 my-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run("addStore");
+                }}
+              >
+                <Input
+                  required
+                  maxLength={200}
+                  aria-label={t("meshDrive.storeAddress")}
+                  placeholder={t("meshDrive.storeAddress")}
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                />
+                <Button type="submit" size="sm">
+                  {t("meshDrive.addStore")}
                 </Button>
-              </div>
-            ))}
-          </details>
+              </form>
+              {stores.map(([id, address]) => (
+                <div className="flex items-center gap-2" key={id}>
+                  <span className="break-all">
+                    {address.split("@")[1]} · {id}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void run("removeStore", undefined, id)}
+                  >
+                    {t("meshDrive.removeStore")}
+                  </Button>
+                </div>
+              ))}
+            </details>
+          </fieldset>
         )}
         {archive && (
           <p className="text-sm text-muted-foreground">
@@ -657,7 +670,12 @@ export default function Contents({ owner, accounts, channels }: Props) {
             <button
               type="button"
               key={entry.id}
-              disabled={!!moving && !entry.folder}
+              disabled={
+                (!!moving && !entry.folder) ||
+                (!remote &&
+                  !archive &&
+                  (uploading === entry.id || placing?.has(entry.id)))
+              }
               aria-pressed={entry.id === selected?.id}
               className="flex w-full items-center gap-3 border-b px-3 py-2.5 text-left text-sm last:border-0 hover:bg-accent aria-pressed:bg-accent"
               onClick={() => {
@@ -1047,9 +1065,9 @@ export default function Contents({ owner, accounts, channels }: Props) {
           {error}
         </p>
       )}
-      {(busy || notice) && (
+      {(busy || placing || notice) && (
         <p role="status" className="text-sm">
-          {busy ? t("meshDrive.loading") : notice}
+          {busy || placing ? t("meshDrive.loading") : notice}
         </p>
       )}
     </DialogContent>

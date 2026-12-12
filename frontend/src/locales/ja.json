@@ -11,7 +11,7 @@
     "automatic": "自動",
     "resume": "複製から修復を再開",
     "stores": "ストレージノード",
-    "pin": "確認済み公開鍵@IP:ポート",
+    "storeAddress": "確認済み公開鍵@IP:ポート",
     "addStore": "追加・更新",
     "removeStore": "削除",
     "linked": "リンク済みの端末",

@@ -11,7 +11,7 @@
     "automatic": "Auto",
     "resume": "Reanudar desde réplicas",
     "stores": "Nodos de almacenamiento",
-    "pin": "Clave pública verificada@IP:puerto",
+    "storeAddress": "Clave pública verificada@IP:puerto",
     "addStore": "Añadir o actualizar",
     "removeStore": "Quitar",
     "linked": "Mis dispositivos vinculados",

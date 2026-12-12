@@ -11,7 +11,7 @@
     "automatic": "自動副本",
     "resume": "從多個副本續傳修復",
     "stores": "獨立儲存節點",
-    "pin": "已核實的公鑰@IP:連接埠",
+    "storeAddress": "已核實的公鑰@IP:連接埠",
     "addStore": "新增或更新",
     "removeStore": "移除",
     "linked": "我的關聯裝置",

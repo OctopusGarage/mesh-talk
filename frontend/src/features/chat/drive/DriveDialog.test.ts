@@ -481,3 +481,87 @@ it("issues a single-use link for the selected recipient and clears it on close",
   }
   expect(document.querySelector("input[readonly]")).toBeNull();
 });
+
+it("rotates past failed placements, permits browsing, and retires superseded pages", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const initial = useChat.getState();
+  useChat.setState({ ready: true, peers: [] });
+  const attempts: string[] = [];
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const entries = ["a", "b", "c", "d", "e", "f"].map((id) => ({
+    id,
+    name: id + ".pdf",
+    revision: 1,
+    size: 1,
+    modified: 100,
+    folder: false,
+  }));
+  bridge.invoke.mockReset().mockImplementation(async (_cmd, { action }) => {
+    if (action.op === "place") {
+      attempts.push(action.id);
+      if (attempts.length === 5) await held;
+      throw new Error("offline");
+    }
+    if (action.trash) return { entries: [], bytes: 0, more: false };
+    return {
+      entries,
+      bytes: 6,
+      more: false,
+      protection: entries.map((e) => [e.id, 0]),
+    };
+  });
+  const click = (key: string) =>
+    act(async () => {
+      const button = Array.from(document.querySelectorAll("button")).find(
+        (b) => b.textContent === i18n.t("meshDrive." + key),
+      )!;
+      expect(button.disabled).toBe(false);
+      button.click();
+    });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveDialog, { owner: "me", accounts: [], channels: [] }),
+      ),
+    );
+    await act(async () => {
+      host.querySelector("button")!.click();
+      await import("./DriveContents");
+    });
+    expect(attempts).toEqual(["a", "b", "c", "d"]);
+    await click("files");
+    expect(attempts[attempts.length - 1]).toBe("e");
+    await click("bin");
+    await click("files");
+    expect(attempts).toHaveLength(5);
+    await click("bin");
+    await act(async () => finish());
+    expect(attempts).toHaveLength(5);
+    expect(document.body.textContent).not.toContain("offline");
+    expect(document.body.textContent).not.toContain("a.pdf");
+    await click("files");
+    expect(attempts.slice(5)).toEqual(["f", "a", "b", "c"]);
+  } finally {
+    finish();
+    await act(async () => root.unmount());
+    useChat.setState(initial);
+    host.remove();
+  }
+});
+
+it("keeps storage node addresses distinct from group hosting in every language", () => {
+  const locales = import.meta.glob<{ meshDrive: Record<string, string> }>(
+    "../../../locales/*.json",
+    { eager: true },
+  );
+  expect(Object.keys(locales).length).toBeGreaterThan(0);
+  for (const { meshDrive } of Object.values(locales)) {
+    expect(meshDrive.storeAddress).toContain("@");
+    expect(meshDrive.pin).not.toBe(meshDrive.storeAddress);
+  }
+});

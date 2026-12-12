@@ -11,7 +11,7 @@
     "automatic": "自动副本",
     "resume": "从多个副本续传修复",
     "stores": "独立存储节点",
-    "pin": "已核实的公钥@IP:端口",
+    "storeAddress": "已核实的公钥@IP:端口",
     "addStore": "添加或更新",
     "removeStore": "移除",
     "linked": "我的关联设备",
