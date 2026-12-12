@@ -102,7 +102,7 @@ async function main() {
     const state = await readState();
     requireSourceChecks(state.checks, state.openAlerts, state);
   }
-  console.log("Current-source CI, health, E2E and security checks passed; main has no open scanning alerts.");
+  console.log("Current-source workspace CI and security checks passed; main has no open scanning alerts.");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
