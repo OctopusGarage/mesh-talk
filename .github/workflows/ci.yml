@@ -503,10 +503,10 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' }}
         uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Only the instrumented producer may populate this immutable key.
+          save-if: false
           workspaces: . -> target
           shared-key: workspace-checks-checks
-          cache-on-failure: true
       - name: Install frontend dependencies
         if: ${{ steps.scope.outputs.full == 'true' }}
         shell: bash

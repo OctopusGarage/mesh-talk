@@ -46,7 +46,7 @@ export function parseRawDiff(raw) {
   }
   return records;
 }
-export function isProseChange(record) {
+export function isProseChange(record, { nestedReadmes = false } = {}) {
   const file = record.path;
   return (
     ["A", "M"].includes(record.status) &&
@@ -57,7 +57,8 @@ export function isProseChange(record) {
     typeof file === "string" &&
     !/[\\\x00-\x1f\x7f\uFFFD]/u.test(file) &&
     !file.split("/").some((part) => !part || part.startsWith(".")) &&
-    (file === "README.md" || /^docs\/.+\.md$/u.test(file)) &&
+    (file === "README.md" ||
+      (nestedReadmes && /^(?:[\w-]+\/)+README\.md$/u.test(file)) || /^docs\/.+\.md$/u.test(file)) &&
     !/^docs\/(?:help|evals)(?:\/|$)/u.test(file) &&
     !/^docs\/(?:ci-maintenance|quality-gates|testing-feedback-loop|ai-coding-reliability|DOCUMENTATION_GUIDELINES)\.md$/u.test(
       file,
@@ -214,7 +215,7 @@ export async function resolveScope({
       sameRepository &&
       pr.base.ref === "main" &&
       records.length &&
-      records.every(isProseChange)
+      records.every((record) => isProseChange(record, { nestedReadmes: true }))
     ) {
       const affected = buildAffectedPlan(decision.files, { contracts });
       const authority = new Set(

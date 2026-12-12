@@ -559,7 +559,7 @@ omitting those OSes.
 
 The [scope owner](../scripts/ci/docs-scope.mjs) permits a documentation fast path for
 same-repository PRs targeting `main` whose exact tested merge changes ordinary
-README or documentation prose. It reads the NUL-delimited Git delta, including
+root or nested README.md files or documentation prose. It reads the NUL-delimited Git delta, including
 file modes, and reuses the validation contracts to exclude owned inputs and
 authority references. Help, evaluation prompts, policy guides, executable or
 symlink changes, deletions, renames, mixed code changes and uncertain inputs do
@@ -796,8 +796,12 @@ time; validate a relocated fresh consumer before sharing builds across jobs.
 The hosted `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
 requires identical absolute checkout and target paths for embedded CLI lookups.
 It selects every enabled default workspace target except exactly `mesh-talk`,
-with two hash partitions, four test workers, two compiler jobs, default ignored
-policy, no retries and no LLVM coverage instrumentation. Reject inherited LLVM
+with five hash partitions, four test workers, two compiler jobs, default ignored
+policy, no retries and no LLVM coverage instrumentation. Both binary discovery
+and archiving pass the same manifest-bound Cargo override for unoptimized
+`mesh-talk-core` tests. Keep optimized crypto dependencies, debug assertions,
+line tables and runtime deadlines. Compare producer plus slowest shard when
+evaluating this compile/runtime trade-off. Reject inherited LLVM
 activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
 and run attempt. Preserve the existing Windows eight serial instrumented shards.
