@@ -97,18 +97,18 @@ pub fn marker(conversation: ConversationId) -> [u8; 32] {
 }
 
 pub fn encode_frame(frame: &Frame) -> Result<Vec<u8>, RpcError> {
-    let body = bincode::DefaultOptions::new()
+    let codec = bincode::DefaultOptions::new()
         .with_fixint_encoding()
+        .reject_trailing_bytes();
+    let body_len = codec
         .with_limit((MAX_PLAINTEXT - MAGIC.len()) as u64)
-        .reject_trailing_bytes()
-        .serialize(frame)
+        .serialized_size(frame)
         .map_err(|e| RpcError::Serialization(e.to_string()))?;
-    if body.len() + MAGIC.len() > MAX_PLAINTEXT {
-        return Err(RpcError::Serialization("oversized mailbox frame".into()));
-    }
-    let mut result = Vec::with_capacity(MAGIC.len() + body.len());
+    let mut result = Vec::with_capacity(MAGIC.len() + body_len as usize);
     result.extend_from_slice(MAGIC);
-    result.extend_from_slice(&body);
+    codec
+        .serialize_into(&mut result, frame)
+        .map_err(|e| RpcError::Serialization(e.to_string()))?;
     Ok(result)
 }
 
@@ -144,6 +144,16 @@ mod tests {
         assert!(decode_frame(&bytes).is_err());
         assert!(decode_frame(&vec![0; MAX_PLAINTEXT + 1]).is_err());
         assert!(decode_frame(b"MTOM2").is_err());
+
+        let frame = Frame::Supported { conversation };
+        let legacy_body = bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialize(&frame)
+            .unwrap();
+        assert_eq!(
+            encode_frame(&frame).unwrap(),
+            [MAGIC.as_slice(), &legacy_body].concat()
+        );
     }
 }
 
@@ -230,6 +240,15 @@ mod response_tests {
             0,
             EventKind::Message,
             vec![5],
+        );
+        let mut oversized = event.clone();
+        oversized.ciphertext.resize(MAX_PLAINTEXT, 0);
+        assert!(
+            encode_frame(&Frame::Events {
+                conversation: scope,
+                events: vec![oversized],
+            })
+            .is_err()
         );
         let id = event.id;
         let bytes = encode_frame(&Frame::Events {
