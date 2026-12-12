@@ -278,15 +278,19 @@ export function Sidebar() {
           <SidebarBrandText />
         </div>
         <SearchDialog />
-        {owner && (
-          <DriveDialog
-            key={`drive-${owner}:${generation}:${favoritesScope}`}
-            owner={owner}
-            accounts={accounts}
-            channels={channels}
-          />
-        )}
-        <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
+        <div
+          className={owner ? "grid grid-cols-[auto_minmax(0,1fr)]" : undefined}
+        >
+          <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
+          {owner && (
+            <DriveDialog
+              key={`drive-${owner}:${generation}:${favoritesScope}`}
+              owner={owner}
+              accounts={accounts}
+              channels={channels}
+            />
+          )}
+        </div>
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
 

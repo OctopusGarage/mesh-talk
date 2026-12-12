@@ -66,7 +66,16 @@ test("Drive isolates library listings and resumes a local object from its receip
       };
     };
   });
-  await page.getByRole("button", { name: "My drive", exact: true }).click();
+  const drive = page.getByRole("button", { name: "My drive", exact: true });
+  const [favoritesBox, driveBox] = await Promise.all([
+    page.getByTestId("open-message-favorites").boundingBox(),
+    drive.boundingBox(),
+  ]);
+  expect(driveBox?.y).toEqual(favoritesBox?.y);
+  expect(driveBox!.x).toBeGreaterThanOrEqual(
+    favoritesBox!.x + favoritesBox!.width - 1,
+  );
+  await drive.click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByText("private.pdf")).toBeVisible();
   await expect(dialog.getByText(/Auto 2\/2/)).toBeVisible();

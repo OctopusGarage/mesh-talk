@@ -23,10 +23,11 @@ export function DriveDialog(props: Props) {
         <Button
           variant="ghost"
           disabled={!ready}
-          className="mt-2 w-full justify-start gap-2 text-[13px]"
+          title={t("meshDrive.title")}
+          className="mt-2 min-w-0 justify-start gap-2 px-2 text-[13px]"
         >
           <HardDrive className="size-4" />
-          {t("meshDrive.title")}
+          <span className="truncate">{t("meshDrive.title")}</span>
         </Button>
       </DialogTrigger>
       {visible && (
