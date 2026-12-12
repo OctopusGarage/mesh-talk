@@ -472,6 +472,8 @@ test("macOS remaining profile is explicit and leaves Windows defaults intact", (
     "--exclude",
     "mesh-talk",
     "--locked",
+    "--config",
+    "profile.test.package.mesh-talk-core.opt-level=0",
   ]);
   assert.deepEqual(mac.partitions, [1, 2, 3, 4, 5]);
   assert.equal(mac.testThreads, 4);

@@ -126,6 +126,7 @@ test("docs eligibility is recomputed locally and never fabricates provider or te
 test("Linux archives preserve the sole native cache writer and strict required aggregate", () => {
   const ci=read("ci.yml"), producer=workflowJob(ci,"checks"), aggregate=workflowJob(ci,"checks-linux"), staticQuality=workflowJob(ci,"linux-static-quality");
   assert.match(producer,/name: Linux native archive producer/u);
+  assert.match(staticQuality, /save-if: false/u);
   assert.match(producer,/shared-key: workspace-checks-checks/u);
   assert.match(producer,/save-if: \$\{\{ github.ref == 'refs\/heads\/main' \}\}/u);
   for(const command of ["linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);

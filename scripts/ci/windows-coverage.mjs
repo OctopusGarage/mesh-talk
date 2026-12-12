@@ -42,7 +42,12 @@ export function archiveProfile(name = "windows") {
     instrumented,
     buildArgs: instrumented
       ? ["--workspace", "--locked"]
-      : ["--workspace", "--exclude", "mesh-talk", "--locked"],
+      : [
+          "--workspace", "--exclude", "mesh-talk", "--locked",
+          // Avoid optimizing the large core test harness on the archive runner.
+          // Keep crypto dependency profiles, assertions and line tables intact.
+          "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+        ],
     partitions: name === "windows"
       ? windowsPartitions
       : name === "macos-remaining"

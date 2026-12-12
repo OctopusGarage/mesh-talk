@@ -12,7 +12,7 @@ const safePath = (value) =>
 const matches = (file, pattern) =>
   pattern.endsWith("/") ? file.startsWith(pattern) : file === pattern;
 const documentation = (file) =>
-  /^(docs\/.*\.md|README\.md|CONTEXT\.md)$/u.test(file);
+  /^(docs\/.*\.md|(?:[\w-]+\/)*README\.md|CONTEXT\.md)$/u.test(file);
 
 const text = value => typeof value === "string" && !!value.trim() && !/[\x00-\x1f\x7f]/u.test(value);
 export const localGuide = value => typeof value === "string" &&
