@@ -506,7 +506,7 @@ impl Node {
     }
     /// Await policy serialization without holding the host session. Then enclose
     /// the complete synchronous local grant in the owner's operation guard.
-    pub(in crate::node) async fn initiate_contact_locally_if(
+    pub async fn initiate_contact_locally_if(
         &self,
         account: &str,
         authorize: &mut impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,

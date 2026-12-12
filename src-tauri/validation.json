@@ -2,6 +2,39 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "linux-media-permissions",
+      "paths": ["src-tauri/src/linux_media_permissions.rs"],
+      "rust": [{"package": "mesh-talk", "filters": ["linux_media_permissions::tests::"]}],
+      "capability": {
+        "summary": "Ask for microphone and camera access in the Linux desktop webview.",
+        "guide": "docs/help/topics/calls.md#check-microphone-and-camera",
+        "invariants": [
+          {"name": "The trusted app document requests named devices from an unlocked session. User denial, navigation and a changed lock or session reject the pending request.", "reference": "docs/ai-coding-reliability.md"}
+        ]
+      }
+    },
+    {
+      "id": "desktop-site-call-configuration",
+      "paths": [
+        "src-tauri/src/privacy_commands.rs",
+        "src-tauri/src/runtime_bootstrap.rs",
+        "src-tauri/src/chat_commands/messaging.rs",
+        "src-tauri/src/chat_commands/models.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk",
+          "filters": [
+            "call_ice_config_scopes_",
+            "registered_call_ice_config_requires_an_unlocked_session",
+            "registered_privacy_commands_authorize_and_persist_real_runtime",
+            "startup_relay_policy_rejects_authority_or_revision_change_during_policy_wait",
+            "chat_commands::models::tests::"
+          ]
+        }
+      ]
+    },
+    {
       "id": "desktop-download-projection",
       "paths": [
         "src-tauri/src/chat_commands/downloads.rs",
@@ -59,7 +92,7 @@
     },
     {
       "id": "desktop-group-voice-admission",
-      "paths": ["src-tauri/src/chat_commands/messaging.rs"],
+      "paths": ["src-tauri/src/chat_commands/messaging.rs", "src-tauri/src/chat_commands/conference.rs"],
       "capability": {
         "summary": "Gate live group-voice device admission on the experimental calls preference and the current signed group membership.",
         "guide": "docs/help/topics/calls.md",

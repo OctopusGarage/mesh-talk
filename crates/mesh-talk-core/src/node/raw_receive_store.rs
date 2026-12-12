@@ -837,6 +837,7 @@ mod tests {
             })),
             mode: crate::file::TransferMode::PlainTcp,
             range_author: Some(author.public().ed25519_pub),
+            layout: None,
         };
         let binding = crate::file::verified_ranges::Binding::from_manifest(&manifest).unwrap();
         let store = NodeRawReceiveStoreWithManifest::in_directory(directory, manifest)

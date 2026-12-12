@@ -1,4 +1,4 @@
-# Experimental direct calls and LAN group voice meetings
+# Experimental direct calls and group voice meetings
 
 Experimental calling is off by default. Enable it in settings to use direct voice and video calls or group voice meetings.
 
@@ -9,29 +9,61 @@ Experimental calling is off by default. Enable it in settings to use direct voic
 3. Open a direct conversation and use its call control.
 4. Grant microphone or camera access when the operating system asks.
 
+## Answer on any device
+
+Calling a contact rings their known, reachable devices with calling enabled.
+The call shows the same account photo as the conversation when a photo is
+available. It stays with the contact whichever device answers.
+Choose **Accept** on the device you want to use. The first answer received by
+the caller selects that device for the conversation. During pickup, a device
+can repeat its request if confirmation is delayed. Only the selected device
+receives confirmation and starts capture on supported versions. The other devices stop
+ringing when the cancellation arrives and show **Answered on another device**
+on supported versions. **Decline** dismisses the invitation on that device.
+Other devices can still answer. An offline device receives no queued call
+when it signs back in after the call ends. While the caller is still ringing, a newly discovered reachable device on the same account can join the invitation.
+
 ## Direct call history
 
 After an answered call, open the direct conversation to see its direction, voice or video type, and duration. Timing begins when the peer connection connects. An accepted call that fails during setup shows a failure without a duration. If the application exits during a connected call, the saved entry can show an interruption with unknown duration. Each participating device records its own observation. Linked devices that support call history receive it through account history sync when enabled.
 
 ## Group voice meetings
 
-Open an existing group with reachable devices on the same LAN. Start a voice
+Open an existing group with members reachable directly or through a call-capable post office. Start a voice
 meeting from the group, or choose to join an available meeting. Each participant
 needs experimental calling enabled and must choose to join before the app
 requests microphone access. Invitations go to up to 64 known reachable group
-devices when the meeting starts and expire after two minutes. A headphones
+devices and expire after two minutes. After joining, a participant can introduce reachable group devices to the initiator. The initiator checks membership and sends each additional invitation. A headphones
 indicator beside the group name identifies an available invitation. Open that
 group and choose **Join group voice**. On the initiating device, **Waiting for
 others to join** means an invitation was sent. The other member still needs to
 open the group and join. If no other group device is reachable, the app explains
 this before opening the microphone.
 
-Group voice currently supports up to four participating devices. Each device
-sends its microphone audio directly to the other participants and plays their
-audio locally. Group messages and post offices carry no meeting audio.
+The start button selects a shared-route meeting when four or more other devices
+are known. **Meeting options** also lets you choose **Shared routes** for up to
+eight devices, or **Compatible meeting** for up to four. Choose the compatible
+mode to include clients that predate distributed audio. Meeting mode stays fixed
+after the invitation is sent.
+
+In a shared-route meeting, each speaker publishes one encrypted audio track.
+An enrolled site post office can distribute it to listeners. When several
+listeners select the same remote office, a single upstream subscription serves
+that site. **Share my connection** allows this device to carry other members'
+tracks for this meeting. A device can send its own voice directly without this
+permission. New listeners must be accepted group members. Leaving, disabling
+calls, or locking the session releases its audio resources. See
+[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/7320bfd01e55d8faddd62fa1929ea7094fc441a2/docs/post-office-federation.md#distribute-conference-audio-at-a-site).
+
+In a compatible meeting, up to four devices use WebRTC. Each device
+establishes a separate audio connection to each other participant and plays their
+audio locally. These connections can use the site's configured STUN/TURN servers
+when direct media is unavailable. Meeting invitations and negotiation can use the same live post-office routes as personal calls when both devices run a client that supports group signaling. Both devices check accepted membership in the specified group. In a meeting with three or more participating devices, a member with routes to both endpoints can also carry their sealed negotiation and encrypted media. Both endpoints grant the same meeting connection before the member forwards media. Microphones and playback stay on the endpoints.
 Existing group membership is required. A working group chat can coexist with
 a blocked direct audio connection, for example on a Wi-Fi network that isolates
 clients.
+
+If a connection fails, two devices that support recovery can renegotiate that pair with fresh site ICE settings. A short disconnection gets time to recover on its own. Other participants keep their audio connections during the retry. When a connected pair sees sustained loss or high latency, supporting devices can test another route while the original audio keeps playing. The offerer compares both streams and asks the peer to switch after the alternate delivers better audio statistics.
 
 Leaving releases your microphone. If the initiator leaves, existing
 connections can continue and new joins pause.
@@ -48,6 +80,11 @@ Use **Stop check** when finished. Leaving the category, closing Settings, lockin
 signing out, disabling calling or starting a call releases the check's devices.
 Checks are unavailable during an active or incoming/outgoing call.
 
+On Linux, the desktop asks before granting microphone or camera access. Choose
+**Yes** to allow the devices named in the prompt for that request. A microphone
+check can succeed on a WebKitGTK build that lacks WebRTC. Use **Check local
+media connection** to verify that the installed desktop can also receive media.
+
 **Advanced diagnostics** is collapsed by default. With a device check running,
 **Check local media connection** verifies advancing received audio samples or
 decoded video frames through a same-app WebRTC connection. A track event alone
@@ -57,13 +94,15 @@ Permission, device availability and timeout failures include retry guidance.
 
 ## Availability and retry
 
-If every known device is reachable only through a post office, clicking a call
-control explains that no direct connection is available before requesting camera
-or microphone access. **Check connection** opens the connection troubleshooting
-view. A routed VPN connection can still be attempted; being on different LANs
-does not by itself make a call unavailable. Older hosts with unknown route
-information also remain attemptable. A known route is not a guarantee that media
-will connect.
+A one-to-one call can ring over a direct device route or a call-capable post
+office directory. Both participants need experimental calling enabled. Relayed
+signaling requires current directory participation and permission to send and
+receive through the offices. A mailbox-only or legacy route cannot ring a
+device. **Check connection** opens the connection troubleshooting view. The
+caller sees **Ringing** after a supporting destination device acknowledges the
+invitation. On a cold route, the caller allows up to 45 seconds for invitation delivery and its first acknowledgment. The first acknowledgment starts a separate 20-second wait on the caller. If the return route is temporarily unavailable during pickup, the
+answering device can resend its prepared answer once while the call is active.
+Hanging up cancels the retry. Media connectivity is checked separately.
 
 Capture, connection and unanswered/connection-timeout failures remain visible
 until dismissed. **Retry** is offered for an outgoing call in the same signed-in
@@ -74,7 +113,7 @@ connection troubleshooting without creating an outgoing call automatically.
 ## Media playback and cleanup
 
 Voice calls play the remote audio even when neither side has a camera. Video calls
-fall back to audio capture if the camera cannot be opened; a remote stream without
+fall back to microphone capture if the local camera cannot be opened. Either participant can still see the other participant’s camera; a remote stream without
 video still has an unmuted player. Local video previews stay muted to avoid echo.
 Replacing a stream or closing its view pauses playback and detaches the old stream.
 Hangup and media connection failure stop local capture and close the peer
@@ -111,12 +150,16 @@ discarding the sketch, locking the app or signing out. If a new call rings, choo
 
 ## Connection limits
 
-Calling is experimental. A working message or post-office route does not guarantee a usable media path. Post offices are not a general media relay, and a cross-site introduction does not make the peers directly reachable.
+WebRTC checks candidate paths independently of signaling. By default it uses
+local host candidates, including reachable VPN interfaces. A site administrator
+can provision STUN or TURN for one-to-one calls. TURN forwards encrypted media
+packets while both endpoints remain online. An office carrying ordinary mail
+may have no call route or media service.
 
-Across LANs, both devices need a live direct signaling route and independently
-reachable WebRTC host candidates, such as through a permitted routed VPN.
-Calling currently configures no STUN/TURN servers and has no mailbox signaling
-fallback, so ordinary NAT-separated networks are not guaranteed to work.
+For two isolated LANs, each client can use its local TURN service when the two
+services can reach each other's advertised relay addresses and UDP allocation
+ports. A link that allows only the federation TCP port cannot carry this media.
+See [site call configuration](https://github.com/OctopusGarage/mesh-talk/blob/2694668ba15706dc0af37e04c351db2b8c4f6662/docs/post-office-federation.md#one-to-one-call-deployment).
 
 If a call fails, use the microphone/camera check and **More → Connection**. See [Connect across networks](routed-networks.md) for topology limits.
 

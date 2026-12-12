@@ -208,6 +208,20 @@ async fn group_voice_member_requires_the_exact_accepted_device() {
             .unwrap(),
         Some(invitee.account_id())
     );
+    // Losing direct discovery does not revoke signed group membership.
+    node.roster
+        .lock()
+        .unwrap()
+        .forget(&invitee.identity.public());
+    assert_eq!(
+        node.group_voice_member(accepted_group, &invitee.user_id())
+            .unwrap(),
+        Some(invitee.account_id())
+    );
+    assert_eq!(
+        node.group_voice_member(group, &invitee.user_id()).unwrap(),
+        None
+    );
     assert_eq!(
         node.group_voice_member(
             crate::eventlog::ConversationId::new([91; 32]),

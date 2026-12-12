@@ -138,7 +138,7 @@ assert!(std::env::var_os("MESH_IGNORED_FAIL").is_none(),"actual ignored failure"
   write("driver.mjs", `import {produce,prepareArchive,consume} from ${JSON.stringify(new URL("./windows-coverage.mjs", import.meta.url).href)};
 import {runArchivedBackend,runCargo} from ${JSON.stringify(new URL("../evals/backend-runner.mjs", import.meta.url).href)};
 import assert from "node:assert/strict";
-import {writeFileSync,existsSync,mkdirSync,watch,readFileSync,readdirSync} from 'node:fs';
+import {writeFileSync,existsSync,mkdirSync,watchFile,unwatchFile,readFileSync,readdirSync} from 'node:fs';
 const [mode,directory,output,trust]=process.argv.slice(2);
 const fixtureRuntime=process.platform==='linux'?undefined:{kind:'generic-archive-fixture',platform:process.platform,arch:process.arch,root:process.cwd(),qualification:'not-native-linux'};
 try { if(mode==='produce') writeFileSync(output,JSON.stringify(await produce(directory,{profile:'linux-workspace',fixtureRuntime}))); else if(mode==='default') await consume(Number(process.env.MESH_DEFAULT_SHARD),directory,output,{...JSON.parse(trust),profile:'linux-workspace',fixtureRuntime}); else if(mode==='pre-aborted') {
@@ -148,21 +148,21 @@ try { if(mode==='produce') writeFileSync(output,JSON.stringify(await produce(dir
  assert.equal(existsSync(process.cwd()+'/target/llvm-cov-target'),false,'pre-aborted API must not extract');
  } else if(mode==='abort-extract') {
  mkdirSync(output,{recursive:true}); const controller=new AbortController(); let readyPid,readinessFailure;
- assert.equal(process.env.MESH_EXTRACTION_READY,output+'/extraction-ready');
+ const readinessMarker=process.env.MESH_EXTRACTION_READY;
+ assert.equal(readinessMarker,output+'/extraction-ready');
  const observeReadiness=()=>{if(readyPid!==undefined)return;try {
-   if(!existsSync(process.env.MESH_EXTRACTION_READY))return;
-   const text=readFileSync(process.env.MESH_EXTRACTION_READY,'utf8').trim();const pid=Number(text);
+   if(!existsSync(readinessMarker))return;
+   const text=readFileSync(readinessMarker,'utf8').trim();const pid=Number(text);
    assert.ok(Number.isSafeInteger(pid)&&pid>0&&String(pid)===text,'complete private readiness acknowledgment required');
    readyPid=pid;controller.abort();
  } catch(error) {readinessFailure=error;controller.abort(error);}};
- const watcher=watch(output,(_event,file)=>{if(String(file)==='extraction-ready')observeReadiness();});
- watcher.on('error',error=>{readinessFailure=error;controller.abort(error);});
+ watchFile(readinessMarker,{interval:25},observeReadiness);
  const deadline=Number(process.env.MESH_FIXTURE_DEADLINE_MS);assert.ok(Number.isSafeInteger(deadline)&&deadline>Date.now());
  // Safety only: reserve joined retirement inside the unchanged outer command budget.
  const watchdog=setTimeout(()=>controller.abort(new Error('extraction readiness deadline')),Math.max(1,deadline-Date.now()-5000));
  observeReadiness();
  try { await assert.rejects(runArchivedBackend(directory,output,{...JSON.parse(trust),fixtureRuntime,signal:controller.signal}),/interrupted/); }
- finally {clearTimeout(watchdog);watcher.close();}
+ finally {clearTimeout(watchdog);unwatchFile(readinessMarker,observeReadiness);}
  if(readinessFailure)throw readinessFailure;
  assert.ok(Number.isSafeInteger(readyPid),'missing actual materialization readiness must fail');
  const rows=readFileSync(output+'/progress.jsonl','utf8').trim().split('\\n').map(JSON.parse);

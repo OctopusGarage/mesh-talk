@@ -264,7 +264,7 @@ async fn plain_tcp_post_office_survives_sender_shutdown_and_relay_restart() {
         .expect("relay retained the exact plaintext attachment")
     }
     let keep = wait_for_custody(&sender, &relay_profile, file).await;
-    assert_eq!(std::fs::read(&keep).unwrap(), payload);
+    assert_ne!(std::fs::read(&keep).unwrap(), payload);
     let (recalled, wrong_file) = sender
         .enqueue_plain_file_to_account_progress_expiring_if(
             &account_id,
@@ -620,7 +620,14 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
     {
         use std::io::Write;
         let mut cached = std::fs::OpenOptions::new().write(true).open(&part).unwrap();
-        cached.write_all(&[0]).unwrap();
+        use std::io::{Read, Seek};
+        let mut byte = [0];
+        std::fs::File::open(&part)
+            .unwrap()
+            .read_exact(&mut byte)
+            .unwrap();
+        cached.rewind().unwrap();
+        cached.write_all(&[byte[0] ^ 1]).unwrap();
         cached.sync_data().unwrap();
     }
     let before_resume = observed_plaintext.load(Ordering::Acquire);
@@ -653,11 +660,12 @@ async fn plain_tcp_and_encrypted_16mib_loopback() {
     );
     assert!(
         observed - before_resume
-            <= size - (checkpoint.done as usize - 1) * mesh_talk_core::file::CHUNK_SIZE,
+            <= std::fs::metadata(&raw_storage_path).unwrap().len() as usize
+                - (checkpoint.done as usize - 1) * mesh_talk_core::file::CHUNK_SIZE,
         "the receiver may retry the damaged cached chunk but keeps all other committed ranges"
     );
     assert!(bob_node.file_ready_to_save(file_conv_raw).unwrap());
-    assert_eq!(std::fs::read(&raw_storage_path).unwrap(), payload);
+    assert_ne!(std::fs::read(&raw_storage_path).unwrap(), payload);
 
     let dest_raw = dir.path().join("saved-raw.bin");
     let plain_neighbor = dir.path().join("saved-raw.bin.part");
@@ -764,7 +772,7 @@ async fn plain_tcp_larger_integrity_chunks_use_bounded_native_turns() {
         .unwrap();
     await_private_manifest(&bob_node, &alice_uid, file).await;
     let chunks = bob_node.file_progress(file).unwrap().unwrap().total;
-    assert_eq!(u64::from(chunks), size.div_ceil(64 * 1024));
+    assert!(u64::from(chunks) >= size.div_ceil(64 * 1024));
     let started = std::time::Instant::now();
     tokio::time::timeout(std::time::Duration::from_secs(180), async {
         while !bob_node.file_ready_to_save(file).unwrap() {
@@ -780,6 +788,12 @@ async fn plain_tcp_larger_integrity_chunks_use_bounded_native_turns() {
     );
     let export = dir.path().join("export.bin");
     bob_node.save_file(file, &export).unwrap();
+    let retained = dir
+        .path()
+        .join("bob")
+        .join(format!(".raw-{}.bin", hex::encode(file.as_bytes())));
+    let wire_size = std::fs::metadata(retained).unwrap().len();
+    assert_eq!(u64::from(chunks), wire_size.div_ceil(64 * 1024));
     assert_eq!(std::fs::metadata(&export).unwrap().len(), size);
     let checksum = |path: &std::path::Path| {
         use sha2::{Digest, Sha256};

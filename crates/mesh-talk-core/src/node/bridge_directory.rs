@@ -13,6 +13,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+pub(crate) const REQUEST_V8: &[u8] = b"MTBD8Q";
+const RESPONSE_V8: &[u8] = b"MTBD8R";
+const LAST_PAGE: u8 = 1;
+const REUSE_SESSION: u8 = 2;
+const CALL_PENDING: u8 = 4;
 pub(crate) const REQUEST_V7: &[u8] = b"MTBD7Q";
 const RESPONSE_V7: &[u8] = b"MTBD7R";
 // Each reservation is part of the existing listener connection budget.
@@ -136,6 +141,8 @@ struct ImportedChanges {
 
 pub struct BridgeDirectory {
     latest_import: Option<ImportedChanges>,
+    pub(crate) calls: super::relay_call::CallDirectory,
+    importing_from: Option<PublicIdentity>,
     reuse_slots: Arc<tokio::sync::Semaphore>,
     members: HashMap<String, (Announce, Instant)>,
     origins: HashMap<String, RegistrationOrigin>,
@@ -160,6 +167,8 @@ impl Default for BridgeDirectory {
             gateway: None,
             changes: tokio::sync::watch::channel(0).0,
             latest_import: None,
+            calls: Default::default(),
+            importing_from: None,
         }
     }
 }
@@ -177,6 +186,8 @@ impl BridgeDirectory {
             gateway: Some(gateway),
             changes: tokio::sync::watch::channel(0).0,
             latest_import: None,
+            calls: Default::default(),
+            importing_from: None,
         }
     }
 
@@ -346,7 +357,9 @@ impl BridgeDirectory {
     // the latest contiguous run; older or mixed changes need normal fanout.
     pub(crate) fn import_from(&mut self, source: &PublicIdentity, import: impl FnOnce(&mut Self)) {
         let before = *self.changes.borrow();
+        self.importing_from = Some(source.clone());
         import(self);
+        self.importing_from = None;
         let through = *self.changes.borrow();
         if through == before {
             return;
@@ -453,6 +466,29 @@ impl BridgeDirectory {
         Some(proofs)
     }
 
+    pub(crate) fn call_request(
+        &mut self,
+        bytes: &[u8],
+        peer: &PublicIdentity,
+        authorized_office: bool,
+    ) -> super::relay_call::Outcome {
+        let now = Instant::now();
+        let local_sender = self
+            .members
+            .get(&peer.user_id())
+            .is_some_and(|(proof, seen)| {
+                proof.public() == *peer && now.saturating_duration_since(*seen) < TTL
+            });
+        self.calls.handle(
+            bytes,
+            peer,
+            local_sender,
+            authorized_office,
+            now,
+            unix_seconds_now(),
+        )
+    }
+
     pub fn gateway_route(&self) -> Option<(String, u16)> {
         let proof = self.gateway.as_ref()?.lock().ok()?.clone()?;
         (proof.announce.post_office
@@ -556,6 +592,16 @@ impl BridgeDirectory {
             {
                 continue;
             }
+            if hops == Some(0)
+                && let Some(source) = &self.importing_from
+            {
+                self.calls.note_origin(
+                    &proof.announce.public(),
+                    source,
+                    proof.expires_at_secs,
+                    unix_now,
+                );
+            }
             let distance = hops
                 .and_then(|h| h.checked_add(1))
                 .filter(|h| *h <= MAX_ORIGIN_HOPS);
@@ -593,19 +639,21 @@ impl BridgeDirectory {
 
 fn origin_body(request: &[u8]) -> Option<&[u8]> {
     request
-        .strip_prefix(REQUEST_V7)
+        .strip_prefix(REQUEST_V8)
+        .or_else(|| request.strip_prefix(REQUEST_V7))
         .or_else(|| request.strip_prefix(REQUEST_V6))
 }
 
-/// Only V7 responses grant another V7 directory round. At capacity and on the
-/// final round a V6 snapshot completes the registration without parking TCP.
+/// V7 grants reuse through its response version. V8 puts reuse and pending-call
+/// hints on the final snapshot page so it can still grant receive capability
+/// when the process-wide socket reservation is unavailable.
 pub(crate) async fn serve<IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     channel: &mut crate::transport::SecureChannel<IO>,
     directory: &Arc<Mutex<BridgeDirectory>>,
     first: &[u8],
     signer: Option<&DeviceIdentity>,
 ) -> Result<(), crate::transport::TransportError> {
-    let reservation = if first.starts_with(REQUEST_V7) {
+    let reservation = if first.starts_with(REQUEST_V7) || first.starts_with(REQUEST_V8) {
         directory
             .lock()
             .expect("directory lock")
@@ -641,7 +689,24 @@ pub(crate) async fn serve<IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unp
                     signer,
                     origin,
                 )
-                .and_then(|peers| directory.encode_snapshot(&request, &peers))
+                .and_then(|peers| {
+                    let enabled = request.starts_with(REQUEST_V8);
+                    let now = Instant::now();
+                    directory
+                        .calls
+                        .register(channel.peer_identity(), enabled, now);
+                    let mut pages = directory.encode_snapshot(&request, &peers)?;
+                    if enabled {
+                        let flags = &mut pages.last_mut()?[RESPONSE_V8.len()];
+                        if retain {
+                            *flags |= REUSE_SESSION;
+                        }
+                        if directory.calls.pending(channel.peer_identity(), now) {
+                            *flags |= CALL_PENDING;
+                        }
+                    }
+                    Some(pages)
+                })
         };
         let Some(pages) = pages else { return Ok(()) };
         tokio::time::timeout(DIRECTORY_RESPONSE_TIMEOUT, async {
@@ -656,7 +721,12 @@ pub(crate) async fn serve<IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unp
             break;
         }
         match tokio::time::timeout(DIRECTORY_IDLE_TIMEOUT, channel.recv()).await {
-            Ok(Ok(next)) if next.starts_with(REQUEST_V7) && is_request(&next) => request = next,
+            Ok(Ok(next))
+                if (next.starts_with(REQUEST_V7) || next.starts_with(REQUEST_V8))
+                    && is_request(&next) =>
+            {
+                request = next
+            }
             _ => break,
         }
     }
@@ -695,7 +765,9 @@ impl BridgeDirectory {
                 .map(|entry| (entry.presence.announce.user_id.clone(), entry))
                 .collect();
             let gateway = self.gateway_route();
-            let header = if request.starts_with(REQUEST_V7) {
+            let header = if request.starts_with(REQUEST_V8) {
+                RESPONSE_V8
+            } else if request.starts_with(REQUEST_V7) {
                 RESPONSE_V7
             } else {
                 RESPONSE_V6
@@ -949,6 +1021,7 @@ pub(crate) struct DirectoryResponse {
     finished: bool,
     pub(crate) expiries: HashMap<String, PresenceDeadline>,
     freshness_version: Option<u8>,
+    final_flags: u8,
 }
 
 impl DirectoryResponse {
@@ -960,18 +1033,30 @@ impl DirectoryResponse {
             finished: false,
             expiries: HashMap::new(),
             freshness_version: None,
+            final_flags: 0,
         }
     }
 
     pub(crate) fn negotiated_reuse(&self) -> bool {
-        self.finished && self.freshness_version == Some(7)
+        self.finished
+            && (self.freshness_version == Some(7) || self.final_flags & REUSE_SESSION != 0)
+    }
+
+    pub(crate) fn supports_calls(&self) -> bool {
+        self.finished && self.freshness_version == Some(8)
+    }
+
+    pub(crate) fn calls_pending(&self) -> bool {
+        self.finished && self.final_flags & CALL_PENDING != 0
     }
 
     pub(crate) fn add_page(&mut self, bytes: &[u8]) -> Option<DirectoryProgress> {
         if self.finished {
             return None;
         }
-        let version = if bytes.starts_with(RESPONSE_V7) {
+        let version = if bytes.starts_with(RESPONSE_V8) {
+            8
+        } else if bytes.starts_with(RESPONSE_V7) {
             7
         } else if bytes.starts_with(RESPONSE_V6) {
             6
@@ -988,7 +1073,9 @@ impl DirectoryResponse {
         }
         self.freshness_version = Some(version);
         let decoded = if fresh {
-            let body = bytes.strip_prefix(if version == 7 {
+            let body = bytes.strip_prefix(if version == 8 {
+                RESPONSE_V8
+            } else if version == 7 {
                 RESPONSE_V7
             } else if version == 6 {
                 RESPONSE_V6
@@ -997,9 +1084,19 @@ impl DirectoryResponse {
             } else {
                 RESPONSE_V4
             })?;
-            if bytes.len() > MAX_PLAINTEXT || body.is_empty() || body[0] > 1 {
+            let flags = *body.first()?;
+            let allowed = if version == 8 {
+                LAST_PAGE | REUSE_SESSION | CALL_PENDING
+            } else {
+                LAST_PAGE
+            };
+            if bytes.len() > MAX_PLAINTEXT
+                || flags & !allowed != 0
+                || (flags != 0 && flags & LAST_PAGE == 0)
+            {
                 return None;
             }
+            self.final_flags = flags;
             let codec = || {
                 bincode::DefaultOptions::new()
                     .with_fixint_encoding()
@@ -1077,7 +1174,7 @@ impl DirectoryResponse {
             {
                 return None;
             }
-            Some((page, route, body[0] == 1))
+            Some((page, route, flags & LAST_PAGE != 0))
         } else {
             None
         };

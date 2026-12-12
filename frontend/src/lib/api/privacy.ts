@@ -15,8 +15,12 @@ export const privacy = {
     ),
   acceptBindingChange: (owner: string, change: AccountBindingChange) =>
     invoke<PrivacySnapshot>("accept_account_binding_change", { owner, change }),
-  initiateContact: (owner: string, account: string) =>
-    invoke<PrivacySnapshot>("initiate_privacy_contact", { owner, account }),
+  initiateCallContact: (owner: string, account: string) =>
+    invoke<PrivacySnapshot>("initiate_privacy_contact", {
+      owner,
+      account,
+      forCall: true,
+    }),
   get: (owner: string) => invoke<PrivacySnapshot>("get_privacy", { owner }),
   setPersonal: (owner: string, account: string | null, enabled: boolean) =>
     invoke<PrivacySnapshot>("set_personal_privacy", {

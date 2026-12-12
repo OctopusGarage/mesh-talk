@@ -840,11 +840,42 @@ async fn apply_relay_settings(
                 (!settings.bridge_hub_id.is_empty()).then_some(settings.bridge_hub_id.as_str()),
             )
             .map_err(|error| CommandError::InvalidInput(error.into()))?;
+            node.set_relay_calls_enabled(settings.calls_enabled);
             node.set_bridge_discovery_enabled(settings.bridge_discovery_enabled);
             Ok(())
         })
     })?;
     Ok(())
+}
+
+/// Install the saved disclosure setting on the still-private runtime. Publishing
+/// it first lets another command open a channel under the startup default.
+pub(crate) async fn prepare_origin_for_publication(
+    node: &mesh_talk_core::node::Node,
+    authority: &crate::chat_commands::RuntimeAuthority,
+    app: &crate::state::AppState,
+    state: &SettingsState,
+) -> Result<(), CommandError> {
+    let owner = authority.lease.owner();
+    let (revision, settings) = state.snapshot(owner)?;
+    if node.origin_sharing_enabled() == settings.origin_sharing_enabled {
+        return Ok(());
+    }
+    let lock_revision = app.app_lock().authorization_revision()?;
+    node.set_origin_sharing_enabled_if(settings.origin_sharing_enabled, |commit| {
+        authority
+            .current(|_| {
+                app.app_lock().with_unchanged_revision(lock_revision, || {
+                    state.commit_current(owner, revision, || Ok(commit()))
+                })
+            })
+            .map_err(std::io::Error::other)?
+            .map_err(|error| {
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string())
+            })?
+    })
+    .await
+    .map_err(|error| CommandError::Authorization(error.to_string()))
 }
 
 /// Startup shares the same application serialization and commit authority as saves.
@@ -2534,6 +2565,19 @@ mod tests {
                 change == "current",
                 "origin disclosure policy for {change}"
             );
+            if change == "current" || change == "lock" {
+                let authority = crate::chat_commands::RuntimeAuthority::request(
+                    app.session().clone(),
+                    admission.lease().clone(),
+                    node.clone(),
+                )
+                .unwrap();
+                handle.set_origin_sharing_enabled(false).await;
+                let prepared =
+                    prepare_origin_for_publication(&handle, &authority, &app, &state).await;
+                assert_eq!(prepared.is_ok(), change == "current");
+                assert_eq!(handle.origin_sharing_enabled(), change == "current");
+            }
             node.0.write().await.take().unwrap().stop().await;
         }
     }

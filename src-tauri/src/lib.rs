@@ -45,6 +45,8 @@ mod integrations;
 mod lan_review;
 mod lan_review_http;
 mod linked_account;
+#[cfg(any(target_os = "linux", test))]
+mod linux_media_permissions;
 pub mod logger;
 mod marketplace;
 pub mod message_favorites;
@@ -294,6 +296,8 @@ pub fn run_tauri_configured(
             // would otherwise show the traditional title bar. Drop their native decorations
             // so the app provides its own (custom window controls live in the frontend).
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                linux_media_permissions::install(&window)?;
                 #[cfg(not(target_os = "macos"))]
                 let _ = window.set_decorations(false);
                 // The window-state plugin restores saved pixel sizes without
@@ -478,8 +482,18 @@ pub fn run_tauri_configured(
                 crate::chat_commands::my_id,
                 crate::chat_commands::list_peers,
                 crate::chat_commands::send_dm,
+                crate::chat_commands::call_ice_servers,
                 crate::chat_commands::send_call_signal,
                 crate::chat_commands::group_voice_member,
+                crate::chat_commands::group_voice_envelope,
+                crate::chat_commands::group_voice_fanout_candidates,
+                crate::chat_commands::group_voice_fanout_open,
+                crate::chat_commands::group_voice_fanout_connect,
+                crate::chat_commands::group_voice_fanout_send,
+                crate::chat_commands::group_voice_fanout_disconnect,
+                crate::chat_commands::group_voice_fanout_close,
+                crate::chat_commands::group_voice_media_grant,
+                crate::chat_commands::group_voice_media_retire,
                 crate::chat_commands::history,
                 crate::chat_commands::account_id,
                 crate::chat_commands::publish_avatar,

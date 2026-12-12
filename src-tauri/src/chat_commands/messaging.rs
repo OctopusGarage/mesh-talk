@@ -38,6 +38,191 @@ pub async fn send_dm(
     result
 }
 
+/// Site-managed WebRTC endpoints, read on demand for an authenticated call.
+#[tauri::command]
+pub async fn call_ice_servers(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    settings: tauri::State<'_, crate::settings::SettingsState>,
+    owner: String,
+) -> Result<Vec<CallIceServer>, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let revision = app.app_lock().authorization_revision()?;
+    let path = std::env::var_os("MESH_TALK_CALL_ICE_CONFIG");
+    let office = std::env::var_os("MESH_TALK_CALL_TURN_OFFICE");
+    if path.is_none() && office.is_none() {
+        return Ok(Vec::new());
+    }
+    let node = admission
+        .with_runtime(|runtime| {
+            let config = settings.get_for_owner(admission.lease().owner())?;
+            if !config.calls_enabled || config.physical_lan_only {
+                return Ok(None);
+            }
+            Ok(Some(runtime.handle()))
+        })
+        .await?;
+    let Some(node) = node else {
+        return Ok(Vec::new());
+    };
+    let servers = match (path, office) {
+        (Some(path), None) => {
+            // The renderer cannot select a path or request arbitrary files.
+            tauri::async_runtime::spawn_blocking(move || {
+                use std::io::Read;
+                let mut options = std::fs::OpenOptions::new();
+                options.read(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.custom_flags(libc::O_NONBLOCK);
+                }
+                let file = options.open(path).map_err(|_| invalid_ice_config())?;
+                if !file.metadata().map_err(|_| invalid_ice_config())?.is_file() {
+                    return Err(invalid_ice_config());
+                }
+                let mut raw = String::new();
+                file.take(8193)
+                    .read_to_string(&mut raw)
+                    .map_err(|_| invalid_ice_config())?;
+                parse_call_ice_servers(&raw)
+            })
+            .await
+            .map_err(|_| invalid_ice_config())??
+        }
+        (None, Some(office)) => {
+            let (office, hint) =
+                parse_turn_office(office.to_str().ok_or_else(invalid_ice_config)?)?;
+            if let Some(endpoint) = hint {
+                let configuration = settings.inner().clone();
+                admission
+                    .clone()
+                    .detached(move |runtime, admission| {
+                        Box::pin(async move {
+                            // A site hint sends only a discovery nonce. The SDK still requires
+                            // the configured office identity and its authenticated listener.
+                            let _ = runtime
+                                .probe_endpoint_if(endpoint, |commit| {
+                                    admission
+                                        .checked_at_lock_revision(runtime, revision, || {
+                                            let current = configuration
+                                                .get_for_owner(admission.lease().owner())?;
+                                            if !current.calls_enabled || current.physical_lan_only {
+                                                return Err(CommandError::Authorization(
+                                                    "Site discovery unavailable".into(),
+                                                ));
+                                            }
+                                            Ok(commit())
+                                        })
+                                        .map_err(|e| {
+                                            std::io::Error::new(
+                                                std::io::ErrorKind::PermissionDenied,
+                                                e.to_string(),
+                                            )
+                                        })?
+                                })
+                                .await;
+                            Ok(())
+                        })
+                    })
+                    .await?;
+            }
+            match node.call_turn_credentials(office).await {
+                Some(raw) => parse_call_ice_servers(&raw)?,
+                None => Vec::new(),
+            }
+        }
+        _ => return Err(invalid_ice_config()),
+    };
+    admission
+        .with_runtime(|runtime| {
+            let config = settings.get_for_owner(admission.lease().owner())?;
+            if !std::sync::Arc::ptr_eq(&node, &runtime.handle())
+                || !config.calls_enabled
+                || config.physical_lan_only
+            {
+                return Err(CommandError::Authorization(
+                    "Call configuration is unavailable".into(),
+                ));
+            }
+            app.app_lock()
+                .with_unchanged_revision(revision, || Ok(servers))
+        })
+        .await
+}
+
+#[derive(serde::Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallIceServer {
+    urls: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    credential: Option<String>,
+}
+
+pub(super) fn parse_turn_office(
+    value: &str,
+) -> Result<(&str, Option<std::net::SocketAddr>), CommandError> {
+    let (office, address) = match value.split_once('@') {
+        Some((id, hint)) => {
+            let address: std::net::SocketAddr = hint.parse().map_err(|_| invalid_ice_config())?;
+            if address.port() == 0
+                || address.ip().is_unspecified()
+                || address.ip().is_multicast()
+                || address.ip() == std::net::Ipv4Addr::BROADCAST
+            {
+                return Err(invalid_ice_config());
+            }
+            (id, Some(address))
+        }
+        None => (value, None),
+    };
+    if office.len() != 32
+        || !office
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err(invalid_ice_config());
+    }
+    Ok((office, address))
+}
+
+fn invalid_ice_config() -> CommandError {
+    CommandError::InvalidInput("Invalid site call ICE configuration".into())
+}
+
+fn parse_call_ice_servers(raw: &str) -> Result<Vec<CallIceServer>, CommandError> {
+    if raw.len() > 8192 {
+        return Err(invalid_ice_config());
+    }
+    let servers: Vec<CallIceServer> =
+        serde_json::from_str(raw).map_err(|_| invalid_ice_config())?;
+    if servers.len() > 4 {
+        return Err(invalid_ice_config());
+    }
+    for server in &servers {
+        if !(1..=4).contains(&server.urls.len()) {
+            return Err(invalid_ice_config());
+        }
+        for url in &server.urls {
+            let (scheme, address) = url.split_once(':').ok_or_else(invalid_ice_config)?;
+            if !matches!(scheme, "stun" | "turn" | "turns")
+                || address.is_empty()
+                || address.contains(['/', '@', '#'])
+                || address.chars().any(char::is_whitespace)
+                || (scheme != "stun"
+                    && [server.username.as_deref(), server.credential.as_deref()]
+                        .iter()
+                        .any(|value| value.is_none_or(str::is_empty)))
+            {
+                return Err(invalid_ice_config());
+            }
+        }
+    }
+    Ok(servers)
+}
+
 /// Send an opaque WebRTC call signal (SDP offer/answer / "bye") to a specific device
 /// `target` (a peer user_id). Ephemeral and device-addressed — never logged, never an
 /// account fan-out. Errors if the peer is offline/unknown (a live call needs both online).
@@ -61,6 +246,114 @@ pub async fn send_call_signal(
             })
         })
         .await
+}
+
+#[tauri::command]
+pub async fn group_voice_media_grant(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    settings: tauri::State<'_, crate::settings::SettingsState>,
+    owner: String,
+    group: String,
+    grant: mesh_talk_core::node::MeetingMediaGrant,
+) -> Result<(String, u16), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let group = parse_channel_id(&group)?;
+    let lock = app.app_lock().subscribe_authorization()?;
+    admission
+        .with_runtime(|runtime| {
+            if !settings.get_for_owner(&owner)?.calls_enabled {
+                return Err(CommandError::Authorization("Calls disabled".into()));
+            }
+            let address = runtime.handle().meeting_media_grant(group, grant, lock)?;
+            Ok((address.ip().to_string(), address.port()))
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn group_voice_media_retire(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    group: String,
+    meeting: String,
+    device: Option<String>,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let group = parse_channel_id(&group)?;
+    admission
+        .with_runtime(|runtime| {
+            runtime
+                .handle()
+                .retire_meeting_media(group, &meeting, device.as_deref());
+            Ok(())
+        })
+        .await
+}
+
+/// Transform only exact-meeting negotiation at its originating or receiving device.
+#[tauri::command]
+pub async fn group_voice_envelope(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    settings: tauri::State<'_, crate::settings::SettingsState>,
+    owner: String,
+    request: GroupVoiceEnvelope,
+) -> Result<String, CommandError> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let group = parse_channel_id(&request.group)?;
+    admission
+        .with_runtime(|runtime| {
+            if !settings.get_for_owner(&owner)?.calls_enabled
+                || request.peer.len() != 32
+                || request.meeting.len() > 128
+                || request.data.len() > 65536
+            {
+                return Err(CommandError::InvalidInput(
+                    "Invalid meeting envelope".into(),
+                ));
+            }
+            let node = runtime.handle();
+            match request.direction {
+                EnvelopeDirection::Seal => Ok(STANDARD.encode(node.seal_group_voice_signal(
+                    group,
+                    &request.meeting,
+                    &request.peer,
+                    request.data.as_bytes(),
+                )?)),
+                EnvelopeDirection::Open => {
+                    let sealed = STANDARD.decode(request.data.as_bytes()).map_err(|_| {
+                        CommandError::InvalidInput("Invalid meeting envelope".into())
+                    })?;
+                    String::from_utf8(node.open_group_voice_signal(
+                        group,
+                        &request.meeting,
+                        &request.peer,
+                        &sealed,
+                    )?)
+                    .map_err(|_| CommandError::InvalidInput("Invalid meeting negotiation".into()))
+                }
+            }
+        })
+        .await
+}
+
+#[derive(serde::Deserialize)]
+pub struct GroupVoiceEnvelope {
+    group: String,
+    meeting: String,
+    peer: String,
+    direction: EnvelopeDirection,
+    data: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum EnvelopeDirection {
+    Seal,
+    Open,
 }
 
 /// Read the exact group's current signed membership for a meeting device.
@@ -401,4 +694,47 @@ pub async fn search<R: tauri::Runtime>(
                 .collect())
         })
         .await
+}
+
+#[cfg(test)]
+mod call_ice_tests {
+    use super::*;
+
+    #[test]
+    fn call_ice_config_scopes_discovery_hint_to_an_explicit_office_pin() {
+        let id = "abcdef0123456789abcdef0123456789";
+        assert_eq!(parse_turn_office(id).unwrap(), (id, None));
+        for addr in ["127.0.0.1:47478", "[::1]:47478"] {
+            let setting = format!("{id}@{addr}");
+            assert_eq!(
+                parse_turn_office(&setting).unwrap(),
+                (id, Some(addr.parse().unwrap()))
+            );
+        }
+        for setting in [
+            "127.0.0.1:47478".to_owned(),
+            format!("{id}@host"),
+            format!("{id}@127.0.0.1:0"),
+            format!("{id}@224.0.0.1:47478"),
+            id.to_uppercase(),
+        ] {
+            assert!(parse_turn_office(&setting).is_err());
+        }
+    }
+
+    #[test]
+    fn call_ice_config_scopes_credentials_and_rejects_bad_or_oversized_input() {
+        let valid = r#"[{"urls":["stun:localhost:3478"]},{"urls":["turns:office:5349?transport=tcp"],"username":"device","credential":"ephemeral"}]"#;
+        assert_eq!(parse_call_ice_servers(valid).unwrap().len(), 2);
+        for invalid in [
+            r#"[{"urls":["turn:office"]}]"#,
+            r#"[{"urls":["https://office"]}]"#,
+            r#"[{"urls":["turn:user@office"],"username":"a","credential":"b"}]"#,
+            r#"[{"urls":[]}]"#,
+            &" ".repeat(8193),
+        ] {
+            assert!(parse_call_ice_servers(invalid).is_err());
+        }
+        assert!(parse_call_ice_servers("[]").unwrap().is_empty());
+    }
 }

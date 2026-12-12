@@ -62,4 +62,4 @@ if [[ "$control_status" != 42 ]]; then
     printf 'Scanner positive control failed (status %s)\n' "$control_status" >&2
     exit 1
 fi
-"$scanner" git . --config .gitleaks.toml --redact -v
+"$scanner" git . --config .gitleaks.toml --redact -v --log-opts="--full-history HEAD"

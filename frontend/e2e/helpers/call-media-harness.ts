@@ -2,13 +2,17 @@ import { expect, type Page } from "@playwright/test";
 
 export type Harness = {
   phase: () => string;
+  everConnected: () => boolean;
   waitForConnection: () => Promise<void>;
   connectionWaiters: () => number;
   signal: (from: string, payload: string) => void;
-  start: (target: string, video?: boolean) => Promise<void>;
+  start: (target: string, video?: boolean, devices?: string[]) => Promise<void>;
   accept: () => Promise<void>;
   hangup: () => void;
-  stats: () => Promise<Record<string, number | boolean | string>>;
+  failConnection: (index: number) => void;
+  stats: (
+    connectionIndex?: number,
+  ) => Promise<Record<string, number | boolean | string>>;
   history: () => Array<{
     outgoing: boolean;
     video: boolean;
@@ -16,6 +20,7 @@ export type Harness = {
     seconds: number | null;
   }>;
   cleaned: () => boolean;
+  neverCaptured: () => boolean;
   playback: () => { playing: boolean; videoTracks: number; players: number };
 };
 declare global {
@@ -31,6 +36,7 @@ export async function prepareCallMedia(
   tailscaleOnly = false,
   cameraUnavailable = false,
   candidateAddresses?: readonly string[],
+  iceServers: RTCIceServer[] = [],
 ) {
   await page.route("**/__call-media", (route) =>
     route.fulfill({
@@ -72,6 +78,7 @@ export async function prepareCallMedia(
       };
       const callRows = new Map();
       window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+        if (command === 'call_ice_servers') return window.__getCallIceServers ? window.__getCallIceServers() : ${JSON.stringify(iceServers)};
         if (command === 'put_account_document' && args.key.kind === 'call_history') {
           const key = JSON.stringify(args.key);
           const previous = callRows.get(key);
@@ -88,7 +95,9 @@ export async function prepareCallMedia(
       useSettings.setState({ callsEnabled: true });
       useChat.setState({ ready: true, myAccountId: ${JSON.stringify(id)} });
       mountCallDialog();
+      let everConnected = false;
       useCalls.subscribe(state => {
+        if (state.phase === 'connected') everConnected = true;
         for (const track of state.localStream?.getTracks() ?? []) {
           if (!tracks.includes(track)) tracks.push(track);
         }
@@ -113,29 +122,43 @@ export async function prepareCallMedia(
         }),
         connectionWaiters: () => connectionWaiters,
         phase: () => useCalls.getState().phase,
+        everConnected: () => everConnected,
         history: () => [...callRows.values()].map(row => row.summary),
         signal: (from, payload) => useCalls.getState().onSignal({ from, payload }, from),
-        start: (target, video = true) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: [target] }, video),
+        start: (target, video = true, devices = [target]) => useCalls.getState().startCall({ name: target, accountId: target, deviceIds: devices }, video),
         accept: () => useCalls.getState().accept(),
         hangup: () => useCalls.getState().hangup(),
-        stats: async () => {
-          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, localAddress: '', remoteAddress: '' };
-          const all = await connections[0].getStats();
+        // Inject the browser's terminal state notification on one established leg.
+        failConnection: index => {
+          const pc = connections[index];
+          if (pc.connectionState !== 'connected') throw new Error('Expected connected leg');
+          Object.defineProperty(pc, 'connectionState', { value: 'failed', configurable: true });
+          pc.dispatchEvent(new Event('connectionstatechange'));
+        },
+        stats: async (connectionIndex = 0) => {
+          const result = { audioSent: 0, audioReceived: 0, videoSent: 0, videoReceived: 0, dtls: false, videoFrames: 0, audioSamples: 0, audioEnergy: 0, audioLoss:0, audioPackets:0, rtt:0, localAddress: '', remoteAddress: '', remotePort: 0, localServer: '', localType: '', remoteType: '' };
+          const all = await connections[connectionIndex].getStats();
           for (const report of all.values()) {
             if (report.type === 'transport' && report.selectedCandidatePairId) {
               const pair = all.get(report.selectedCandidatePairId);
+              result.rtt=pair.currentRoundTripTime ?? 0;
+              result.localServer = (all.get(pair.localCandidateId)?.url ?? '').split('?')[0];
+              result.localType = all.get(pair.localCandidateId)?.candidateType ?? '';
+              result.remoteType = all.get(pair.remoteCandidateId)?.candidateType ?? '';
               result.localAddress = all.get(pair.localCandidateId)?.address ?? '';
               result.remoteAddress = all.get(pair.remoteCandidateId)?.address ?? '';
+              result.remotePort = all.get(pair.remoteCandidateId)?.port ?? 0;
             }
             if (report.type === 'inbound-rtp') {
               if (report.kind === 'video') result.videoFrames += report.framesDecoded ?? 0;
               if (report.kind === 'audio') {
                 result.audioSamples += report.totalSamplesReceived ?? 0;
                 result.audioEnergy += report.totalAudioEnergy ?? 0;
+                result.audioLoss+=report.packetsLost??0; result.audioPackets+=report.packetsReceived??0;
               }
             }
           }
-          for (const entry of (await connections[0].getStats()).values()) {
+          for (const entry of (await connections[connectionIndex].getStats()).values()) {
             if (entry.type === 'transport' && entry.dtlsState === 'connected') result.dtls = true;
             if (entry.kind === 'audio' || entry.kind === 'video') {
               if (entry.type === 'outbound-rtp') result[entry.kind + 'Sent'] += entry.bytesSent ?? 0;
@@ -153,6 +176,7 @@ export async function prepareCallMedia(
             players: players.length,
           };
         },
+        neverCaptured: () => !tracks.length && !connections.length,
         cleaned: () => tracks.length > 0 && tracks.every(track => track.readyState === 'ended') &&
           connections.every(connection => connection.connectionState === 'closed') &&
           useCalls.getState().localStream === null && useCalls.getState().remoteStream === null &&

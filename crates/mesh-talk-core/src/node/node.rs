@@ -225,6 +225,8 @@ pub enum NodeError {
     /// Caller-supplied local data cannot be accepted.
     InvalidInput(String),
     RequestConflict,
+    /// No eligible live route accepted an ephemeral call signal.
+    CallRouteUnavailable,
     /// The host rejected a local operation under its owner guard.
     Authorization(String),
     /// `send_dm` to a `user_id` not in the roster.
@@ -246,6 +248,9 @@ impl std::fmt::Display for NodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             NodeError::Linking(error) => write!(f, "device linking: {error}"),
+            NodeError::CallRouteUnavailable => {
+                write!(f, "no live call signaling route accepted the signal")
+            }
             NodeError::RequestConflict => {
                 write!(f, "message request conflicts with prior acceptance")
             }
@@ -561,6 +566,8 @@ pub struct Node {
     /// `profile_incoming`, the node owns BOTH ends (created in `open_with_account`) so the
     /// constructor signature is unchanged; the runtime claims the receiver once via
     /// [`Node::take_call_signal_receiver`]. Ephemeral — never touches the event log.
+    pub(in crate::node) relay_calls_enabled: std::sync::atomic::AtomicBool,
+    pub(in crate::node) relay_calls: Mutex<super::call::RelayCallClient>,
     pub(in crate::node) call_signal_incoming: super::runtime_delivery::CallInbox,
     pub(in crate::node) call_signal_rx:
         Mutex<Option<mpsc::UnboundedReceiver<crate::node::call::ReceivedCallSignal>>>,
@@ -1439,6 +1446,8 @@ impl Node {
             profiles,
             profile_incoming: profile_tx,
             profile_rx: Mutex::new(profile_rx),
+            relay_calls_enabled: Default::default(),
+            relay_calls: Default::default(),
             call_signal_incoming: call_signal_tx,
             call_signal_rx: Mutex::new(call_signal_rx),
             profile_receive_work: Mutex::new(profile_receive_work),

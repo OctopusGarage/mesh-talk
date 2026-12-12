@@ -12,6 +12,7 @@
         "crates/mesh-talk-core/src/node/raw_source_store.rs",
         "crates/mesh-talk-core/src/node/recall/indexed.rs",
         "crates/mesh-talk-core/src/file/verified_ranges.rs",
+        "crates/mesh-talk-core/src/file/snapshot_layout.rs",
         "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
         "crates/mesh-talk-core/src/storage/space.rs",
         "crates/mesh-talk-protocol/src/plain_custody.rs",
@@ -23,6 +24,7 @@
           "filters": [
             "node::session::raw_file::",
             "file::verified_ranges::",
+            "file::snapshot_layout::",
             "postoffice::plain_custody::",
             "plain_channel_file_uses_signed_history_and_a_consented_native_pull",
             "plain_group_attachment_is_held_for_an_offline_member_without_private_dm_access",
@@ -202,6 +204,10 @@
           {
             "name": "macOS desktop and headless release producers discard local symbols during linking before native signing, bundling and updater/delta generation; both architectures retain runnable, verifiably signed executables. Desktop DMG and full updater payloads must pass strict bundle verification against the configured identifier before publication.",
             "reference": "docs/updates.md#release-binary-size"
+          },
+          {
+            "name": "The optional Noble amd64 call candidate keeps WebKit, GStreamer, plugin scanning and the registry private. Qualify capture, playback and release through the installed app; preserve the stable updater's existing platform contract.",
+            "reference": "docs/updates.md#manual-package-size-budgets"
           },
           {
             "name": "Linux x64 and ARM64 release builds retain the Ubuntu 22.04 glibc baseline; compiled Cargo caches are isolated by runner identity, and actual public AppImage launch remains required upgrade acceptance evidence.",
@@ -662,6 +668,7 @@
         "docs/evals/local-agent-access-ai-eval-suite.json",
         "docs/evals/linked-device-sync-ai-eval-suite.json",
         "docs/evals/person-presence-ai-eval-suite.json",
+        "docs/evals/personal-calls-ai-eval-suite.json",
         "docs/evals/protected-messages-ai-eval-suite.json",
         "docs/evals/scheduled-work-ai-eval-suite.json",
         "docs/evals/avatar-gallery-ai-eval-suite.json",

@@ -420,7 +420,16 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
         f.federate().await;
         f.b.drain_from_post_office().await;
         settle_group_files(&f.b, f.group).await;
-        assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
+        let received = f.offers.try_recv().unwrap();
+        assert_eq!(received.file_conv, file);
+        assert_eq!(received.size, payload.len() as u64);
+        assert_eq!(received.name, "plain-channel.bin");
+        let manifest = f.b.active_attachment_manifest(file).unwrap().unwrap();
+        assert!(manifest.size() > received.size);
+        assert_eq!(
+            manifest.original_checksum(),
+            crate::file::file_checksum(&payload)
+        );
         assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
         f.b.decide_attachment(file, true).unwrap();
         f.return_controls().await;
@@ -442,6 +451,7 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
             f.b.pull_pending_files_direct().await;
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        assert_eq!(f.b.read_file(file).unwrap(), payload);
         let staged = f.directory.path().join("plain-channel-export.bin");
         f.b.save_file(file, &staged).unwrap();
         assert_eq!(std::fs::read(staged).unwrap(), payload);
@@ -553,7 +563,10 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
             );
             assert!(!accepted.entries[0].completed);
             let live = accepted.entries[0].progress.unwrap();
-            assert_eq!((live.done, live.total), (0, 70));
+            let manifest = f.b.active_attachment_manifest(file).unwrap().unwrap();
+            assert_eq!(manifest.original_size(), payload.len() as u64);
+            assert_eq!((live.done, live.total), (0, manifest.chunk_count()));
+            assert_eq!(manifest.size() > manifest.original_size(), plain);
             let unrelated = f.p.public();
             assert!(
                 f.b.direct_group_file_progress(file, offer, &unrelated)
@@ -677,7 +690,7 @@ async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm
                 .into_iter().flat_map(|entry| std::fs::read_dir(entry.path()).into_iter().flatten().flatten())
                 .map(|entry| entry.path().join(&body)).find(|path| path.is_file());
             if let Some(retained) = retained {
-                assert_eq!(std::fs::read(retained).unwrap(), payload);
+                assert_ne!(std::fs::read(retained).unwrap(), payload);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(25)).await;

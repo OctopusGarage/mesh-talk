@@ -578,11 +578,22 @@ and [memory controls](../frontend/e2e/memory.spec.ts) reject expired callers and
 samples that consume the remaining time; clock overrides stay in synthetic
 protocol controls, separate from application journeys.
 
+When a receiver checks a remote issue time against its local consent or restart
+time, define the allowed clock skew together with the replay boundary. Exercise
+both signs of skew and a pre-revocation packet delivered immediately after
+re-enrollment. The [relayed call tests](../crates/mesh-talk-core/src/node/call/relayed.rs)
+cover these cases before a device accepts an offer.
+
 **Evidence:** stall admission and a later network phase separately, use multiple
 candidate routes, and verify permits/socket owners are released. Check that an
 expired preflight has no partial durable mutation. Examples live in
 [privacy runtime tests](../crates/mesh-talk-core/src/node/privacy_runtime_tests.rs)
 and [group invitation tests](../crates/mesh-talk-core/src/node/account_group/tests.rs).
+
+For request/reply negotiation over periodically refreshed routes, budget each
+delivery leg and remote processing separately from media stall detection.
+Exercise a valid reply after both refresh waits. The group voice fanout browser
+scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
@@ -1405,6 +1416,13 @@ viewport jump and its result to the active runtime and conversation, and clear
 the old pending jump when the user selects a new target. The [unread navigation
 regressions](../frontend/src/features/chat/ConversationViewIdle.test.ts) cover
 both replacement cases.
+
+A remote call ID can recur across local call lifetimes. The [personal call
+store](../frontend/src/store/calls.ts) creates its cancellation signal before
+requesting pickup or media. A retired media request releases tracks returned
+late and cannot retry capture or fail the next call. The [call store
+tests](../frontend/src/store/calls.test.ts) defer capture success and rejection
+across same-ID replacement for both caller and callee.
 
 Capture the owner's exact session/runtime installation and relevant revision at
 entry. Revalidate through the existing atomic commit seam before side effects
@@ -2879,6 +2897,10 @@ extra rows only multiply traced render work. Keep the separate large-history
 window case and deterministic announcement-coalescing/deduplication tests in
 [conversation reception](group-conversation-reception.md).
 
+When capture and playback capabilities differ, assert each direction independently.
+The [call media scenarios](../frontend/e2e/call-media.spec.ts) require the participant
+without a camera to decode the remote video in both caller and callee roles.
+
 ### Deterministic stalls and recovery
 
 Use barriers, deferred promises, injected provider/storage stalls and controlled
@@ -3018,6 +3040,12 @@ retire a pending dial. The [own-copy fixture](../crates/mesh-talk-core/src/node/
 qualifies real accept-and-close behavior, joins its unavailable-endpoint owner,
 then hands the same listener to the cold application without changing its
 confirmation budget.
+
+When an interaction opens a policy-bound channel during startup, exercise it
+while the saved settings still differ from the runtime defaults. Let the
+[settings owner](../src-tauri/src/settings.rs) finish the guarded policy change
+before opening the channel. Verify that a concurrent lock, owner replacement
+or newer revision still prevents disclosure.
 
 A direct protocol fixture must own its cold-start preconditions. Starting every
 background repair loop can negotiate or import the claimed first request before

@@ -313,6 +313,7 @@ pub enum AnyManifest {
         inner: Box<AnyManifest>,
         mode: TransferMode,
         range_author: Option<[u8; 32]>,
+        layout: Option<Box<super::snapshot_layout::SnapshotLayout>>,
     },
     Protected {
         protection: crate::protection::MessageProtection,
@@ -392,6 +393,9 @@ pub fn decode_manifest(bytes: &[u8]) -> Option<AnyManifest> {
     if bytes.starts_with(b"MFP") {
         return None;
     }
+    if bytes.starts_with(b"MFM8") {
+        return super::snapshot_layout::decode_card(bytes);
+    }
     if let Some(body) = bytes.strip_prefix(b"MFM7") {
         let (author, body) = body.split_first_chunk::<32>()?;
         let manifest = decode_mode_manifest(body)?;
@@ -402,6 +406,7 @@ pub fn decode_manifest(bytes: &[u8]) -> Option<AnyManifest> {
             inner: Box::new(manifest.inner_manifest()?),
             mode: manifest.mode,
             range_author: Some(*author),
+            layout: None,
         });
     }
     if let Some(manifest) = FileManifestV6::decode(bytes) {
@@ -409,6 +414,7 @@ pub fn decode_manifest(bytes: &[u8]) -> Option<AnyManifest> {
             inner: Box::new(manifest.inner_manifest()?),
             mode: manifest.mode,
             range_author: None,
+            layout: None,
         });
     }
     let (dimensions, bytes) = split_image_frame(bytes)?;
@@ -442,6 +448,30 @@ pub(crate) fn protect_image_manifest(
 }
 
 impl AnyManifest {
+    pub(crate) fn snapshot_layout(&self) -> Option<&super::snapshot_layout::SnapshotLayout> {
+        match self {
+            Self::V6 { layout, .. } => layout.as_deref(),
+            _ => None,
+        }
+    }
+    pub(crate) fn within_transfer_limit(&self) -> bool {
+        let limit = if self.uses_verified_ranges() {
+            super::snapshot_layout::MAX_SNAPSHOT_BYTES
+        } else {
+            super::MAX_TRANSFER_BYTES
+        };
+        self.size() <= limit
+    }
+
+    pub fn original_size(&self) -> u64 {
+        self.snapshot_layout()
+            .map_or_else(|| self.size(), |layout| layout.size)
+    }
+    pub fn original_checksum(&self) -> [u8; 32] {
+        self.snapshot_layout()
+            .map_or_else(|| self.checksum(), |layout| layout.checksum)
+    }
+
     pub fn image_dimensions(&self) -> Option<[u32; 2]> {
         match self {
             Self::V3(m) => m.image_dimensions,

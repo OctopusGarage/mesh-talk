@@ -236,8 +236,8 @@
     },
     {
       "id": "calls",
-      "title": "Experimental direct calls and LAN group voice meetings",
-      "summary": "Try direct voice or video calls with a shared whiteboard, window sharing in supported video calls, or experimental group voice meetings on a reachable LAN.",
+      "title": "Experimental direct calls and group voice meetings",
+      "summary": "Try direct voice or video calls with a shared whiteboard, window sharing in supported video calls, or experimental group voice meetings over direct or live post-office routes.",
       "category": "messaging",
       "keywords": [
         "voice",

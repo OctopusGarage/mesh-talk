@@ -54,7 +54,7 @@ If you need a practical overview first, start with:
 | Group history recovery | Returning members can recover retained history from authorized peers | [Group recovery](docs/help/topics/channels.md#share-retained-history) |
 | Identity assurance | Safety-number verification for contacts | [Privacy & verification](docs/help/topics/privacy.md) |
 | Local productivity features | Replies, reactions, mentions, favorites, search, drafts, mute controls | [User guide](docs/help/README.md) |
-| Optional calls (experimental) | Direct voice/video and LAN group voice meetings | [Calls](docs/help/topics/calls.md) |
+| Optional calls (experimental) | Direct voice/video and group voice meetings across reachable sites (up to eight devices using shared routes, or four in WebRTC compatibility mode) | [Calls](docs/help/topics/calls.md) |
 | Scoped bot/agent sending | Local integrations can send to explicitly granted chats only | [Bot integrations](docs/bot-integrations.md) |
 
 ## Install

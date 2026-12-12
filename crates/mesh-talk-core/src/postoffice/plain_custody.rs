@@ -575,6 +575,7 @@ fn manifest_for(grant: &Grant) -> Option<(AnyManifest, u64)> {
     if !manifest.uses_verified_ranges()
         || manifest.file_conv().as_bytes() != &grant.file
         || manifest.protection().is_some()
+        || manifest.snapshot_layout().is_some()
     {
         return None;
     }

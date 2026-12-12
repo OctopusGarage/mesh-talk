@@ -2,6 +2,70 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-live-relay-calls",
+      "paths": [
+        "crates/mesh-talk-core/src/voice_fanout/mod.rs",
+        "crates/mesh-talk-core/src/voice_fanout/sequence.rs",
+        "crates/mesh-talk-core/src/voice_fanout/tests.rs",
+        "crates/mesh-talk-core/src/voice_fanout/wire.rs",
+        "crates/mesh-talk-core/src/node/call/conference.rs",
+        "crates/mesh-talk-core/src/node/call/conference/endpoint.rs",
+        "crates/mesh-talk-core/src/node/call/conference/member_routes.rs",
+        "crates/mesh-talk-core/src/postoffice/conference.rs",
+        "crates/mesh-talk-core/src/node/call/relayed.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture/live_offices.rs",
+        "crates/mesh-talk-core/src/node/call/member_media.rs",
+        "crates/mesh-talk-core/src/node/account_group/tests/member_voice.rs",
+        "crates/mesh-talk-core/src/node/call/turn.rs",
+        "crates/mesh-talk-core/src/node/relay_call.rs",
+        "crates/mesh-talk-core/src/postoffice/turn.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture.rs",
+        "crates/mesh-talk-core/src/node/call.rs",
+        "crates/mesh-talk-core/src/node/bridge_client.rs",
+        "crates/mesh-talk-core/src/node/bridge_directory.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "voice_fanout::",
+            "conference_",
+            "relay_call",
+            "node::call::relayed::",
+            "node::call::member_media::",
+            "member_udp_path_needs_both_ice_grants",
+            "group_voice_member_requires_the_exact_accepted_device",
+            "group_voice_relay_call_checks_membership_at_both_sites",
+            "directory_only_devices_exchange_ephemeral_calls",
+            "turn_issuer"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Deliver bounded transient signals to eligible devices and issue site TURN credentials.",
+        "guide": "docs/post-office-federation.md#one-to-one-call-deployment",
+        "invariants": [
+          {
+            "name": "Each cascading audio track shares one route-selected upstream binding across downstream listeners and releases it with the track lease. Multi-homed member relays sign route-specific addresses for the same track port.",
+            "reference": "docs/post-office-federation.md#distribute-conference-audio-at-a-site"
+          },
+          {
+            "name": "Relayed group meeting signals require current accepted membership at both endpoints, including when the recipient has only a federated directory route. Unknown group operations and missing membership at either site fail admission.",
+            "reference": "docs/help/topics/calls.md#group-voice-meetings"
+          },
+          {
+            "name": "A call may use the exact live endpoint of its authenticated introducing office after the office changes preferred address.",
+            "reference": "docs/post-office-federation.md#one-to-one-call-deployment"
+          },
+          {
+            "name": "Only an authenticated device can redeem its own invitation or provisioned media credential. An active setup can observe a late direct route to its pinned issuer before gathering ICE.",
+            "reference": "docs/network-design-reference.md"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-retained-message-requests",
       "paths": [
         "crates/mesh-talk-core/src/node/delivery_store/retained_requests.rs",

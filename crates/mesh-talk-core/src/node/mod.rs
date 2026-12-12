@@ -72,6 +72,7 @@ pub(crate) mod dm_ratchet;
 pub(crate) mod expiry_policy;
 pub(crate) mod favorites;
 mod forwarding;
+pub(crate) mod relay_call;
 pub use forwarding::{
     ForwardBatch, ForwardInspection, ForwardItem, ForwardRequest, ForwardResult, ForwardTarget,
 };
@@ -171,7 +172,10 @@ pub use account_preferences::AccountPreference;
 pub use account_sync::{DeviceSyncStatus, SyncPhase};
 pub use account_sync_policy::{DeviceSyncPolicy, SyncCategory};
 pub use attachment_consent::ReceiveDecision;
-pub use call::{CallSignal, ReceivedCallSignal};
+pub use call::{
+    CallSignal, ConferenceGrants, ConferenceHost, ConferenceMode, ConferenceScope,
+    MeetingMediaGrant, ReceivedCallSignal,
+};
 pub use channel::checkpoint::activity::{
     ChannelActivityCursor, ChannelActivityPage, ChannelActivityPageLimit,
 };

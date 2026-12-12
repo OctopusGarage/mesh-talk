@@ -53,3 +53,13 @@ condition = "AND"
 paths = ['''^crates/mesh-talk-core/src/node/call/member_media\.rs$''']
 regexTarget = "secret"
 regexes = ['''^VOkJxbRl1RmTxUk/WvJxBt$''']
+
+# Historical mocked ICE password from the member-relay lifecycle test.
+[[allowlists]]
+description = "Historical mocked ICE credential in the member-relay test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+commits = ["15519fc7adff31e24f07081f946b88eeb2ea9762"]
+paths = ['''^frontend/src/store/groupVoice\.lifecycle\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^0123456789abcdefghijkl$''']

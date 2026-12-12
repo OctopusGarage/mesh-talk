@@ -179,7 +179,9 @@ impl From<mesh_talk_core::node::NodeError> for CommandError {
             // The networked sync session failed. SessionError is crate-private in core, so
             // we can't split its variants here — but a sync session is fundamentally a
             // network op, so a failure is overwhelmingly "couldn't reach the relay/peer".
-            NodeError::Session(_) => CommandError::RelayUnreachable(msg),
+            NodeError::Session(_) | NodeError::CallRouteUnavailable => {
+                CommandError::RelayUnreachable(msg)
+            }
 
             // Appending the event locally failed: I/O vs at-rest crypto vs everything else.
             NodeError::Log(LogError::Io(_)) | NodeError::Log(LogError::CorruptFile(_)) => {
@@ -3210,6 +3212,10 @@ mod tests {
             (CommandError::PeerUnknown("p".into()), "peer-unknown"),
             (
                 CommandError::RelayUnreachable("r".into()),
+                "relay-unreachable",
+            ),
+            (
+                mesh_talk_core::node::NodeError::CallRouteUnavailable.into(),
                 "relay-unreachable",
             ),
             (CommandError::Crypto("c".into()), "crypto"),

@@ -8,6 +8,7 @@ import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { useChat } from "@/store/chat";
 import { usePresence } from "@/store/presence";
 import { useSettings } from "@/store/settings";
+import { useAvatars } from "@/store/avatars";
 import { useAuth } from "@/store/auth";
 import * as snapshot from "./attachments/whiteboardSnapshot";
 import type { PeerInfo } from "@/lib/types";
@@ -16,7 +17,14 @@ vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("./DiagnosticsDialog", () => ({
+  DiagnosticsDialog: ({ initialTab }: { initialTab: string }) =>
+    createElement("div", { role: "dialog" }, "diagnostics:" + initialTab),
+}));
 
 function remoteStream(video: boolean) {
   const audioTrack = {
@@ -60,6 +68,7 @@ beforeEach(() => {
   });
   useSettings.setState({ callsEnabled: true });
   useChat.setState({ peers: [] });
+  useAvatars.setState({ owner: "alice", local: {}, received: {} });
   usePresence.setState({ map: { bob: { online: true, last_seen_secs: 0 } } });
   useCalls.setState({
     phase: "connected",
@@ -88,6 +97,23 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+it.each(["incoming", "outgoing", "connected"] as const)(
+  "shows the account photo during the %s phase even after the device leaves the roster",
+  async (phase) => {
+    const photo = "data:image/png;base64,cGhvdG8=";
+    useAvatars.setState({
+      owner: "alice",
+      local: {},
+      received: { bob: photo },
+    });
+    useCalls.setState({ phase, peerId: "bob-laptop", peerAccountId: "bob" });
+    await act(async () => root.render(createElement(CallDialog)));
+    expect(document.querySelector('img[alt="Bob"]')?.getAttribute("src")).toBe(
+      photo,
+    );
+  },
+);
+
 it("explains relay-only connectivity before starting capture or signaling", async () => {
   const startCall = vi.fn();
   useCalls.setState({ phase: "idle", startCall });
@@ -108,12 +134,18 @@ it("explains relay-only connectivity before starting capture or signaling", asyn
   );
 });
 
-for (const direct of [true, undefined]) {
-  it(`allows ${direct ? "routed direct" : "legacy unknown"} candidates without assuming same-LAN is required`, async () => {
+for (const direct of [true, undefined, false]) {
+  it(`allows ${direct === false ? "live relay" : direct ? "routed direct" : "legacy unknown"} candidates without assuming same-LAN is required`, async () => {
     const startCall = vi.fn();
     useCalls.setState({ phase: "idle", startCall });
     useChat.setState({
-      peers: [peer("candidate", direct), peer("relay-device", false)],
+      peers: [
+        {
+          ...peer("candidate", direct),
+          relay_call_available: direct === false,
+        },
+        peer("relay-device", false),
+      ],
     });
     await act(async () =>
       root.render(
@@ -130,6 +162,7 @@ for (const direct of [true, undefined]) {
     expect(startCall).toHaveBeenCalledWith(
       { name: "Bob", accountId: "bob", deviceIds: ["candidate"] },
       true,
+      expect.any(Function),
     );
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
@@ -156,6 +189,50 @@ it("rechecks the latest routes when clicked", async () => {
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 });
 
+it("disables both call actions when the contact has no discovered device", async () => {
+  const startCall = vi.fn();
+  useCalls.setState({ phase: "idle", startCall });
+  await act(async () =>
+    root.render(createElement(CallButtons, { accountId: "bob", name: "Bob" })),
+  );
+  for (const kind of ["voice", "video"]) {
+    const button = host.querySelector<HTMLButtonElement>(
+      `[data-testid="conversation-call-${kind}"]`,
+    )!;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("call.offlineHint");
+    button.click();
+  }
+  expect(startCall).not.toHaveBeenCalled();
+});
+
+it("shows remote ringing for an outgoing call with only a device identity", async () => {
+  useCalls.setState({
+    phase: "outgoing",
+    peerId: "bob-laptop",
+    peerAccountId: null,
+    remoteRinging: true,
+  });
+  await act(async () => root.render(createElement(CallDialog)));
+  expect(host.textContent).toContain("call.ringing");
+});
+
+it.each([
+  ["answeredElsewhere", "call.answeredElsewhere"],
+  ["decline", "call.declined"],
+  ["busy", "call.busy"],
+] as const)(
+  "explains the %s outcome without presenting it as a connection failure",
+  async (endedReason, label) => {
+    useCalls.setState({ phase: "idle", endedReason });
+    await act(async () => root.render(createElement(CallDialog)));
+    expect(host.textContent).toContain(label);
+    expect(
+      document.querySelector('[data-testid="call-check-connection"]'),
+    ).toBeNull();
+  },
+);
+
 it("keeps a failed call explanation until it is dismissed", async () => {
   vi.useFakeTimers();
   useCalls.setState({ phase: "idle", endedReason: "failed" });
@@ -167,6 +244,39 @@ it("keeps a failed call explanation until it is dismissed", async () => {
   expect(
     document.querySelector('[data-testid="call-check-connection"]'),
   ).not.toBeNull();
+});
+
+it("opens connection diagnostics from a failed call", async () => {
+  useCalls.setState({ phase: "idle", endedReason: "failed" });
+  await act(async () => root.render(createElement(CallDialog)));
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="call-check-connection"]',
+      )!
+      .click(),
+  );
+  expect(
+    document.querySelector('[data-testid="call-check-connection"]'),
+  ).toBeNull();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "diagnostics:help",
+  );
+});
+
+it("explains an unsupported media runtime without offering a network repair", async () => {
+  useCalls.setState({
+    phase: "idle",
+    endedReason: "failed",
+    failureKind: "runtime",
+  });
+  await act(async () => root.render(createElement(CallDialog)));
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "call.runtimeHint",
+  );
+  expect(
+    document.querySelector('[data-testid="call-check-connection"]'),
+  ).toBeNull();
 });
 
 it("retries the original call kind using fresh routes", async () => {
@@ -194,6 +304,7 @@ it("retries the original call kind using fresh routes", async () => {
   expect(startCall).toHaveBeenCalledWith(
     { accountId: "bob", name: "Bob", deviceIds: ["new-device"] },
     false,
+    expect.any(Function),
   );
 });
 

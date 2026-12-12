@@ -26,6 +26,7 @@ class FakePc extends EventTarget {
   ontrack: ((e: unknown) => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
   addTrack() {}
+  addTransceiver() {}
   getTransceivers(): { sender: unknown; currentDirection: string }[] {
     return [];
   }
@@ -83,7 +84,126 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("uses the site ICE configuration for the actual peer connection", async () => {
+  const servers = [
+    {
+      urls: ["turn:office:3478"],
+      username: "test-device",
+      credential: "test-grant",
+    },
+  ];
+  invoke.mockImplementation(async (command) =>
+    command === "call_ice_servers" ? servers : undefined,
+  );
+  const options: RTCConfiguration[] = [];
+  vi.stubGlobal(
+    "RTCPeerConnection",
+    class extends FakePc {
+      constructor(config: RTCConfiguration) {
+        super();
+        options.push(config);
+      }
+    },
+  );
+  await useCalls
+    .getState()
+    .startCall({ accountId: "bob", name: "Bob", deviceIds: ["bob"] }, false);
+  expect(options).toEqual([{ iceServers: servers }]);
+});
+
+it("rings the currently reachable devices after native offer preparation", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  invoke.mockImplementation((command) =>
+    command === "call_ice_servers" ? gate : Promise.resolve(),
+  );
+  let devices = ["old"];
+  const starting = useCalls
+    .getState()
+    .startCall(
+      { accountId: "bob", name: "Bob", deviceIds: devices },
+      false,
+      () => devices,
+    );
+  await flush();
+  devices = ["mac", "windows"];
+  release();
+  await starting;
+  const offers = invoke.mock.calls
+    .filter(([command]) => command === "send_call_signal")
+    .map(([, args]) => args as { target: string; payload: string });
+  expect(offers.map((o) => o.target)).toEqual(devices);
+  expect(offers.every((o) => JSON.parse(o.payload).selectBeforeMedia)).toBe(
+    true,
+  );
+});
+
+it("cancelling while site credentials are pending releases capture and suppresses the offer", async () => {
+  let resolve!: (servers: RTCIceServer[]) => void;
+  invoke.mockImplementation((command) =>
+    command === "call_ice_servers"
+      ? new Promise<RTCIceServer[]>((done) => {
+          resolve = done;
+        })
+      : Promise.resolve(),
+  );
+  const stop = vi.fn();
+  getUserMedia.mockResolvedValue({
+    getTracks: () => [{ stop }],
+    getVideoTracks: () => [],
+  });
+  const starting = useCalls
+    .getState()
+    .startCall({ accountId: "bob", name: "Bob", deviceIds: ["bob"] }, false);
+  await flush();
+  useCalls.getState().hangup();
+  resolve([]);
+  await starting;
+  expect(stop).toHaveBeenCalledOnce();
+  expect(useCalls.getState().phase).toBe("idle");
+  expect(
+    invoke.mock.calls.some(([command]) => command === "send_call_signal"),
+  ).toBe(false);
+});
+
 describe("onSignal — incoming offer", () => {
+  it("ignores a repeated offer and a late offer after cancellation", () => {
+    const incoming = offer("bob", "reordered");
+    useCalls.getState().onSignal(incoming);
+    useCalls.getState().onSignal(incoming);
+    expect(invoke).not.toHaveBeenCalledWith(
+      "send_call_signal",
+      expect.anything(),
+    );
+    const cancel = (id: string) => ({
+      from: "bob",
+      payload: JSON.stringify({ callId: id, kind: "bye", reason: "hangup" }),
+    });
+    useCalls.getState().onSignal(cancel("reordered"));
+    useCalls.getState().onSignal(incoming);
+    expect(useCalls.getState().phase).toBe("idle");
+    useCalls.getState().onSignal(cancel("cancel-first"));
+    useCalls.getState().onSignal(offer("bob", "cancel-first"));
+    expect(useCalls.getState().phase).toBe("idle");
+    useCalls.getState().onSignal(offer("carol", "cancel-first"));
+    expect(useCalls.getState().peerId).toBe("carol");
+  });
+
+  it("acknowledges ringing only for an admitted offer requesting it", () => {
+    const incoming = offer("bob", "ring");
+    incoming.payload = JSON.stringify({
+      ...JSON.parse(incoming.payload),
+      acknowledgeRing: true,
+    });
+    useCalls.getState().onSignal(incoming);
+    expect(invoke).toHaveBeenCalledWith("send_call_signal", {
+      target: "bob",
+      payload: JSON.stringify({ callId: "ring", kind: "ringing" }),
+    });
+  });
+
   it("keeps group-protocol payloads out of the personal call receiver", () => {
     useCalls.getState().onSignal({
       from: "bob",
@@ -333,46 +453,50 @@ describe("call lifetime", () => {
     });
   });
 
-  it("a late answer rejection cannot end a newer incoming call", async () => {
-    let rejectAnswer!: (error: unknown) => void;
-    class RejectingPc extends FakePc {
-      setRemoteDescription = vi.fn(
-        () =>
-          new Promise<void>((_, reject) => {
-            rejectAnswer = reject;
-          }),
+  it.each([false, true])(
+    "a late answer rejection cannot end a newer incoming call (reuse id: %s)",
+    async (reuseId) => {
+      let rejectAnswer!: (error: unknown) => void;
+      class RejectingPc extends FakePc {
+        setRemoteDescription = vi.fn(
+          () =>
+            new Promise<void>((_, reject) => {
+              rejectAnswer = reject;
+            }),
+        );
+      }
+      vi.stubGlobal(
+        "RTCPeerConnection",
+        RejectingPc as unknown as typeof RTCPeerConnection,
       );
-    }
-    vi.stubGlobal(
-      "RTCPeerConnection",
-      RejectingPc as unknown as typeof RTCPeerConnection,
-    );
-    await useCalls.getState().startCall(
-      {
-        name: "Bob",
-        accountId: "bob",
-        deviceIds: ["bob-device"],
-      },
-      false,
-    );
-    const oldId = useCalls.getState().callId!;
-    useCalls.getState().onSignal({
-      from: "bob-device",
-      payload: JSON.stringify({ callId: oldId, kind: "answer", sdp: "BAD" }),
-    });
-    useCalls.getState().teardown();
-    useCalls.getState().onSignal(offer("carol", "new"));
+      await useCalls.getState().startCall(
+        {
+          name: "Bob",
+          accountId: "bob",
+          deviceIds: ["bob-device"],
+        },
+        false,
+      );
+      const oldId = useCalls.getState().callId!;
+      useCalls.getState().onSignal({
+        from: "bob-device",
+        payload: JSON.stringify({ callId: oldId, kind: "answer", sdp: "BAD" }),
+      });
+      useCalls.getState().teardown();
+      const nextId = reuseId ? oldId : "new";
+      useCalls.getState().onSignal(offer("carol", nextId));
 
-    rejectAnswer(new Error("old answer rejected"));
-    await flush();
+      rejectAnswer(new Error("old answer rejected"));
+      await flush();
 
-    expect(useCalls.getState()).toMatchObject({
-      phase: "incoming",
-      callId: "new",
-      peerId: "carol",
-      error: null,
-    });
-  });
+      expect(useCalls.getState()).toMatchObject({
+        phase: "incoming",
+        callId: nextId,
+        peerId: "carol",
+        error: null,
+      });
+    },
+  );
 
   it("a current answer rejection ends the failed call", async () => {
     class RejectingPc extends FakePc {
@@ -446,6 +570,7 @@ describe("outgoing call (engine happy path)", () => {
       );
     await flush();
     expect(invoke).toHaveBeenCalledWith("initiate_privacy_contact", {
+      forCall: true,
       owner: "alice",
       account: "b".repeat(32),
     });
@@ -509,6 +634,7 @@ describe("outgoing call (engine happy path)", () => {
       );
     await flush();
     expect(invoke).toHaveBeenCalledWith("initiate_privacy_contact", {
+      forCall: true,
       owner: "alice",
       account: "b".repeat(32),
     });
@@ -541,6 +667,7 @@ describe("outgoing call (engine happy path)", () => {
         true,
       );
     expect(invoke).toHaveBeenCalledWith("initiate_privacy_contact", {
+      forCall: true,
       owner: "alice",
       account: "b".repeat(32),
     });
@@ -723,12 +850,180 @@ describe("voice vs video are distinct call kinds", () => {
   });
 });
 
+const signals = (kind: string) =>
+  invoke.mock.calls.filter(
+    ([command, args]) =>
+      command === "send_call_signal" && JSON.parse(args.payload).kind === kind,
+  );
 describe("multi-device fan-out", () => {
   const target = {
     name: "Bob",
     accountId: "bob-acct",
     deviceIds: ["d1", "d2"],
   };
+
+  it("takes the incoming avatar identity from the authenticated device mapping", () => {
+    const event = offer("d1", "incoming-avatar");
+    const payload = JSON.stringify({
+      ...JSON.parse(event.payload),
+      accountId: "pretender",
+    });
+    useCalls.getState().onSignal({ ...event, payload }, target.accountId);
+    expect(useCalls.getState().peerAccountId).toBe(target.accountId);
+    useCalls.getState().teardown();
+    expect(useCalls.getState().peerAccountId).toBeNull();
+    useCalls.getState().onSignal(offer("unknown", "next-call"));
+    expect(useCalls.getState().peerAccountId).toBeNull();
+    const linked = {
+      user_id: "unknown",
+      account_id: "late",
+      name: "Bob",
+      addr: "",
+      post_office: false,
+    };
+    observeCallPeerRoster([linked]);
+    expect(useCalls.getState().peerAccountId).toBe("late");
+    observeCallPeerRoster([{ ...linked, account_id: "changed" }]);
+    expect(useCalls.getState().peerAccountId).toBe("late");
+  });
+
+  it("delivers a live invitation to a sibling discovered while the original device is ringing", async () => {
+    let devices = ["windows"];
+    const offers = () =>
+      invoke.mock.calls
+        .filter(
+          ([command, args]) =>
+            command === "send_call_signal" &&
+            JSON.parse(args.payload).kind === "offer",
+        )
+        .map(([, args]) => args.target);
+    await useCalls
+      .getState()
+      .startCall({ ...target, deviceIds: devices }, false, () => devices);
+    const callId = useCalls.getState().callId!;
+    devices = ["windows", "mac"];
+    observeCallPeerRoster([]);
+    observeCallPeerRoster([]);
+    expect(offers()).toEqual(["windows", "mac"]);
+    useCalls.getState().onSignal({
+      from: "mac",
+      payload: JSON.stringify({ kind: "ringing", callId, pickup: "request" }),
+    });
+    devices.push("later");
+    observeCallPeerRoster([]);
+    expect(offers()).toEqual(["windows", "mac"]);
+    expect(useCalls.getState().peerId).toBe("mac");
+  });
+
+  it("retries only unacknowledged offers once after a directory renewal", async () => {
+    vi.useFakeTimers();
+    try {
+      const devices = ["ringing", "renewing", "declined"];
+      let first = true;
+      invoke.mockImplementation(async (command, args) => {
+        if (
+          command === "send_call_signal" &&
+          args.target === "renewing" &&
+          first
+        ) {
+          first = false;
+          throw { kind: "relay-unreachable", message: "lease unavailable" };
+        }
+      });
+      await useCalls
+        .getState()
+        .startCall({ ...target, deviceIds: devices }, false, () => devices);
+      const callId = useCalls.getState().callId!;
+      const signal = (from: string, fields: object) =>
+        useCalls
+          .getState()
+          .onSignal({ from, payload: JSON.stringify({ callId, ...fields }) });
+      signal("ringing", { kind: "ringing" });
+      signal("declined", { kind: "bye", reason: "decline" });
+      await vi.advanceTimersByTimeAsync(13_000);
+      const offers = invoke.mock.calls
+        .filter(
+          ([cmd, args]) =>
+            cmd === "send_call_signal" &&
+            JSON.parse(args.payload).kind === "offer",
+        )
+        .map(([, args]) => args.target);
+      expect(offers).toEqual([...devices, "renewing"]);
+      expect(useCalls.getState().phase).toBe("outgoing");
+    } finally {
+      useCalls.getState().teardown();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])(
+    "limits initial invitations to 64 distinct devices (live roster: %s)",
+    async (live) => {
+      const unique = Array.from({ length: 70 }, (_, i) => `device-${i}`);
+      const devices = [unique[0], ...unique];
+      await useCalls
+        .getState()
+        .startCall(
+          { ...target, deviceIds: devices },
+          false,
+          live ? () => devices : undefined,
+        );
+      observeCallPeerRoster([]);
+      expect(signals("offer").map(([, args]) => args.target)).toEqual(
+        unique.slice(0, 64),
+      );
+    },
+  );
+
+  it("does not open capture or grant contact permission without a reachable device", async () => {
+    await useCalls.getState().startCall({ ...target, deviceIds: [] }, false);
+    expect(useCalls.getState().phase).toBe("idle");
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("uses the same device budget for later roster updates", async () => {
+    const devices = Array.from({ length: 63 }, (_, i) => `device-${i}`);
+    await useCalls
+      .getState()
+      .startCall({ ...target, deviceIds: devices }, false, () => devices);
+    devices.push("new-device", "over-budget");
+    observeCallPeerRoster([]);
+    expect(signals("offer").map(([, args]) => args.target)).toEqual(
+      devices.slice(0, 64),
+    );
+  });
+
+  it("releases capture without sending an offer when the account loses its last route during preparation", async () => {
+    await useCalls.getState().startCall(target, false, () => []);
+    expect(signals("offer")).toHaveLength(0);
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      localStream: null,
+      endedReason: "failed",
+    });
+  });
+
+  it("does not redial a departed device when its directory lease is renewed", async () => {
+    vi.useFakeTimers();
+    try {
+      let devices = ["d1"];
+      await useCalls
+        .getState()
+        .startCall({ ...target, deviceIds: devices }, false, () => devices);
+      devices = [];
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(signals("offer")).toHaveLength(1);
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        localStream: null,
+        endedReason: "failed",
+      });
+    } finally {
+      useCalls.getState().teardown();
+      vi.useRealTimers();
+    }
+  });
 
   it("rings EVERY device of the account", async () => {
     await useCalls.getState().startCall(target, true);
@@ -750,10 +1045,18 @@ describe("multi-device fan-out", () => {
     });
     await flush();
     expect(useCalls.getState().phase).toBe("connecting");
-    expect(useCalls.getState().peerId).toBe("d2"); // locked to the answerer
+    expect(useCalls.getState()).toMatchObject({
+      peerId: "d2",
+      peerAccountId: target.accountId,
+    });
     expect(invoke).toHaveBeenCalledWith("send_call_signal", {
       target: "d1", // the losing device is told to stop ringing
-      payload: JSON.stringify({ callId, kind: "bye", reason: "hangup" }),
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "hangup",
+        answeredElsewhere: true,
+      }),
     });
   });
 
@@ -770,7 +1073,181 @@ describe("multi-device fan-out", () => {
       payload: JSON.stringify({ callId, kind: "bye", reason: "busy" }),
     });
     expect(useCalls.getState().phase).toBe("idle"); // all devices gone
-    expect(useCalls.getState().endedReason).toBe("busy");
+    expect(useCalls.getState().endedReason).toBe("decline");
+  });
+
+  it("finishes immediately when the only reachable device declines", async () => {
+    invoke.mockImplementation(async (command, args) => {
+      if (command === "send_call_signal" && args.target === "d1")
+        throw new Error("No live route");
+    });
+    await useCalls.getState().startCall(target, false);
+    const callId = useCalls.getState().callId;
+    useCalls.getState().onSignal({
+      from: "d2",
+      payload: JSON.stringify({ callId, kind: "bye", reason: "decline" }),
+    });
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      endedReason: "decline",
+    });
+  });
+
+  it("explains sibling pickup only for a cancellation by the original caller", () => {
+    useCalls.getState().onSignal(offer("caller", "c"));
+    const payload = JSON.stringify({
+      callId: "c",
+      kind: "bye",
+      reason: "hangup",
+      answeredElsewhere: true,
+    });
+    useCalls.getState().onSignal({ from: "stranger", payload });
+    expect(useCalls.getState().phase).toBe("incoming");
+    useCalls.getState().onSignal({ from: "caller", payload });
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      endedReason: "answeredElsewhere",
+    });
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it.each(["renewed", "cancelled"] as const)(
+    "keeps the prepared answer scoped to its call when the relay is %s",
+    async (outcome) => {
+      vi.useFakeTimers();
+      try {
+        const answers: string[] = [];
+        invoke.mockImplementation(async (cmd, args) => {
+          if (
+            cmd === "send_call_signal" &&
+            JSON.parse(args.payload).kind === "answer"
+          ) {
+            answers.push(args.payload);
+            if (answers.length === 1)
+              throw { kind: "relay-unreachable", message: "lease unavailable" };
+          }
+        });
+        useCalls.getState().onSignal(offer("caller", "renewal"));
+        const accepting = useCalls.getState().accept();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(answers).toHaveLength(1);
+        if (outcome === "cancelled") useCalls.getState().hangup();
+        await vi.advanceTimersByTimeAsync(6_000);
+        await accepting;
+        expect(answers).toEqual(
+          outcome === "cancelled" ? [answers[0]] : [answers[0], answers[0]],
+        );
+        expect(getUserMedia).toHaveBeenCalledTimes(1);
+        expect(useCalls.getState().phase).toBe(
+          outcome === "cancelled" ? "idle" : "connecting",
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("recovers a lost pickup request without capturing before the grant", async () => {
+    vi.useFakeTimers();
+    try {
+      const invitation = offer("caller", "lost-request");
+      invitation.payload = JSON.stringify({
+        ...JSON.parse(invitation.payload),
+        selectBeforeMedia: true,
+      });
+      useCalls.getState().onSignal(invitation);
+      const accepting = useCalls.getState().accept();
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(
+        signals("ringing").filter(
+          ([, args]) => JSON.parse(args.payload).pickup === "request",
+        ),
+      ).toHaveLength(2);
+      expect(getUserMedia).not.toHaveBeenCalled();
+      useCalls.getState().onSignal({
+        from: "caller",
+        payload: JSON.stringify({
+          callId: "lost-request",
+          kind: "ringing",
+          pickup: "grant",
+        }),
+      });
+      await accepting;
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(
+        signals("ringing").filter(
+          ([, args]) => JSON.parse(args.payload).pickup === "request",
+        ),
+      ).toHaveLength(2);
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds unanswered pickup retries and releases the call without opening capture", async () => {
+    vi.useFakeTimers();
+    try {
+      const invitation = offer("caller", "unconfirmed");
+      invitation.payload = JSON.stringify({
+        ...JSON.parse(invitation.payload),
+        selectBeforeMedia: true,
+      });
+      useCalls.getState().onSignal(invitation);
+      const accepting = useCalls.getState().accept();
+      await vi.advanceTimersByTimeAsync(60_000);
+      await accepting;
+      expect(signals("ringing")).toHaveLength(3);
+      expect(useCalls.getState().phase).toBe("idle");
+      expect(getUserMedia).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("repeats a lost grant only for the selected device", async () => {
+    await useCalls.getState().startCall(target, false);
+    const payload = JSON.stringify({
+      callId: useCalls.getState().callId,
+      kind: "ringing",
+      pickup: "request",
+    });
+    for (const from of ["d1", "d2", "d1"])
+      useCalls.getState().onSignal({ from, payload });
+    expect(
+      signals("ringing").filter(
+        ([, args]) => JSON.parse(args.payload).pickup === "grant",
+      ),
+    ).toHaveLength(2);
+    expect(useCalls.getState().peerId).toBe("d1");
+    expect(signals("bye")).toHaveLength(1);
+  });
+
+  it("a cancelled pickup cannot capture after a delayed or unrelated grant", async () => {
+    const callId = "pickup";
+    const invitation = offer("caller", callId);
+    invitation.payload = JSON.stringify({
+      ...JSON.parse(invitation.payload),
+      selectBeforeMedia: true,
+    });
+    useCalls.getState().onSignal(invitation);
+    const pickup = useCalls.getState().accept();
+    const grant = JSON.stringify({ callId, kind: "ringing", pickup: "grant" });
+    useCalls.getState().onSignal({ from: "other", payload: grant });
+    expect(getUserMedia).not.toHaveBeenCalled();
+    useCalls.getState().onSignal({
+      from: "caller",
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "hangup",
+        answeredElsewhere: true,
+      }),
+    });
+    useCalls.getState().onSignal({ from: "caller", payload: grant });
+    await pickup;
+    expect(getUserMedia).not.toHaveBeenCalled();
+    expect(useCalls.getState().endedReason).toBe("answeredElsewhere");
   });
 
   it("a duplicate decline from a removed device cannot cancel the remaining ring", async () => {
@@ -830,12 +1307,6 @@ describe("non-trickle ICE preparation ownership", () => {
       this.dispatchEvent(new Event("icegatheringstatechange"));
     }
   }
-  const signals = (kind: string) =>
-    invoke.mock.calls.filter(
-      ([command, args]) =>
-        command === "send_call_signal" &&
-        JSON.parse(args.payload).kind === kind,
-    );
   const begin = (kind: "offer" | "answer") => {
     if (kind === "answer") {
       useCalls.getState().onSignal(offer("bob", "gathering-call"));
@@ -852,6 +1323,125 @@ describe("non-trickle ICE preparation ownership", () => {
     vi.stubGlobal("RTCPeerConnection", GatheringPc);
   });
   afterEach(() => vi.useRealTimers());
+
+  for (const kind of ["offer", "answer"] as const) {
+    it(`releases ${kind} capture when a site configuration lookup outlives its call`, async () => {
+      let grant!: (servers: RTCIceServer[]) => void;
+      invoke.mockImplementation((command) =>
+        command === "call_ice_servers"
+          ? new Promise<RTCIceServer[]>((resolve) => {
+              grant = resolve;
+            })
+          : Promise.resolve(),
+      );
+      const stop = vi.fn();
+      getUserMedia.mockResolvedValueOnce({
+        getTracks: () => [{ stop }],
+        getVideoTracks: () => [],
+      });
+      const pending = begin(kind);
+      await vi.advanceTimersByTimeAsync(0);
+      const callId = replaceCurrentCall();
+      grant([]);
+      await pending;
+      expect(stop).toHaveBeenCalledOnce();
+      expect(peers).toHaveLength(0);
+      expect(useCalls.getState()).toMatchObject({
+        phase: "incoming",
+        peerId: "carol",
+        callId,
+        localStream: null,
+      });
+      expect(vi.getTimerCount()).toBe(1);
+    });
+
+    it(`gives ${kind} ICE gathering its own budget after a cold issuer lookup`, async () => {
+      let grant!: (servers: RTCIceServer[]) => void;
+      invoke.mockImplementation((cmd) =>
+        cmd === "call_ice_servers"
+          ? new Promise<RTCIceServer[]>((done) => {
+              grant = done;
+            })
+          : Promise.resolve(),
+      );
+      const pending = begin(kind);
+      await vi.advanceTimersByTimeAsync(14_000);
+      grant([]);
+      await vi.advanceTimersByTimeAsync(9_000);
+      peers[0].complete();
+      await pending;
+      expect(signals(kind)).toHaveLength(1);
+    });
+  }
+
+  it("gives local contact authorization its own budget after ICE completes", async () => {
+    let allow!: () => void;
+    invoke.mockImplementation((cmd) =>
+      cmd === "initiate_privacy_contact"
+        ? new Promise<void>((resolve) => {
+            allow = resolve;
+          })
+        : Promise.resolve(),
+    );
+    const pending = begin("offer");
+    await vi.advanceTimersByTimeAsync(12_000);
+    peers[0].complete();
+    await vi.advanceTimersByTimeAsync(9_000);
+    allow();
+    await pending;
+    expect(signals("offer")).toHaveLength(1);
+  });
+
+  it("leaves time for answer publication after slow native ICE gathering", async () => {
+    let attempts = 0;
+    invoke.mockImplementation(async (cmd, args) => {
+      if (
+        cmd === "send_call_signal" &&
+        JSON.parse(args.payload).kind === "answer" &&
+        ++attempts === 1
+      ) {
+        throw { kind: "relay-unreachable", message: "lease unavailable" };
+      }
+    });
+    const pending = begin("answer");
+    await vi.advanceTimersByTimeAsync(17_000);
+    peers[0].complete();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await pending;
+    expect(attempts).toBe(2);
+    expect(useCalls.getState().phase).toBe("connecting");
+  });
+
+  it.each(["hangup", "permanent failure"] as const)(
+    "does not repeat answer publication after %s",
+    async (outcome) => {
+      let rejectAnswer!: (reason: unknown) => void;
+      invoke.mockImplementation((cmd, args) =>
+        cmd === "send_call_signal" && JSON.parse(args.payload).kind === "answer"
+          ? new Promise<void>((_, reject) => {
+              rejectAnswer = reject;
+            })
+          : Promise.resolve(),
+      );
+      const pending = begin("answer");
+      await vi.advanceTimersByTimeAsync(0);
+      peers[0].complete();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(signals("answer")).toHaveLength(1);
+      if (outcome === "hangup") useCalls.getState().hangup();
+      rejectAnswer({
+        kind: outcome === "hangup" ? "relay-unreachable" : "invalid-input",
+        message: "answer rejected",
+      });
+      await pending;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(signals("answer")).toHaveLength(1);
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        endedReason: outcome === "hangup" ? null : "failed",
+      });
+    },
+  );
 
   const replaceCurrentCall = () => {
     const callId = useCalls.getState().callId!;
@@ -871,6 +1461,41 @@ describe("non-trickle ICE preparation ownership", () => {
   };
 
   for (const kind of ["offer", "answer"] as const) {
+    for (const outcome of ["resolve", "reject"] as const) {
+      it(`ignores stale ${kind} capture on ${outcome} when a replacement reuses the call id`, async () => {
+        const stop = vi.fn();
+        const stream = {
+          getTracks: () => [{ stop }],
+          getVideoTracks: () => [],
+        };
+        let settle!: () => void;
+        getUserMedia.mockImplementationOnce(
+          () =>
+            new Promise((resolve, reject) => {
+              settle = () =>
+                outcome === "resolve"
+                  ? resolve(stream)
+                  : reject(new Error("cancelled"));
+            }),
+        );
+        const pending = begin(kind);
+        const callId = replaceCurrentCall();
+        settle();
+        await pending;
+        expect(useCalls.getState()).toMatchObject({
+          phase: "incoming",
+          peerId: "carol",
+          callId,
+          localStream: null,
+          error: null,
+        });
+        expect(getUserMedia).toHaveBeenCalledTimes(1);
+        expect(stop).toHaveBeenCalledTimes(outcome === "resolve" ? 1 : 0);
+        expect(peers).toHaveLength(0);
+        expect(vi.getTimerCount()).toBe(1);
+      });
+    }
+
     it(`retires ${kind} after native local-description completion but before its continuation`, async () => {
       let finishDescription!: () => void;
       class DeferredDescriptionPc extends GatheringPc {
@@ -1026,6 +1651,86 @@ describe("non-trickle ICE preparation ownership", () => {
 describe("call deadlines cancel remote ringing", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+  it("gives an acknowledged ring its own deadline without extending it on duplicates", async () => {
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: ["d1", "d2"] },
+        false,
+      );
+    const callId = useCalls.getState().callId;
+    const ring = (from: string) =>
+      useCalls.getState().onSignal({
+        from,
+        payload: JSON.stringify({ callId, kind: "ringing" }),
+      });
+    await vi.advanceTimersByTimeAsync(10_000);
+    ring("d1");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(useCalls.getState().phase).toBe("outgoing");
+    ring("d1");
+    ring("d2");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(useCalls.getState().phase).toBe("idle");
+  });
+  it("preserves the original ringing deadline after its first acknowledging device declines", async () => {
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: ["d1", "d2"] },
+        false,
+      );
+    const callId = useCalls.getState().callId;
+    const signal = (from: string, fields: object) =>
+      useCalls
+        .getState()
+        .onSignal({ from, payload: JSON.stringify({ callId, ...fields }) });
+    signal("d1", { kind: "ringing" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    signal("d1", { kind: "bye", reason: "decline" });
+    signal("d2", { kind: "ringing" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(useCalls.getState().phase).toBe("idle");
+  });
+
+  it("allows a cold directory retry and its return receipt before starting the ring deadline", async () => {
+    const devices = ["mac", "windows"];
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: devices },
+        false,
+        () => devices,
+      );
+    const callId = useCalls.getState().callId;
+    await vi.advanceTimersByTimeAsync(26_000);
+    useCalls.getState().onSignal({
+      from: "mac",
+      payload: JSON.stringify({ callId, kind: "ringing" }),
+    });
+    expect(useCalls.getState()).toMatchObject({
+      phase: "outgoing",
+      remoteRinging: true,
+    });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(useCalls.getState().phase).toBe("idle");
+  });
+  it("retires an unacknowledged account invitation at its delivery deadline", async () => {
+    const devices = ["mac"];
+    await useCalls
+      .getState()
+      .startCall(
+        { name: "Bob", accountId: "bob", deviceIds: devices },
+        false,
+        () => devices,
+      );
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      failureKind: "timeout",
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
   it("outgoing timeout cancels every still-ringing device", async () => {
     await useCalls
       .getState()
@@ -1107,6 +1812,39 @@ describe("terminal negotiation and timer ownership", () => {
     useCalls.getState().clearEnded();
     expect(useCalls.getState().retryTarget).toBeNull();
   });
+
+  it.each(["outgoing", "incoming"])(
+    "reports a missing WebRTC runtime before %s capture",
+    async (direction) => {
+      vi.stubGlobal("RTCPeerConnection", undefined);
+      if (direction === "incoming") {
+        useCalls.getState().onSignal(offer("bob", "unsupported"));
+        await useCalls.getState().accept();
+        expect(invoke).toHaveBeenCalledWith("send_call_signal", {
+          target: "bob",
+          payload: JSON.stringify({
+            callId: "unsupported",
+            kind: "bye",
+            reason: "failed",
+          }),
+        });
+      } else {
+        await useCalls
+          .getState()
+          .startCall(
+            { name: "Bob", accountId: "bob", deviceIds: ["bob"] },
+            true,
+          );
+        expect(invoke).not.toHaveBeenCalled();
+      }
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(useCalls.getState()).toMatchObject({
+        phase: "idle",
+        failureKind: "runtime",
+        retryTarget: null,
+      });
+    },
+  );
 
   it("distinguishes capture denial from connection failure", async () => {
     getUserMedia.mockRejectedValue(new Error("microphone denied"));
@@ -1192,7 +1930,12 @@ describe("terminal negotiation and timer ownership", () => {
     await flush();
     expect(invoke).toHaveBeenCalledWith("send_call_signal", {
       target: "d2",
-      payload: JSON.stringify({ callId, kind: "bye", reason: "hangup" }),
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "hangup",
+        answeredElsewhere: true,
+      }),
     });
     expect(invoke).toHaveBeenCalledWith("send_call_signal", {
       target: "d1",

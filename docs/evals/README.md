@@ -92,6 +92,19 @@ and source judgments do not prove native OS menu interaction or focus behavior.
 AI_EVAL_COMMAND='<non-interactive model command>' node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
 
+## One-to-one calls
+
+The [personal calls suite](personal-calls-ai-eval-suite.json) reviews bounded
+multi-device ringing, pickup ownership and the evidence for separate signaling
+and media paths. Run it with the model-backed runner:
+
+```bash
+node scripts/ai-eval.mjs --suite docs/evals/personal-calls-ai-eval-suite.json --report target/ai-eval/personal-calls.json
+```
+
+Configure `AI_EVAL_COMMAND` as above. For executable media acceptance, use the
+[two-site deployment and validation guide](../post-office-federation.md#one-to-one-call-deployment).
+
 ## Attachment transfer
 
 The [attachment transfer suite](attachment-transfer-ai-eval-suite.json) reviews

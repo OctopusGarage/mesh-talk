@@ -898,7 +898,7 @@ impl Node {
             let manifest = files
                 .manifest(conv)?
                 .ok_or_else(|| invalid("Archive unavailable"))?;
-            if manifest.size() > 64 * 1024 * 1024 {
+            if manifest.original_size() > 64 * 1024 * 1024 {
                 return Err(invalid("Archive exceeds budget"));
             }
         }

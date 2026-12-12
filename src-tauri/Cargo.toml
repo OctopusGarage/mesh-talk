@@ -87,6 +87,8 @@ sha2 = { workspace = true, features = ["asm"] }
 
 # Inspect the real display backend; do not infer X11 from environment variables.
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+webkit2gtk = { version = "2.0.2", features = ["v2_38"] }
 raw-window-handle = "0.6"
 global-hotkey = "0.8.0"
 ashpd = { version = "0.14.0", default-features = false, features = ["tokio", "screenshot"] }

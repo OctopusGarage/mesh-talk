@@ -11,6 +11,13 @@ import {
 import type { CallFailureKind } from "@/store/calls";
 import { DiagnosticsDialog } from "./DiagnosticsDialog";
 
+const failureHints = {
+  capture: "call.captureHint",
+  connection: "call.connectionHint",
+  runtime: "call.runtimeHint",
+  timeout: "call.timeoutHint",
+} as const satisfies Record<CallFailureKind, string>;
+
 /** Explain current capability without treating a discovered route as a media guarantee. */
 export function CallConnectionNotice({
   open,
@@ -50,11 +57,7 @@ export function CallConnectionNotice({
               {t(
                 unavailable
                   ? "call.unavailableHint"
-                  : failureKind === "capture"
-                    ? "call.captureHint"
-                    : failureKind === "timeout"
-                      ? "call.timeoutHint"
-                      : "call.connectionHint",
+                  : failureHints[failureKind ?? "connection"],
               )}
             </DialogDescription>
           </DialogHeader>
@@ -72,16 +75,18 @@ export function CallConnectionNotice({
             <Button variant="ghost" onClick={() => onOpenChange(false)}>
               {t("common.close")}
             </Button>
-            <Button
-              variant="outline"
-              data-testid="call-check-connection"
-              onClick={() => {
-                onOpenChange(false);
-                setDiagnosticsOpen(true);
-              }}
-            >
-              {t("call.checkConnection")}
-            </Button>
+            {failureKind !== "runtime" && (
+              <Button
+                variant="outline"
+                data-testid="call-check-connection"
+                onClick={() => {
+                  onOpenChange(false);
+                  setDiagnosticsOpen(true);
+                }}
+              >
+                {t("call.checkConnection")}
+              </Button>
+            )}
             {onRetry && (
               <Button data-testid="call-retry" onClick={onRetry}>
                 {t("call.retry")}

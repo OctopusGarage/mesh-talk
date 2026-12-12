@@ -1,5 +1,6 @@
 //! Bounded SQL federation over the existing authenticated relay protocol.
 use super::*;
+use crate::node::relay_call;
 mod conditional;
 mod reusable;
 use crate::{
@@ -22,6 +23,7 @@ use reusable::{REQUEST_V6, ReuseState};
 
 const CAPABILITY_RETRY: Duration = Duration::from_secs(60);
 type PeerKey = ([u8; 32], [u8; 32]);
+type CallRoutes = HashMap<PeerKey, (SocketAddr, Instant)>;
 
 async fn connect_outbound(
     addr: SocketAddr,
@@ -150,14 +152,30 @@ pub enum IndexedRelayTrust {
 #[derive(Clone)]
 pub struct IndexedRelayEndpoint {
     office: IndexedPostOffice,
+    conference: Option<Arc<crate::postoffice::conference::Service>>,
+    turn_issuer: Option<Arc<crate::postoffice::turn::Issuer>>,
     directory: Option<FederationDirectory>,
     trust: Option<IndexedRelayTrust>,
     budget: RemoteHaveBudget,
     watch_permits: Arc<tokio::sync::Semaphore>,
+    call_routes: Arc<Mutex<CallRoutes>>,
+    call_forwards: Arc<tokio::sync::Semaphore>,
     conditional: Arc<ConditionalState>,
     reuse: Arc<ReuseState>,
 }
 impl IndexedRelayEndpoint {
+    pub fn with_conference_config(mut self, path: &std::path::Path) -> std::io::Result<Self> {
+        self.conference = Some(Arc::new(crate::postoffice::conference::Service::load(
+            path,
+        )?));
+        Ok(self)
+    }
+
+    pub fn with_turn_issuer(mut self, path: &std::path::Path) -> std::io::Result<Self> {
+        self.turn_issuer = Some(Arc::new(crate::postoffice::turn::Issuer::load(path)?));
+        Ok(self)
+    }
+
     pub fn new(
         office: IndexedPostOffice,
         directory: Option<FederationDirectory>,
@@ -165,10 +183,14 @@ impl IndexedRelayEndpoint {
     ) -> Self {
         Self {
             office,
+            conference: None,
+            turn_issuer: None,
             directory,
             trust,
             budget: RemoteHaveBudget::default(),
             watch_permits: Arc::new(tokio::sync::Semaphore::new(64)),
+            call_routes: Default::default(),
+            call_forwards: Arc::new(tokio::sync::Semaphore::new(8)),
             conditional: Arc::new(ConditionalState::default()),
             reuse: Arc::new(ReuseState::default()),
         }
@@ -222,12 +244,64 @@ impl IndexedRelayEndpoint {
     ) -> Result<usize, IndexedRelayError> {
         self.prepared()?;
         let started = Instant::now();
-        tokio::time::timeout(
+        let result = tokio::time::timeout(
             ROUND_TIMEOUT,
             self.sync_versions(addr, identity, expected, started),
         )
         .await
-        .map_err(|_| "federation exchange deadline exceeded".to_string())?
+        .map_err(|_| "federation exchange deadline exceeded".to_string())?;
+        if result.is_ok() {
+            self.note_call_route(expected, addr);
+        }
+        result
+    }
+
+    fn note_call_route(&self, office: &PublicIdentity, addr: SocketAddr) {
+        let now = Instant::now();
+        let key = (office.ed25519_pub, office.x25519_pub);
+        let mut routes = self.call_routes.lock().expect("call route lock");
+        if routes.len() >= 256 {
+            routes.retain(|_, (_, until)| *until > now);
+        }
+        if routes.len() < 256 || routes.contains_key(&key) {
+            routes.insert(key, (addr, now + Duration::from_secs(300)));
+        }
+    }
+
+    async fn forward_call(
+        &self,
+        identity: Option<&DeviceIdentity>,
+        office: &PublicIdentity,
+        bytes: &[u8],
+    ) -> bool {
+        let Some(identity) = identity else {
+            return false;
+        };
+        let Ok(_permit) = self.call_forwards.try_acquire() else {
+            return false;
+        };
+        let route = self
+            .call_routes
+            .lock()
+            .expect("call route lock")
+            .get(&(office.ed25519_pub, office.x25519_pub))
+            .copied();
+        let Some((addr, until)) = route else {
+            return false;
+        };
+        if until <= Instant::now()
+            || !matches!(&self.trust, Some(IndexedRelayTrust::Network(_)))
+                && !matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&office.user_id()))
+        {
+            return false;
+        }
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut outbound = connect_outbound(addr, identity, office, self.network()).await?;
+            outbound.send(bytes).await?;
+            Ok::<_, IndexedRelayError>(relay_call::accepted(&outbound.recv().await?))
+        })
+        .await
+        .is_ok_and(|r| r.unwrap_or(false))
     }
 
     fn network(&self) -> Option<&super::super::network::RelayNetwork> {
@@ -535,10 +609,58 @@ impl IndexedRelayEndpoint {
                 .await
                 .map_err(|_| "federation authorization deadline exceeded".to_string())?
                 .map_err(IndexedRelayError::from)?;
-            if !is_inventory_request(&first) && first != REQUEST_V5 && first != REQUEST_V6 {
+            if !is_inventory_request(&first)
+                && first != REQUEST_V5
+                && first != REQUEST_V6
+                && !relay_call::is_forward(&first)
+            {
                 return Err("expected authorized federation inventory request".into());
             }
             network_authorized = true;
+        }
+        if first.starts_with(crate::postoffice::conference::PREFIX) {
+            if let Some(service) = &self.conference {
+                return service.serve(&first, &mut channel).await;
+            }
+            channel.send(crate::postoffice::conference::DENIED).await?;
+            return Ok(());
+        }
+        if first == crate::postoffice::turn::REQUEST {
+            let credential = self
+                .turn_issuer
+                .as_ref()
+                .and_then(|issuer| issuer.issue(&channel.peer_identity().user_id(), unix_now()));
+            send_frame(
+                &mut channel,
+                credential
+                    .as_deref()
+                    .unwrap_or(crate::postoffice::turn::DENIED),
+            )
+            .await?;
+            return Ok(());
+        }
+        if relay_call::request(&first) {
+            let authorized = network_authorized
+                || matches!(&self.trust, Some(IndexedRelayTrust::Pinned(pins)) if pins.contains(&channel.peer_identity().user_id()));
+            let outcome = self.directory().map(|directory| {
+                directory.lock().expect("directory lock").call_request(
+                    &first,
+                    channel.peer_identity(),
+                    authorized,
+                )
+            });
+            let reply = match outcome {
+                Some(relay_call::Outcome::Reply(reply)) => reply,
+                Some(relay_call::Outcome::Forward { office, request }) => {
+                    relay_call::acknowledgement(
+                        self.forward_call(origin_signer, &office, &request).await,
+                    )
+                    .to_vec()
+                }
+                None => relay_call::acknowledgement(false).to_vec(),
+            };
+            send_frame(&mut channel, &reply).await?;
+            return Ok(());
         }
         if is_inventory_request(&first) || first == REQUEST_V5 || first == REQUEST_V6 {
             if !network_authorized

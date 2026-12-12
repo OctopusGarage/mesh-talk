@@ -594,7 +594,8 @@ publication, then qualify actual required names and skipped work in a real docs 
 
 A same-repository main-target PR that only modifies the existing regular
 `.gitleaks.toml` selects scanner acceptance. The pinned full-history scanner
-must still detect a generated credential in the historical STUN fixture path.
+scans every ancestor of the checked-out candidate. Other fetched branch tips are
+independent candidates. The scanner must still detect a generated credential in the historical STUN fixture path.
 The scoped candidate retains source ownership, hygiene, CodeQL and real scan
 checks. Product coverage uses the provider's empty-upload path. A mixed delta,
 fork, deletion, addition or mode change selects full verification.

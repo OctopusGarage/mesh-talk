@@ -225,6 +225,28 @@ Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
 dynamic symbols and the existing DEB/AppImage code and constant comparison.
 
+For Noble amd64 native call qualification, build the private WebRTC engine in
+a fresh Ubuntu 24.04 amd64 build root with authenticated Noble source packages
+enabled. Run [build.sh](../scripts/release/linux-call-runtime/build.sh) as root
+inside that disposable environment. On a Noble amd64 packaging host with
+Python 3.12, dpkg-dev and patchelf, run
+`scripts/release/linux-call-runtime/package.sh STOCK.deb BUILD_ROOT OUTPUT.deb`
+against the corresponding stock Mesh Talk build. The candidate installs the
+private engine, helper processes and media plugins alongside the application.
+It preserves the package identity and uses a separate GStreamer registry.
+Reinstalling the stock DEB restores the distribution engine.
+
+The pinned engine requires independent security maintenance. Keep this candidate
+outside the stable updater until the release owner qualifies supported platforms,
+tracks upstream fixes and publishes the corresponding sources. Measure the
+compressed and installed delta for each candidate. The Noble test build added
+about 27.7 MB compressed and 145 MiB installed for WebKitGTK, JavaScriptCore
+and the GStreamer libraries/plugins. Exercise cold plugin discovery and verify
+that the WebKit media process resolves the same private codec-parser library
+as the plugin scanner after loading distribution plugins. Verify decoded video,
+simultaneous recording, playback, sustained bidirectional packets and device
+release through the installed desktop before accepting a runtime update.
+
 Retain the desktop HTTP client's hybrid TLS key exchange capability when
 considering crypto-provider consolidation.
 SQLCipher keeps its existing provider on every target. Check full-strength

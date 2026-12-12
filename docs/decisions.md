@@ -3,6 +3,23 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Ring the account and select one answering device
+
+Fan out one call invitation to the account’s known live device routes. The
+caller grants the first authenticated pickup request before the selected device
+opens capture or negotiates media. Older clients may supply an SDP answer directly.
+Selection cancels outstanding branches.
+Decline and busy apply to the responding device. Preserve the legacy hangup
+signal when adding the sibling pickup explanation. See [one-to-one calls](help/topics/calls.md#answer-on-any-device).
+
+## Advertise member relay addresses per participant
+
+A consenting group voice participant can relay one encrypted publication to
+listeners on different interfaces. Sign the local address selected for each
+directly reachable device and keep the port, publication and upload shared.
+The [conference deployment guide](post-office-federation.md#distribute-conference-audio-at-a-site)
+describes the corresponding office and member routes.
+
 ## Release preflight consumes main-push evidence
 
 Nightly and Stable verify the selected main commit through workspace CI, Gitleaks
@@ -173,7 +190,12 @@ Group voice uses a quiet invitation in the conversation list and a visible join
 action in the group. Report waiting only after an announcement succeeds and
 show an active call once a peer connection is connected. Check both independent
 browser participants for advancing inbound audio samples when changing this
-flow. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
+flow. For an indirect pair, keep the original devices as the WebRTC endpoints. A participating member can carry their sealed signaling and offer a scoped UDP candidate. The original offerer owns recovery of that pair. See [group voice meetings](help/topics/calls.md#group-voice-meetings).
+
+Distributed meetings use a separate signaling version and per-speaker encrypted
+audio. A site delegate can subscribe once and distribute that track to local
+listeners. Member forwarding requires per-meeting consent. Legacy WebRTC rooms
+retain their four-device contract. See [conference audio](post-office-federation.md#distribute-conference-audio-at-a-site).
 
 ## Recover an accepted account DM when its mailbox becomes available
 
@@ -576,6 +598,15 @@ mailbox service port. Participant sessions own request policy and response
 validation. Preserve connection-scoped negotiation, resource admission and
 legacy fallback when changing either side.
 
+### Device calls across post-office sites
+
+Keep one-to-one signaling transient and addressed to authenticated devices.
+Use negotiated post-office directory support for one live federation hop.
+Keep media in WebRTC with optional site-managed TURN credentials and no
+per-call changes to host routing tables. Group meetings reuse the sealed
+device-addressed envelope and independently require both devices to have
+accepted membership in the named group at each endpoint. See [call deployment](post-office-federation.md#one-to-one-call-deployment).
+
 ## Keep local GUI validation off the developer’s foreground desktop
 
 Local automation shares the developer’s keyboard and pointer. Select background-safe
@@ -677,6 +708,12 @@ preferred first digest page to spread initial payload acquisition without
 durable group assignments. Encrypted recovery retains signed-parent order and
 spreads replica probes while preserving a lane for an eligible author. See
 [attachment receipt evidence](attachment-transfer.md#push-pull-and-destination-selection).
+
+Ordinary PlainTcp files use an MFM8 endpoint card and an immutable mixed
+snapshot. The post office receives the embedded MFM7 projection. Exact snapshot
+bytes own native range proofs, retention cost and retry progress. Restored bytes
+own export length and checksum. Previous file cards retain their original
+interpretation. See [attachment transfer](attachment-transfer.md#payload-modes).
 
 PlainTcp uses the existing authenticated TCP connection. A matching, approved
 manifest determines each exact range length. Linux and macOS send ranges

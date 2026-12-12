@@ -32,11 +32,14 @@ import { CallWhiteboard, CallWhiteboardEntry } from "./CallWhiteboard";
 import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { CallConnectionNotice } from "./CallConnectionNotice";
 
-/** Explicit false means mailbox-only; older hosts without this field remain attemptable. */
+/** An upgraded relay may offer live device signaling alongside mailbox delivery. */
 function callDeviceIds(accountId: string) {
   return rosterProjection(useChat.getState().peers)
     .contactDevicesForAccount(accountId)
-    .filter((peer) => peer.directly_reachable !== false)
+    .filter(
+      (peer) =>
+        peer.directly_reachable !== false || peer.relay_call_available === true,
+    )
     .map((peer) => peer.user_id);
 }
 
@@ -77,7 +80,9 @@ export function CallButtons({
       setUnavailable(true);
       return;
     }
-    void useCalls.getState().startCall({ name, accountId, deviceIds }, video);
+    void useCalls
+      .getState()
+      .startCall({ name, accountId, deviceIds }, video, callDeviceIds);
   };
   return (
     <>
@@ -176,8 +181,10 @@ export function CallDialog() {
   const { t } = useTranslation();
   const motionOK = useMotionOK();
   const phase = useCalls((s) => s.phase);
+  const remoteRinging = useCalls((s) => s.remoteRinging);
   const peerName = useCalls((s) => s.peerName);
   const peerId = useCalls((s) => s.peerId);
+  const peerAccountId = useCalls((s) => s.peerAccountId);
   // Prefer the name from our own roster (keyed by the AUTHENTICATED device id) over the
   // caller's self-asserted offer name. Select the derived NAME (a stable string), not the
   // roster array, so the always-mounted overlay doesn't re-render on every ~4s roster poll.
@@ -226,7 +233,9 @@ export function CallDialog() {
       return;
     }
     setRetryUnavailable(false);
-    void useCalls.getState().startCall({ ...target, deviceIds }, video);
+    void useCalls
+      .getState()
+      .startCall({ ...target, deviceIds }, video, callDeviceIds);
   };
 
   useCallTone(phase);
@@ -241,11 +250,13 @@ export function CallDialog() {
 
   const note = error
     ? error
-    : endedReason === "decline"
-      ? t("call.declined")
-      : endedReason === "busy"
-        ? t("call.busy")
-        : t("call.failed");
+    : endedReason === "answeredElsewhere"
+      ? t("call.answeredElsewhere")
+      : endedReason === "decline"
+        ? t("call.declined")
+        : endedReason === "busy"
+          ? t("call.busy")
+          : t("call.failed");
 
   const boardPhase = useCallWhiteboard((s) => s.phase);
   const boardId = useCallWhiteboard((s) => s.boardId);
@@ -417,7 +428,11 @@ export function CallDialog() {
               {!(phase === "connected" && remoteHasVideo) && (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-white">
                   {peerId && (
-                    <IdentityGlyph seed={peerId} size={84} title={who} />
+                    <IdentityGlyph
+                      seed={peerAccountId ?? peerId}
+                      size={84}
+                      title={who}
+                    />
                   )}
                   <p className="font-display text-lg font-semibold">{who}</p>
                   {unverifiedCaller && peerId && (
@@ -426,7 +441,12 @@ export function CallDialog() {
                     </p>
                   )}
                   <p className="text-sm text-white/70">
-                    {t(STATUS_KEY[phase])} · {kindLabel}
+                    {t(
+                      phase === "outgoing" && remoteRinging
+                        ? "call.ringing"
+                        : STATUS_KEY[phase],
+                    )}{" "}
+                    · {kindLabel}
                   </p>
                   {phase === "connected" && !hasVideo && (
                     <p className="text-xs text-white/50">
