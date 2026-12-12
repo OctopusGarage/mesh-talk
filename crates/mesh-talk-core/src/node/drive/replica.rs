@@ -66,7 +66,12 @@ impl Node {
                 .map_err(|_| failed())?;
             match action {
                 ReplicaAction::Retain => {
-                    if response != b"ready" {
+                    let offset = if response == b"ready" {
+                        0
+                    } else {
+                        u64::from_le_bytes(response.as_slice().try_into().map_err(|_| failed())?)
+                    };
+                    if offset > len {
                         return Err(failed());
                     }
                     let mut input = tokio::fs::File::open(&path).await.map_err(io)?;
@@ -78,12 +83,16 @@ impl Node {
                     let mut buf = vec![0; 32768];
                     let mut left = len;
                     while left > 0 {
-                        let n = left.min(32768) as usize;
+                        let pos = len - left;
+                        let remaining = if pos < offset { offset - pos } else { left };
+                        let n = remaining.min(32768) as usize;
                         input.read_exact(&mut buf[..n]).await.map_err(io)?;
                         guard(&mut || Ok(()))?;
                         verify.push(&buf[..n])?;
                         hash.update(&buf[..n]);
-                        channel.send(&buf[..n]).await.map_err(|_| failed())?;
+                        if pos >= offset {
+                            channel.send(&buf[..n]).await.map_err(|_| failed())?;
+                        }
                         left -= n as u64;
                     }
                     verify.finish(&object)?;

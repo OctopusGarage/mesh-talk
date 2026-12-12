@@ -171,8 +171,14 @@ the trashed file and confirm **Forget receipt** twice to allow local deletion.
 This leaves the remote ciphertext on disk and cannot recover a lost key.
 The operator is responsible for any inaccessible or abandoned storage.
 Vault operations are serialized. Transfers have an absolute five-minute
-deadline. Timed-out uploads can require retry or explicit removal if the
-confirmation was lost. Reserve enough space for a second copy on retry.
+deadline. Retry **Store encrypted copy** on the same node to resume
+an interrupted upload. The node retains an unpublished encrypted prefix.
+The sender verifies local data again and sends only the missing suffix.
+A full ciphertext digest mismatch discards the partial file and preserves
+any previous complete copy. Partial files consume the device quota.
+Releasing a copy clears its partial upload too. Upload admission reclaims
+partial files untouched for 24 hours for that device. If confirmation was
+lost after publication, retry or explicitly release the copy. Reserve enough space for a second copy on retry.
 
 ## Standalone storage
 

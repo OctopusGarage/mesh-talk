@@ -29,22 +29,42 @@ impl Vault {
         }
         root.symlink_metadata().ok()?.is_dir().then_some(root)
     }
-    async fn admit(&self, root: &Path, len: u64) -> Option<()> {
+    async fn admit(&self, root: &Path, partial: &Path, len: u64) -> Option<u64> {
         let mut entries = tokio::fs::read_dir(root).await.ok()?;
         let mut bytes = len;
         let mut count = 0;
+        let mut reclaimed = 0;
+        let mut saved = None;
         while let Some(entry) = entries.next_entry().await.ok()? {
             count += 1;
             if count > 4096 || !entry.file_type().await.ok()?.is_file() {
                 return None;
             }
-            bytes = bytes.checked_add(entry.metadata().await.ok()?.len())?;
+            let meta = entry.metadata().await.ok()?;
+            if entry.path().extension().is_some_and(|ext| ext == "upload")
+                && entry.path().file_stem()?.to_str()?.parse::<Uuid>().is_ok()
+                && meta
+                    .modified()
+                    .ok()?
+                    .elapsed()
+                    .is_ok_and(|age| age >= Duration::from_secs(86400))
+            {
+                tokio::fs::remove_file(entry.path()).await.ok()?;
+                reclaimed += 1;
+                continue;
+            }
+            if entry.path() == partial {
+                saved = Some(meta.len());
+            } else {
+                bytes = bytes.checked_add(meta.len())?;
+            }
         }
-        (count < 4096
+        let offset = saved.unwrap_or(0);
+        ((count - reclaimed < 4096 || saved.is_some())
             && bytes <= self.bytes_per_device
             && crate::storage::space::available_bytes(root).ok()?
-                >= self.reserve_bytes.checked_add(len)?)
-        .then_some(())
+                >= self.reserve_bytes.checked_add(len.checked_sub(offset)?)?)
+        .then_some(offset)
     }
     pub(super) async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
@@ -56,17 +76,40 @@ impl Vault {
         match request {
             Request::Retain(id, len) if len <= 65 << 30 => {
                 let path = root.join(id.to_string());
-                self.admit(&root, len).await?;
-                let (file, temp) = tempfile::NamedTempFile::new_in(&root).ok()?.into_parts();
-                let mut file = tokio::fs::File::from_std(file);
-                ch.send(b"ready").await.ok()?;
-                let mut left = len;
+                let partial = path.with_extension("upload");
+                let offset = self.admit(&root, &partial, len).await?;
+                let mut file = tokio::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .read(true)
+                    .write(true)
+                    .open(&partial)
+                    .await
+                    .ok()?;
+                if offset == 0 {
+                    ch.send(b"ready").await.ok()?;
+                } else {
+                    ch.send(&offset.to_le_bytes()).await.ok()?;
+                }
                 let mut digest = Sha256::new();
+                let mut prefix = offset;
+                let mut buf = vec![0; 32768];
+                while prefix > 0 {
+                    let size = prefix.min(32768) as usize;
+                    file.read_exact(&mut buf[..size]).await.ok()?;
+                    digest.update(&buf[..size]);
+                    prefix -= size as u64;
+                }
+                let mut left = len - offset;
+                // The client authenticates the prefix before sending the suffix.
+                // Keep the absolute transfer deadline even when that scan is slow.
+                let mut wait = if offset == 0 { 10 } else { 300 };
                 while left > 0 {
-                    let block = tokio::time::timeout(Duration::from_secs(10), ch.recv())
+                    let block = tokio::time::timeout(Duration::from_secs(wait), ch.recv())
                         .await
                         .ok()?
                         .ok()?;
+                    wait = 10;
                     if block.len() as u64 != left.min(32768) {
                         return None;
                     }
@@ -76,12 +119,14 @@ impl Vault {
                 }
                 let hash: [u8; 32] = digest.finalize().into();
                 if ch.recv().await.ok()?.as_slice() != hash {
+                    drop(file);
+                    tokio::fs::remove_file(&partial).await.ok()?;
                     return None;
                 }
                 file.flush().await.ok()?;
                 file.sync_all().await.ok()?;
                 drop(file);
-                temp.persist(&path).ok()?;
+                tokio::fs::rename(&partial, &path).await.ok()?;
                 crate::node::media_store::sync_parent(&path).ok()?;
                 ch.send(&hash).await.ok()?;
             }
@@ -112,10 +157,12 @@ impl Vault {
             }
             Request::Release(id) => {
                 let path = root.join(id.to_string());
-                match tokio::fs::remove_file(&path).await {
-                    Ok(()) => crate::node::media_store::sync_parent(&path).ok()?,
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    _ => return None,
+                for item in [&path, &path.with_extension("upload")] {
+                    match tokio::fs::remove_file(item).await {
+                        Ok(()) => crate::node::media_store::sync_parent(&path).ok()?,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        _ => return None,
+                    }
                 }
                 ch.send(b"released").await.ok()?;
             }
@@ -129,6 +176,30 @@ impl Vault {
 mod tests {
     use super::*;
     use crate::identity::device::DeviceIdentity;
+    #[tokio::test]
+    async fn interrupted_uploads_count_against_quota_until_resumed_or_expired() {
+        let root = tempfile::tempdir().unwrap();
+        let vault = Vault {
+            root: root.path().into(),
+            bytes_per_device: 10,
+            reserve_bytes: 64 << 20,
+            writer: Default::default(),
+        };
+        let partial = root.path().join(format!("{}.upload", Uuid::new_v4()));
+        let other = root.path().join(format!("{}.upload", Uuid::new_v4()));
+        std::fs::write(&partial, b"prefix").unwrap();
+        assert_eq!(vault.admit(root.path(), &partial, 10).await, Some(6));
+        assert_eq!(vault.admit(root.path(), &other, 5).await, None);
+        std::fs::File::options()
+            .write(true)
+            .open(&partial)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
+            .unwrap();
+        assert_eq!(vault.admit(root.path(), &other, 10).await, Some(0));
+        assert!(!partial.exists());
+    }
+
     #[tokio::test]
     async fn quota_integrity_receipt_and_device_isolation() {
         let root = tempfile::tempdir().unwrap();

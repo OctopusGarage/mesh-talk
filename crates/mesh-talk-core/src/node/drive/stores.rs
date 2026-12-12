@@ -175,6 +175,21 @@ mod tests {
         );
         let path = n.drive_root().join(&id);
         let bytes = std::fs::read(&path).unwrap();
+        let remote = std::fs::read_dir(root.path().join(&device).join(n.user_id()))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let upload = remote.with_extension("upload");
+        std::fs::write(&upload, b"broken").unwrap();
+        assert!(copy(ReplicaAction::Retain).await.is_err());
+        assert!(!upload.exists());
+        assert_eq!(std::fs::read(&remote).unwrap(), bytes);
+        std::fs::write(&upload, &bytes[..70001]).unwrap();
+        copy(ReplicaAction::Retain).await.unwrap();
+        assert!(!upload.exists());
+        assert_eq!(std::fs::read(&remote).unwrap(), bytes);
         std::fs::remove_file(&path).unwrap();
         copy(ReplicaAction::Repair).await.unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
