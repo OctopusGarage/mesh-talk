@@ -169,7 +169,7 @@ pub fn save(
     dir: &Path,
     manifest: &AnyManifest,
 ) -> Result<PathBuf, NodeError> {
-    let result = save_retained(dir, manifest.name(), manifest.size(), |archive| {
+    let result = save_retained(dir, manifest.name(), manifest.original_size(), |archive| {
         node.save_directory_archive(file_conv, archive)
     })?;
     node.complete_directory_save(file_conv)?;

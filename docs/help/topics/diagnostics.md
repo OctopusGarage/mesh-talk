@@ -7,7 +7,7 @@ Use the connection diagnostics to gather evidence before changing network settin
 Choose **More → Connection**, or **Connection Diagnostics…** in the desktop tray menu. The diagnostics dialog separates overview, peers, logs and troubleshooting.
 
 1. Check whether the app has usable network interfaces and a listening endpoint.
-2. Review discovered peers and the freshness of their observations.
+2. Review discovered peers and the freshness of their observations. Expand [Route details](routed-networks.md#understand-the-route-details) to compare post-office paths and directory responses.
 3. In **Peers**, choose **Announce now** to announce this device and rescan the LAN. Check the peer list for a fresh observation.
 4. Open troubleshooting for platform-specific firewall guidance or the manual connection flow.
 5. If you need to report a problem, open **Logs**.

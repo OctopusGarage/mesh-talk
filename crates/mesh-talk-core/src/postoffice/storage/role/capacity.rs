@@ -3,22 +3,49 @@ use super::*;
 use mesh_talk_protocol::mailbox::capacity::{Admission, CapacityLimits};
 
 #[derive(Clone, Copy)]
-pub(super) struct RelayLimits(CapacityLimits);
+pub(super) struct RelayLimits {
+    admission: CapacityLimits,
+    file_budget: u64,
+    headroom: u64,
+}
 
 impl RelayLimits {
     fn new(count: u64, slack: u64, bytes: u64, byte_slack: u64) -> Result<Self, LogError> {
         CapacityLimits::new(count, slack, bytes, byte_slack)
-            .map(Self)
+            .map(|admission| Self {
+                admission,
+                file_budget: bytes,
+                // A reserve must leave room for retained data.
+                headroom: if byte_slack < bytes { byte_slack } else { 0 },
+            })
             .map_err(|_| LogError::RepositoryCounterExhausted)
     }
 
-    pub(super) fn at_base(self, charge: DomainChargeMetadata) -> bool {
-        self.0.at_base(charge.event_count, charge.estimated_bytes)
+    fn file_watermarks(self, reserved: u64) -> (u64, u64) {
+        let available = self.file_budget.saturating_sub(reserved);
+        let reserve = self.headroom.min(available.div_ceil(2));
+        let turn = reserve.min(crate::file::CHUNK_SIZE as u64 + 2048);
+        (available - turn, available - reserve)
     }
 
-    pub(super) fn above_envelope(self, charge: DomainChargeMetadata) -> bool {
-        self.0
+    // Capacity queries are read-only. A full file budget must make progress
+    // even if senders correctly stop appending after a negative response.
+    pub(super) fn needs_drain(self, charge: DomainChargeMetadata, reserved: u64) -> bool {
+        self.admission
             .above_envelope(charge.event_count, charge.estimated_bytes)
+            || (self.headroom > 0
+                && reserved < self.file_budget
+                && charge.estimated_bytes > self.file_watermarks(reserved).0)
+    }
+
+    pub(super) fn at_base(self, charge: DomainChargeMetadata, reserved: u64) -> bool {
+        // Plain leases expire independently. Never spin on a plaintext-only
+        // reservation or attempt to reclaim it by retiring encrypted mail.
+        self.admission
+            .at_base(charge.event_count, charge.estimated_bytes)
+            && (self.headroom == 0
+                || reserved >= self.file_budget
+                || charge.estimated_bytes <= self.file_watermarks(reserved).1)
     }
 }
 
@@ -60,7 +87,9 @@ impl IndexedRelayState {
             let charge = self.repository.domain_charge_on(connection)?;
             let plaintext =
                 crate::postoffice::plain_custody::PlainCustody::reserved_on(connection)?;
-            Ok((super::super::super::MAX_RELAY_BYTES as u64)
+            Ok(self
+                .limits
+                .file_budget
                 .saturating_sub(charge.estimated_bytes.saturating_add(plaintext)))
         })?;
         let directory = database
@@ -112,7 +141,7 @@ impl IndexedRelayState {
         cost: u64,
     ) -> Result<crate::eventlog::repository::AppendGate<RelayBlock>, LogError> {
         use crate::eventlog::repository::AppendGate;
-        if !self.limits.0.allows_event(cost) {
+        if !self.limits.admission.allows_event(cost) {
             return Ok(AppendGate::Block(RelayBlock::Impossible));
         }
         let charge = self.repository.domain_charge_on(c)?;
@@ -120,7 +149,7 @@ impl IndexedRelayState {
         if plaintext != 0
             && matches!(
                 self.limits
-                    .0
+                    .admission
                     .admit(
                         charge.event_count,
                         charge.estimated_bytes.saturating_add(plaintext),
@@ -131,7 +160,7 @@ impl IndexedRelayState {
             )
             && matches!(
                 self.limits
-                    .0
+                    .admission
                     .admit(charge.event_count, charge.estimated_bytes, cost)
                     .map_err(|_| LogError::RepositoryCounterExhausted)?,
                 Admission::Accept
@@ -143,7 +172,7 @@ impl IndexedRelayState {
         }
         match self
             .limits
-            .0
+            .admission
             .admit(charge.event_count, charge.estimated_bytes, cost)
             .map_err(|_| LogError::RepositoryCounterExhausted)?
         {
@@ -155,5 +184,30 @@ impl IndexedRelayState {
             }
             Admission::Impossible => Ok(AppendGate::Block(RelayBlock::Impossible)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_reservations_reduce_space_without_creating_futile_retirements() {
+        let limits = RelayLimits::default();
+        let budget = limits.file_budget;
+        let charge = |estimated_bytes| DomainChargeMetadata {
+            event_count: 1,
+            estimated_bytes,
+        };
+        assert!(!limits.needs_drain(charge(0), budget));
+        assert!(limits.at_base(charge(0), budget));
+        let reserved = budget / 4;
+        let (high, low) = limits.file_watermarks(reserved);
+        assert!(low < high);
+        assert!(!limits.needs_drain(charge(high), reserved));
+        assert!(limits.needs_drain(charge(high + 1), reserved));
+        assert!(!limits.at_base(charge(high), reserved));
+        assert!(limits.at_base(charge(low), reserved));
+        assert!(!limits.needs_drain(charge(low), reserved));
     }
 }

@@ -1,4 +1,8 @@
-import { revealComposerAttachments, waitForChatShell } from "./helpers/session";
+import {
+  revealComposerAttachments,
+  revealComposerCamera,
+  waitForChatShell,
+} from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 
 // Less frequent composer actions are available from an explicit tools control.
@@ -26,8 +30,10 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
 
   for (const id of [
     "composer-screenshot",
+    "composer-camera-menu",
     "composer-attachments",
     "composer-emoji",
+    "composer-voice",
     "composer-send",
   ]) {
     await expect(page.getByTestId(id)).toBeVisible();
@@ -37,6 +43,7 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
   const inp = (await page.getByTestId("composer-input").boundingBox())!;
   for (const id of [
     "composer-screenshot",
+    "composer-camera-menu",
     "composer-attachments",
     "composer-emoji",
   ]) {
@@ -44,23 +51,33 @@ test("composer reveals secondary actions on demand", async ({ page }) => {
     expect(b.y + b.height).toBeLessThanOrEqual(inp.y + 2);
   }
 
-  const attachmentActions = [
-    "composer-attach",
-    "composer-attach-directory",
-    "composer-image",
-    "composer-camera",
-  ];
-  for (const id of attachmentActions)
-    await expect(page.getByTestId(id)).not.toBeVisible();
-  await revealComposerAttachments(page);
-  for (const id of attachmentActions)
-    await expect(page.getByTestId(id)).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("composer-attachments")).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
-  await expect(page.getByTestId("composer-attachments")).toBeFocused();
+  const mic = (await page.getByTestId("composer-voice").boundingBox())!;
+  const send = (await page.getByTestId("composer-send").boundingBox())!;
+  expect(mic.y).toBe(send.y);
+  expect(mic.x + mic.width).toBeLessThanOrEqual(send.x);
+  for (const [trigger, reveal, actions] of [
+    [
+      "composer-attachments",
+      revealComposerAttachments,
+      ["composer-attach", "composer-attach-directory"],
+    ],
+    [
+      "composer-camera-menu",
+      revealComposerCamera,
+      ["composer-image", "composer-camera"],
+    ],
+  ] as const) {
+    for (const id of actions)
+      await expect(page.getByTestId(id)).not.toBeVisible();
+    await reveal(page);
+    for (const id of actions) await expect(page.getByTestId(id)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId(trigger)).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
+    await expect(page.getByTestId(trigger)).toBeFocused();
+  }
 
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-emoji-tab").focus();

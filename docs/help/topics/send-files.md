@@ -4,17 +4,12 @@ Attach a file in a conversation and control whether incoming transfers require a
 
 ## Send a file
 
-1. Open the intended direct conversation or channel.
-2. Use the composer's attachment control to choose a file. Expand the composer tools if they are collapsed.
-3. Review the file card and any transfer status shown in the conversation.
+1. Open the intended direct conversation or channel. Expand the composer tools and choose the paperclip.
+2. Leave **Encrypted transfer** selected for private material. Only conversation participants can read the contents. For public material, **Unencrypted transfer** allows network observers and post offices to read parts of the payload, which can include names inside a folder.
+3. Choose **Attach a file** or **Attach a folder**. Confirming the system picker starts the transfer. The next picker defaults to encryption, even if you cancelled. Retrying the same attachment keeps its original mode.
 
-An attachment card and completed local file bytes are separate things. A file can be visible in history while its contents are not available locally.
-
-Files are encrypted by default. In a direct conversation or channel, choose
-**Send unencrypted** from the attachment tools when you want to send a single
-file as plaintext. The file contents are readable on the network path and by
-any post office that stores the attachment. The transfer still requires
-receiving permission and a compatible endpoint.
+Both modes verify integrity and require a compatible recipient with receiving permission.
+A file card can appear in history before the contents are available locally.
 
 Reachable devices can transfer files directly on a local network. A post office
 is optional and can keep a copy for later pickup. An interrupted download can
@@ -117,8 +112,11 @@ Press **Escape** or use the close button to return to the conversation.
 
 ## Take a photo
 
-Open the message tools beside the input and choose **Take photo**. Allow camera
-access when prompted. With multiple cameras, choose the camera below the preview.
+Open **Camera** in the message tools. Choose **Send a picture** for an existing picture or **Take photo** for a new one. Allow camera
+access when prompted. When multiple cameras are available, hover over an icon above the preview or
+focus it with the keyboard to see the full device name and purpose. Select the
+laptop for the built-in camera, the scan frame for a top-down Desk View, or the
+camera for a standard view. A recognized iPhone has a phone icon.
 Take a photo, then choose **Retake** or **Use photo**. The confirmed photo joins
 pending attachments; add text if needed, then press **Send**.
 
@@ -134,6 +132,6 @@ it and retry, or choose an existing photo instead.
 
 ## Send a voice message
 
-Open the composer attachment tools and choose **Voice message**. Select **Record** to request the microphone and begin a recording of up to 30 seconds. Stop to listen, record again if needed, or choose **Send voice message** to send it as an ordinary encrypted attachment. Cancelling discards the recording.
+Select the microphone beside **Send** to open **Voice message**. Select **Record** to request the microphone and begin a recording of up to 30 seconds. Stop to listen, record again if needed, or choose **Send voice message** to send it as an ordinary encrypted attachment. Cancelling discards the recording.
 
 Receive and save the voice file the same way as any other attachment. Use **Reveal** to open its folder and play the file with a player that supports its format, including while offline.

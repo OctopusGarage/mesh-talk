@@ -347,6 +347,12 @@ probe must identify the source device and account within the existing deadline.
 A real cache-path failure must preserve the cache API's error chain rather than time out. This
 control proves error visibility, not the cause of an earlier hosted timeout.
 
+Bounded background traffic can still starve interactive work through a shared
+kernel send queue. Keep Linux subnet sweeps off the discovery listener. Verify
+the source port separation with
+`fallback_sweep_leaves_linux_routed_sender_independent` and exercise a routed
+query during a sweep on a sparse LAN. Retain per-packet visibility checks.
+
 An empty discovery snapshot admits no blocking cache task. A relay drain with
 no relay candidates must return before consulting historical peer proofs. A
 retirement fixture that holds the cache writer must seed a signed peer so it
@@ -596,6 +602,12 @@ Exercise a valid reply after both refresh waits. The group voice fanout browser
 scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
+
+When a preflight check can stop a producer, verify that recovery does not
+depend on the refused operation reaching a later admission gate. Exercise the
+boundary with no further writes from that producer, including reopen and an
+idle check after recovery. The indexed relay regression
+`full_attachment_budget_recovers_before_another_append` covers this case.
 
 ### Admission and retry deadlines
 
@@ -1506,6 +1518,14 @@ Assert no stale mutation or plaintext publication, plus a valid positive path.
 The [desktop session owner](module-boundaries.md#2-feature-owners-and-shared-decisions)
 and [runtime admission](../src-tauri/src/runtime_admission.rs) define the shared seam.
 
+Bind host-relative directory hints to the authenticated socket. Test a direct
+request that succeeds over a different, proxied endpoint, including channel
+reuse. Attribute observations to the winner while keeping the attempted
+address separate for scheduling. Authentication
+identifies the responder but cannot prove a forwarding host exposes the
+responder's other ports. Exercise direct and proxied directory replies with
+the same member and gateway assertions in the bridge client loopback tests.
+
 ## R07: Observation is not mutation ownership
 
 **Failure pattern:** a never-settling read leaves the UI busy forever; a timeout
@@ -1643,6 +1663,14 @@ contract when its behavior changes. See the
 [desktop storage decision](decisions.md#keep-recoverable-desktop-business-state-in-its-native-profile).
 
 ### Stored data compatibility and recovery
+
+Treat positional bincode fields and enum discriminants as persisted identifiers,
+including nested records. A default on an inserted field cannot recover an
+untagged sequence. Freeze the previous writer's bytes independently of the new
+struct and reopen an encrypted log with both generations. Verify pending
+transactions, explicit modes, rejection of malformed records and unchanged
+bytes after read-only replay. The delivery store owns this regression in
+`legacy_file_cards_reopen_without_rewriting_the_outbox`.
 
 Before replacing an installed application, fetch and compare the intended source
 base with the current integration branch and inspect persisted schema compatibility.
@@ -2373,7 +2401,11 @@ applies to sequential popovers: content removal alone precedes deferred focus
 restoration, which can dismiss an already opened successor. The Composer keyboard
 regression in `ComposerAdmission.test.ts` waits for each closing popover's trigger
 to regain focus before activating the next control, retaining image, camera and
-screenshot action assertions without enlarging timeouts.
+screenshot action assertions without enlarging timeouts. When restoring a toolbar,
+assert the location and availability of each action in addition to its callback.
+Keep a less private transfer choice local to the open picker and capture it before
+native selection. Test cancellation, reopening and retry independently in
+`ComposerAdmission.test.ts` and `conversationIntake.test.ts`.
 
 External publication metadata must follow the owning contract even when an API
 accepts a mutation. Derive Stable titles from the validated version tag and check

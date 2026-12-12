@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useId, useEffect, useRef, useState } from "react";
 import {
   Camera,
   RotateCcw,
+  ScanLine,
   Laptop,
   Smartphone,
   SwitchCamera,
@@ -36,29 +37,37 @@ function scoreDevice(device: MediaDeviceInfo): number {
   return 1;
 }
 
-type DeviceKind = "builtin" | "continuity" | "external";
+const cameraIcons = {
+  builtin: Laptop,
+  desk: ScanLine,
+  continuity: Smartphone,
+  external: Camera,
+};
 
 interface ScoredDevice {
   deviceId: string;
   label: string;
-  kind: DeviceKind;
+  kind: keyof typeof cameraIcons;
 }
 
-function classifyDevice(device: MediaDeviceInfo, index: number): ScoredDevice {
-  const label = device.label.toLowerCase();
-  const kind: DeviceKind =
-    label.includes("continuity") || label.includes("iphone")
-      ? "continuity"
-      : label.includes("built-in") ||
-          label.includes("facetime") ||
-          label.includes("integrated") ||
-          label.includes("internal")
-        ? "builtin"
-        : "external";
+// Desk View can have a custom device name with no mention of iPhone.
+// This is a presentation hint only. Selection always uses the exact device ID.
+function classifyDevice(device: MediaDeviceInfo): ScoredDevice {
+  const score = scoreDevice(device);
+  const desk =
+    /\bdesk[ -]?view\b|桌上视角|桌上視角|桌面视角|桌面視角|デスクビュー|데스크뷰|vista cenital|vista superior|visualização da mesa/iu.test(
+      device.label,
+    );
   return {
     deviceId: device.deviceId,
-    label: device.label || `Camera ${index + 1}`,
-    kind,
+    label: device.label.trim(),
+    kind: desk
+      ? "desk"
+      : score === 0
+        ? "builtin"
+        : score === 2
+          ? "continuity"
+          : "external",
   };
 }
 
@@ -73,6 +82,7 @@ export function CameraCaptureDialog({
   onPickImage: () => void;
 }) {
   const { t } = useTranslation();
+  const pickerId = useId();
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const generation = useRef(0);
@@ -217,7 +227,7 @@ export function CameraCaptureDialog({
         if (!alive) return;
         const videoDevices = labelledInputs
           .filter((d) => d.kind === "videoinput")
-          .map((d, i) => classifyDevice(d, i));
+          .map(classifyDevice);
         setDevices(videoDevices);
       } catch (failure) {
         if (!alive) return;
@@ -340,62 +350,58 @@ export function CameraCaptureDialog({
 
         {/* ── Device picker ───────────────────────────────────────────────── */}
         {!photo && hasMultipleDevices && (
-          <div
-            className="flex items-center gap-1.5 rounded-lg border bg-muted/40 p-1"
-            role="group"
-            aria-label={t("cameraCapture.device")}
-          >
-            {devices.map((device) => {
-              const isActive =
-                device.deviceId === activeDeviceId ||
-                (!activeDeviceId && device === devices[0]);
-              const Icon =
-                device.kind === "continuity"
-                  ? Smartphone
-                  : device.kind === "builtin"
-                    ? Laptop
-                    : Camera;
-              const badgeLabel =
-                device.kind === "continuity"
-                  ? t("cameraCapture.badgeContinuity")
-                  : device.kind === "builtin"
-                    ? t("cameraCapture.badgeBuiltin")
-                    : null;
-              return (
-                <button
-                  key={device.deviceId}
-                  type="button"
-                  disabled={busy}
-                  aria-pressed={isActive}
-                  onClick={() => {
-                    if (!isActive) setDeviceId(device.deviceId);
-                  }}
-                  className={cn(
-                    "relative flex min-w-0 flex-1 items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium transition-all duration-150",
-                    isActive
-                      ? "bg-background shadow-sm text-foreground"
-                      : "text-muted-foreground hover:text-foreground hover:bg-background/60",
-                    "disabled:pointer-events-none disabled:opacity-50",
-                  )}
-                  data-testid={`camera-device-${device.kind}`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="min-w-0 truncate">{device.label}</span>
-                  {badgeLabel && (
-                    <span
+          <div className="relative flex min-w-0 justify-center">
+            <div
+              className="group/picker flex max-w-full flex-wrap justify-center gap-1 rounded-xl border bg-muted/40 p-1"
+              role="group"
+              aria-label={t("cameraCapture.device")}
+            >
+              {devices.map((device, index) => {
+                const isActive = activeDeviceId
+                  ? device.deviceId === activeDeviceId
+                  : index === 0;
+                const Icon = cameraIcons[device.kind];
+                const name =
+                  device.label ||
+                  t("cameraCapture.deviceNumber", { number: index + 1 });
+                const hint = t(`cameraCapture.sources.${device.kind}`);
+                const hintId = `${pickerId}-hint-${index}`;
+                return (
+                  <div key={device.deviceId || index} className="group/source">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-pressed={isActive}
+                      aria-label={name}
+                      aria-describedby={hintId}
+                      onClick={() => {
+                        if (!isActive) setDeviceId(device.deviceId);
+                      }}
                       className={cn(
-                        "ml-auto shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none",
-                        device.kind === "builtin"
-                          ? "bg-primary/10 text-primary"
-                          : "bg-muted text-muted-foreground",
+                        "flex h-10 w-12 shrink-0 items-center justify-center rounded-lg transition-colors disabled:pointer-events-none disabled:opacity-50",
+                        isActive
+                          ? "bg-background text-signal shadow-sm ring-1 ring-inset ring-signal/30"
+                          : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
                       )}
+                      data-testid={`camera-device-${device.kind}`}
                     >
-                      {badgeLabel}
+                      <Icon aria-hidden="true" className="size-5" />
+                    </button>
+                    <span
+                      role="tooltip"
+                      className="pointer-events-none absolute left-1/2 top-full z-10 mt-2 hidden w-max max-w-full -translate-x-1/2 rounded-lg border bg-popover px-3 py-2 text-center text-xs leading-4 text-popover-foreground shadow-elevation [overflow-wrap:anywhere] group-hover/source:block group-has-[:focus-visible]/source:block group-has-[button:hover]/picker:group-[:not(:hover)]/source:hidden"
+                    >
+                      <span id={hintId} className="block font-medium">
+                        {hint}
+                      </span>
+                      <span className="block text-muted-foreground">
+                        {name}
+                      </span>
                     </span>
-                  )}
-                </button>
-              );
-            })}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
 

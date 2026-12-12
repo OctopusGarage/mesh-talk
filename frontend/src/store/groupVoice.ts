@@ -10,7 +10,7 @@ import { create } from "zustand";
 import { calls } from "@/lib/api/calls";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 import type { CallSignalEvent } from "@/lib/types";
-import { gatherComplete, useCalls } from "./calls";
+import { gatherComplete, hasSiteRelay, useCalls } from "./calls";
 import {
   addMemberMediaCandidate,
   meetingIceCredential,
@@ -995,16 +995,14 @@ async function negotiate(
     });
     const servers = await room.iceLookup;
     if (abort.signal.aborted) return;
-    leg.siteRelay = !!servers?.some((server) =>
-      [server.urls].flat().some((url) => /^turns?:/i.test(url)),
-    );
+    leg.siteRelay = hasSiteRelay(servers);
     if (servers?.length) pc.setConfiguration({ iceServers: servers });
     if (offer) await pc.setRemoteDescription({ type: "offer", sdp: offer.sdp });
     await pc.setLocalDescription(
       offer ? await pc.createAnswer() : await pc.createOffer(),
     );
     const [gathered, paths] = await Promise.all([
-      gatherComplete(pc, abort.signal, 4000),
+      gatherComplete(pc, abort.signal, true),
       requestMemberMedia(room, device, leg, pc.localDescription?.sdp ?? ""),
     ]);
     const sdp = paths.reduce(
