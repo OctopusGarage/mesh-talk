@@ -695,6 +695,21 @@ test("ordinary process hang policy preserves heavy-case margin and dedicated exc
   assert.doesNotMatch(config, /on-timeout\s*=\s*"pass"/u);
 });
 
+test("Linux reserves four slots for the held sibling receipt without changing deadlines", () => {
+  const config = readFileSync(new URL("../../.config/nextest.toml", import.meta.url), "utf8");
+  const name = "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise";
+  const overrides = config.split("[[profile.default.overrides]]").slice(1)
+    .map(section => section.split(/^\[/mu)[0])
+    .filter(section => section.includes(name));
+  assert.equal(overrides.length, 1);
+  const [entry] = overrides;
+  assert.ok(entry.includes(`platform = 'cfg(target_os = "linux")'`));
+  assert.ok(entry.includes(`filter = 'package(=mesh-talk-core) & test(=${name})'`));
+  assert.match(entry, /^priority = 100$/mu);
+  assert.match(entry, /^threads-required = 4$/mu);
+  assert.doesNotMatch(entry, /retries|slow-timeout|skip/u);
+});
+
 test("Nextest fixture acceleration changes only its owned profile", () => {
   const policy = 'slow-timeout = { period = "60s", terminate-after = 15, grace-period = "5s" }';
   for (const newline of ["\n", "\r\n"]) {

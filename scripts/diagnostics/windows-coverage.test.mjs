@@ -361,7 +361,7 @@ test("consumer identity rejects source, toolchain, lock, root, feature/profile a
     lockSha256: "x",
     runId: "123",
     runAttempt: "1",
-    buildArgs: ["--workspace", "--locked"],
+    buildArgs: archiveProfile().buildArgs,
     features: ["feature-a"],
   };
   verifyIdentity(original, structuredClone(original));
@@ -464,8 +464,20 @@ test("Windows cache compatibility overrides stay outside runtime execution", () 
   assert.doesNotMatch(runtime, /cargo test --workspace --doc --locked/u);
 });
 
-test("macOS remaining profile is explicit and leaves Windows defaults intact", () => {
-  assert.deepEqual(archiveProfile().buildArgs, ["--workspace", "--locked"]);
+test("workspace archives share a test-only core override and only macOS excludes Host", () => {
+  for (const name of ["windows", "linux-workspace"]) {
+    const profile = archiveProfile(name);
+    assert.equal(profile.instrumented, true);
+    assert.deepEqual(profile.buildArgs, [
+      "--workspace",
+      "--locked",
+      "--config",
+      "profile.test.package.mesh-talk-core.opt-level=0",
+    ]);
+    assert.throws(() => verifyIdentity(profile, {
+      ...profile, buildArgs: ["--workspace", "--locked"],
+    }), /identity/);
+  }
   const mac = archiveProfile("macos-remaining");
   assert.deepEqual(mac.buildArgs, [
     "--workspace",

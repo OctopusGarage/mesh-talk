@@ -793,15 +793,18 @@ Both need compatible inputs and complete inventories, with isolation preserved.
 Archive reuse also requires the actual architecture/ABI and supported runtime
 binary lookup. An archive cannot rewrite executable paths embedded at compile
 time; validate a relocated fresh consumer before sharing builds across jobs.
+For Linux, Windows and macOS workspace archives, both binary discovery and
+archiving pass the same manifest-bound Cargo override for unoptimized
+`mesh-talk-core` tests. Preserve optimized crypto dependencies, debug assertions,
+line tables, Linux and Windows LLVM coverage, and runtime deadlines. Compare
+producer plus slowest shard and verify actual LCOV reports and complete inventories.
+This override does not apply to sanitizer, resource measurement or release builds.
+
 The hosted `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
 requires identical absolute checkout and target paths for embedded CLI lookups.
 It selects every enabled default workspace target except exactly `mesh-talk`,
 with five hash partitions, four test workers, two compiler jobs, default ignored
-policy, no retries and no LLVM coverage instrumentation. Both binary discovery
-and archiving pass the same manifest-bound Cargo override for unoptimized
-`mesh-talk-core` tests. Keep optimized crypto dependencies, debug assertions,
-line tables and runtime deadlines. Compare producer plus slowest shard when
-evaluating this compile/runtime trade-off. Reject inherited LLVM
+policy, no retries and no LLVM coverage instrumentation. Reject inherited LLVM
 activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
 and run attempt. Preserve the existing Windows eight serial instrumented shards.
@@ -950,6 +953,13 @@ cancellation semantics; do not assume workflow dispatch order is execution order
 Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 [concurrency semantics](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
+
+On Linux the four-host selected-source receipt fixture starts at high priority
+and reserves all four default Nextest slots during its Noise exchange. Keep
+its eight-second held-operation, checkpoint recovery and Inventory recovery
+deadlines intact. Verify the exact case in the Linux default shard and check
+the complete union. Isolation limits contention without establishing the cause
+of an individual recovery timeout.
 
 ## Fix instability at the owning boundary
 
