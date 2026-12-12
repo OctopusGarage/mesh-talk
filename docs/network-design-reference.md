@@ -1788,9 +1788,11 @@ the source's previous key before further transmission. An eight-device room
 retains all seven remote voices. The native endpoints keep no packet history.
 See [site configuration](post-office-federation.md#distribute-conference-audio-at-a-site).
 
-The call store owns non-trickle SDP preparation. It sends an offer or answer only
-after native ICE gathering completes with a usable local candidate. The existing
-twenty-second call timer also bounds outgoing preparation after media capture;
+The call store owns non-trickle SDP preparation. Direct calls normally wait
+for native ICE completion and a usable local candidate. With a configured TURN
+service, an offer or answer can also use a gathered relay candidate after four
+seconds, as group voice does. A host candidate alone cannot end gathering early.
+The existing twenty-second call timer bounds preparation after media capture;
 the first authenticated ringing receipt and the selected answer each start a
 new bounded phase, so transit latency does not consume the entire answering or
 media setup window. Repeated receipts cannot extend a phase. Hangup,

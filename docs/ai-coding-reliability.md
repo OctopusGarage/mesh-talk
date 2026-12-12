@@ -597,6 +597,12 @@ scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
+When a preflight check can stop a producer, verify that recovery does not
+depend on the refused operation reaching a later admission gate. Exercise the
+boundary with no further writes from that producer, including reopen and an
+idle check after recovery. The indexed relay regression
+`full_attachment_budget_recovers_before_another_append` covers this case.
+
 ### Admission and retry deadlines
 
 When an online transition is consumed once, retain the selected device and scan

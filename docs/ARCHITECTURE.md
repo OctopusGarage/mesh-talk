@@ -2507,7 +2507,16 @@ envelope has a distinct local failure and cannot trigger futile eviction.
 Validation and permanent counter failures remain errors rather than capacity
 pressure. These local resource outcomes are not peer-event rejections.
 
-Draining continues until both base targets are met. Indexed expiry selection
+Maintenance also checks the same physical charge and plaintext reservations
+used for attachment admission. Once less than one transfer turn fits below the
+soft byte budget, senders can stop offering files before a write reaches the
+hard envelope. The existing maintenance owner requests draining at this boundary
+without requiring a further append. Capacity requests remain read-only.
+Draining aims for the base event count and 16 MiB of file headroom, capped at
+half the budget left after plaintext reservations. Only the expiry owner frees
+plaintext leases. Those leases alone cannot trigger encrypted mailbox eviction.
+
+Indexed expiry selection
 precedes least-recently-touched capacity selection. At most one selected mailbox
 is pending physical reclamation, preventing unchanged physical charge from
 causing repeated over-selection. Role pending state and repository retirement

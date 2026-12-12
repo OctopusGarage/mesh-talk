@@ -249,12 +249,21 @@ async function getLocalMedia(
   }
 }
 
-/** Non-trickle signaling requires a complete, usable description. Call retirement
- * cancels this wait; elapsed time alone never certifies candidate readiness. */
+export function hasSiteRelay(servers?: readonly RTCIceServer[]): boolean {
+  return (
+    Array.isArray(servers) &&
+    servers.some((server) =>
+      [server.urls].flat().some((url) => /^turns?:/i.test(url)),
+    )
+  );
+}
+
+/** A TURN allocation can be usable while an unrelated interface is still
+ * gathering. Keep waiting for native completion unless SDP contains a relay. */
 export function gatherComplete(
   conn: RTCPeerConnection,
   signal: AbortSignal,
-  relaySnapshotAfterMs?: number,
+  allowSiteRelay = false,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -296,12 +305,12 @@ export function gatherComplete(
       }
       resolve(sdp);
     };
-    if (relaySnapshotAfterMs !== undefined) {
+    if (allowSiteRelay) {
       conn.addEventListener("icecandidate", check);
       deadline = setTimeout(() => {
         allowRelaySnapshot = true;
         check();
-      }, relaySnapshotAfterMs);
+      }, 4000);
     }
     conn.addEventListener("icegatheringstatechange", check);
     signal.addEventListener("abort", cancelled, { once: true });
@@ -720,7 +729,11 @@ export const useCalls = create<CallState>((set, get) => {
         const negotiatedBoard = prepareWhiteboard(conn, true, target, true);
         const offer = await conn.createOffer();
         await conn.setLocalDescription(offer);
-        const sdp = await gatherComplete(conn, signal);
+        const sdp = await gatherComplete(
+          conn,
+          signal,
+          hasSiteRelay(iceServers),
+        );
         if (signal.aborted || get().callId !== callId) return;
         if (useAuth.getState().user?.id !== owner) {
           end("failed", "failed");
@@ -884,7 +897,11 @@ export const useCalls = create<CallState>((set, get) => {
         await conn.setRemoteDescription({ type: "offer", sdp: offer.sdp });
         const answer = await conn.createAnswer();
         await conn.setLocalDescription(answer);
-        const sdp = await gatherComplete(conn, signal);
+        const sdp = await gatherComplete(
+          conn,
+          signal,
+          hasSiteRelay(iceServers),
+        );
         if (signal.aborted || get().callId !== callId) return;
         armConnectTimeout("answer delivery", ANSWER_PUBLICATION_TIMEOUT_MS);
         const payload = JSON.stringify({

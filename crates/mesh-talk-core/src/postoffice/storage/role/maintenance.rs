@@ -108,18 +108,17 @@ impl IndexedRelayState {
                 .optional()?,
         )
     }
-    fn notice_imported_pressure_on(&self, c: &Connection) -> Result<(), LogError> {
-        if self
-            .limits
-            .above_envelope(self.repository.domain_charge_on(c)?)
-        {
-            self.request_drain_on(c)?
+    fn notice_pressure_on(&self, c: &Connection) -> Result<u64, LogError> {
+        let charge = self.repository.domain_charge_on(c)?;
+        let reserved = crate::postoffice::plain_custody::PlainCustody::reserved_on(c)?;
+        if self.limits.needs_drain(charge, reserved) {
+            self.request_drain_on(c)?;
         }
-        Ok(())
+        Ok(reserved)
     }
     pub(crate) fn next_work_at(&self, now: u64) -> Result<RelayWork, LogError> {
         self.policy_transaction(now, |c, cutoff| {
-            self.notice_imported_pressure_on(c)?;
+            self.notice_pressure_on(c)?;
             let pending = self.pending_on(c)?;
             if let Some(conv) = pending {
                 let m = self
@@ -169,7 +168,7 @@ impl IndexedRelayState {
         }
         let started = Instant::now();
         let mut p=self.policy_transaction(now,|c,cutoff|{
-            self.notice_imported_pressure_on(c)?;
+            let reserved = self.notice_pressure_on(c)?;
             let mut p=RelayMaintenanceProgress::default();
             p.examined+=1;
             let pending=self.pending_on(c)?;
@@ -182,7 +181,7 @@ impl IndexedRelayState {
             }else{
                 p.examined+=1;
                 let mut candidate=self.expired_on(c,cutoff,now)?;
-                if candidate.is_none() && self.drain_on(c)? && !self.limits.at_base(self.repository.domain_charge_on(c)?) {
+                if candidate.is_none() && self.drain_on(c)? && !self.limits.at_base(self.repository.domain_charge_on(c)?,reserved) {
                     p.examined+=1;
                     candidate=self.lru_on(c)?;
                     if candidate.is_none(){return Err(invalid("relay physical charge lacks reclaimable scope"))}
@@ -215,7 +214,7 @@ impl IndexedRelayState {
                 }
                 p.reclaim=Some(progress);
             }
-            if self.drain_on(c)? && self.limits.at_base(self.repository.domain_charge_on(c)?) {
+            if self.drain_on(c)? && self.limits.at_base(self.repository.domain_charge_on(c)?,reserved) {
                 c.execute("UPDATE relay_runtime SET drain_requested=0 WHERE singleton=1 AND drain_requested=1",[])?;
             }
             Ok(p)

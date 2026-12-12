@@ -394,8 +394,11 @@ records physical evidence and remaining acceptance gaps separately.
 
 ## One-to-one call deployment
 
-Enable directory participation and post-office sending and receiving on both
-clients. An upgraded office holds device-addressed signaling briefly in memory.
+Enable directory participation, calls, and post-office sending and receiving on
+both clients. In the disposable `network-acceptance` host, use `relay on`,
+`bridge on` and `relay-calls on` on both sides. Check `call-routes` for the
+target device after registration. Its two flags indicate a direct route and a
+current office signaling route respectively. Verify ringing and media separately. An upgraded office holds device-addressed signaling briefly in memory.
 A trusted adjacent office must have a current direct registration for the
 recipient. For bidirectional calls, each office needs a recently successful
 outbound federation route to the other. An inbound-only edge is insufficient. A pending

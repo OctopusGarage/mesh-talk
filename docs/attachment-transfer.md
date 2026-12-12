@@ -38,6 +38,11 @@ Foreground and scheduled delivery have separate handshake and retry orchestratio
 Payload framing, durable checkpoint formats, multisource scheduling and custody
 storage follow their respective transport paths.
 
+The CLI reports `file queued for` when `/sendfile` accepts the local outbox
+entry. Older builds used `file sent to` at the same point. Neither line proves
+recipient consent, delivery or export. Check the receiver's saved path and
+digest when validating a transfer.
+
 ## Payload modes
 
 Ordinary files and folders in private and group conversations share one

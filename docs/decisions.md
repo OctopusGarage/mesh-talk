@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Keep attachment admission live at the relay soft limit
+
+Use the existing indexed maintenance transaction to detect a full attachment
+budget and restore headroom. Waiting for a rejected event at the hard envelope
+can strand clients that honor an earlier capacity refusal. A capacity query
+never schedules eviction. See [relay storage](ARCHITECTURE.md).
+
 ## Diagnose relay paths at the authenticated endpoint
 
 Keep the requested address for retry and protocol negotiation. Use the winning
