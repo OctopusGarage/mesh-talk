@@ -214,6 +214,11 @@ and syntax checks. The non-instrumented ASan archive protocol executes once befo
 the required sanitizer producer, while actual instrumentation controls remain on
 every consumer. Pure syntax does not establish either runtime contract.
 
+The two Ubuntu native sessions share a release build within one workflow run.
+Each checks the producer artifact ID, manifest digest, clean source, platform,
+paths and bytes before running its own multicast and desktop checks. Windows
+builds independently. Never reuse a Linux session as macOS evidence.
+
 Historical renderer, tray, window and network incident comparisons are manual
 workflows. Their former development-branch bootstrap triggers do not provide
 ordinary candidate acceptance. Keep their diagnostic tools available; normal
@@ -559,7 +564,7 @@ omitting those OSes.
 
 The [scope owner](../scripts/ci/docs-scope.mjs) permits a documentation fast path for
 same-repository PRs targeting `main` whose exact tested merge changes ordinary
-README or documentation prose. It reads the NUL-delimited Git delta, including
+root or nested README.md files or documentation prose. It reads the NUL-delimited Git delta, including
 file modes, and reuses the validation contracts to exclude owned inputs and
 authority references. Help, evaluation prompts, policy guides, executable or
 symlink changes, deletions, renames, mixed code changes and uncertain inputs do
@@ -701,6 +706,13 @@ Upgrade this CI toolchain dependency through a reviewed PR with the full native
 Linux union and real clean/use-after-free controls on all eight runners; a local
 stable archive-protocol fixture does not qualify instrumentation or a cache hit.
 
+The ASan archive identity includes the exact Cargo build arguments. Override
+only the core test package to opt-level 0 during archive creation. Keep the
+instrumented standard library, original dependency profiles, ASan and leak
+detection flags, all eight smoke controls and the complete runnable union.
+Check compilation plus the longest serial partition before accepting a speedup.
+A different profile must fail identity validation before consumer execution.
+
 ASan's archive producer admits two Cargo compiler jobs, including LLVM jobserver
 work, on the hosted Linux runner. Apply this bound only at the compile step after
 cache restoration to retain the compatible dependency cohort. The CLI rejects an
@@ -710,11 +722,11 @@ memory, swap and compilation time before revisiting this bound. Memory pressure
 is an observed resource risk, not proof of an earlier runner-disconnection cause.
 ASan compiles its core library once into an official Nextest archive, then runs
 eight serial partitions. Runners 1–6 use Nextest `hash:ID/6`, excluding the
-four exact reserved test names owned by `scripts/ci/asan.mjs`. Runner 7 executes
-the long canonical inventory payload case alone; runner 8 executes the known
-unavailable directory-source acknowledgment, obsolete negative-cache head and
-normal authorization-history growth cases. These fixed cohorts balance measured
-outliers without another timing database. List and run use identical selectors;
+twelve exact reserved test names owned by `scripts/ci/asan.mjs`. Runners 7 and 8
+execute the two fixed cohorts. Use per-case execution records from complete
+runs to move slow cases off the longest hash partitions. Compare the slowest
+partition across all eight runners, including the receiving cohorts, before
+accepting a rebalance. List and run use identical selectors;
 full discovery remains unfiltered. Before sealing and before execution, the owner
 requires every reserved name exactly once and default runnable, rejecting name
 drift, duplicates and ignored cases. Preserve the complete strict union when
@@ -793,10 +805,18 @@ Both need compatible inputs and complete inventories, with isolation preserved.
 Archive reuse also requires the actual architecture/ABI and supported runtime
 binary lookup. An archive cannot rewrite executable paths embedded at compile
 time; validate a relocated fresh consumer before sharing builds across jobs.
+For Linux, Windows and macOS workspace archives, both binary discovery and
+archiving pass the same manifest-bound Cargo override for unoptimized
+`mesh-talk-core` tests. Preserve optimized crypto dependencies, debug assertions,
+line tables, Linux and Windows LLVM coverage, and runtime deadlines. Compare
+producer plus slowest shard and verify actual LCOV reports and complete inventories.
+Resource measurement and release builds keep their own profiles. The ASan
+producer independently seals its instrumented build arguments.
+
 The hosted `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
 requires identical absolute checkout and target paths for embedded CLI lookups.
 It selects every enabled default workspace target except exactly `mesh-talk`,
-with two hash partitions, four test workers, two compiler jobs, default ignored
+with five hash partitions, four test workers, two compiler jobs, default ignored
 policy, no retries and no LLVM coverage instrumentation. Reject inherited LLVM
 activation, Rust flags/wrappers and unexpected target/build overrides; bind the
 accepted profile environment, compiler, source, configuration, resolved features
@@ -946,6 +966,13 @@ cancellation semantics; do not assume workflow dispatch order is execution order
 Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 [concurrency semantics](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
+
+On Linux the four-host selected-source receipt fixture starts at high priority
+and reserves all four default Nextest slots during its Noise exchange. Keep
+its eight-second held-operation, checkpoint recovery and Inventory recovery
+deadlines intact. Verify the exact case in the Linux default shard and check
+the complete union. Isolation limits contention without establishing the cause
+of an individual recovery timeout.
 
 ## Fix instability at the owning boundary
 

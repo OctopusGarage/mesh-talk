@@ -351,8 +351,14 @@ mod tests {
         conflicting.created_at_ms = Some(42);
         conflicting.resign(&account);
         assert!(!left.record(conflicting).unwrap());
-        drop(left);
-        let reopened = AccountProfileStore::open(&dir.path().join("left"), "pw").unwrap();
-        assert_eq!(reopened.get(&account.account_id()), Some(saved));
+        // The random account determines which signature wins. Exactly one
+        // insertion order retains a superseded record until the next open.
+        assert_eq!(left.records + right.records, 3);
+        drop((left, right));
+        for name in ["left", "right"] {
+            let reopened = AccountProfileStore::open(&dir.path().join(name), "pw").unwrap();
+            assert_eq!(reopened.get(&account.account_id()).as_ref(), Some(&saved));
+            assert_eq!(reopened.records, 1);
+        }
     }
 }

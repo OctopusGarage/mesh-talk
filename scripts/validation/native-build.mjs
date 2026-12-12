@@ -2,7 +2,7 @@
 /** Bind native evaluation executables and bundled frontend bytes to clean source. */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { runCommand, requireCommandStdout } from "../pr-platform/guest.mjs";
@@ -127,7 +127,33 @@ export async function verifyNativeBuild({ root = process.cwd(), sourceSha, appBi
   }
 }
 
+// GitHub artifact downloads lose executable permissions. Restore only the
+// known outputs and grant execution after checking the producer's proof.
+export async function restoreNativeBuild({ root = process.cwd(), stage, sourceSha, expectedManifestDigest }) {
+  if (!/^[a-f0-9]{40}$/u.test(sourceSha) || !/^[a-f0-9]{64}$/u.test(expectedManifestDigest)) throw Error("Missing native producer identity");
+  requireSource(root, sourceSha);
+  const manifest = nativeBuildManifest(stage);
+  if (!(await lstat(manifest)).isFile() || await nativeArtifactDigest(manifest) !== expectedManifestDigest) throw Error("Invalid native producer manifest");
+  const paths = artifactPaths(root);
+  const staged = artifactPaths(stage);
+  const proof = JSON.parse(await readFile(manifest, "utf8"));
+  for (const [kind, file] of Object.entries(staged)) {
+    const info = await lstat(file);
+    if (!(kind === "frontend" ? info.isDirectory() : info.isFile()) ||
+        await nativeArtifactDigest(file) !== proof.artifacts?.[kind]?.sha256) throw Error(`Invalid staged native ${kind}`);
+  }
+  for (const [kind, dest] of Object.entries({ ...paths, manifest: nativeBuildManifest(root) })) {
+    await mkdir(path.dirname(dest), { recursive: true });
+    await cp(kind === "manifest" ? manifest : staged[kind], dest, { recursive: true, force: false, errorOnExist: true });
+  }
+  const result = await verifyNativeBuild({ root, sourceSha, expectedManifestDigest });
+  if (!result.buildVerified) throw Error(result.error);
+  for (const file of [paths.app, paths.node, paths.productionApp]) await chmod(file, 0o755);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 2) throw Error("Usage: node scripts/validation/native-build.mjs");
-  buildNative().catch(error => { console.error(error.message); process.exitCode = 1; });
+  if (process.argv.length === 2) await buildNative();
+  else if (process.argv.length === 4 && process.argv[2] === "--restore") {
+    await restoreNativeBuild({ stage: process.argv[3], sourceSha: process.env.EVAL_SOURCE_SHA, expectedManifestDigest: process.env.NATIVE_MANIFEST_SHA256 });
+  } else throw Error("Usage: node scripts/validation/native-build.mjs [--restore DIR]");
 }

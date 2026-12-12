@@ -415,7 +415,7 @@ test("missing head repository rejects", async (t) => {
   await assert.rejects(resolve(f));
 });
 test("normal added README and nested prose qualify", async (t) => {
-  for (const file of ["README.md", "docs/nested/intro.md"]) {
+  for (const file of ["README.md", "examples/demo/README.md", "docs/nested/intro.md"]) {
     const f = await fixture(t, async (root) => {
       await mkdir(path.dirname(path.join(root, file)), { recursive: true });
       await writeFile(path.join(root, file), "prose");

@@ -31,6 +31,12 @@ for (const name of ["sanitizers", "codeql", "gitleaks", "dependency-review"]) {
   });
 }
 
+test("AI eval replaces only older runs for the same PR", () => {
+  const workflow = read("ai-eval");
+  assert.ok(workflow.includes("group: ai-eval-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}"));
+  assert.ok(workflow.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
+});
+
 test("dependency review compares merge-group base and head without requiring a PR payload", () => {
   const workflow = read("dependency-review");
   assert.match(workflow, /base-ref: \$\{\{ github.event.merge_group.base_sha \|\| github.event.pull_request.base.sha \}\}/);
