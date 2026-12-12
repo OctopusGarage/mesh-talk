@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Release preflight consumes main-push evidence
+
+Nightly and Stable verify the selected main commit through workspace CI, Gitleaks
+and CodeQL. Protected PR checks own health, E2E, sanitizer and mutation coverage.
+Release verification separately owns the signed artifacts, their provenance and
+the final source recheck. See [release policy](updates.md#publish-nightly-builds).
+
 ## Separate profile lock diagnostics from live ownership
 
 New profile leases write a versioned PID record while retaining the OS lock.

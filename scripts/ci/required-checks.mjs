@@ -27,23 +27,14 @@ const health = ["health / Source and supply-chain checks", ...healthPortable];
 const backend = Object.freeze(Object.values(BACKEND_LANES).map(backendCoreName));
 const native = Object.values(NATIVE_LANES).map(nativeUiName);
 
-export const releaseSourceChecks = Object.freeze([
-  ...workspace, ...health, ...backend, ...native,
-  "Playwright UI E2E", "ASan + LeakSanitizer (core)", "mutants", "scan",
-  "Analyze (rust)", "Analyze (actions)", "Analyze (javascript-typescript)",
-]);
-
 // Top-level workflow ownership: reusable jobs belong to their caller's suite.
 export const releaseSourceWorkflows = Object.freeze({
   ...Object.fromEntries(workspace.map(name => [name, ".github/workflows/ci.yml"])),
-  ...Object.fromEntries(health.map(name => [name, ".github/workflows/e2e-ui.yml"])),
-  ...Object.fromEntries([...backend, ...native].map(name => [name, ".github/workflows/e2e-backend.yml"])),
-  "Playwright UI E2E": ".github/workflows/e2e-ui.yml",
-  "ASan + LeakSanitizer (core)": ".github/workflows/sanitizers.yml",
-  mutants: ".github/workflows/mutants.yml",
   scan: ".github/workflows/gitleaks.yml",
   ...Object.fromEntries(["rust", "actions", "javascript-typescript"].map(language => [`Analyze (${language})`, ".github/workflows/codeql.yml"])),
 });
+
+export const releaseSourceChecks = Object.freeze(Object.keys(releaseSourceWorkflows));
 
 export function pendingSuccessfulChecks(
   checks,

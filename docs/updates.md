@@ -387,7 +387,7 @@ verifiers. Stable and Nightly reuse the same platform matrix and verification ow
 - Ordinary branch dispatches without either publication flag still produce private workflow
   artifacts only. Nightly publication rejects tag refs, other branches and simultaneous Stable
   publication requests. Only trusted main-branch code may use publication credentials.
-- Preflight requires the existing exact-source CI/health/E2E/security checks before expensive
+- Preflight requires the exact-source workspace CI, Gitleaks and CodeQL checks before expensive
   Nightly builds. Missing or pending required checks are polled once per minute for up to four
   hours on the selected source SHA, so CI finishing after the scheduled start can proceed
   automatically. Completed unsuccessful checks, open scanning alerts and API errors fail
@@ -439,7 +439,8 @@ test the chosen main-branch source, and use the existing `vX.Y.Z` draft build an
 **publish_release** process.
 A Nightly release is not promoted by changing its prerelease flag or renaming its assets. Stable
 publication retains its source-check, artifact-verification and container gates.
-Current-source acceptance includes ASan and mutation-runner contracts. Stable
+Health, UI and backend E2E, ASan and mutation contracts remain premerge checks.
+Both channels use the same three main-push workflow owners for source acceptance. Stable
 rechecks that same policy immediately before public container upload and final
 release publication, after all intervening verification/build preparation; a newly
 failed or pending source check prevents the corresponding public mutation. Nightly tags

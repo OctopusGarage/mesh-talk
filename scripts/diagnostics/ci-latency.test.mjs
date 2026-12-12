@@ -941,9 +941,7 @@ test("pure source gates are canonical while portable checks stay on Ubuntu", asy
   for (const command of ["git diff --check HEAD^1 HEAD", "node scripts/validation/standards.mjs", "node scripts/check-repository-hygiene.mjs"]) assert.ok(docs.includes(command));
   const ui = read("e2e-ui.yml");
   assert.match(workflowJob(ui, "health"), /needs: \[scope, verified-health\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
-  const { releaseSourceChecks, releaseSourceWorkflows } = await import("../ci/required-checks.mjs");
-  assert.ok(releaseSourceChecks.includes("health / Portable checks (portable-a)"));
-  assert.equal(releaseSourceWorkflows["health / Portable checks (portable-a)"], ".github/workflows/e2e-ui.yml");
+
 });
 
 test("Codecov receives the frontend and Rust coverage produced by CI", () => {
