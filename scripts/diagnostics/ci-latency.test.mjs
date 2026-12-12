@@ -366,7 +366,8 @@ test("heavy hosted Linux builds reclaim only unused image SDKs before cache expa
     const fixedRunner = source.match(/^    runs-on: (.+)$/mu)?.[1];
     if (!/^ubuntu-/u.test(fixedRunner ?? "")) assert.match(preparation, /runner.os == 'Linux'/);
     assert.match(preparation, /sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS/);
-    assert.match(preparation, /scripts\/ci\/runner-storage\.mjs --prepare/);
+    const conditional = ["ci.yml", "hidden-contacts-native.yml", "sanitizers.yml"].includes(file);
+    assert.ok(preparation.includes(`scripts/ci/runner-storage.mjs ${conditional ? "--prepare-if-needed" : "--prepare"} |`), file);
     const index = source.indexOf("name: Prepare hosted Linux build storage");
     const cache = source.search(/uses: (?:Swatinem\/rust-cache|actions\/cache)@/);
     assert.ok(index >= 0 && cache > index, `${file}: restore must follow measured image reclamation`);

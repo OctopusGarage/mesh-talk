@@ -385,7 +385,12 @@ their compatibility has been established.
 Hosted Ubuntu Rust jobs prepare disk capacity before restoring Cargo outputs.
 The [runner storage owner](../scripts/ci/runner-storage.mjs) reclaims only three
 fixed unused SDK directories from disposable image contents and reports actual
-free bytes before and after. Each heavy job uploads that small measurement before
+free bytes before and after. The Linux workspace, native UI and ASan producers
+use `--prepare-if-needed` to skip deletion when at least 80 GiB is already free
+on the root filesystem. This threshold is a cleanup trigger, not a peak usage
+estimate. Recheck headroom after runner image, cache or profile changes.
+Release and mutation builds retain unconditional preparation.
+Each heavy job uploads that small measurement before
 cache expansion, so a later exhausted runner does not erase the preparation evidence.
 It preserves the workspace, build caches and tools
 used by compilation and analysis; local/self-hosted contexts and redirected paths

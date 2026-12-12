@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Measure Linux build capacity before reclaiming SDKs
+
+For workspace, ASan and native UI producers, skip SDK removal when the hosted
+image already has ample free space. Keep reporting actual capacity before
+cache restoration and retain cleanup on smaller images. Release and mutation
+jobs keep their existing policy. See [CI maintenance](ci-maintenance.md).
+
 ## Isolate Linux subnet sweeps from routed discovery
 
 Unresolved neighbours can fill the UDP send queue before a routed query can
