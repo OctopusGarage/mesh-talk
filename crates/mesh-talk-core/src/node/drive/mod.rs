@@ -7,6 +7,7 @@ mod portable;
 mod replica;
 pub use replica::ReplicaAction;
 mod share;
+mod stores;
 mod versions;
 pub(crate) use share::{PREFIX, Request};
 #[cfg(test)]
@@ -21,6 +22,13 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum DriveAction {
+    Stores,
+    AddStore {
+        pin: String,
+    },
+    RemoveStore {
+        device: String,
+    },
     GenerateKey,
     Backup {
         path: PathBuf,
@@ -154,6 +162,8 @@ pub struct DriveEntry {
 pub struct DrivePage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_key: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub stores: Vec<(String, String)>,
     pub entries: Vec<DriveEntry>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub access: Vec<(String, Option<i64>)>,
@@ -237,6 +247,8 @@ fn setup(c: &Connection) -> Result<(), LogError> {
         size INTEGER NOT NULL,secret BLOB,digest BLOB,modified INTEGER NOT NULL,
         revision INTEGER NOT NULL DEFAULT 1,trash INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS drive_store_v1(
+            owner TEXT NOT NULL,device TEXT NOT NULL,pin TEXT NOT NULL,PRIMARY KEY(owner,device));
         CREATE TABLE IF NOT EXISTS drive_sync_v1(
             owner TEXT NOT NULL,device TEXT NOT NULL,source TEXT NOT NULL,local TEXT NOT NULL,
             PRIMARY KEY(owner,device,source),UNIQUE(owner,local));
@@ -267,7 +279,7 @@ impl Node {
         let db = self.storage.database();
         if !db.read(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_sync_v1')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_store_v1')",
                 [],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -330,6 +342,7 @@ impl Node {
     ) -> Result<DrivePage, NodeError> {
         use DriveAction::*;
         match &action {
+            Stores => return self.drive_read(stores::list),
             GenerateKey => {
                 return Ok(DrivePage {
                     recovery_key: Some(crate::recovery::key::RecoveryKey::generate().display()),

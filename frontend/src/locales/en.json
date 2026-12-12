@@ -1,5 +1,9 @@
 {
   "meshDrive": {
+    "stores": "Storage nodes",
+    "pin": "Verified public key@IP:port",
+    "addStore": "Add or update",
+    "removeStore": "Remove",
     "linked": "My linked devices",
     "sync": "Sync this page",
     "syncHint": "In Share, choose My linked devices on the source. Sync imports independent files into your root folder.",

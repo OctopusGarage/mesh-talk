@@ -31,6 +31,7 @@ interface Entry {
   modified: number;
 }
 interface Page {
+  stores?: [string, string][];
   entries: Entry[];
   more: boolean;
   bytes: number;
@@ -57,6 +58,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const peers = useChat((s) => s.peers);
   const ownAccount = useChat((s) => s.myAccountId);
   const ownDevice = useChat((s) => s.myId);
+  const [pin, setPin] = useState("");
   const [backup, setBackup] = useState(false);
   const [archive, setArchive] = useState(false);
   const [group, setGroup] = useState("");
@@ -71,6 +73,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const [offset, setOffset] = useState(0);
   const [refresh, reload] = useState(0);
   const [page, setPage] = useState<Page>();
+  const [stores, setStores] = useState<[string, string][]>([]);
   const [error, fail] = useState("");
   const [busy, working] = useState(false);
   const [selected, select] = useState<Entry>();
@@ -103,7 +106,10 @@ export default function Contents({ owner, accounts, channels }: Props) {
         })
     )
       .then((result) => {
-        if (active) setPage(result);
+        if (active) {
+          setPage(result);
+          if (!remote && !archive) setStores(result.stores ?? []);
+        }
       })
       .catch((e) => {
         if (active) fail(errorMessage(e));
@@ -148,13 +154,23 @@ export default function Contents({ owner, accounts, channels }: Props) {
     setDays(7);
     setValue(mode === "rename" ? (selected?.name ?? "") : "");
   };
-  async function run(op: string, item = selected) {
+  async function run(op: string, item = selected, store?: string) {
     if (busy) return;
     working(true);
     fail("");
     notify("");
     try {
       const ref = item ? { id: item.id, revision: item.revision } : {};
+      if (op === "addStore" || op === "removeStore") {
+        await invoke("owner_drive", {
+          owner,
+          action:
+            op === "addStore" ? { op, pin: pin.trim() } : { op, device: store },
+        });
+        setPin("");
+        reload((n) => n + 1);
+        return;
+      }
       if (op === "sync" && sibling && page) {
         let failures = 0;
         for (const entry of page.entries) {
@@ -409,10 +425,15 @@ export default function Contents({ owner, accounts, channels }: Props) {
             }}
           >
             <option value="">{t("meshDrive.incoming")}</option>
+            {stores.map(([id, pin]) => (
+              <option key={id} value={"office/" + id}>
+                {pin.split("@")[1]} · {id.slice(-6)}
+              </option>
+            ))}
             {peers
               .filter(
                 (p) =>
-                  p.post_office ||
+                  (p.post_office && !stores.some(([id]) => id === p.user_id)) ||
                   (ownAccount &&
                     p.account_id === ownAccount &&
                     p.user_id !== ownDevice) ||
@@ -435,6 +456,46 @@ export default function Contents({ owner, accounts, channels }: Props) {
                 </option>
               ))}
           </select>
+        )}
+        {!remote && !archive && !moving && (
+          <details className="text-sm">
+            <summary className="cursor-pointer">
+              {t("meshDrive.stores")}
+            </summary>
+            <form
+              className="flex gap-2 my-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run("addStore");
+              }}
+            >
+              <Input
+                required
+                maxLength={200}
+                aria-label={t("meshDrive.pin")}
+                placeholder={t("meshDrive.pin")}
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+              />
+              <Button type="submit" size="sm">
+                {t("meshDrive.addStore")}
+              </Button>
+            </form>
+            {stores.map(([id, address]) => (
+              <div className="flex items-center gap-2" key={id}>
+                <span className="break-all">
+                  {address.split("@")[1]} · {id}
+                </span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void run("removeStore", undefined, id)}
+                >
+                  {t("meshDrive.removeStore")}
+                </Button>
+              </div>
+            ))}
+          </details>
         )}
         {archive && (
           <p className="text-sm text-muted-foreground">
@@ -666,7 +727,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
                     >
                       {t("meshDrive.versions")}
                     </Button>
-                    {peers.some((p) => p.post_office) &&
+                    {(stores.length > 0 || peers.some((p) => p.post_office)) &&
                       (["retain", "repair", "release"] as const).map((op) => (
                         <Button
                           key={op}
@@ -776,8 +837,16 @@ export default function Contents({ owner, accounts, channels }: Props) {
                 onChange={(e) => setValue(e.target.value)}
               >
                 <option value="">{t("meshDrive.office")}</option>
+                {stores.map(([id, pin]) => (
+                  <option key={id} value={id}>
+                    {pin.split("@")[1]} · {id.slice(-6)}
+                  </option>
+                ))}
                 {peers
-                  .filter((p) => p.post_office)
+                  .filter(
+                    (p) =>
+                      p.post_office && !stores.some(([id]) => id === p.user_id),
+                  )
                   .map((p) => (
                     <option key={p.user_id} value={p.user_id}>
                       {p.name} · {p.user_id.slice(-6)}

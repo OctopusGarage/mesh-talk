@@ -173,3 +173,20 @@ The operator is responsible for any inaccessible or abandoned storage.
 Vault operations are serialized. Transfers have an absolute five-minute
 deadline. Timed-out uploads can require retry or explicit removal if the
 confirmation was lost. Reserve enough space for a second copy on retry.
+
+## Standalone storage
+
+Run `mesh-talk-node --drive-only /srv/config.json --name storage --port 47481 --keystore /srv/profile/device.keystore --password-file /srv/password` with
+a dedicated profile, a private password file and the library configuration above.
+Give each service exclusive use of its vault directory. The service opens a
+TCP listener without discovery, federation, a mailbox or a chat account.
+It admits up to eight handshakes/sessions, with ten seconds for authentication
+and the first request, two simultaneous library operations and one vault writer.
+The public key and bound port appear on standard output.
+
+Verify the full 128-hex-character public key with the operator. In **Storage
+nodes** enter that key followed by `@192.0.2.1:47481` using the actual endpoint.
+The local encrypted database holds up to sixteen pins per account. Updating
+the address preserves the device identity. Release its copies before removal.
+Only explicit Drive operations dial the endpoint. Existing privacy and relay
+policy must allow it. Disabling post offices also disables standalone access.

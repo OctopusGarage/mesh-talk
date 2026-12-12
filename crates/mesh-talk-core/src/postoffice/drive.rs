@@ -54,12 +54,12 @@ impl Publication {
         hex::decode(&self.sha256).ok()?.try_into().ok()
     }
 }
-pub(crate) struct Service {
+pub struct Service {
     library: Library,
     slots: tokio::sync::Semaphore,
 }
 impl Service {
-    pub(crate) fn load(path: &Path) -> io::Result<Self> {
+    pub fn load(path: &Path) -> io::Result<Self> {
         let mut data = Vec::new();
         std::fs::File::open(path)?
             .take(262145)
@@ -93,12 +93,15 @@ impl Service {
             slots: tokio::sync::Semaphore::new(2),
         })
     }
-    pub(crate) async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+    pub async fn serve<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         ch: &mut SecureChannel<IO>,
         first: &[u8],
     ) {
-        if first.len() > 256 || !self.library.readers.contains(&ch.peer_identity().user_id()) {
+        if !first.starts_with(PREFIX)
+            || first.len() > 256
+            || !self.library.readers.contains(&ch.peer_identity().user_id())
+        {
             return;
         }
         let Ok(_permit) = self.slots.try_acquire() else {

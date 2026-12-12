@@ -85,6 +85,9 @@ struct Args {
     /// the post-office role (no DM REPL — it only relays).
     #[arg(long)]
     post_office: bool,
+    /// Serve only the configured Drive library and vault, without discovery or a mailbox.
+    #[arg(long, conflicts_with = "post_office")]
+    drive_only: Option<std::path::PathBuf>,
     /// Explicit read-only Drive publications and permitted device IDs.
     #[arg(long, requires = "post_office")]
     drive_config: Option<std::path::PathBuf>,
@@ -386,6 +389,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         std::path::Path::new(&args.keystore),
         password,
     )?;
+    if let Some(path) = args.drive_only {
+        let service = mesh_talk_core::postoffice::DriveService::load(&path)?;
+        let listener = mesh_talk_core::node::bind_dual_stack_listener(args.port).await?;
+        let signals = relay_runtime::ShutdownSignals::install()?;
+        let public = identity.public();
+        println!(
+            "drive_public_key={}{} port={}",
+            hex::encode(public.ed25519_pub),
+            hex::encode(public.x25519_pub),
+            listener.local_addr()?.port()
+        );
+        return Ok(relay_runtime::drive_only(listener, identity, service, signals).await?);
+    }
     let user_id = identity.public().user_id();
 
     // Persistent cross-device account key (sibling of the device keystore).

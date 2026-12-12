@@ -253,25 +253,44 @@ impl Node {
         device: &str,
         req: Request,
     ) -> Result<Channel, NodeError> {
-        let peer = self
-            .routing_peer(device)
-            .filter(|p| {
-                if p.post_office {
-                    source == "office" && self.relay_allowed(&p.public)
-                } else {
-                    p.account_id.as_deref() == Some(source)
-                }
-            })
-            .ok_or_else(unavailable)?;
-        let mut ch = self
-            .privacy_dial(peer.addr, &peer.public)
-            .await
-            .map_err(|_| unavailable())?;
-        if (!peer.post_office && account(self, &ch).as_deref() != Some(source))
-            || (peer.post_office && !self.relay_allowed(ch.peer_identity()))
+        let mut ch = if source == "office"
+            && let Some((key, addr)) = self.pinned_store(device)?
         {
-            return Err(unavailable());
-        }
+            if !self.relay_allowed(&key) {
+                return Err(unavailable());
+            }
+            let ch = self
+                .privacy_dial(addr, &key)
+                .await
+                .map_err(|_| unavailable())?;
+            if !self.relay_allowed(ch.peer_identity())
+                || self.pinned_store(device)? != Some((key, addr))
+            {
+                return Err(unavailable());
+            }
+            ch
+        } else {
+            let peer = self
+                .routing_peer(device)
+                .filter(|p| {
+                    if p.post_office {
+                        source == "office" && self.relay_allowed(&p.public)
+                    } else {
+                        p.account_id.as_deref() == Some(source)
+                    }
+                })
+                .ok_or_else(unavailable)?;
+            let ch = self
+                .privacy_dial(peer.addr, &peer.public)
+                .await
+                .map_err(|_| unavailable())?;
+            if (!peer.post_office && account(self, &ch).as_deref() != Some(source))
+                || (peer.post_office && !self.relay_allowed(ch.peer_identity()))
+            {
+                return Err(unavailable());
+            }
+            ch
+        };
         let mut bytes = PREFIX.to_vec();
         bytes.extend(serde_json::to_vec(&req).map_err(|_| unavailable())?);
         ch.send(&bytes).await.map_err(|_| unavailable())?;

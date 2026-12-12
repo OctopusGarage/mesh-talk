@@ -1,5 +1,9 @@
 {
   "meshDrive": {
+    "stores": "Nós de armazenamento",
+    "pin": "Chave pública verificada@IP:porta",
+    "addStore": "Adicionar ou atualizar",
+    "removeStore": "Remover",
     "linked": "Meus dispositivos vinculados",
     "sync": "Sincronizar esta página",
     "syncHint": "Compartilhe com Meus dispositivos vinculados na origem. As cópias ficam na raiz do espaço pessoal.",

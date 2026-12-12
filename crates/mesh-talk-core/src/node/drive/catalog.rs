@@ -106,6 +106,7 @@ pub(super) fn list(
         entries,
         more,
         bytes,
+        stores: stores::list(c, owner)?.stores,
         ..Default::default()
     })
 }
@@ -153,6 +154,8 @@ pub(super) fn apply(
     use DriveAction::*;
     let now = super::super::node::now_millis() as i64;
     match action {
+        AddStore { pin } => stores::register(c, owner, pin)?,
+        RemoveStore { device } => stores::remove(c, owner, device)?,
         DeleteVersion { id, revision, old } => versions::discard(c, owner, id, *revision, old)?,
         Grant {
             id,

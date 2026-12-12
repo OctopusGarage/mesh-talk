@@ -22,6 +22,10 @@
         "guide": "docs/mesh-drive.md",
         "invariants": [
           {
+            "name": "A storage-only node accepts only enrolled Drive requests. Explicit key pins do not add a mailbox route.",
+            "reference": "docs/mesh-drive.md#standalone-storage"
+          },
+          {
             "name": "A matching account announcement without mutual certification gives no drive sync. Retry preserves each committed independent import.",
             "reference": "docs/mesh-drive.md#selective-device-sync"
           },

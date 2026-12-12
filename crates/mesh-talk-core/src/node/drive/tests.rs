@@ -2,7 +2,7 @@ use super::{DriveAction::*, *};
 use crate::{discovery::Roster, identity::device::DeviceIdentity};
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc::unbounded_channel;
-fn open(root: &Path) -> Arc<Node> {
+pub(super) fn open(root: &Path) -> Arc<Node> {
     Node::open(
         DeviceIdentity::from_secret_bytes([13; 32], [42; 32]),
         Arc::new(Mutex::new(Roster::default())),
@@ -15,10 +15,10 @@ fn open(root: &Path) -> Arc<Node> {
     )
     .unwrap()
 }
-fn run(node: &Node, action: DriveAction) -> Result<DrivePage, NodeError> {
+pub(super) fn run(node: &Node, action: DriveAction) -> Result<DrivePage, NodeError> {
     node.drive(action, |commit| commit())
 }
-fn list(node: &Node, trash: bool) -> Vec<DriveEntry> {
+pub(super) fn list(node: &Node, trash: bool) -> Vec<DriveEntry> {
     run(
         node,
         List {
