@@ -560,7 +560,11 @@ impl Node {
     }
     pub(in crate::node) fn prune_favorite_files(&self) -> Result<bool, NodeError> {
         let mut store = self.favorites.lock().expect("favorites mutex");
-        if !self.favorite_media.online() {
+        if !self
+            .favorite_media
+            .ready_for_prune()
+            .map_err(|e| NodeError::File(e.to_string()))?
+        {
             store.media_prune = None;
             return Ok(false);
         }

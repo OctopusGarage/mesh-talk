@@ -186,6 +186,25 @@ impl MediaStore {
         }
     }
 
+    /// A missing selected volume defers cleanup. A broken profile directory
+    /// is a storage error that the maintenance caller must see and retry.
+    pub(in crate::node) fn ready_for_prune(&self) -> io::Result<bool> {
+        match self.require_media_root() {
+            Ok(()) => Ok(true),
+            Err(_)
+                if self
+                    .location
+                    .read()
+                    .expect("media location")
+                    .external
+                    .is_some() =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(in crate::node) fn online(&self) -> bool {
         self.require_media_root().is_ok()
     }

@@ -100,7 +100,13 @@ Whole-exchange deadlines reuse the existing history/file budgets; per-chunk
 timeouts do not replace them. Unchanged journals use a digest response, and file
 transfers run separately through the existing bounded fair attachment workers.
 
-A successful verified pull records the source device for this session only. This count is a lower bound on observed sources and cannot establish current availability or backup coverage.
+A sender can announce a locally authenticated checksum immediately. Files
+without that binding require a complete authenticated read before the first
+frame. Only the first frame gets an additional startup allowance of one second
+per 512 KiB (up to 120 seconds) plus one second per full 16 MiB. Both peers
+verify the streamed bytes before completion. A successful verified pull records
+the source device for this session only. This count is a lower bound on observed
+sources and cannot establish current availability or backup coverage.
 
 Both devices must allow **Message history** to exchange collection content,
 including title, description, message notes and removal records. Both must also

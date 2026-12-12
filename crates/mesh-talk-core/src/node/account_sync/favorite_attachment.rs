@@ -186,8 +186,25 @@ impl Node {
         // at the next media chunk. The blocking worker owns its runtime permit.
         let mut active = selection.clone();
         let produce = self.account_blocking(move |node| {
-            let mut checksum = None;
+            // Retained copies already have an authenticated digest. Legacy
+            // objects need one extra read before we can announce their hash.
+            let mut checksum = node
+                .favorite_media
+                .expected_digest(file)
+                .map_err(file_error)?;
             for sending in [false, true] {
+                if !sending && checksum.is_some() {
+                    continue;
+                }
+                if sending {
+                    tx.blocking_send(AccountHistoryFrame::AttachmentStart {
+                        file_conv: *file.as_bytes(),
+                        name: "favorite.bin".into(),
+                        size,
+                        sha256: checksum.ok_or_else(unavailable)?,
+                    })
+                    .map_err(|_| unavailable())?;
+                }
                 let mut hash = Sha256::new();
                 let mut remaining = size;
                 let mut sink = ChunkWriter(|bytes: &[u8]| {
@@ -224,13 +241,6 @@ impl Node {
                     }
                 } else {
                     checksum = Some(digest);
-                    tx.blocking_send(AccountHistoryFrame::AttachmentStart {
-                        file_conv: *file.as_bytes(),
-                        name: "favorite.bin".into(),
-                        size,
-                        sha256: digest,
-                    })
-                    .map_err(|_| unavailable())?;
                 }
             }
             Ok(())
@@ -332,7 +342,11 @@ impl Node {
         .await?;
         // A large source needs a local authenticated checksum pass before
         // sending the first frame. The worker still owns the whole deadline.
-        let initial = READ_TIMEOUT + Duration::from_secs(expected.size / (16 * 1024 * 1024));
+        // Allow slow initial reads without extending per-frame stalls or
+        // adding an unbounded startup allowance on very large files.
+        let warmup = expected.size.div_ceil(512 * 1024).min(120);
+        let initial =
+            READ_TIMEOUT + Duration::from_secs(warmup + expected.size / (16 * 1024 * 1024));
         let AccountHistoryFrame::AttachmentStart {
             file_conv,
             size,
