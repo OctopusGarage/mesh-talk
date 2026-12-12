@@ -46,17 +46,27 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+      pull-requests: read
     steps:
       - name: Request one job and its dependents
         env:
           GH_TOKEN: ${{ github.token }}
           JOB_ID: ${{ needs.inspect.outputs.job }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           [[ "$JOB_ID" =~ ^[1-9][0-9]*$ && "$RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          current=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '[.status, .run_attempt] | @tsv')
-          if [[ "$current" != $'completed\t1' ]]; then
-            echo "Source run already advanced. No request sent." >> "$GITHUB_STEP_SUMMARY"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '
+            select(.status == "completed" and .run_attempt == 1 and (.pull_requests | length) == 1)
+            | .pull_requests[0].number')
+          if [[ ! "$pr" =~ ^[1-9][0-9]*$ ]]; then
+            echo "Source run advanced or PR association is ambiguous. No request sent." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq 'select(.state == "open") | .head.sha')
+          if [[ "$head" != "$SOURCE_SHA" ]]; then
+            echo "PR closed or source superseded. No request sent." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB_ID/rerun"

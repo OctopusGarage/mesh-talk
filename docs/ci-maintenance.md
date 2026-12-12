@@ -29,6 +29,10 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
+Before automatic PR recovery requests a retry, the write job must recheck
+the completed first attempt and its unique PR association. Read the open PR
+again and match its current head to the failed source. A delayed recovery must
+never restart work for a superseded commit.
 For Linux workspace consumers and macOS remaining-test shards, rerun failed jobs
 on the same source. Consumers download the successful producer's binary archive
 and metadata by immutable artifact ID. The collector checks each receipt against
