@@ -122,7 +122,8 @@ pub(super) fn restore(db: &Connection, id: &str, bytes: Vec<u8>) -> Result<Vec<u
     let mut query=db.prepare("SELECT p.offset,b.body FROM sticker_zip_parts p JOIN sticker_zip_bodies b ON p.hash=b.hash WHERE p.pack=?1 ORDER BY p.offset LIMIT 257").map_err(storage_error)?;
     let mut rows = query.query([id]).map_err(storage_error)?;
     while let Some(row) = rows.next().map_err(storage_error)? {
-        let offset = row.get::<_, usize>(0).map_err(storage_error)?;
+        let offset =
+            usize::try_from(row.get::<_, i64>(0).map_err(storage_error)?).map_err(|_| bad())?;
         let body = row
             .get_ref(1)
             .map_err(storage_error)?

@@ -326,6 +326,19 @@ mod tests {
             read("b").unwrap()["record"]["archive"],
             STANDARD.encode(&second)
         );
+        let db = Connection::open(&path).unwrap();
+        db.execute(
+            "UPDATE sticker_zip_parts SET offset=-offset WHERE pack='b'",
+            [],
+        )
+        .unwrap();
+        assert!(read("b").is_err());
+        db.execute(
+            "UPDATE sticker_zip_parts SET offset=-offset WHERE pack='b'",
+            [],
+        )
+        .unwrap();
+        drop(db);
         Connection::open(&path)
             .unwrap()
             .execute("UPDATE sticker_zip_bodies SET body=x'01'", [])
