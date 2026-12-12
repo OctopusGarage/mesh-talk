@@ -110,6 +110,40 @@ it("requires sustained measurements and a genuine latency improvement without mo
   expect(improvedGroupPath([sample, null], [healthyOld, faster])).toBe(false);
 });
 
+it("treats unreported RTP counters and latency as zero", async () => {
+  const data = stats(100, 12, 0.3);
+  data.set("audio", { type: "inbound-rtp", kind: "audio", id: "audio" });
+  data.set("pair", { remoteCandidateId: "r", localCandidateId: "l" });
+  const pc = { getStats: async () => data } as unknown as RTCPeerConnection;
+  expect(await measureGroupPath(pc)).toEqual({
+    stream: "audio",
+    received: 0,
+    lost: 0,
+    route: "turn",
+    rtt: 0,
+  });
+});
+
+it("ignores idle intervals and trials a persistently slow route with no packet loss", async () => {
+  vi.useFakeTimers();
+  const getStats = vi.fn(async () => stats(0, 0, 0.45));
+  const trial = vi.fn();
+  const stop = monitorGroupVoiceQuality(
+    { getStats } as unknown as RTCPeerConnection,
+    trial,
+  );
+  try {
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(trial).not.toHaveBeenCalled();
+    let received = 0;
+    getStats.mockImplementation(async () => stats((received += 20), 0, 0.45));
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(trial).toHaveBeenCalledExactlyOnceWith("turn");
+  } finally {
+    stop();
+  }
+});
+
 it("resets the loss sequence after an unavailable stats read and ignores late samples after stop", async () => {
   vi.useFakeTimers();
   let step = 0;

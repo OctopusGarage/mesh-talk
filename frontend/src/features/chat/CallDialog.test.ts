@@ -189,6 +189,50 @@ it("rechecks the latest routes when clicked", async () => {
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();
 });
 
+it("disables both call actions when the contact has no discovered device", async () => {
+  const startCall = vi.fn();
+  useCalls.setState({ phase: "idle", startCall });
+  await act(async () =>
+    root.render(createElement(CallButtons, { accountId: "bob", name: "Bob" })),
+  );
+  for (const kind of ["voice", "video"]) {
+    const button = host.querySelector<HTMLButtonElement>(
+      `[data-testid="conversation-call-${kind}"]`,
+    )!;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toBe("call.offlineHint");
+    button.click();
+  }
+  expect(startCall).not.toHaveBeenCalled();
+});
+
+it("shows remote ringing for an outgoing call with only a device identity", async () => {
+  useCalls.setState({
+    phase: "outgoing",
+    peerId: "bob-laptop",
+    peerAccountId: null,
+    remoteRinging: true,
+  });
+  await act(async () => root.render(createElement(CallDialog)));
+  expect(host.textContent).toContain("call.ringing");
+});
+
+it.each([
+  ["answeredElsewhere", "call.answeredElsewhere"],
+  ["decline", "call.declined"],
+  ["busy", "call.busy"],
+] as const)(
+  "explains the %s outcome without presenting it as a connection failure",
+  async (endedReason, label) => {
+    useCalls.setState({ phase: "idle", endedReason });
+    await act(async () => root.render(createElement(CallDialog)));
+    expect(host.textContent).toContain(label);
+    expect(
+      document.querySelector('[data-testid="call-check-connection"]'),
+    ).toBeNull();
+  },
+);
+
 it("keeps a failed call explanation until it is dismissed", async () => {
   vi.useFakeTimers();
   useCalls.setState({ phase: "idle", endedReason: "failed" });

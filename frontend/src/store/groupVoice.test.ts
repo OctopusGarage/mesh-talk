@@ -60,6 +60,27 @@ describe("group voice signaling", () => {
     ).toMatchObject({ kind: "ready", revision: 1 });
   });
 
+  it("rejects unscoped relay requests and malformed route revisions", () => {
+    const invalid = [
+      { kind: "route", phase: "select", connection: "leg", revision: 0 },
+      { kind: "introduce", devices: "peer" },
+      { kind: "assist", target: "", connection: "leg" },
+      {
+        kind: "mapped",
+        target: "",
+        connection: "leg",
+        address: "192.0.2.1",
+        port: 9000,
+      },
+      { kind: "repair", connection: "leg", revision: 0 },
+    ];
+    for (const data of invalid) {
+      expect(
+        parseGroupVoice(JSON.stringify({ ...packet, ...data })),
+      ).toBeNull();
+    }
+  });
+
   it("does not contact the backend or acquire capture while disabled", async () => {
     const capture = vi.fn();
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: capture } });
