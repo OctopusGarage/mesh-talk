@@ -132,6 +132,10 @@ owns selection, provenance and acceptance.
 
 Use the composer’s existing tools control for protected messages and expiry.
 Show active choices beside the draft so they can be reviewed before sending.
+Keep the microphone beside Send and group picture selection and capture under
+Camera. The paperclip selects a file or folder. Explain both [transfer modes](attachment-transfer.md#payload-modes)
+before opening the native picker, which can submit immediately. A less private
+choice must never become the default for the next attachment.
 Expose confirmed member copy counts in the group message’s status details.
 The [channel guide](help/topics/channels.md#understand-message-copy-status)
 describes member and post-office custody.

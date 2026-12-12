@@ -2389,7 +2389,11 @@ applies to sequential popovers: content removal alone precedes deferred focus
 restoration, which can dismiss an already opened successor. The Composer keyboard
 regression in `ComposerAdmission.test.ts` waits for each closing popover's trigger
 to regain focus before activating the next control, retaining image, camera and
-screenshot action assertions without enlarging timeouts.
+screenshot action assertions without enlarging timeouts. When restoring a toolbar,
+assert the location and availability of each action in addition to its callback.
+Keep a less private transfer choice local to the open picker and capture it before
+native selection. Test cancellation, reopening and retry independently in
+`ComposerAdmission.test.ts` and `conversationIntake.test.ts`.
 
 External publication metadata must follow the owning contract even when an API
 accepts a mutation. Derive Stable titles from the validated version tag and check

@@ -3,6 +3,7 @@ import {
   enterChat,
   openBobDm,
   revealComposerAttachments,
+  revealComposerCamera,
 } from "./helpers/session";
 
 // Successful portable scenarios retain evidence in the full Chromium run.
@@ -72,7 +73,8 @@ for (const attachment of [
         return result;
       };
     }, attachment.path);
-    await revealComposerAttachments(page);
+    if (attachment.kind === "image") await revealComposerCamera(page);
+    else await revealComposerAttachments(page);
     await page.getByTestId(attachment.button).click();
     const bubble = page.getByTestId("message-bubble").last();
     await expect(

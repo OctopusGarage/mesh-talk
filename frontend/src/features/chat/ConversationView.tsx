@@ -1226,7 +1226,7 @@ export function ConversationView() {
           }}
           onCancelReply={() => setReply(null)}
           onAttach={attachments.attachFile}
-          onAttachPlain={!isPersonal ? attachments.attachPlainFile : undefined}
+          allowPlainTransfer={!isPersonal}
           onAttachDirectory={attachments.attachDirectory}
           onImage={attachments.pickMedia}
           onCamera={attachments.openCamera}

@@ -3,6 +3,7 @@ import {
   enterChat,
   revealComposerTools,
   revealComposerAttachments,
+  revealComposerCamera,
 } from "./helpers/session";
 
 test("protected text stays concealed in bubbles and sidebar, reveals temporarily and hides on blur", async ({
@@ -95,6 +96,11 @@ test("protected composer and concealed bubble fit a narrow conversation", async 
   await revealComposerAttachments(page);
   await expect(page.getByTestId("composer-attach")).toBeDisabled();
   await expect(page.getByTestId("composer-attach-directory")).toBeDisabled();
+  await expect(page.getByTestId("composer-mode-plain")).toHaveCount(0);
+  await expect(page.getByTestId("composer-voice")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("composer-attachments")).toBeFocused();
+  await revealComposerCamera(page);
   await expect(page.getByTestId("composer-image")).toBeEnabled();
   await expect(page.getByTestId("composer-camera")).toBeEnabled();
   await page.keyboard.press("Escape");

@@ -3140,6 +3140,9 @@
     {
       "id": "core-group-file-relay",
       "paths": [
+        "crates/mesh-talk-core/src/file/directory.rs",
+        "crates/mesh-talk-core/src/node/account_group/operations/file_preparation.rs",
+        "crates/mesh-talk-core/src/node/account_sync/selection_tests.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery.rs",
         "crates/mesh-talk-core/src/node/group_file_authorization_tests.rs",
         "crates/mesh-talk-core/src/node/group_file_delivery_tests.rs",
@@ -3192,6 +3195,8 @@
             "node::raw_receive_store::tests::",
             "node::files::export_publication_tests::",
             "corrupt_plain_export_requeues_download_without_overwriting_destination",
+            "account_plain_",
+            "file::directory::tests::",
             "checkpoint_window_tracks_measured_rate_with_legacy_bounds",
             "large_plain_custody_grants_expire_after_three_days",
             "private_file_restart_reconnects_after_a_partial_chunk_round_timeout",

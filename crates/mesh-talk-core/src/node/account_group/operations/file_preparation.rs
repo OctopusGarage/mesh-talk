@@ -1195,6 +1195,50 @@ mod tests {
         )
     }
     #[tokio::test]
+    async fn account_plain_group_folder_commits_the_archive_identity() {
+        let (dir, node, account, group, _, _, _) = fixture();
+        let path = dir.path().join("reports");
+        std::fs::create_dir_all(path.join("empty")).unwrap();
+        std::fs::write(path.join("note.txt"), b"public").unwrap();
+        let id = node
+            .new_account_group_operation_id(&account.account_id())
+            .unwrap();
+        node.submit_account_group_file_with_mode_if(
+            &account.account_id(),
+            id,
+            group,
+            &path,
+            FileKind::File,
+            None,
+            (None, crate::file::TransferMode::PlainTcp),
+            |_| {},
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+        node.maintain_account_group_operation_effects();
+        let status = node
+            .account_group_operation_status(&account.account_id(), id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(status.phase, AccountGroupOperationPhase::Committed);
+        let row = node
+            .received_files
+            .lock()
+            .unwrap()
+            .entry(status.primary_event.unwrap())
+            .unwrap()
+            .unwrap();
+        let manifest = crate::node::files::validated_manifest(&row.plaintext).unwrap();
+        assert_eq!(
+            manifest.transfer_mode(),
+            crate::file::TransferMode::PlainTcp
+        );
+        assert_eq!(manifest.name(), "reports.tar");
+        assert_eq!(manifest.mime(), crate::file::directory::MIME);
+    }
+
+    #[tokio::test]
     #[ignore = "prepares and commits more than 4 GiB on disk"]
     async fn large_regular_file_group_submission_commits_exact_size() {
         let (dir, node, account, group, _, _, _) = fixture();
