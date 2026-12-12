@@ -542,21 +542,22 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
     host.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!;
   const activate = async (id: string, detail = 0) => {
     await act(async () => {
-      const trigger = button(id);
-      trigger.focus();
-      trigger.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+      button(id).dispatchEvent(
+        new MouseEvent("click", { bubbles: true, detail }),
+      );
     });
   };
-  // Radix restores focus asynchronously when a portalled menu closes. Let
-  // that transfer complete before opening a different tool.
-  const waitForRestoredFocus = (id: string) =>
-    vi.waitFor(() => expect(document.activeElement).toBe(button(id)));
   const key = async (id: string, value: string) => {
     await act(async () => {
       button(id).dispatchEvent(
         new KeyboardEvent("keydown", { bubbles: true, key: value }),
       );
     });
+  };
+  const restoredFocus = async (id: string) => {
+    // Radix restores focus asynchronously after removing a popover. Opening the
+    // next one first lets that stale restoration dismiss the new popover.
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(id)));
   };
   await act(async () =>
     host
@@ -580,7 +581,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(captureScreenshot).toHaveBeenCalledExactlyOnceWith(false);
-  await waitForRestoredFocus("composer-screenshot");
+  await restoredFocus("composer-screenshot");
   await activate("composer-screenshot");
   await act(async () =>
     document
@@ -588,7 +589,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(captureScreenshot).toHaveBeenNthCalledWith(2, true);
-  await waitForRestoredFocus("composer-screenshot");
+  await restoredFocus("composer-screenshot");
   await activate("composer-attachments");
   await vi.waitFor(() =>
     expect(
@@ -606,10 +607,10 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(chooseImage).toHaveBeenCalledOnce();
-  await waitForRestoredFocus("composer-attachments");
   await vi.waitFor(() =>
     expect(document.querySelector('[data-testid="composer-image"]')).toBeNull(),
   );
+  await restoredFocus("composer-attachments");
   await activate("composer-attachments");
   await vi.waitFor(() =>
     expect(
@@ -622,7 +623,7 @@ it("moves keyboard focus through tools, both expression tabs and screenshot choi
       .click(),
   );
   expect(openCamera).toHaveBeenCalledOnce();
-  await waitForRestoredFocus("composer-attachments");
+  await restoredFocus("composer-attachments");
   await activate("composer-emoji");
   await key("composer-emoji-tab", "Shift");
   await key("composer-emoji-tab", "ArrowLeft");

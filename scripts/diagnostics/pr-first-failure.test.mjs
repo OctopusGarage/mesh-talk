@@ -79,7 +79,7 @@ test("accepts only matching PR source constraints", () => {
 
 test("workflow is PR-scoped and writes only via recovery job", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/pr-first-failure.yml", import.meta.url), "utf8");
-  assert.match(workflow, /workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]/);
+  assert.match(workflow, /workflow_run:\n    workflows: \[CI\]\n    types: \[completed\]\n    branches-ignore: \[main\]/);
   assert.match(workflow, /github\.event\.workflow_run\.event == 'pull_request'/);
   assert.match(workflow, /github\.event\.workflow_run\.run_attempt == 1/);
   assert.match(workflow, /if: github\.run_attempt == 1 && needs\.inspect\.outputs\.job != ''/);

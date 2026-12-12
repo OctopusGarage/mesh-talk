@@ -577,6 +577,10 @@ async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_i
     );
     serving.abort();
     let _ = serving.await;
+    b.runtime_work.close();
+    tokio::time::timeout(std::time::Duration::from_secs(5), b.runtime_work.drain())
+        .await
+        .expect("recipient sticker fixture must drain admitted work before reopen");
     drop(b);
     let reopened = open(
         bd.path(),
@@ -595,6 +599,17 @@ async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_i
     assert_eq!(media.name, name);
     let metadata = crate::file::sticker::from_name(&media.name).unwrap();
     assert_eq!(metadata.label.as_deref(), Some("静下心"));
+    a.runtime_work.close();
+    reopened.runtime_work.close();
+    tokio::time::timeout(std::time::Duration::from_secs(5), a.runtime_work.drain())
+        .await
+        .expect("sender sticker fixture must drain admitted work");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        reopened.runtime_work.drain(),
+    )
+    .await
+    .expect("reopened recipient sticker fixture must drain admitted work");
 }
 
 #[tokio::test]
