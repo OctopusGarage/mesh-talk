@@ -102,7 +102,7 @@ test("verified archive runs the exact full-history scan and cleans private stagi
   const download = events.find(event => event.kind === "download");
   assert.deepEqual(download.args.slice(0, 7), ["release", "download", "v8.30.1", "--repo", "gitleaks/gitleaks", "--pattern", "gitleaks_8.30.1_linux_x64.tar.gz"]);
   assert.deepEqual(events.map(event => event.kind), ["download", "extract", "version", "control", "scan"]);
-  assert.deepEqual(events.at(-1), { kind: "scan", args: ["git", ".", "--config", ".gitleaks.toml", "--redact", "-v"], cwd: directory });
+  assert.deepEqual(events.at(-1), { kind: "scan", args: ["git", ".", "--config", ".gitleaks.toml", "--redact", "-v", "--log-opts=--full-history HEAD"], cwd: directory });
 });
 
 for (const options of [{ wrongDigest: true }, { mode: "partial" }]) test(`integrity rejection cannot extract or execute: ${JSON.stringify(options)}`, posixFixture, async t => {
