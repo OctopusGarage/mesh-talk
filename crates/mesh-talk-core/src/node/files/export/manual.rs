@@ -486,10 +486,10 @@ impl Node {
             (
                 m.name().to_owned(),
                 m.mime().to_owned(),
-                m.size(),
+                m.original_size(),
                 !matches!(m.unprotected(), AnyManifest::V1(_))
                     && self.chunk_ids(file)?.total == u64::from(m.chunk_count()),
-                Some(m.checksum()),
+                Some(m.original_checksum()),
             )
         };
         let folder = to_directory && mime == crate::file::directory::MIME;

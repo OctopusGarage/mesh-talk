@@ -53,6 +53,17 @@ applies to one send and its retries. The signed manifest fixes the transfer mode
 | Post-office storage | Recipient-encrypted mailbox records. The relay uses opaque mailbox identifiers. | The relay serves plaintext payload files under signed custody grants. The body is readable by the relay and on the payload route. Grants are stored in the relay's encrypted profile. |
 | Resume proof | Committed signed records and their indexed extents. Sequential recovery can use a durable contiguous prefix. | Synced file ranges and original-author digest pages recorded in the durable bitmap. |
 
+New ordinary file offers using PlainTcp carry an endpoint-private MFM8 card.
+The source snapshot holds shuffled extents, random padding and selected
+AES-GCM-protected prefixes. The first nonempty logical extent always has a
+protected prefix. Other bytes can remain readable or identifiable. The
+post office receives the embedded MFM7 signed-range description and retains
+the transfer snapshot. The private card binds that description to the
+restore layout, key, original name, length and SHA-256. Recipients verify the
+original before publishing an export. Resumption and replica service use
+snapshot offsets. Earlier MFM7 bodies and media keep their existing layout.
+An older recipient needs MFM8 support to open a new mixed file card.
+
 Legacy `Raw` leaves out the separate AES-GCM payload layer and still carries
 payload inside Noise. Legacy MFM6 PlainTcp uses per-chunk digests delivered by the
 authenticated original author. MFM7 binds digest pages to the author's signature,

@@ -702,6 +702,12 @@ durable group assignments. Encrypted recovery retains signed-parent order and
 spreads replica probes while preserving a lane for an eligible author. See
 [attachment receipt evidence](attachment-transfer.md#push-pull-and-destination-selection).
 
+Ordinary PlainTcp files use an MFM8 endpoint card and an immutable mixed
+snapshot. The post office receives the embedded MFM7 projection. Exact snapshot
+bytes own native range proofs, retention cost and retry progress. Restored bytes
+own export length and checksum. Previous file cards retain their original
+interpretation. See [attachment transfer](attachment-transfer.md#payload-modes).
+
 PlainTcp uses the existing authenticated TCP connection. A matching, approved
 manifest determines each exact range length. Linux and macOS send ranges
 from a profile-owned source snapshot using `sendfile`. Windows uses overlapped

@@ -309,7 +309,9 @@ pub(in crate::node) fn custody_grant(
         recipient,
         relay,
         *file.as_bytes(),
-        manifest.to_vec(),
+        crate::file::snapshot_layout::custody_manifest(manifest)
+            .ok_or(SessionError::UnexpectedMessage)?
+            .into_owned(),
         expires,
     )
     .ok_or(SessionError::UnexpectedMessage)
@@ -1090,7 +1092,7 @@ async fn receive_preluded_classified(
         .div_ceil(u64::from(chunk_size.max(1)))
         .max(1);
     if file_conv != expected_conv
-        || manifest.size() > crate::file::MAX_TRANSFER_BYTES
+        || !manifest.within_transfer_limit()
         || total != manifest.chunk_count()
         || u64::from(total) != expected_count
         || manifest.chunk_size() != Some(chunk_size)

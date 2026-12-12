@@ -203,8 +203,8 @@ impl Node {
                     staging: staging.path().to_owned(),
                     marker,
                     folder,
-                    size: manifest.size(),
-                    checksum: manifest.checksum(),
+                    size: manifest.original_size(),
+                    checksum: manifest.original_checksum(),
                     object: None,
                     phase: Phase::Planned,
                     ordered_receipt: true,
@@ -216,7 +216,9 @@ impl Node {
                 intent
             }
         };
-        if intent.size != manifest.size() || intent.checksum != manifest.checksum() {
+        if intent.size != manifest.original_size()
+            || intent.checksum != manifest.original_checksum()
+        {
             return Err(NodeError::RequestConflict);
         }
         let payload = intent.staging.join("content");

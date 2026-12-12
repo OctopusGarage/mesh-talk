@@ -12,6 +12,7 @@
         "crates/mesh-talk-core/src/node/raw_source_store.rs",
         "crates/mesh-talk-core/src/node/recall/indexed.rs",
         "crates/mesh-talk-core/src/file/verified_ranges.rs",
+        "crates/mesh-talk-core/src/file/snapshot_layout.rs",
         "crates/mesh-talk-core/src/postoffice/plain_custody.rs",
         "crates/mesh-talk-core/src/storage/space.rs",
         "crates/mesh-talk-protocol/src/plain_custody.rs",
@@ -23,6 +24,7 @@
           "filters": [
             "node::session::raw_file::",
             "file::verified_ranges::",
+            "file::snapshot_layout::",
             "postoffice::plain_custody::",
             "plain_channel_file_uses_signed_history_and_a_consented_native_pull",
             "plain_group_attachment_is_held_for_an_offline_member_without_private_dm_access",
