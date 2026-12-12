@@ -2913,3 +2913,164 @@ async fn retained_receipt_waits_for_original_then_authenticates_again() {
         Some(DeliveryStatus::Delivered)
     );
 }
+
+#[test]
+fn legacy_file_cards_reopen_without_rewriting_the_outbox() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("delivery-outbox.log");
+    let peer = DeviceIdentity::generate();
+    let dest = FileDestination {
+        binding: DeliveryReference {
+            device: peer.public(),
+            account: None,
+            event_id: EventId::new([3; 32]),
+            receipt_eligible: true,
+        },
+        active: true,
+    };
+    // Frozen pre-transfer-mode bincode layout, including the outbox enum tag.
+    let legacy = (
+        7u32,
+        EventId::new([1; 32]),
+        ConversationId::new([2; 32]),
+        1u64,
+        ConversationId::new([4; 32]),
+        Some(EventId::new([5; 32])),
+        1u32,
+        vec![dest.clone()],
+        None::<FileCompletionBinding>,
+    );
+    let mut log = EncryptedRecordLog::open(&path, "pw", OUTBOX_MAGIC)
+        .unwrap()
+        .0;
+    log.append_durable(&legacy).unwrap();
+    drop(log);
+    let before = std::fs::read(&path).unwrap();
+    let store =
+        DeliveryStore::open_with_limits(dir.path(), "pw", DeliveryLimits::default()).unwrap();
+    let file = &store.files[&legacy.1];
+    assert!(file.transfer_mode.is_encrypted());
+    assert!(file.destinations == [dest]);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // A normal append must coexist with the old frame without a bulk migration.
+    let mut direct = file.clone();
+    direct.id = EventId::new([6; 32]);
+    direct.file_conversation = ConversationId::new([7; 32]);
+    direct.destinations[0].binding.event_id = EventId::new([8; 32]);
+    direct.final_chunk = None;
+    direct.transfer_mode = crate::file::TransferMode::PlainTcp;
+    let mut store = store;
+    store
+        .install_record(OutboxRecord::FileCard(direct.clone()))
+        .unwrap();
+    drop(store);
+    let mixed = std::fs::read(&path).unwrap();
+    assert!(mixed.starts_with(&before));
+    let store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    assert!(store.files[&legacy.1].transfer_mode.is_encrypted());
+    assert!(store.files[&direct.id] == direct);
+    assert_eq!(std::fs::read(&path).unwrap(), mixed);
+}
+
+#[test]
+fn file_card_compatibility_preserves_modes_and_rejects_malformed_suffixes() {
+    use crate::file::TransferMode;
+    let source = DeviceIdentity::generate();
+    let account = crate::identity::account::Account::generate();
+    let mut card = FileCard {
+        id: EventId::new([21; 32]),
+        conversation: ConversationId::new([22; 32]),
+        wall_clock: 1,
+        file_conversation: ConversationId::new([23; 32]),
+        final_chunk: None,
+        chunk_count: 1,
+        transfer_mode: TransferMode::Encrypted,
+        destinations: vec![],
+        completion_binding: Some(FileCompletionBinding {
+            source: source.public(),
+            certificate: Some(account.certify(&source.public().ed25519_pub)),
+            owner_account: account.account_id(),
+        }),
+    };
+    let header = (
+        card.id,
+        card.conversation,
+        card.wall_clock,
+        card.file_conversation,
+        card.final_chunk,
+        card.chunk_count,
+    );
+    let legacy =
+        bincode::serialize(&(header, &card.destinations, &card.completion_binding)).unwrap();
+    assert!(bincode::deserialize::<FileCard>(&legacy).unwrap() == card);
+    for mode in [
+        TransferMode::Encrypted,
+        TransferMode::Raw,
+        TransferMode::PlainTcp,
+    ] {
+        card.transfer_mode = mode;
+        let mut bytes = bincode::serialize(&card).unwrap();
+        assert!(bincode::deserialize::<FileCard>(&bytes).unwrap() == card);
+        assert!(bincode::deserialize::<FileCard>(&bytes[..bytes.len() - 1]).is_err());
+        bytes.push(0);
+        assert!(bincode::deserialize::<FileCard>(&bytes).is_err());
+    }
+    let invalid =
+        bincode::serialize(&(header, 42u32, &card.destinations, &card.completion_binding)).unwrap();
+    assert!(bincode::deserialize::<FileCard>(&invalid).is_err());
+}
+
+#[test]
+fn legacy_manifest_in_transaction_keeps_completion_binding() {
+    let source = DeviceIdentity::generate();
+    let conversation = ConversationId::new([51; 32]);
+    let event = Event::new(
+        &source,
+        conversation,
+        1,
+        vec![],
+        1,
+        1,
+        EventKind::FileManifest,
+        vec![],
+    );
+    let received = ReceivedEntry {
+        event_id: event.id,
+        conversation,
+        from: source.user_id(),
+        wall_clock: 1,
+        plaintext: vec![],
+    };
+    let binding = Some(FileCompletionBinding {
+        source: source.public(),
+        certificate: None,
+        owner_account: "a".repeat(32),
+    });
+    let legacy = (
+        event.id,
+        conversation,
+        1u64,
+        ConversationId::new([53; 32]),
+        None::<EventId>,
+        1u32,
+        Vec::<FileDestination>::new(),
+        &binding,
+    );
+    // IncomingManifest is variant 3.
+    let bytes = bincode::serialize(&(
+        3u32,
+        source.public(),
+        &event,
+        received,
+        None::<ReceiptDelivery>,
+        legacy,
+    ))
+    .unwrap();
+    let tx: DeliveryTransaction = bincode::deserialize(&bytes).unwrap();
+    let DeliveryTransaction::IncomingManifest { file, .. } = tx else {
+        panic!("wrong transaction")
+    };
+    assert!(file.transfer_mode.is_encrypted());
+    assert!(file.completion_binding == binding);
+}

@@ -3,6 +3,14 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Preserve both delivery file card layouts
+
+The native delivery store reads historical encrypted file cards and cards
+carrying an explicit transfer mode from the same outbox and transaction
+journal. The authenticated frame ends at the card. Require an exact, unique
+layout match and preserve current writes. Future additions need a distinct
+record tag. See [stored data compatibility](ai-coding-reliability.md#stored-data-compatibility-and-recovery).
+
 ## Ring the account and select one answering device
 
 Fan out one call invitation to the account’s known live device routes. The

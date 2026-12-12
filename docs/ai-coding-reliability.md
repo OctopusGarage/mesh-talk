@@ -1644,6 +1644,14 @@ contract when its behavior changes. See the
 
 ### Stored data compatibility and recovery
 
+Treat positional bincode fields and enum discriminants as persisted identifiers,
+including nested records. A default on an inserted field cannot recover an
+untagged sequence. Freeze the previous writer's bytes independently of the new
+struct and reopen an encrypted log with both generations. Verify pending
+transactions, explicit modes, rejection of malformed records and unchanged
+bytes after read-only replay. The delivery store owns this regression in
+`legacy_file_cards_reopen_without_rewriting_the_outbox`.
+
 Before replacing an installed application, fetch and compare the intended source
 base with the current integration branch and inspect persisted schema compatibility.
 A locally successful build can still downgrade an installed reader. Never delete

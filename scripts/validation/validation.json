@@ -2,6 +2,30 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "delivery-file-card-replay",
+      "paths": [
+        "crates/mesh-talk-core/src/node/delivery_store.rs",
+        "crates/mesh-talk-core/src/node/delivery_store/file_card_codec.rs",
+        "crates/mesh-talk-core/src/node/delivery_store_tests.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": ["node::delivery_store::"]
+        }
+      ],
+      "capability": {
+        "summary": "Recover delivery work across file card layout changes.",
+        "guide": "docs/ai-coding-reliability.md",
+        "invariants": [
+          {
+            "name": "Replay old and current outbox and journal cards without losing destinations, completion authority or explicit modes.",
+            "reference": "docs/ai-coding-reliability.md#stored-data-compatibility-and-recovery"
+          }
+        ]
+      }
+    },
+    {
       "id": "direct-attachment-payload",
       "paths": [
         "crates/mesh-talk-core/src/node/session/raw_file.rs",
