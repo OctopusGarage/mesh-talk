@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { rename, stat, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -215,4 +215,32 @@ test("native artifact proof uses complete stdout rather than the combined human 
     } }), /stdout|truncated|truncation|artifact/i);
     assert.equal((await f.verify()).buildVerified, false, mode);
   }
+});
+
+test("native consumers authenticate staged outputs before marking binaries executable", async t => {
+  const f = await fixture(t);
+  await f.build();
+  const { sourceSha, manifestDigest } = await f.verify();
+  const stage = await mkdtemp(path.join(tmpdir(), "native-stage-"));
+  t.after(() => rm(stage, { recursive: true, force: true }));
+  await rename(path.join(f.root, "target"), path.join(stage, "target"));
+  await mkdir(path.join(stage, "frontend"));
+  await rename(path.join(f.root, "frontend/dist"), path.join(stage, "frontend/dist"));
+  const restore = options => native.restoreNativeBuild({ root: f.root, stage, sourceSha, expectedManifestDigest: manifestDigest, ...options });
+  await assert.rejects(restore({ sourceSha: "0".repeat(40) }), /Source changed/);
+  await assert.rejects(restore({ expectedManifestDigest: "" }), /identity/);
+  await assert.rejects(restore({ expectedManifestDigest: "0".repeat(64) }), /manifest/);
+  const binary = path.join(stage, path.relative(f.root, f.appBinary));
+  const original = await readFile(binary);
+  await rm(binary);
+  await assert.rejects(restore(), /ENOENT/);
+  await writeFile(binary, "tampered");
+  await assert.rejects(restore(), /Invalid staged/);
+  await assert.rejects(stat(f.appBinary), /ENOENT/);
+  await writeFile(binary, original);
+  await writeFile(path.join(stage, "source.txt"), "foreign");
+  await restore();
+  assert.equal((await f.verify()).buildVerified, true);
+  if (process.platform !== "win32") assert.equal((await stat(f.appBinary)).mode & 0o777, 0o755);
+  await assert.rejects(restore(), /EEXIST|already exists/);
 });

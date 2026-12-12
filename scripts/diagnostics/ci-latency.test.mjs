@@ -126,6 +126,7 @@ test("docs eligibility is recomputed locally and never fabricates provider or te
 test("Linux archives preserve the sole native cache writer and strict required aggregate", () => {
   const ci=read("ci.yml"), producer=workflowJob(ci,"checks"), aggregate=workflowJob(ci,"checks-linux"), staticQuality=workflowJob(ci,"linux-static-quality");
   assert.match(producer,/name: Linux native archive producer/u);
+  assert.match(staticQuality, /save-if: false/u);
   assert.match(producer,/shared-key: workspace-checks-checks/u);
   assert.match(producer,/save-if: \$\{\{ github.ref == 'refs\/heads\/main' \}\}/u);
   for(const command of ["linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);
@@ -694,6 +695,21 @@ test("ordinary process hang policy preserves heavy-case margin and dedicated exc
   assert.doesNotMatch(config, /on-timeout\s*=\s*"pass"/u);
 });
 
+test("Linux reserves four slots for the held sibling receipt without changing deadlines", () => {
+  const config = readFileSync(new URL("../../.config/nextest.toml", import.meta.url), "utf8");
+  const name = "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise";
+  const overrides = config.split("[[profile.default.overrides]]").slice(1)
+    .map(section => section.split(/^\[/mu)[0])
+    .filter(section => section.includes(name));
+  assert.equal(overrides.length, 1);
+  const [entry] = overrides;
+  assert.ok(entry.includes(`platform = 'cfg(target_os = "linux")'`));
+  assert.ok(entry.includes(`filter = 'package(=mesh-talk-core) & test(=${name})'`));
+  assert.match(entry, /^priority = 100$/mu);
+  assert.match(entry, /^threads-required = 4$/mu);
+  assert.doesNotMatch(entry, /retries|slow-timeout|skip/u);
+});
+
 test("Nextest fixture acceleration changes only its owned profile", () => {
   const policy = 'slow-timeout = { period = "60s", terminate-after = 15, grace-period = "5s" }';
   for (const newline of ["\n", "\r\n"]) {
@@ -1205,4 +1221,21 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
   }
   assert.doesNotMatch(step(workflowJob(ci, "checks-linux"), "Require Linux idle measurement and evidence"), /linux_source/u);
   assert.ok(workflowJob(ci, "windows").includes("verified_source: ${{ needs.verified-workspace.outputs.windows_source }}"));
+});
+
+test("Linux native sessions share one verified build while Windows builds independently", () => {
+  const file = "hidden-contacts-native.yml", workflow = read(file);
+  const linux = workflowJob(workflow, "native"), windows = workflowJob(workflow, "windows-native");
+  assert.match(linux, /needs: \[linux-build\]/u);
+  assert.match(linux, /steps: &native_checks/u);
+  assert.match(linux, /artifact-ids: .*env.LINUX_ARTIFACT/u);
+  assert.match(linux, /native-build.mjs --restore/u);
+  assert.match(step(linux, "Build source-pinned frontend, production app, CLI and native driver"), /runner.os == 'Windows'/u);
+  assert.doesNotMatch(windows, /needs:/u);
+  assert.match(windows, /steps: \*native_checks/u);
+  const gate = env => runGate(file, "Require a successful Linux producer before download", {
+    RESULT: "success", ARTIFACT: "123", MANIFEST: "a".repeat(64), ...env,
+  }).status;
+  assert.equal(gate({}), 0);
+  for (const invalid of [{ RESULT: "failure" }, { RESULT: "skipped" }, { ARTIFACT: "" }, { MANIFEST: "abc" }]) assert.notEqual(gate(invalid), 0);
 });

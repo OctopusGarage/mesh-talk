@@ -18,7 +18,98 @@ permissions:
   contents: read
 
 jobs:
+  linux-build:
+    name: Linux native build
+    if: >-
+      ${{ !cancelled() && (inputs.full || 'true') == 'true' &&
+          (!fromJSON(inputs.verified_sources || '{}')['ubuntu-24.04'] ||
+           !fromJSON(inputs.verified_sources || '{}')['macos-latest']) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.bundle.outputs.artifact-id }}
+      manifest: ${{ steps.proof.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: scope
+        uses: ./.github/actions/ci-scope
+        with:
+          full: ${{ (inputs.full || 'true') }}
+          upstream_result: ${{ inputs.upstream_result || 'success' }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare hosted Linux build storage
+        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        id: runner_storage
+        shell: bash
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/runner-storage.mjs --prepare | tee "$RUNNER_TEMP/runner-storage.json"
+
+      - name: Preserve runner storage measurements
+        if: ${{ steps.scope.outputs.full == 'true' && (always() && steps.runner_storage.outcome == 'success') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: runner-storage-${{ github.job }}-${{ strategy.job-index || 0 }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/runner-storage.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: ${{ steps.scope.outputs.full == 'true' }}
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Keep compiled dependencies when a scenario fails, not its verdict.
+          cache-on-failure: true
+          shared-key: native
+      - name: Prepare Ubuntu archive source
+        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        shell: bash
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/ubuntu-apt-source.mjs
+      - name: Linux native build dependencies
+        if: ${{ steps.scope.outputs.full == 'true' && (runner.os == 'Linux') }}
+        run: |
+          sudo apt-get update --error-on=any -o Acquire::Retries=3
+          sudo apt-get install -y -o Acquire::Retries=3 libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev
+      - name: Install frontend dependencies
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund --prefer-offline
+      - name: Build source-pinned frontend, production app, CLI and native driver
+        if: ${{ steps.scope.outputs.full == 'true' }}
+        run: node scripts/validation/native-build.mjs
+      - name: Bind native build manifest
+        if: steps.scope.outputs.full == 'true'
+        id: proof
+        run: |
+          digest="$(sha256sum target/validation/native-build.json)"
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Upload Linux native build
+        if: steps.scope.outputs.full == 'true'
+        id: bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-native-build-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            target/validation/native-build.json
+            target/release/examples/native-contact-eval
+            target/release/mesh-talk-node
+            target/release/mesh-talk
+            frontend/dist/
+          include-hidden-files: true
+          compression-level: 1
+          retention-days: 1
+          if-no-files-found: error
+
   native:
+    needs: [linux-build]
     if: ${{ !cancelled() }}
     name: Native UI checks (${{ matrix.lane }})
     strategy:
@@ -28,19 +119,17 @@ jobs:
           - os: ubuntu-24.04
             lane: native-a
             runner: ubuntu-24.04
-          - os: windows-2022
-            lane: native-b
-            runner: windows-2022
           - os: macos-latest
             lane: native-c
             runner: ubuntu-24.04
     env:
+      LINUX_RESULT: ${{ needs.linux-build.result }}
+      LINUX_ARTIFACT: ${{ needs.linux-build.outputs.artifact }}
+      LINUX_MANIFEST: ${{ needs.linux-build.outputs.manifest }}
       VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
     runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.runner || 'ubuntu-latest' }}
-    # Cold production/driver builds, native scenarios and evidence/cache cleanup
-    # share this envelope. Keep the build and scenario watchdogs unchanged.
     timeout-minutes: 60
-    steps:
+    steps: &native_checks
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
@@ -56,43 +145,23 @@ jobs:
           test "$GITHUB_EVENT_NAME" = push && test "$GITHUB_REF" = refs/heads/main
           echo "Accepted $VERIFIED_SOURCE for ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - name: Prepare hosted Linux build storage
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
-        id: runner_storage
-        shell: bash
-        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,RUNNER_OS "$(command -v node)" scripts/ci/runner-storage.mjs --prepare | tee "$RUNNER_TEMP/runner-storage.json"
-
-      - name: Preserve runner storage measurements
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (always() && steps.runner_storage.outcome == 'success') }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
-        with:
-          name: runner-storage-${{ github.job }}-${{ strategy.job-index || 0 }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/runner-storage.json
-          if-no-files-found: error
-          retention-days: 14
-
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
       - uses: Swatinem/rust-cache@v2
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Keep compiled dependencies when a scenario fails, not its verdict.
           cache-on-failure: true
+          shared-key: native
       - name: Diagnose multicast on the actual native test runner
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node scripts/diagnostics/native-multicast-probe.mjs
-      - name: Route the fixture multicast group locally (macOS runner only)
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'macOS') }}
-        run: |
-          sudo route -n add -host 224.0.0.167 -interface 127.0.0.1
-          node scripts/diagnostics/native-multicast-probe.mjs --require
       - name: Prepare Ubuntu archive source
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         shell: bash
@@ -101,17 +170,40 @@ jobs:
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         run: |
           sudo apt-get update --error-on=any
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev xvfb openbox dbus-x11 x11-utils xdotool fonts-noto-cjk fonts-noto-color-emoji
+          sudo apt-get install -y -o Acquire::Retries=3 libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 libssl3t64 xvfb openbox dbus-x11 x11-utils xdotool fonts-noto-cjk fonts-noto-color-emoji
       - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
         working-directory: frontend
         run: npm ci --no-audit --no-fund --prefer-offline
       - name: Verify fail-closed evidence validator
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
         run: node --test scripts/diagnostics/hidden-contacts-report.test.mjs scripts/diagnostics/png-evidence.test.mjs scripts/diagnostics/native-core-scenarios.test.mjs
       - name: Build source-pinned frontend, production app, CLI and native driver
-        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' }}
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Windows' }}
         run: node scripts/validation/native-build.mjs
+      - name: Require a successful Linux producer before download
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Linux' }}
+        env:
+          RESULT: ${{ env.LINUX_RESULT }}
+          ARTIFACT: ${{ env.LINUX_ARTIFACT }}
+          MANIFEST: ${{ env.LINUX_MANIFEST }}
+        shell: bash
+        run: |
+          test "$RESULT" = success
+          [[ "$ARTIFACT" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$MANIFEST" =~ ^[a-f0-9]{64}$ ]] || exit 1
+      - uses: actions/download-artifact@v8
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Linux' }}
+        with:
+          merge-multiple: true
+          artifact-ids: ${{ env.LINUX_ARTIFACT }}
+          path: ${{ runner.temp }}/linux-native-build
+      - name: Verify source-pinned Linux native build
+        if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && runner.os == 'Linux' }}
+        env:
+          EVAL_SOURCE_SHA: ${{ github.sha }}
+          NATIVE_MANIFEST_SHA256: ${{ env.LINUX_MANIFEST }}
+        run: node scripts/validation/native-build.mjs --restore "$RUNNER_TEMP/linux-native-build"
       - name: Run native evaluation (Linux desktop session)
         if: ${{ steps.scope.outputs.full == 'true' && env.VERIFIED_SOURCE == '' && (runner.os == 'Linux') }}
         env:
@@ -149,3 +241,18 @@ jobs:
         if: steps.scope.outputs.full == 'true' && github.event_name == 'pull_request' && github.base_ref == 'main' && steps.evidence.outcome == 'success' && steps.evidence.outputs.artifact-id != '' && steps.evidence.outputs.artifact-digest != ''
         shell: bash
         run: echo "PR platform evidence uploaded."
+
+  windows-native:
+    if: ${{ !cancelled() }}
+    name: Native UI checks (${{ matrix.lane }})
+    strategy:
+      matrix:
+        include:
+          - os: windows-2022
+            lane: native-b
+            runner: windows-2022
+    env:
+      VERIFIED_SOURCE: ${{ fromJSON(inputs.verified_sources || '{}')[matrix.os] }}
+    runs-on: ${{ !fromJSON(inputs.verified_sources || '{}')[matrix.os] && (inputs.full || 'true') == 'true' && matrix.runner || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    steps: *native_checks

@@ -40,9 +40,15 @@ export function archiveProfile(name = "windows") {
   return {
     name,
     instrumented,
-    buildArgs: instrumented
-      ? ["--workspace", "--locked"]
-      : ["--workspace", "--exclude", "mesh-talk", "--locked"],
+    buildArgs: [
+      "--workspace",
+      ...(instrumented ? [] : ["--exclude", "mesh-talk"]),
+      "--locked",
+      // Both discovery and archive creation seal the same test-only override.
+      // Keep crypto dependency profiles, assertions and line tables intact.
+      "--config",
+      "profile.test.package.mesh-talk-core.opt-level=0",
+    ],
     partitions: name === "windows"
       ? windowsPartitions
       : name === "macos-remaining"

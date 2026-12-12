@@ -6,7 +6,10 @@ import * as archive from "./windows-coverage.mjs";
 test("Linux profile preserves the full instrumented default cohort and old target", () => {
   const profile = archive.archiveProfile("linux-workspace");
   assert.equal(profile.instrumented, true);
-  assert.deepEqual(profile.buildArgs, ["--workspace", "--locked"]);
+  assert.deepEqual(profile.buildArgs, [
+    "--workspace", "--locked",
+    "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+  ]);
   assert.deepEqual(profile.partitions, [1, 2]);
   assert.equal(profile.testThreads, 4);
   assert.equal(profile.targetRelative, "target/llvm-cov-target");
