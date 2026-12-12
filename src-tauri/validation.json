@@ -514,6 +514,7 @@
       "paths": [
         "src-tauri/src/customization_packs.rs",
         "src-tauri/src/customization_packs/personal.rs",
+        "src-tauri/src/customization_packs/archive.rs",
         "src-tauri/src/device_profile.rs",
         "src-tauri/src/chat_commands/state.rs",
         "src-tauri/src/runtime_bootstrap/publication.rs",
@@ -539,6 +540,10 @@
         "summary": "Expose IDs-only startup appearance observation under exact desktop session, startup ticket and app-lock authority.",
         "guide": "docs/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
         "invariants": [
+          {
+            "name": "The account-owned pack database preserves exact ZIP bytes and pinned personal images across edits, failed commits and reopening. Only the last reference releases shared artwork.",
+            "reference": "docs/CUSTOMIZATION_PACKS.md#personal-stickers"
+          },
           {
             "name": "Pending, failed, canceled and replaced startups cannot disclose retired identity; observing early identity does not admit runtime commands.",
             "reference": "docs/ARCHITECTURE.md"

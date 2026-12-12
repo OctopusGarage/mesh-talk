@@ -1,4 +1,5 @@
 //! Device-local customization archives, available after authenticated identity observation.
+mod archive;
 mod personal;
 use crate::{
     chat_commands::NodeState, commands::CommandError, device_profile::DeviceProfile,
@@ -65,6 +66,7 @@ fn access(
         CREATE TABLE IF NOT EXISTS packs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, catalog TEXT NOT NULL, archive BLOB);
         CREATE TABLE IF NOT EXISTS migration (id INTEGER PRIMARY KEY);").map_err(storage_error)?;
     personal::setup(&db)?;
+    archive::setup(&db)?;
     // Writers acquire SQLite's reader/writer exclusion before holding session
     // or app-lock authority. Commit never waits for an existing reader.
     let behavior = match request {
@@ -106,6 +108,9 @@ fn access(
                 params![id, payload], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<Vec<u8>>>(2)?)))
                 .optional().map_err(storage_error)?;
             if let Some((revision, catalog, archive)) = record {
+                let archive = archive
+                    .map(|bytes| archive::restore(&tx, &id, bytes))
+                    .transpose()?;
                 let references = if payload {
                     personal::references(&tx, &id)?
                 } else {
@@ -187,16 +192,29 @@ fn replace(
                 .map_err(|_| CommandError::InvalidInput("invalid local pack archive".into()))
         })
         .transpose()?;
-    match expected {
+    let changed=match expected {
         Some(revision) => tx.execute(
-            "UPDATE packs SET revision=revision+1,catalog=?3,archive=?4 WHERE id=?1 AND revision=?2",
-            params![id,revision,encoded,bytes],
+            "UPDATE packs SET revision=revision+1,catalog=?3,archive=NULL WHERE id=?1 AND revision=?2",
+            params![id,revision,encoded],
         ),
         None => tx.execute(
-            "INSERT INTO packs(id,revision,catalog,archive) VALUES(?1,1,?2,?3) ON CONFLICT(id) DO NOTHING",
-            params![id,encoded,bytes],
+            "INSERT INTO packs(id,revision,catalog,archive) VALUES(?1,1,?2,NULL) ON CONFLICT(id) DO NOTHING",
+            params![id,encoded],
         ),
-    }.map_err(storage_error)
+    }.map_err(storage_error)?;
+    if changed != 0 {
+        let data = if catalog["pack"]["kind"] == "sticker" {
+            bytes.as_deref()
+        } else {
+            None
+        };
+        let split = archive::store(tx, id, data)?;
+        if !split && let Some(raw) = bytes {
+            tx.execute("UPDATE packs SET archive=?2 WHERE id=?1", params![id, raw])
+                .map_err(storage_error)?;
+        }
+    }
+    Ok(changed)
 }
 
 fn migrated(db: &Connection) -> Result<bool, CommandError> {
@@ -251,6 +269,70 @@ mod tests {
             artwork: Default::default(),
             archive: blob.map(|content| STANDARD.encode(content)),
         }
+    }
+
+    #[test]
+    fn shared_images_restore_exact_zip_bytes_and_release_only_after_last_pack() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("packs.sqlite");
+        let first = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../site/market/packs/cats.zip"),
+        )
+        .unwrap();
+        let mut second = first.clone();
+        assert_eq!(second.split_off(first.len() - 2), [0, 0]);
+        second.extend_from_slice(b"\x01\x00!");
+        let write = |id: &str, data: Option<&[u8]>| Request::Replace {
+            id: id.to_owned(),
+            expected: data.is_none().then_some(1),
+            catalog: json!({"id":id,"pack":data.map(|_|json!({"id":id,"kind":"sticker"})),"sequence":1,"pending":true}),
+            archive: data.map(|b| STANDARD.encode(b)),
+            artwork: Default::default(),
+        };
+        let read = |id: &str| {
+            access(
+                &path,
+                Request::Get {
+                    id: id.to_owned(),
+                    payload: true,
+                },
+                commit,
+            )
+        };
+        let count = || {
+            Connection::open(&path)
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM sticker_zip_bodies", [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap()
+        };
+        access(&path, write("a", Some(&first)), commit).unwrap();
+        let unique = count();
+        assert!(unique > 0);
+        access(&path, write("b", Some(&second)), commit).unwrap();
+        assert_eq!(count(), unique);
+        assert_eq!(
+            read("a").unwrap()["record"]["archive"],
+            STANDARD.encode(&first)
+        );
+        assert!(access(&path, write("a", None), |_| Err(storage_error("retired"))).is_err());
+        assert_eq!(
+            read("a").unwrap()["record"]["archive"],
+            STANDARD.encode(&first)
+        );
+        access(&path, write("a", None), commit).unwrap();
+        assert_eq!(
+            read("b").unwrap()["record"]["archive"],
+            STANDARD.encode(&second)
+        );
+        Connection::open(&path)
+            .unwrap()
+            .execute("UPDATE sticker_zip_bodies SET body=x'01'", [])
+            .unwrap();
+        assert!(read("b").is_err());
+        access(&path, write("b", None), commit).unwrap();
+        assert_eq!(count(), 0);
     }
 
     #[test]
@@ -316,10 +398,26 @@ mod tests {
         }
         access(&path, remove, commit).unwrap();
         assert_eq!(read()["body"], STANDARD.encode(&bytes));
+        let mut removed = catalog.clone();
+        removed["rows"][0]["rank"] = Value::Null;
+        removed["rows"][0]["undo"] = json!({"rank":1,"recent":null,"until":1000});
+        for (expected, catalog) in [(1, removed), (2, catalog)] {
+            access(
+                &path,
+                Request::SavePersonal {
+                    expected,
+                    catalog,
+                    body: None,
+                },
+                commit,
+            )
+            .unwrap();
+            assert_eq!(read()["body"], STANDARD.encode(&bytes));
+        }
         access(
             &path,
             Request::SavePersonal {
-                expected: 1,
+                expected: 3,
                 catalog: json!({"rows":[]}),
                 body: None,
             },

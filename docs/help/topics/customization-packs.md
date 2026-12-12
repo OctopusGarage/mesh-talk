@@ -11,9 +11,16 @@ required. The clock shows recently sent stickers. **View sticker pack** opens
 the installed pack or looks for its ID in your marketplace sources.
 
 Use **+** in My stickers to add PNG, JPEG, WebP or GIF images up to 3 MiB each.
-Search by label, drag to reorder or right-click to move an item to the front.
-Choose **Organize** for multiple removal and collection import or export.
-Keep exported files private because they contain the original images.
+Search by description, tag or file type. Right-click a sticker to edit its
+search tags or move it to the front. On macOS, opening the tag editor for an
+unlabelled image can suggest text from the image. Review it before saving.
+Tags are private and never appear in messages.
+
+Drag onto another sticker to reorder. To change pages while dragging, move
+over a page arrow, then drop on a sticker. **Organize** lets you select across
+pages, remove several stickers, retry pending sync and import or export your
+collection. **Undo** restores the last removal for 12 seconds. Keep exported
+files private because they contain original images and search tags.
 If an import stops, earlier additions remain and you can retry safely.
 
 Saved images survive clearing ordinary chat history and uninstalling packs.

@@ -1,3 +1,5 @@
+import { StickerTagEditor } from "./StickerTagEditor";
+import { useStickerDrag } from "./useStickerDrag";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Plus, Download, Upload, Trash2 } from "lucide-react";
@@ -34,7 +36,11 @@ function Cell({
   click,
   move,
   remove,
+  tag,
+  drop,
 }: {
+  tag: () => void;
+  drop: boolean;
   lib: PersonalStickers;
   row: Saved;
   disabled: boolean;
@@ -79,32 +85,22 @@ function Cell({
     };
   }, [lib, row]);
   const meta = identity(row);
-  const title = meta.label ?? meta.fallback;
+  const title = row.tag ?? meta.label ?? meta.fallback;
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
         <button
           ref={target}
           type="button"
-          className={tile}
+          className={tile + (drop ? " ring-2 ring-primary bg-accent" : "")}
           aria-pressed={editing ? selected : undefined}
           title={failure ? t("common.loadFailed") : title}
           aria-label={
             editing ? title : t("composer.sendSticker", { emoji: title })
           }
           disabled={!editing && (disabled || !image)}
-          draggable={row.rank != null}
-          onDragStart={(e) =>
-            e.dataTransfer.setData("application/x-mesh-sticker", row.hash)
-          }
-          onDragOver={(e) => {
-            if (row.rank != null) e.preventDefault();
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            const id = e.dataTransfer.getData("application/x-mesh-sticker");
-            if (id && row.rank != null) move(id, row.hash);
-          }}
+          draggable={false}
+          data-sticker-hash={row.rank != null ? row.hash : undefined}
           onClick={click}
         >
           {image ? (
@@ -125,6 +121,9 @@ function Cell({
           <>
             <ContextMenuItem onSelect={() => move(row.hash)}>
               {t("personalStickers.front")}
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={tag}>
+              {t("personalStickers.tag")}
             </ContextMenuItem>
             <SourceAction id={meta.id} />
             <ContextMenuItem onSelect={remove}>
@@ -153,7 +152,11 @@ export function PersonalStickerGrid({
   const [editing, edit] = useState(false);
   const [marked, mark] = useState(new Set<string>());
   const [notice, show] = useState("");
-  const [undo, remember] = useState<Sticker>();
+  const undo = rows.find((r) => r.undo)?.undo;
+  const [tagHash, setTagHash] = useState<string>();
+  const tagRow = tagHash
+    ? rows.find((r) => r.hash === tagHash && r.rank != null)
+    : undefined;
   const [busy, setBusy] = useState(false);
   const [page, go] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -161,19 +164,28 @@ export function PersonalStickerGrid({
   const visible = ordered(rows, recent).filter((r) => {
     if (!query.trim()) return true;
     const m = identity(r);
-    return [m.label, m.fallback, m.id]
+    return [r.tag, m.label, m.fallback, m.id, r.mime.split("/")[1]]
       .join(" ")
       .toLocaleLowerCase()
       .includes(query.trim().toLocaleLowerCase());
   });
   const last = Math.max(0, Math.ceil(visible.length / 20) - 1);
   const start = Math.min(page, last) * 20;
+  const drag = useStickerDrag((id, target) => move(id, target), go);
   if (!lib) return null;
+  if (tagRow)
+    return (
+      <StickerTagEditor
+        lib={lib}
+        row={tagRow}
+        close={() => setTagHash(undefined)}
+      />
+    );
   const run = async (work: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
     show("");
-    remember(undefined);
+
     try {
       await work();
     } catch {
@@ -189,20 +201,16 @@ export function PersonalStickerGrid({
     });
   const remove = (hashes: Set<string>) =>
     void run(async () => {
-      const row =
-        hashes.size === 1 ? rows.find((r) => hashes.has(r.hash)) : null;
-      const saved = row
-        ? await lib.read(row).catch(() => undefined)
-        : undefined;
-      if (await lib.remove(hashes)) {
-        remember(saved);
-        show(t("personalStickers.removed"));
+      if (await lib.remove(hashes, true)) {
         mark(new Set());
         edit(false);
       }
     });
   return (
-    <>
+    <div
+      className="flex min-h-0 flex-1 flex-col"
+      {...(recent ? {} : drag.handlers)}
+    >
       <div className="flex items-center gap-1 px-2 pt-1 text-xs">
         <input
           type="search"
@@ -315,19 +323,41 @@ export function PersonalStickerGrid({
           </>
         )}
       </div>
-      {editing && rows.some((r) => r.pending) && (
+      {editing && (
         <p className="px-3 pt-1 text-xs text-muted-foreground">
-          {t("personalStickers.pending")}
+          {t("personalStickers.usage", {
+            total: ordered(rows).length,
+            size: (
+              rows.reduce(
+                (n, r) =>
+                  n +
+                  (r.rank != null || r.recent != null || r.undo ? r.size : 0),
+                0,
+              ) / 1048576
+            ).toFixed(1),
+          })}
         </p>
       )}
-      {notice && (
+      {editing && rows.some((r) => r.pending) && (
+        <p className="px-3 pt-1 text-xs text-muted-foreground">
+          {t("personalStickers.pending")}{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() => lib.retry()}
+          >
+            {t("common.retry")}
+          </button>
+        </p>
+      )}
+      {(notice || undo) && (
         <div role="status" className="px-3 py-1 text-xs">
-          {notice}{" "}
+          {notice || t("personalStickers.removed")}{" "}
           {undo && (
             <button
               type="button"
               className="underline"
-              onClick={() => void run(() => lib.add(undo))}
+              onClick={() => void run(() => lib.undoRemove(undo.until))}
             >
               {t("personalStickers.undo")}
             </button>
@@ -336,6 +366,7 @@ export function PersonalStickerGrid({
       )}
       <div
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2"
+        key={start}
         aria-busy={busy}
       >
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,3.5rem),1fr))] gap-1">
@@ -354,6 +385,8 @@ export function PersonalStickerGrid({
           {visible.slice(start, start + 20).map((row) => (
             <Cell
               key={row.hash}
+              tag={() => setTagHash(row.hash)}
+              drop={drag.target === row.hash}
               lib={lib}
               row={row}
               disabled={disabled || busy}
@@ -392,6 +425,8 @@ export function PersonalStickerGrid({
           <button
             type="button"
             className={tool}
+            aria-label={t("personalStickers.prev")}
+            data-sticker-page={start ? start / 20 - 1 : undefined}
             disabled={!start}
             onClick={() => go(start / 20 - 1)}
           >
@@ -401,6 +436,8 @@ export function PersonalStickerGrid({
           <button
             type="button"
             className={tool}
+            aria-label={t("personalStickers.next")}
+            data-sticker-page={start / 20 < last ? start / 20 + 1 : undefined}
             disabled={start / 20 >= last}
             onClick={() => go(start / 20 + 1)}
           >
@@ -408,6 +445,6 @@ export function PersonalStickerGrid({
           </button>
         </div>
       )}
-    </>
+    </div>
   );
 }

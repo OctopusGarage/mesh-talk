@@ -153,8 +153,13 @@ pub(super) fn save(
         if hash.len() != 64 || !seen.insert(hash) || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err(invalid());
         }
-        for field in ["rank", "recent"] {
-            let value = &row[field];
+        let undo = &row["undo"];
+        if !undo.is_null()
+            && (!row["rank"].is_null() || undo["rank"].is_null() || !undo["until"].is_u64())
+        {
+            return Err(invalid());
+        }
+        for value in [&row["rank"], &row["recent"], &undo["rank"], &undo["recent"]] {
             if !value.is_null()
                 && !value
                     .as_f64()
@@ -163,7 +168,14 @@ pub(super) fn save(
                 return Err(invalid());
             }
         }
-        if row["rank"].is_null() && row["recent"].is_null() {
+        if !row["tag"].is_null()
+            && !row["tag"]
+                .as_str()
+                .is_some_and(|tag| tag.chars().count() <= 80 && !tag.chars().any(char::is_control))
+        {
+            return Err(invalid());
+        }
+        if row["rank"].is_null() && row["recent"].is_null() && row["undo"].is_null() {
             continue;
         }
         let name = row["name"].as_str().ok_or_else(invalid)?;

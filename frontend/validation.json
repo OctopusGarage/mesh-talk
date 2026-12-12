@@ -2068,6 +2068,8 @@
         "frontend/src/features/chat/PersonalStickerActions.test.ts",
         "frontend/src/features/chat/useStickerActions.ts",
         "frontend/src/features/chat/PersonalStickerGrid.tsx",
+        "frontend/src/features/chat/StickerTagEditor.tsx",
+        "frontend/src/features/chat/useStickerDrag.ts",
         "frontend/src/lib/installedStickerSources.ts",
         "frontend/src/lib/installedStickerSources.test.ts",
         "frontend/src/lib/linkedCustomizationPacks.ts",
@@ -2128,6 +2130,10 @@
         "summary": "Send selected sticker artwork as bounded ordinary media while preserving legacy sticker identities and account-owned file retry.",
         "guide": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
         "invariants": [
+          {
+            "name": "Saving an eligible image preserves its original media identity and checksum without installing a pack. Private tags, ranks and undo state never enter outgoing metadata. A stale offline edit cannot resurrect a linked removal.",
+            "reference": "docs/CUSTOMIZATION_PACKS.md#personal-stickers"
+          },
           {
             "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. Existing pending metadata owns serial installed-source preparation: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
             "reference": "docs/CUSTOMIZATION_PACKS.md#sticker-message-delivery"

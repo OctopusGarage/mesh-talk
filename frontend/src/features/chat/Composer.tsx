@@ -5,8 +5,9 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { StickerPicker } from "./StickerPicker";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useLayoutEffect,
   useEffect,
@@ -48,6 +49,9 @@ import {
   AttachmentBatchError,
   removeHandedOffFiles,
 } from "./attachments/attachmentBatch";
+const StickerPicker = lazy(async () => ({
+  default: (await import("./StickerPicker")).StickerPicker,
+}));
 
 const expiryOptions = [
   [null, "composer.keep"],
@@ -844,18 +848,29 @@ export function Composer({
                   </div>
                 </div>
               ) : onSendSticker ? (
-                <StickerPicker
-                  selected={stickerPack}
-                  onSelect={setStickerPack}
-                  disabled={!!protection}
-                  onSend={(id, fallback, saved) => {
-                    if (saved) onSendSticker(id, fallback, saved);
-                    else onSendSticker(id, fallback);
-                    ref.current?.focus();
-                    setPanelPointerMotion(false);
-                    setExpressionTab(null);
-                  }}
-                />
+                <Suspense
+                  fallback={
+                    <p
+                      role="status"
+                      className="p-3 text-sm text-muted-foreground"
+                    >
+                      {t("common.loading")}
+                    </p>
+                  }
+                >
+                  <StickerPicker
+                    selected={stickerPack}
+                    onSelect={setStickerPack}
+                    disabled={!!protection}
+                    onSend={(id, fallback, saved) => {
+                      if (saved) onSendSticker(id, fallback, saved);
+                      else onSendSticker(id, fallback);
+                      ref.current?.focus();
+                      setPanelPointerMotion(false);
+                      setExpressionTab(null);
+                    }}
+                  />
+                </Suspense>
               ) : null}
             </motion.div>
           )}

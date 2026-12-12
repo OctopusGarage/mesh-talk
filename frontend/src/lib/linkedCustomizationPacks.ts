@@ -242,6 +242,7 @@ export function startLinkedCustomizationPacks(
     active = false;
     stopStickerSources();
     stopPersonal?.();
+    lib?.dispose();
     unsubscribe();
     unlisten();
     stopRecovery();

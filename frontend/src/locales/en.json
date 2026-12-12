@@ -1,5 +1,10 @@
 {
   "personalStickers": {
+    "tag": "Edit search tags",
+    "tagHint": "Tags sync with your collection and are included in exports. They stay out of chat messages.",
+    "usage": "{{total}} stickers · {{size}} / 256 MiB",
+    "prev": "Previous page",
+    "next": "Next page",
     "pending": "Saved locally. Some changes are waiting for appearance sync.",
     "mine": "My stickers",
     "recent": "Recently used",

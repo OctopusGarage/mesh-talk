@@ -11,6 +11,7 @@ import {
   fromBody,
   identity,
   ordered,
+  stickerTag,
 } from "./personalStickers";
 import { digest } from "./marketplace";
 import { snapshotSticker, STICKER_MEDIA_CAP } from "./stickerMedia";
@@ -22,7 +23,7 @@ export async function encodeItem(lib: PersonalStickers, r: Saved) {
   const sticker = await lib.read(r);
   const { name, mime, size, hash, rank } = r;
   const header = new TextEncoder().encode(
-    JSON.stringify({ name, mime, size, hash, rank }) + "\n",
+    JSON.stringify({ name, mime, size, hash, rank, tag: r.tag }) + "\n",
   );
   const bytes = snapshotSticker(sticker, sticker.emoji).bytes;
   const data = new Uint8Array(header.length + bytes.length);
@@ -34,11 +35,13 @@ export async function decodeItem(data: Uint8Array) {
   const n = data.subarray(0, 1024).indexOf(10);
   if (n < 1 || data.length > STICKER_MEDIA_CAP + 1024)
     throw new Error("Invalid sticker record");
-  const { name, mime, size, hash, rank } = JSON.parse(
+  const { name, mime, size, hash, rank, tag } = JSON.parse(
     new TextDecoder("utf8", { fatal: true }).decode(data.subarray(0, n)),
   );
   const bytes = data.subarray(n + 1);
   if (
+    (tag !== undefined &&
+      (typeof tag !== "string" || stickerTag(tag) !== tag)) ||
     typeof name !== "string" ||
     typeof mime !== "string" ||
     !Number.isFinite(rank) ||
@@ -49,6 +52,7 @@ export async function decodeItem(data: Uint8Array) {
   )
     throw new Error("Invalid sticker");
   const row: Saved = {
+    tag,
     name,
     mime,
     size,
@@ -68,7 +72,12 @@ export async function publishPersonal(
 ) {
   await lib.load();
   const { owner, account } = lib.scope;
-  for (const r of lib.snapshot().catalog.rows) {
+  // Free capacity before uploading new images in the same reconciliation.
+  const changes = lib
+    .snapshot()
+    .catalog.rows.filter((r) => r.pending)
+    .sort((a, b) => Number(a.rank != null) - Number(b.rank != null));
+  for (const r of changes) {
     if (!r.pending || !current()) continue;
     try {
       const key = {
@@ -79,8 +88,45 @@ export async function publishPersonal(
         accountDocuments.meta(owner, account, key),
       );
       const version = meta ? documentVersion(meta) : null;
+      if (!current()) return;
+      if (
+        meta?.tombstone &&
+        r.version &&
+        !sameDocumentVersion(meta, r.version) &&
+        r.rank != null
+      ) {
+        // An offline reorder or tag edit cannot resurrect a remote deletion.
+        await lib.edit(
+          ({ rows }) => {
+            const row = rows.find((x) => x.hash === r.hash);
+            if (
+              !current() ||
+              !row?.pending ||
+              row.rank !== r.rank ||
+              row.tag !== r.tag ||
+              row.version !== r.version
+            )
+              return false;
+            row.rank = null;
+            row.pending = false;
+            row.version = version;
+            return true;
+          },
+          undefined,
+          false,
+        );
+        continue;
+      }
       const bytes = r.rank == null ? null : await encodeItem(lib, r);
       if (!current()) return;
+      const latest = lib.snapshot().catalog.rows.find((x) => x.hash === r.hash);
+      if (
+        !latest?.pending ||
+        latest.rank !== r.rank ||
+        latest.name !== r.name ||
+        latest.tag !== r.tag
+      )
+        continue;
       const result = bytes
         ? await accountDocuments.put(owner, account, key, bytes, version)
         : await accountDocuments.remove(owner, account, key, version);
@@ -88,7 +134,12 @@ export async function publishPersonal(
       await lib.edit(
         ({ rows }) => {
           const row = rows.find((x) => x.hash === r.hash);
-          if (!row?.pending || row.rank !== r.rank || row.name !== r.name)
+          if (
+            !row?.pending ||
+            row.rank !== r.rank ||
+            row.name !== r.name ||
+            row.tag !== r.tag
+          )
             return false;
           row.pending = false;
           row.version = documentVersion(result);
@@ -138,7 +189,12 @@ export async function receivePersonal(
       const old = rows.find((r) => r.hash === hash);
       if (old?.pending || !current()) return false;
       if (item) {
-        const next = { ...item.row, version, recent: old?.recent ?? null };
+        const next = {
+          ...item.row,
+          undo: undefined,
+          version,
+          recent: old?.recent ?? null,
+        };
         if (old) Object.assign(old, next);
         else rows.push(next);
       } else if (old) {
@@ -186,7 +242,7 @@ export async function importLibrary(lib: PersonalStickers, file: Blob) {
     const item = await decodeItem(
       new Uint8Array(await file.slice(pos, pos + size).arrayBuffer()),
     );
-    await lib.add(item.asset);
+    await lib.add(item.asset, false, item.row.tag);
     pos += size;
   }
 }

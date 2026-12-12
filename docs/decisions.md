@@ -8,7 +8,9 @@ verification when they affect future work.
 Preserve the original sticker ID and presentation on resend. Use the verified
 image checksum to deduplicate a user's saved items. Replacing or uninstalling
 a pack must preserve the saved bytes. Message Favorites, private sticker
-membership and delivery evidence have independent lifetimes. See
+membership and delivery evidence have independent lifetimes. Keep search
+tags out of chat metadata. Share encoded ZIP payloads only when the original
+archive can be reconstructed byte for byte. See
 [personal stickers](CUSTOMIZATION_PACKS.md#personal-stickers).
 
 ## Ring the account and select one answering device

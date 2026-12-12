@@ -315,7 +315,16 @@ New and replaced sticker archives index their members by checksum. Existing
 archives acquire this index on demand. A personal image can refer to an indexed
 member instead of a second private blob. The final pack that releases a still
 referenced image must materialize the checksum-verified bytes in the same
-transaction. Missing bytes abort the pack edit. Archive ZIPs, linked documents
+transaction. Missing bytes abort the pack edit.
+
+The local pack database shares identical encoded image payloads under
+`images/` across ZIPs. It preserves the remaining bytes and offsets with a
+whole-archive checksum in the `MTSZ1` layout. Reads reconstruct and verify the
+exact ZIP before handing it to the existing parser. A replacement or removal
+drops only unreferenced payloads in the same transaction. Layouts without
+usable ranges stay intact. Different compression can produce distinct stored
+payloads for one image checksum. Older clients cannot read a split local ZIP
+directly. Use the original ZIP or export before downgrading. Linked documents
 and chat history keep their separate retention contracts. Native pending
 transfer demand can select a personal image by checksum and size. The existing
 runtime cache and authenticated delivery checks remain authoritative.
@@ -325,15 +334,20 @@ metadata and 256 MiB of referenced images. Each image fits the existing 3 MiB
 sticker limit. Only the 24 latest distinct sends enter local recents. The
 picker pages 20 items and requests visible images on demand. Opening a message
 menu may read the eligible image. The feature adds no polling or startup image
-preload. Local edits serialize and compare the catalog revision before commit.
+preload. One local undo batch retains the previous order and recent positions
+for 12 seconds. Replacement, expiry or undo releases those pins. Reopening a
+collection schedules cleanup of any expired batch. Local edits serialize and compare the catalog revision before commit.
 
 Appearance sync uses one private customization document per image under
 `.sticker-v1-<sha256>`. A leading dot is outside the installable pack grammar.
 Payloads contain a bounded JSON header, a newline and original image bytes.
 The existing account-document writer and version order resolve concurrent
-publications. Local pending edits take precedence until acknowledged. Removal
-publishes a tombstone. Unrelated images merge independently. Rank travels
-with each saved image. Recents and last category stay local. Recovery uses
+publications. Removal publishes a tombstone. A newer tombstone supersedes
+an offline tag or position edit. Explicitly adding or restoring an item can
+publish it again. Publish pending deletions first to release live capacity.
+Unrelated images merge independently. Rank and optional search tags of up to
+80 characters travel with each saved image. Chat sends use only the original
+media identity, description and artwork. Recents and last category stay local. Recovery uses
 the existing library owner and activation or sparse repair triggers.
 The shared account-document budgets still apply (128 MiB live and 4,096
 ordinary keys). Local acceptance does not guarantee remote publication.

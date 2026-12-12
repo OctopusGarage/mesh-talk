@@ -8,6 +8,7 @@ import {
   type DocumentVersion,
 } from "./api/accountDocuments";
 import {
+  cleanStickerLabel,
   decodeStickerMedia,
   snapshotSticker,
   STICKER_MEDIA_CAP,
@@ -15,7 +16,14 @@ import {
 import { stickerById, type Sticker } from "./stickerPacks";
 import { verifyPackImages } from "./packImages";
 
+export const undoWindow = 12000;
+export function stickerTag(value: string) {
+  return [...cleanStickerLabel(value)].slice(0, 80).join("");
+}
 export interface Saved {
+  tag?: string;
+  undo?: { rank: number; recent: number | null; until: number };
+
   hash: string;
   name: string;
   mime: string;
@@ -70,7 +78,43 @@ export function ordered(rows: Saved[], recent = false) {
 function live(r: Saved) {
   return r.rank != null || r.recent != null;
 }
+function retained(r: Saved) {
+  return live(r) || !!r.undo;
+}
 export class PersonalStickers {
+  private undoTimer?: ReturnType<typeof setTimeout>;
+  private scheduleRelease() {
+    clearTimeout(this.undoTimer);
+    const until = this.state.catalog.rows.find((r) => r.undo)?.undo?.until;
+    if (!until) return;
+    this.undoTimer = setTimeout(
+      () => {
+        if (!this.current()) return;
+        void this.edit(
+          ({ rows }) => {
+            let changed = false;
+            for (const r of rows)
+              if (r.undo?.until === until) {
+                delete r.undo;
+                changed = true;
+              }
+            return changed;
+          },
+          undefined,
+          false,
+        ).catch(() => {});
+      },
+      Math.max(0, Math.min(undoWindow, until - Date.now())),
+    );
+  }
+  dispose() {
+    clearTimeout(this.undoTimer);
+  }
+  retry() {
+    this.check();
+    this.edits.forEach((f) => f());
+  }
+
   private state = empty;
   private listeners = new Set<() => void>();
   private edits = new Set<() => void>();
@@ -117,6 +161,7 @@ export class PersonalStickers {
           const data = await this.request<State>({ kind: "personal" });
           this.check();
           this.state = data;
+          this.scheduleRelease();
           this.listeners.forEach((f) => f());
         }
       })().catch((e) => {
@@ -132,10 +177,10 @@ export class PersonalStickers {
       const { revision, catalog } = this.state;
       const next = { ...catalog, rows: catalog.rows.map((r) => ({ ...r })) };
       if (!change(next)) return false;
-      next.rows = next.rows.filter((r) => live(r) || r.pending);
+      next.rows = next.rows.filter((r) => retained(r) || r.pending);
       if (
         next.rows.length > 2048 ||
-        next.rows.reduce((n, r) => n + (live(r) ? r.size : 0), 0) >
+        next.rows.reduce((n, r) => n + (retained(r) ? r.size : 0), 0) >
           256 * 1024 * 1024
       )
         throw new Error("Sticker library full");
@@ -145,6 +190,8 @@ export class PersonalStickers {
       next.rows = next.rows.map((r) => {
         const old = previous.get(r.hash);
         return old &&
+          old.undo === r.undo &&
+          old.tag === r.tag &&
           old.name === r.name &&
           old.mime === r.mime &&
           old.size === r.size &&
@@ -160,7 +207,7 @@ export class PersonalStickers {
         if (
           !next.rows.some((r) => {
             const prev = previous.get(r.hash);
-            return live(r) && (!prev || !live(prev));
+            return retained(r) && (!prev || !retained(prev));
           })
         )
           body = undefined;
@@ -197,12 +244,13 @@ export class PersonalStickers {
             body,
           );
         }
-        const hashes = new Set(next.rows.filter(live).map((r) => r.hash));
+        const hashes = new Set(next.rows.filter(retained).map((r) => r.hash));
         for (const h of this.memory.keys())
           if (!hashes.has(h)) this.memory.delete(h);
       }
       this.check();
       this.state = { revision: revision + 1, catalog: next };
+      this.scheduleRelease();
       this.listeners.forEach((f) => f());
       if (notify) this.edits.forEach((f) => f());
       return true;
@@ -240,7 +288,7 @@ export class PersonalStickers {
     this.check();
     return sticker;
   }
-  async add(sticker: Sticker, recent = false) {
+  async add(sticker: Sticker, recent = false, tag?: string) {
     const snap = snapshotSticker(sticker, sticker.emoji);
     const hash = await digest(snap.bytes);
     return this.edit(
@@ -263,7 +311,12 @@ export class PersonalStickers {
           };
           rows.push(row);
         }
-        if (row.rank == null) Object.assign(row, meta);
+        if (!recent) {
+          row.version = null;
+          delete row.undo;
+          if (tag) row.tag = stickerTag(tag);
+        }
+        if (row.rank == null && !row.undo) Object.assign(row, meta);
         if (recent) {
           row.recent = Math.max(
             Date.now(),
@@ -307,11 +360,41 @@ export class PersonalStickers {
       return true;
     });
   }
-  remove(hashes: Set<string>) {
+  setTag(hash: string, value: string) {
     return this.edit(({ rows }) => {
+      const r = rows.find((r) => r.hash === hash && r.rank != null);
+      const tag = stickerTag(value) || undefined;
+      if (!r || r.tag === tag) return false;
+      r.tag = tag;
+      r.pending = true;
+      return true;
+    });
+  }
+  undoRemove(until: number) {
+    return this.edit(({ rows }) => {
+      if (Date.now() >= until) return false;
       let changed = false;
       for (const r of rows)
+        if (r.undo?.until === until && r.rank == null) {
+          r.version = null;
+          r.rank = r.undo.rank;
+          r.recent = r.recent ?? r.undo.recent;
+          delete r.undo;
+          r.pending = true;
+          changed = true;
+        }
+      for (const r of ordered(rows, true).slice(24)) r.recent = null;
+      return changed;
+    });
+  }
+  remove(hashes: Set<string>, allowUndo = false) {
+    return this.edit(({ rows }) => {
+      let changed = false;
+      const until = Date.now() + undoWindow;
+      for (const r of rows) delete r.undo;
+      for (const r of rows)
         if (hashes.has(r.hash) && r.rank != null) {
+          if (allowUndo) r.undo = { rank: r.rank, recent: r.recent, until };
           r.rank = null;
           r.recent = null;
           r.pending = true;

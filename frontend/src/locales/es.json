@@ -1,5 +1,10 @@
 {
   "personalStickers": {
+    "tag": "Editar etiquetas de búsqueda",
+    "tagHint": "Las etiquetas se sincronizan y exportan con tu colección. No se envían en el chat.",
+    "usage": "{{total}} stickers · {{size}} / 256 MiB",
+    "prev": "Página anterior",
+    "next": "Página siguiente",
     "pending": "Guardado en este dispositivo. Hay cambios pendientes de sincronización de apariencia.",
     "mine": "Mis stickers",
     "recent": "Recientes",

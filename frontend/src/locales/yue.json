@@ -1,5 +1,10 @@
 {
   "personalStickers": {
+    "tag": "編輯搜尋標籤",
+    "tagHint": "標籤會跟收藏同步同匯出，唔會傳畀聊天對象。",
+    "usage": "{{total}} 個表情 · {{size}} / 256 MiB",
+    "prev": "上一頁",
+    "next": "下一頁",
     "pending": "已儲存喺本機，部分變更等緊外觀同步。",
     "mine": "我嘅貼圖",
     "recent": "最近用過",
