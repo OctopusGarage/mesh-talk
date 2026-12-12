@@ -3,6 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Isolate Linux subnet sweeps from routed discovery
+
+Unresolved neighbours can fill the UDP send queue before a routed query can
+leave the host. The bounded fallback sweep owns a temporary Linux sender.
+Keep routed queries on the listener so nonce replies retain their return path.
+
 ## Keep attachment admission live at the relay soft limit
 
 Use the existing indexed maintenance transaction to detect a full attachment

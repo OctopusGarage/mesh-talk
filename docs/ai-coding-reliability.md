@@ -347,6 +347,12 @@ probe must identify the source device and account within the existing deadline.
 A real cache-path failure must preserve the cache API's error chain rather than time out. This
 control proves error visibility, not the cause of an earlier hosted timeout.
 
+Bounded background traffic can still starve interactive work through a shared
+kernel send queue. Keep Linux subnet sweeps off the discovery listener. Verify
+the source port separation with
+`fallback_sweep_leaves_linux_routed_sender_independent` and exercise a routed
+query during a sweep on a sparse LAN. Retain per-packet visibility checks.
+
 An empty discovery snapshot admits no blocking cache task. A relay drain with
 no relay candidates must return before consulting historical peer proofs. A
 retirement fixture that holds the cache writer must seed a signed peer so it

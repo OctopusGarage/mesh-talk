@@ -785,6 +785,11 @@ the message delivery WAL; portable recovery snapshots currently omit reactions.
     Startup burst and scan times are measured from launch; a manual trigger works during
     startup. The fallback scan visits each LAN /24 once, omits every local interface address,
     and excludes Tailscale's 100.64.0.0/10 overlay range.
+    On Linux, each nonempty sweep owns one temporary UDP sender on the listener's
+    local address. Unresolved neighbours can exhaust that sender's queue without
+    blocking routed queries on the listener. First-sight responses still target
+    the configured discovery port. Cancellation or the two-second budget drops
+    the sender. Hidden and idle clients retain no sweep socket.
     Desktop builds can additionally obtain candidate IPs from an already-running local
     Tailscale or EasyTier client through host-owned adapters. Both inventories run
     concurrently with independent deadlines and share a deduplicated, interleaved
