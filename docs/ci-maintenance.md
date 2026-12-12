@@ -710,7 +710,7 @@ memory, swap and compilation time before revisiting this bound. Memory pressure
 is an observed resource risk, not proof of an earlier runner-disconnection cause.
 ASan compiles its core library once into an official Nextest archive, then runs
 eight serial partitions. Runners 1–6 use Nextest `hash:ID/6`, excluding the
-ten exact reserved test names owned by `scripts/ci/asan.mjs`. Runners 7 and 8
+twelve exact reserved test names owned by `scripts/ci/asan.mjs`. Runners 7 and 8
 execute the two fixed cohorts. Use per-case execution records from complete
 runs to move slow cases off the longest hash partitions. Compare the slowest
 partition across all eight runners, including the receiving cohorts, before

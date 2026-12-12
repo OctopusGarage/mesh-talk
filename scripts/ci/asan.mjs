@@ -80,6 +80,8 @@ export const reservedCohorts = Object.freeze([
     "node::account_documents::tests::group_control_broken_obsolete_cache_does_not_downgrade_a_large_current_view",
   ]),
   Object.freeze([
+    "eventlog::repository::selection::sql_range_tests::sql_range_exceeds_previous_memory_admission_without_index_reservations",
+    "node::opaque_relay::incremental_tests::incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet",
     "node::account_sync::availability::tests::continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease",
     "node::opaque_relay::incremental_tests::append_after_confirmed_history_counts_exact_old_mailbox_probes",
     "node::channels::fanout_tests::channel_custody_sweeps_accumulate_across_offset_channel_cursors",

@@ -86,12 +86,16 @@ test("real pinned Nextest preserves the full default-lib union and rejects faile
   writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname="asan-protocol-fixture"\nversion="0.0.0"\nedition="2024"\n[workspace]\n');
   writeFileSync(path.join(root, "Cargo.lock"), 'version = 4\n[[package]]\nname = "asan-protocol-fixture"\nversion = "0.0.0"\n');
   const cases = Array.from({ length: 32 }, (_, index) => `#[test] fn case_${index}() { if let Some(path) = std::env::var_os("MESH_ASAN_PROTOCOL_FAIL") { match std::fs::OpenOptions::new().write(true).create_new(true).open(path) { Ok(_) => panic!("intentional protocol failure"), Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (), Err(error) => panic!("failure sentinel: {error}") } } assert_eq!(std::env::var("RUST_TEST_THREADS").unwrap(), "1"); assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some()); }`).join("\n");
-  const reserved = `mod node {
+  const reserved = `mod eventlog { mod repository { mod selection { mod sql_range_tests {
+    #[test] fn sql_range_exceeds_previous_memory_admission_without_index_reservations() {}
+  } } } }
+  mod node {
     mod account_sync { mod availability { mod tests {
       #[test] fn continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease() {}
     } } }
     mod opaque_relay { mod incremental_tests {
       #[test] fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {}
+      #[test] fn incremental_mailbox_six_scope_rotation_stays_metadata_and_network_quiet() {}
     } }
     mod channels { mod fanout_tests {
       #[test] fn channel_custody_sweeps_accumulate_across_offset_channel_cursors() {}
@@ -128,7 +132,7 @@ test("real pinned Nextest preserves the full default-lib union and rejects faile
   const progress = readFileSync(path.join(root, "compile-diagnostics/progress.jsonl"), "utf8").trim().split("\n").map(JSON.parse);
   assert.equal(progress.at(-1).event, "closed");
   assert.equal(progress.at(-1).failed, false);
-  assert.deepEqual(JSON.parse(readFileSync(path.join(root, "summary.json"))), { totalTests: 43, executedTests: 42, ignoredTests: 1, shards: 8 });
+  assert.deepEqual(JSON.parse(readFileSync(path.join(root, "summary.json"))), { totalTests: 45, executedTests: 44, ignoredTests: 1, shards: 8 });
   const noAdmission = run("invalid-diagnostics");
   assert.equal(noAdmission.status, 1);
   assert.match(noAdmission.stderr, /EISDIR/u);
