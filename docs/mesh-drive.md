@@ -47,6 +47,25 @@ finish before the next authorization check. An active source has two serving
 slots. Lists time out after ten seconds and downloads after five minutes.
 Interrupted direct downloads must be restarted.
 
+## Group files
+
+In **Group files**, select a current account group and publish a regular
+file. Each participating host owns a separate encrypted copy for the group.
+In **Shared with me**, choose the online contributor and filter by group.
+**Keep a copy for this group** downloads, verifies and republishes a new copy
+on your own device. Once that finishes, other members can retrieve the file
+from your device while the contributor is offline. Each transfer needs a
+reachable host. There is no automatic upload to another member.
+
+A host serves these copies while both the host and reader are accepted group
+members according to the host's current group state. An invitation alone
+grants no access. New members can read retained files. The archive has no
+personal expiry or inherited grants. Hosts can inspect and erase their local
+copies even after leaving. Removing one copy leaves other hosts' copies intact.
+Each account can host up to 4,096 files per device. Names are unique per
+group on each host. The combined feed checks up to 128 group scopes.
+Select a specific group to query it independently.
+
 ## Post office library
 
 The headless node accepts an optional `--drive-config /absolute/library.json`
@@ -72,8 +91,7 @@ The example file contains exactly the three bytes `abc`. Use an absolute
 regular file path and the SHA-256 of its original contents. The server stages
 and verifies a snapshot before releasing bytes. The office checks for twice the selected size plus 64 MiB of free temporary disk space before staging. Configuration is limited to 256 KiB, 1024
 readers and 512 distinct contents. No mailbox expiration, federation or
-automatic directory traversal applies. A personal share to a group still
-belongs to its publisher. It does not provide a group-owned archive.
+automatic directory traversal applies. Use [Group files](#group-files) for a retained member-hosted copy.
 
 ## Encrypted office copies
 

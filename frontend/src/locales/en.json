@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "archive": "Group files",
+    "allGroups": "All groups on this device",
+    "publish": "Publish file to group",
+    "pin": "Keep a copy for this group",
+    "archiveHint": "This device serves these copies to current group members until you delete them. Other members can keep independent copies.",
     "access": "Access and replicas",
     "remove": "Revoke",
     "forget": "Forget receipt",

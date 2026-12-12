@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "archive": "群文件",
+    "allGroups": "本机托管的所有群",
+    "publish": "发布文件到群",
+    "pin": "为本群托管一份",
+    "archiveHint": "本机将持续向当前群成员提供这些文件，直到你删除它们。其他成员可以保存独立副本。",
     "access": "分享与副本",
     "remove": "撤销",
     "forget": "移除记录",

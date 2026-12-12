@@ -1,4 +1,5 @@
 //! Device-local personal files, independent of chat retention.
+mod archive;
 mod catalog;
 mod import;
 mod objects;
@@ -18,6 +19,23 @@ use uuid::Uuid;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum DriveAction {
+    ArchiveList {
+        group: String,
+        offset: u32,
+    },
+    ArchiveImport {
+        group: String,
+        path: PathBuf,
+    },
+    ArchiveRemove {
+        group: String,
+        id: String,
+    },
+    ArchiveExport {
+        group: String,
+        id: String,
+        path: PathBuf,
+    },
     List {
         parent: String,
         query: String,
@@ -187,6 +205,10 @@ fn setup(c: &Connection) -> Result<(), LogError> {
         size INTEGER NOT NULL,secret BLOB,digest BLOB,modified INTEGER NOT NULL,
         revision INTEGER NOT NULL DEFAULT 1,trash INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY(owner,id));
+        CREATE TABLE IF NOT EXISTS drive_archive_v1(
+            owner TEXT NOT NULL,id TEXT NOT NULL,space TEXT NOT NULL,name TEXT NOT NULL,
+            size INTEGER NOT NULL,secret BLOB NOT NULL,digest BLOB NOT NULL,modified INTEGER NOT NULL,
+            PRIMARY KEY(owner,id),UNIQUE(owner,space,name COLLATE NOCASE));
         CREATE TABLE IF NOT EXISTS drive_replica_v1(owner TEXT NOT NULL,id TEXT NOT NULL,office TEXT NOT NULL,PRIMARY KEY(owner,id,office));
         CREATE TABLE IF NOT EXISTS drive_pending_v1(owner TEXT NOT NULL,id TEXT NOT NULL,process TEXT NOT NULL,PRIMARY KEY(owner,id));
         CREATE TABLE IF NOT EXISTS drive_grant_v1(owner TEXT NOT NULL,id TEXT NOT NULL,account TEXT NOT NULL,expires INTEGER NOT NULL,PRIMARY KEY(owner,id,account));
@@ -206,7 +228,7 @@ impl Node {
         let db = self.storage.database();
         if !db.read(|c| {
             Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_replica_v1')",
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='drive_archive_v1')",
                 [],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -268,6 +290,16 @@ impl Node {
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<DrivePage, NodeError> {
         use DriveAction::*;
+        match &action {
+            ArchiveList { group, offset } => return self.archive_list(group, *offset),
+            ArchiveImport { group, path } => return self.archive_import(group, path, &mut guard),
+            ArchiveRemove { group, id } => {
+                guard(&mut || self.archive_remove(group, id))?;
+                self.drive_remove_pending(id)?;
+                return Ok(DrivePage::default());
+            }
+            _ => {}
+        }
         if let List {
             parent,
             query,
@@ -291,18 +323,23 @@ impl Node {
             return self.drive_read(|c, owner| catalog::access(c, owner, &id, revision, offset));
         }
         let root = self.drive_root();
-        if let Export { id, revision, path } = action {
-            let object = self.drive_object(&id, revision)?;
-            let staged = objects::export(&root, &object, &path, &mut || guard(&mut || Ok(())))?;
+        if let Export { ref path, .. } | ArchiveExport { ref path, .. } = action {
+            let resolve = || match &action {
+                Export { id, revision, .. } => self.drive_object(id, *revision),
+                ArchiveExport { group, id, .. } => self.archive_object(id, group),
+                _ => unreachable!(),
+            };
+            let object = resolve()?;
+            let staged = objects::export(&root, &object, path, &mut || guard(&mut || Ok(())))?;
             let mut staged = Some(staged);
             guard(&mut || {
-                self.drive_object(&id, revision)?;
+                resolve()?;
                 staged
                     .take()
                     .ok_or(NodeError::RequestConflict)?
-                    .persist_noclobber(&path)
+                    .persist_noclobber(path)
                     .map_err(|e| io(e.error))?;
-                super::media_store::sync_parent(&path).map_err(io)
+                super::media_store::sync_parent(path).map_err(io)
             })?;
             return Ok(DrivePage::default());
         }

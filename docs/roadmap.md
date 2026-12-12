@@ -222,17 +222,10 @@ or revoke access before selecting a connectivity approach.
 
 ## Decentralized shared storage for groups
 
-**Status:** Future exploration. Explore a shared drive where authorized Mesh
-Talk group members can add, browse and retrieve files over time, including
-when the original uploader is offline. Evaluate eligible Post Office nodes
-and dedicated storage nodes as possible hosts for retained file copies.
-
-Revisit the use cases and first deliverable through brainstorming based on the
-project's group permissions, file transfer and Post Office capabilities at
-that time. Define who can read, upload or remove files, what happens when group
-membership changes, and how storage capacity, retention, deletion and recovery
-work when a storage node is unavailable. Decide whether and how long-term
-group storage can share resources with existing offline message custody.
+[Group files](mesh-drive.md#group-files) supports explicit replication between
+members. A current member can retain and serve a separate copy while the
+uploader is offline. A unified cross-host catalog, coordinated deletion
+and delegated group hosting without a member device remain open.
 
 ## Private Markdown notes across linked devices
 

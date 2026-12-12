@@ -115,6 +115,44 @@ it("opens on demand and never shows stale personal entries over a remote listing
       device: "device",
       action: { op: "save", id: "shared.pdf", revision: 1, name: "shared.pdf" },
     });
+    const click = async (key: string) =>
+      act(async () =>
+        Array.from(document.querySelectorAll("button"))
+          .find((el) => el.textContent === i18n.t(key))!
+          .click(),
+      );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[aria-pressed]")!
+        .click(),
+    );
+    await click("meshDrive.pin");
+    expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_remote", {
+      owner: "me",
+      source: "account",
+      device: "device",
+      action: {
+        op: "save",
+        id: "shared.pdf",
+        revision: 1,
+        name: "shared.pdf",
+        group: "a".repeat(64),
+      },
+    });
+    await click("meshDrive.archive");
+    expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
+      owner: "me",
+      action: { op: "archiveList", group: "", offset: 0 },
+    });
+    expect(document.body.textContent).not.toContain(
+      i18n.t("meshDrive.publish"),
+    );
+    const localGroups = document.querySelector("select")!;
+    await act(async () => {
+      localGroups.value = "a".repeat(64);
+      localGroups.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain(i18n.t("meshDrive.publish"));
   } finally {
     await act(async () => root.unmount());
     host.remove();

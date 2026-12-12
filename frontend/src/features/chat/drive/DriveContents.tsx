@@ -52,6 +52,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
   const { t, i18n } = useTranslation();
   const [days, setDays] = useState(7);
   const peers = useChat((s) => s.peers);
+  const [archive, setArchive] = useState(false);
   const [group, setGroup] = useState("");
   const [remote, setRemote] = useState("");
   const [source, device] = remote.split("/");
@@ -89,7 +90,9 @@ export default function Contents({ owner, accounts, channels }: Props) {
         })
       : invoke<Page>("owner_drive", {
           owner,
-          action: { op: "list", parent, query, trash, offset },
+          action: archive
+            ? { op: "archiveList", group, offset }
+            : { op: "list", parent, query, trash, offset },
         })
     )
       .then((result) => {
@@ -112,6 +115,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
     source,
     device,
     group,
+    archive,
   ]);
   const reset = () => {
     select(undefined);
@@ -125,6 +129,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
     reset();
     setRemote("");
     setGroup("");
+    setArchive(false);
     setTrail(next);
     setTrash(bin);
     setOffset(0);
@@ -163,7 +168,16 @@ export default function Contents({ owner, accounts, channels }: Props) {
       if (op === "export") path = await save({ defaultPath: item?.name });
       if (!mounted.current || ((op === "import" || op === "export") && !path))
         return;
-      if (["retain", "repair", "release"].includes(op)) {
+      if (archive) {
+        const action =
+          op === "import"
+            ? { op: "archiveImport", group, path }
+            : op === "export"
+              ? { op: "archiveExport", group: item?.parent, id: item?.id, path }
+              : { op: "archiveRemove", group: item?.parent, id: item?.id };
+        if (!["import", "export", "purge"].includes(op)) return;
+        await invoke("owner_drive", { owner, action });
+      } else if (["retain", "repair", "release"].includes(op)) {
         await invoke("owner_drive_remote", {
           owner,
           source: "office",
@@ -171,15 +185,17 @@ export default function Contents({ owner, accounts, channels }: Props) {
           action: { op: "replica", operation: op, ...ref },
         });
       } else if (remote) {
-        if (op !== "export" && op !== "save") return;
+        if (op !== "export" && op !== "save" && op !== "pin") return;
         await invoke("owner_drive_remote", {
           owner,
           source,
           device,
           action:
-            op === "save"
-              ? { op, ...ref, name: item?.name }
-              : { op: "download", ...ref, path },
+            op === "pin"
+              ? { op: "save", ...ref, name: item?.name, group }
+              : op === "save"
+                ? { op, ...ref, name: item?.name }
+                : { op: "download", ...ref, path },
         });
       } else
         await invoke("owner_drive", {
@@ -197,7 +213,8 @@ export default function Contents({ owner, accounts, channels }: Props) {
       if (!mounted.current) return;
       if (op === "move") move(undefined);
       reset();
-      if (op === "export" || op === "save") notify(t("meshDrive.saved"));
+      if (op === "export" || op === "save" || op === "pin")
+        notify(t("meshDrive.saved"));
       else setOffset(0);
     } catch (e) {
       fail(errorMessage(e));
@@ -240,7 +257,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            variant={!trash && !remote ? "secondary" : "ghost"}
+            variant={!trash && !remote && !archive ? "secondary" : "ghost"}
             onClick={() => visit([])}
           >
             {t("meshDrive.files")}
@@ -254,7 +271,24 @@ export default function Contents({ owner, accounts, channels }: Props) {
               {t("meshDrive.bin")}
             </Button>
           )}
-          {!remote && !trash && !query && (
+          {!moving && (
+            <Button
+              size="sm"
+              variant={archive ? "secondary" : "ghost"}
+              onClick={() => {
+                visit([]);
+                setArchive(true);
+              }}
+            >
+              {t("meshDrive.archive")}
+            </Button>
+          )}
+          {archive && group && (
+            <Button size="sm" onClick={() => void run("import")}>
+              {t("meshDrive.publish")}
+            </Button>
+          )}
+          {!remote && !trash && !query && !archive && (
             <>
               <Button
                 size="sm"
@@ -277,7 +311,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
           )}
           <form
             className="ml-auto flex gap-1"
-            hidden={!!remote}
+            hidden={!!remote || archive}
             onSubmit={(e) => {
               e.preventDefault();
               visit([], trash, search.trim());
@@ -295,7 +329,7 @@ export default function Contents({ owner, accounts, channels }: Props) {
             </Button>
           </form>
         </div>
-        {!moving && (
+        {!moving && !archive && (
           <select
             aria-label={t("meshDrive.incoming")}
             className="h-8 max-w-full rounded-md border bg-background px-2 text-sm"
@@ -326,7 +360,12 @@ export default function Contents({ owner, accounts, channels }: Props) {
               ))}
           </select>
         )}
-        {remote && source !== "office" && (
+        {archive && (
+          <p className="text-sm text-muted-foreground">
+            {t("meshDrive.archiveHint")}
+          </p>
+        )}
+        {(archive || (remote && source !== "office")) && (
           <select
             aria-label={t("meshDrive.group")}
             value={group}
@@ -337,7 +376,9 @@ export default function Contents({ owner, accounts, channels }: Props) {
               setGroup(event.target.value);
             }}
           >
-            <option value="">{t("meshDrive.incoming")}</option>
+            <option value="">
+              {t(archive ? "meshDrive.allGroups" : "meshDrive.incoming")}
+            </option>
             {targets
               .filter((target) => target.id.startsWith("group/"))
               .map((target) => (
@@ -405,6 +446,14 @@ export default function Contents({ owner, accounts, channels }: Props) {
               )}
               <span className="min-w-0 flex-1 truncate">
                 {entry.name}
+                {(archive || remote) && entry.parent?.length === 64 && (
+                  <span>
+                    {" "}
+                    ·{" "}
+                    {targets.find((t) => t.id === "group/" + entry.parent)
+                      ?.label ?? entry.parent.slice(-8)}
+                  </span>
+                )}
                 {!remote && entry.replicas > 0 && (
                   <span>
                     {" "}
@@ -457,17 +506,41 @@ export default function Contents({ owner, accounts, channels }: Props) {
         )}
         {selected && !editor && (
           <div className="flex flex-wrap gap-2">
-            {!remote && (selected.shared || selected.replicas > 0) && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => begin("access")}
-              >
-                {t("meshDrive.access")}
-              </Button>
-            )}
-            {remote ? (
+            {!remote &&
+              !archive &&
+              (selected.shared || selected.replicas > 0) && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => begin("access")}
+                >
+                  {t("meshDrive.access")}
+                </Button>
+              )}
+            {archive ? (
               <>
+                <Button size="sm" onClick={() => void run("export")}>
+                  {t("meshDrive.export")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => begin("purge")}
+                >
+                  {t("meshDrive.purge")}
+                </Button>
+              </>
+            ) : remote ? (
+              <>
+                {group && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void run("pin")}
+                  >
+                    {t("meshDrive.pin")}
+                  </Button>
+                )}
                 <Button size="sm" onClick={() => void run("save")}>
                   {t("meshDrive.saveIn")}
                 </Button>

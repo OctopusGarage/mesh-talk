@@ -105,6 +105,7 @@ pub enum RemoteAction {
         group: Option<String>,
     },
     Save {
+        group: Option<String>,
         id: String,
         revision: i64,
         name: String,
@@ -127,7 +128,13 @@ pub async fn owner_drive_remote(
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     let lock = app.app_lock().authorization_revision()?;
     let permit = reserve()?;
-    if let RemoteAction::Save { id, revision, name } = action {
+    if let RemoteAction::Save {
+        id,
+        revision,
+        name,
+        group,
+    } = action
+    {
         mesh_talk_core::node::DriveEntry::validate_name(&name)?;
         let (dir, path, permit) = admission
             .clone()
@@ -151,9 +158,12 @@ pub async fn owner_drive_remote(
                 let _keep = (dir, permit);
                 session.checked_at_lock_revision(runtime, lock, || Ok(()))?;
                 let page = runtime.handle().drive(
-                    DriveAction::Import {
-                        parent: String::new(),
-                        path,
+                    match group {
+                        Some(group) => DriveAction::ArchiveImport { group, path },
+                        None => DriveAction::Import {
+                            parent: String::new(),
+                            path,
+                        },
                     },
                     |commit| session.authorize_at_lock_revision(runtime, lock, commit),
                 )?;

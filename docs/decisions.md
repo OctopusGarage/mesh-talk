@@ -7,6 +7,9 @@ verification when they affect future work.
 
 A personal grant allows an authorized reader to request a file from its
 publisher. Sending an independent copy uses ordinary attachment admission.
+Members can explicitly retain a separately encrypted group file. Each host
+checks membership per read and can remove its own copy. This permits offline
+handoff without assigning group membership authority to the post office.
 An office publication has its own explicit reader list and no mailbox
 lifetime. See [Mesh Drive](mesh-drive.md).
 

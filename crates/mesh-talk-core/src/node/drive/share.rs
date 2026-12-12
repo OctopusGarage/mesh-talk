@@ -53,11 +53,19 @@ impl Node {
         reader: &str,
         public: &crate::identity::device::PublicIdentity,
         id: Option<&str>,
+        filter: Option<&str>,
     ) -> Result<String, NodeError> {
-        let groups=self.drive_read(|c,owner|{
-            let mut select=c.prepare("SELECT DISTINCT account FROM drive_grant_v1
-                WHERE owner=? AND length(account)=64 AND (id=? OR ? IS NULL) AND expires>? LIMIT 129")?;
-            Ok(select.query_map(params![owner,id,id,super::super::node::now_millis() as i64],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?)
+        let groups = self.drive_read(|c, owner| {
+            let sql = "SELECT account FROM drive_grant_v1
+                WHERE owner=?1 AND length(account)=64 AND (?2 IS NULL OR id=?2)
+                    AND expires>?3 AND (?4 IS NULL OR account=?4)
+                UNION SELECT space FROM drive_archive_v1
+                WHERE owner=?1 AND (?2 IS NULL OR id=?2) AND (?4 IS NULL OR space=?4)
+                ORDER BY 1 LIMIT 128";
+            let mut select = c.prepare(sql)?;
+            let args = params![owner, id, super::super::node::now_millis() as i64, filter];
+            let rows = select.query_map(args, |r| r.get::<_, String>(0))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })?;
         let mut audience = vec![reader.to_owned()];
         for group in groups.into_iter().take(128) {
@@ -85,7 +93,7 @@ impl Node {
         offset: u32,
         group: Option<String>,
     ) -> Result<Vec<DriveEntry>, NodeError> {
-        let mut audience = self.drive_audience(reader, public, None)?;
+        let mut audience = self.drive_audience(reader, public, None, group.as_deref())?;
         if let Some(group) = group {
             let allowed: Vec<String> =
                 serde_json::from_str(&audience).map_err(|_| unavailable())?;
@@ -94,43 +102,57 @@ impl Node {
             }
             audience = serde_json::to_string(&[group]).map_err(|_| unavailable())?;
         }
-        self.drive_read(|c,owner|{
-            let mut stmt=c.prepare("SELECT DISTINCT d.id,d.name,d.size,d.revision,d.modified
-                FROM drive_v1 d JOIN drive_grant_v1 g ON g.owner=d.owner AND g.id=d.id
-                WHERE d.owner=? AND g.account IN (SELECT value FROM json_each(?))
-                AND g.expires>? AND d.trash=0 AND d.secret IS NOT NULL ORDER BY d.id LIMIT 21 OFFSET ?")?;
-            let bindings=params![owner,audience,super::super::node::now_millis() as i64,offset];
-            let rows=stmt.query_map(bindings,|r|Ok(DriveEntry{
-                id:r.get(0)?,parent:String::new(),name:r.get(1)?,size:nonnegative(r,2)?,
-                revision:r.get(3)?,modified:r.get(4)?,folder:false,shared:true,replicas:0
-            }))?;
-            Ok(rows.collect::<Result<Vec<_>,_>>()?)
+        self.drive_read(|c, owner| {
+            let sql = "SELECT DISTINCT d.id,d.name,d.size,d.revision,d.modified,'' FROM drive_v1 d
+                JOIN drive_grant_v1 g ON g.owner=d.owner AND g.id=d.id
+                WHERE d.owner=?1 AND g.account IN (SELECT value FROM json_each(?2))
+                AND g.expires>?3 AND d.trash=0 AND d.secret IS NOT NULL
+                UNION ALL SELECT id,name,size,1,modified,space FROM drive_archive_v1
+                WHERE owner=?1 AND space IN (SELECT value FROM json_each(?2))
+                ORDER BY 1 LIMIT 21 OFFSET ?4";
+            let mut stmt = c.prepare(sql)?;
+            let bindings = params![
+                owner,
+                audience,
+                super::super::node::now_millis() as i64,
+                offset
+            ];
+            let rows = stmt.query_map(bindings, |r| {
+                Ok(DriveEntry {
+                    id: r.get(0)?,
+                    parent: r.get(5)?,
+                    name: r.get(1)?,
+                    size: nonnegative(r, 2)?,
+                    revision: r.get(3)?,
+                    modified: r.get(4)?,
+                    folder: false,
+                    shared: true,
+                    replicas: 0,
+                })
+            })?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
         })
     }
-    fn grant_live(
+    fn authorized_object(
         &self,
         reader: &str,
         public: &crate::identity::device::PublicIdentity,
         id: &str,
         revision: i64,
-    ) -> bool {
-        let Ok(audience) = self.drive_audience(reader, public, Some(id)) else {
-            return false;
-        };
-        self.drive_read(|c, owner| {
-            let sql = "SELECT EXISTS(SELECT 1 FROM drive_v1 d JOIN drive_grant_v1 g
-                ON g.owner=d.owner AND g.id=d.id WHERE d.owner=? AND d.id=? AND d.revision=?
-                AND d.trash=0 AND g.account IN (SELECT value FROM json_each(?)) AND g.expires>?)";
-            let bindings = params![
-                owner,
-                id,
-                revision,
-                audience,
-                super::super::node::now_millis() as i64
-            ];
-            Ok(c.query_row(sql, bindings, |r| r.get(0))?)
-        })
-        .unwrap_or(false)
+    ) -> Option<Object> {
+        let uuid = Uuid::parse_str(id).ok()?;
+        let audience = self.drive_audience(reader, public, Some(id), None).ok()?;
+        self.drive_read(|c,owner|{
+            let sql="SELECT d.size,d.secret,d.digest FROM drive_v1 d JOIN drive_grant_v1 g
+                ON g.owner=d.owner AND g.id=d.id WHERE d.owner=?1 AND d.id=?2 AND d.revision=?3
+                AND d.trash=0 AND g.account IN (SELECT value FROM json_each(?4)) AND g.expires>?5
+                UNION ALL SELECT size,secret,digest FROM drive_archive_v1
+                WHERE owner=?1 AND id=?2 AND ?3=1 AND space IN (SELECT value FROM json_each(?4)) LIMIT 1";
+            let args=params![owner,id,revision,audience,super::super::node::now_millis() as i64];
+            Ok(c.query_row(sql,args,|r|Ok(Object{
+                id:uuid,size:nonnegative(r,0)?,key:r.get(1)?,digest:r.get(2)?,
+            }))?)
+        }).ok()
     }
     pub(in crate::node) async fn serve_drive(self: &Arc<Self>, ch: &mut Channel, bytes: &[u8]) {
         let Ok(_permit) = SERVERS.try_acquire() else {
@@ -171,9 +193,7 @@ impl Node {
                 Request::Get(id, revision) => {
                     let key = id.clone();
                     let record = tokio::task::spawn_blocking(move || {
-                        node.grant_live(&who, &public, &key, revision)
-                            .then(|| node.drive_object(&key, revision).ok())
-                            .flatten()
+                        node.authorized_object(&who, &public, &key, revision)
                     })
                     .await
                     .ok()??;
@@ -197,7 +217,8 @@ impl Node {
                         let public = ch.peer_identity().clone();
                         let (node, who, key) = (self.clone(), reader.clone(), id.clone());
                         if !tokio::task::spawn_blocking(move || {
-                            node.grant_live(&who, &public, &key, revision)
+                            node.authorized_object(&who, &public, &key, revision)
+                                .is_some()
                         })
                         .await
                         .ok()?

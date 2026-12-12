@@ -204,6 +204,9 @@ _Avoid_: device clone, device revocation, live synchronization.
 A **drive grant** lets a contact account or the current members of an account
 group read a selected file through that publisher until expiry or revocation.
 
+**Group file** is a retained copy hosted by a consenting group member.
+It remains independent of the uploader’s personal file and any other host.
+
 **Office publication** is an operator-selected file available to enrolled
 reader devices. An **office replica** is ciphertext stored for the original
 device. Its receipt records storage at a point in time. The publisher

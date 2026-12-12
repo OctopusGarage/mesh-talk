@@ -1,5 +1,10 @@
 {
   "meshDrive": {
+    "archive": "Archivos de grupo",
+    "allGroups": "Todos los grupos en este dispositivo",
+    "publish": "Publicar archivo en el grupo",
+    "pin": "Conservar copia para el grupo",
+    "archiveHint": "Este dispositivo ofrece los archivos a los miembros actuales hasta que los elimines. Otros miembros pueden guardar copias independientes.",
     "access": "Acceso y copias",
     "remove": "Revocar",
     "forget": "Olvidar recibo",

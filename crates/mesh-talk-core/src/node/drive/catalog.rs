@@ -24,7 +24,8 @@ impl Node {
         let pending = self.drive_read(|c, owner| {
             Ok(c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM drive_pending_v1 WHERE owner=? AND id=?)
-                AND NOT EXISTS(SELECT 1 FROM drive_v1 WHERE owner=? AND id=?)",
+                AND NOT EXISTS(SELECT 1 FROM drive_v1 WHERE owner=? AND id=?)
+                AND NOT EXISTS(SELECT 1 FROM drive_archive_v1 WHERE owner=?1 AND id=?2)",
                 params![owner, id, owner, id],
                 |r| r.get::<_, bool>(0),
             )?)
@@ -248,10 +249,7 @@ pub(super) fn apply(
             ];
             c.execute(sql, args)?;
             if payload.is_some() {
-                let delete = "DELETE FROM drive_pending_v1 WHERE owner=? AND id=? AND process=?";
-                if c.execute(delete, params![owner, new_id, *PROCESS])? != 1 {
-                    return Err(LogError::StaleCursor);
-                }
+                finish_reservation(c, owner, new_id)?;
             }
         }
         Rename { id, revision, .. }
@@ -314,6 +312,14 @@ pub(super) fn apply(
             )?;
         }
         _ => return Err(reject("Unexpected drive operation")),
+    }
+    Ok(())
+}
+
+pub(super) fn finish_reservation(c: &Connection, owner: &str, id: &str) -> Result<(), LogError> {
+    let delete = "DELETE FROM drive_pending_v1 WHERE owner=? AND id=? AND process=?";
+    if c.execute(delete, params![owner, id, *PROCESS])? != 1 {
+        return Err(LogError::StaleCursor);
     }
     Ok(())
 }

@@ -163,21 +163,31 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let alice = open(a.path());
-    let bob = Node::open(
-        DeviceIdentity::generate(),
-        Arc::new(Mutex::new(Roster::default())),
-        unbounded_channel().0,
-        unbounded_channel().0,
-        unbounded_channel().0,
-        &b.path().join("events.log"),
-        &b.path().join("sent.log"),
-        "pw",
-    )
-    .unwrap();
+    let c = tempfile::tempdir().unwrap();
+    let peer = |root: &Path| {
+        Node::open(
+            DeviceIdentity::generate(),
+            Arc::new(Mutex::new(Roster::default())),
+            unbounded_channel().0,
+            unbounded_channel().0,
+            unbounded_channel().0,
+            &root.join("events.log"),
+            &root.join("sent.log"),
+            "pw",
+        )
+        .unwrap()
+    };
+    let bob = peer(b.path());
+    let charlie = peer(c.path());
+    let third = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     for (receiver, sender, port) in [
         (&bob, &alice, listener.local_addr().unwrap().port()),
+        (&charlie, &alice, listener.local_addr().unwrap().port()),
+        (&charlie, &bob, other.local_addr().unwrap().port()),
+        (&alice, &charlie, third.local_addr().unwrap().port()),
+        (&bob, &charlie, third.local_addr().unwrap().port()),
         (&alice, &bob, other.local_addr().unwrap().port()),
     ] {
         receiver.roster.lock().unwrap().update(
@@ -186,7 +196,12 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             &receiver.user_id(),
         );
     }
-    let servers = [(listener, alice.clone()), (other, bob.clone())].map(|(listener, service)| {
+    let servers = [
+        (listener, alice.clone()),
+        (other, bob.clone()),
+        (third, charlie.clone()),
+    ]
+    .map(|(listener, service)| {
         tokio::spawn(async move {
             let mut connections = tokio::task::JoinSet::new();
             while let Ok((stream, _)) = listener.accept().await {
@@ -261,10 +276,13 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     );
     assert!(!target.exists());
     let group = alice
-        .create_channel("Drive group", vec![bob.identity.public()])
+        .create_channel(
+            "Drive group",
+            vec![bob.identity.public(), charlie.identity.public()],
+        )
         .await
         .unwrap();
-    crate::node::test_support::complete_group_fanout(&alice, group, &[&bob]).await;
+    crate::node::test_support::complete_group_fanout(&alice, group, &[&bob, &charlie]).await;
     let mut work = crate::node::channel_account_maintenance::ChannelAccountMaintenance::default();
     for _ in 0..12 {
         alice.maintain_account_channels(&mut work).await;
@@ -305,6 +323,79 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             count
         );
     }
+    let group_id = hex::encode(group.as_bytes());
+    let original = c.path().join("published");
+    std::fs::write(&original, b"offline contribution").unwrap();
+    run(
+        &charlie,
+        Import {
+            parent: String::new(),
+            path: original,
+        },
+    )
+    .unwrap();
+    let contributor = list(&charlie, false).remove(0);
+    run(
+        &charlie,
+        Grant {
+            id: contributor.id.clone(),
+            revision: 1,
+            account: source.clone(),
+            expires: super::super::node::now_millis() as i64 + 60_000,
+        },
+    )
+    .unwrap();
+    let stage = a.path().join("retained");
+    alice
+        .drive_download(
+            &charlie.account_id(),
+            &charlie.user_id(),
+            contributor.id,
+            1,
+            &stage,
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+    servers[2].abort();
+    run(
+        &alice,
+        ArchiveImport {
+            group: group_id.clone(),
+            path: stage.clone(),
+        },
+    )
+    .unwrap();
+    std::fs::remove_file(stage).unwrap();
+    let local = run(
+        &alice,
+        ArchiveList {
+            group: group_id.clone(),
+            offset: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(local.entries.len(), 1);
+    assert_eq!(list(&alice, false).len(), 2);
+    let archived = local.entries[0].id.clone();
+    assert!(alice.drive_object(&archived, 1).is_err());
+    let shared = bob
+        .drive_browse_scope(&source, &device, 0, Some(group_id.clone()))
+        .await
+        .unwrap();
+    assert!(
+        shared
+            .entries
+            .iter()
+            .any(|e| e.id == archived && e.parent == group_id)
+    );
+    bob.drive_download(&source, &device, archived.clone(), 1, &target, |commit| {
+        commit()
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"offline contribution");
+    std::fs::remove_file(&target).unwrap();
     alice
         .remove_channel_account_members_if(group, &bob.account_id(), |commit| commit())
         .await
@@ -329,6 +420,33 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
         .is_err()
     );
     assert!(!target.exists());
+    assert!(
+        bob.drive_download(&source, &device, archived.clone(), 1, &target, |commit| {
+            commit()
+        })
+        .await
+        .is_err()
+    );
+    assert!(!target.exists());
+    assert!(
+        run(
+            &alice,
+            ArchiveRemove {
+                group: "b".repeat(64),
+                id: archived.clone()
+            }
+        )
+        .is_err()
+    );
+    run(
+        &alice,
+        ArchiveRemove {
+            group: group_id,
+            id: archived.clone(),
+        },
+    )
+    .unwrap();
+    assert!(!alice.drive_root().join(archived).exists());
     for server in servers {
         server.abort();
         let _ = server.await;
