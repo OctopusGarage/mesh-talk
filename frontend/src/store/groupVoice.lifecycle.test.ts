@@ -1603,6 +1603,33 @@ describe("group voice routes and distributed admission", () => {
     expect(lastPacket("denied", "announce")).toBeUndefined();
   });
 
+  it("allows a referral to be introduced again after both delivery paths fail", async () => {
+    let available = false;
+    relayBackend((cmd, args) => {
+      if (cmd === "group_voice_envelope") return "sealed";
+      if (cmd !== "send_call_signal" || available) return;
+      const packet = parseGroupVoice(String(args.payload));
+      if (args.target === "new" || packet?.kind === "via") {
+        throw Error("referral temporarily unreachable");
+      }
+    });
+    await startGroupVoice("g", "local", "owner", ["a"], "mesh");
+    const meeting = lastPacket("a", "announce")!.meeting;
+    signal("a", "join", {}, meeting);
+    await flush();
+    signal("a", "introduce", { devices: ["new"] }, meeting);
+    await flush();
+    expect(lastPacket("a", "via")).toMatchObject({ target: "new" });
+    available = true;
+    signal("a", "introduce", { devices: ["new"] }, meeting);
+    await flush();
+    expect(
+      sent().filter(
+        (entry) => entry.to === "new" && entry.packet?.kind === "announce",
+      ),
+    ).toHaveLength(2);
+  });
+
   it("asks the initial offerer to repair and rejects mismatched replacement credentials", async () => {
     await startGroupVoice("g", "local", "owner", ["a"], "mesh");
     const meeting = lastPacket("a", "announce")!.meeting;

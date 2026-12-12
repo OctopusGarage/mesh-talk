@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openGroupAudio } from "./groupAudioCodec";
 import { decodeMuLaw, FRAME_SAMPLES } from "./groupAudioCodecSamples";
+import { DISTRIBUTED_CAPACITY } from "./groupVoiceTrackPacket";
 
 function audioNode() {
   return {
@@ -115,6 +116,26 @@ describe("group voice codec", () => {
     await expect(openGroupAudio(stream, vi.fn())).rejects.toThrow("load");
     expect(context.close).toHaveBeenCalledOnce();
     expect(input.connect).not.toHaveBeenCalled();
+  });
+
+  it("bounds the number of playback sources and reuses a slot after removal", async () => {
+    const audio = await openGroupAudio(stream, vi.fn());
+    try {
+      audio.remove("not-admitted");
+      for (let i = 0; i < DISTRIBUTED_CAPACITY; i++)
+        audio.play(`peer-${i}`, 0, frame);
+      audio.play("overflow", 0, frame);
+      expect(context.createBufferSource).toHaveBeenCalledTimes(
+        DISTRIBUTED_CAPACITY,
+      );
+      audio.remove("peer-0");
+      audio.play("overflow", 0, frame);
+      expect(context.createBufferSource).toHaveBeenCalledTimes(
+        DISTRIBUTED_CAPACITY + 1,
+      );
+    } finally {
+      audio.close();
+    }
   });
 
   it("releases the context when autoplay keeps resume pending", async () => {

@@ -132,6 +132,41 @@ it("keeps a visible join action from starting another meeting at expiry", async 
     vi.useRealTimers();
   }
 });
+it.each([
+  ["groupVoice.distributed", "distributed"],
+  ["groupVoice.compatible", "mesh"],
+] as const)(
+  "starts the mode selected from the meeting options (%s)",
+  async (label, mode) => {
+    document.body.append(host);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(GroupVoiceEntry, {
+            group: "g",
+            self: "me",
+            owner: "owner",
+            memberDevices: () => ["peer"],
+          }),
+        ),
+      );
+      await click("groupVoice.options");
+      const option = [...document.querySelectorAll("button")].find(
+        (button) => button.textContent === label,
+      )!;
+      await act(async () => option.click());
+      expect(f.start).toHaveBeenCalledExactlyOnceWith(
+        "g",
+        "me",
+        "owner",
+        ["peer"],
+        mode,
+      );
+    } finally {
+      host.remove();
+    }
+  },
+);
 it("offers host mute, leave, end and error dismissal", async () => {
   f.state.active = { joining: true, host: true };
   f.state.muted = true;
