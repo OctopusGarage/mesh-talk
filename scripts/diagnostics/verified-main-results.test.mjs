@@ -204,7 +204,7 @@ test("native reuse requires the OS-specific execution and a live report for each
   const linux = "ubuntu-24.04", windows = "windows-2022", mac = "macos-latest";
   const names = new Map([[linux, "native-core / Native UI checks (native-a)"], [windows, "native-core / Native UI checks (native-b)"], [mac, "native-core / Native UI checks (native-c)"]]);
   const jobs = [linux, windows, mac].map(os => job(names.get(os),
-    "Verify fail-closed evidence validator", "Build source-pinned frontend, production app, CLI and native driver",
+    "Verify fail-closed evidence validator", os === linux ? "Verify source-pinned Linux native build" : "Build source-pinned frontend, production app, CLI and native driver",
     os === linux ? "Run native evaluation (Linux desktop session)" : "Run native evaluation (Windows and macOS desktop)",
     "Upload native evidence even on failure", upload));
   const evidence = { url, run: { id: 42, run_attempt: 1, head_sha: head }, jobs };
@@ -212,10 +212,16 @@ test("native reuse requires the OS-specific execution and a live report for each
     const name = path.split("?name=")[1];
     return { total_count: 1, artifacts: [platformReport(name, name.includes(mac))] };
   };
+  jobs.push(job("native-core / Linux native build", "Build source-pinned frontend, production app, CLI and native driver", "Bind native build manifest", "Upload Linux native build"));
   jobs[1].steps[2].conclusion = "skipped";
   const reasons = [];
   assert.deepEqual(await platformSources("native", evidence, read, message => reasons.push(message)), { [linux]: url });
   assert.equal(reasons.length, 2);
+  for (const step of [...jobs[3].steps, jobs[0].steps[1]]) {
+    step.conclusion = "skipped";
+    assert.deepEqual(await platformSources("native", evidence, read, () => {}), {});
+    step.conclusion = "success";
+  }
   evidence.run.run_attempt = 2;
   await assert.rejects(platformSources("native", evidence, read, () => {}), /retry/);
 });

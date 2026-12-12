@@ -214,6 +214,11 @@ and syntax checks. The non-instrumented ASan archive protocol executes once befo
 the required sanitizer producer, while actual instrumentation controls remain on
 every consumer. Pure syntax does not establish either runtime contract.
 
+The two Ubuntu native sessions share a release build within one workflow run.
+Each checks the producer artifact ID, manifest digest, clean source, platform,
+paths and bytes before running its own multicast and desktop checks. Windows
+builds independently. Never reuse a Linux session as macOS evidence.
+
 Historical renderer, tray, window and network incident comparisons are manual
 workflows. Their former development-branch bootstrap triggers do not provide
 ordinary candidate acceptance. Keep their diagnostic tools available; normal

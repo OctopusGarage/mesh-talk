@@ -1222,3 +1222,20 @@ test("main Rust coverage reuse is platform-specific and requires successful publ
   assert.doesNotMatch(step(workflowJob(ci, "checks-linux"), "Require Linux idle measurement and evidence"), /linux_source/u);
   assert.ok(workflowJob(ci, "windows").includes("verified_source: ${{ needs.verified-workspace.outputs.windows_source }}"));
 });
+
+test("Linux native sessions share one verified build while Windows builds independently", () => {
+  const file = "hidden-contacts-native.yml", workflow = read(file);
+  const linux = workflowJob(workflow, "native"), windows = workflowJob(workflow, "windows-native");
+  assert.match(linux, /needs: \[linux-build\]/u);
+  assert.match(linux, /steps: &native_checks/u);
+  assert.match(linux, /artifact-ids: .*env.LINUX_ARTIFACT/u);
+  assert.match(linux, /native-build.mjs --restore/u);
+  assert.match(step(linux, "Build source-pinned frontend, production app, CLI and native driver"), /runner.os == 'Windows'/u);
+  assert.doesNotMatch(windows, /needs:/u);
+  assert.match(windows, /steps: \*native_checks/u);
+  const gate = env => runGate(file, "Require a successful Linux producer before download", {
+    RESULT: "success", ARTIFACT: "123", MANIFEST: "a".repeat(64), ...env,
+  }).status;
+  assert.equal(gate({}), 0);
+  for (const invalid of [{ RESULT: "failure" }, { RESULT: "skipped" }, { ARTIFACT: "" }, { MANIFEST: "abc" }]) assert.notEqual(gate(invalid), 0);
+});
