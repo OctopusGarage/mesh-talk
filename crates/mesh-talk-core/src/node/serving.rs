@@ -3,7 +3,7 @@
 use super::*;
 use crate::discovery::roster::PeerRecord;
 use crate::eventlog::LogError;
-use crate::eventlog::event::{Author, ConversationId, EventId, EventKind};
+use crate::eventlog::event::{Author, ConversationId, Event, EventId, EventKind};
 use crate::node::conversation::account_conversation_id;
 use crate::node::session::{
     Served, SessionError, request_legacy_turn_paged, request_range_round_paged,
@@ -32,6 +32,54 @@ type PendingChunks = std::sync::Mutex<
 struct ChunkRound {
     claims: ChunkClaims,
     pending: PendingChunks,
+}
+
+pub(super) const DOWNLOAD_SLOTS: usize = 2;
+const DOWNLOAD_BULK_RESUME_GRACE: Duration = Duration::from_secs(3);
+
+struct DownloadJob {
+    work: super::filebook::FileDownload,
+    manifest: Result<Option<crate::file::AnyManifest>, LogError>,
+    short: bool,
+    wait_for_previous_receive: bool,
+}
+
+impl DownloadJob {
+    fn new(
+        book: &super::filebook::indexed::IndexedFileBook,
+        work: super::filebook::FileDownload,
+    ) -> Self {
+        let manifest = book.manifest(work.file);
+        let small_file_bytes =
+            (crate::file::CHUNK_SIZE * crate::eventlog::repository::STAGING_BATCH) as u64;
+        let short = manifest.as_ref().is_ok_and(|manifest| {
+            manifest
+                .as_ref()
+                .is_some_and(|file| file.size() <= small_file_bytes)
+        });
+        Self {
+            work,
+            manifest,
+            short,
+            wait_for_previous_receive: false,
+        }
+    }
+}
+
+struct ActiveDownload {
+    work: super::filebook::FileDownload,
+    short: bool,
+    abort: futures_util::future::AbortHandle,
+}
+
+const SIGNED_PULL_AVAILABILITY_LIMIT: u32 = 32;
+const SIGNED_PULL_WINDOWS_PER_TURN: usize = 4;
+const SIGNED_PULL_MULTI_SOURCE_WINDOW: u32 = 4;
+
+#[derive(Default)]
+struct AttachmentPullStatus {
+    complete: bool,
+    notify: bool,
 }
 
 struct ChunkClaim<'a> {
@@ -1183,7 +1231,20 @@ impl Node {
         // sends one Request then stalls would pin this task (and its connection permit) forever.
         let mut range_state = super::session::range_sync::Service::default();
         let mut recent_state = super::session::recent_history::Service::default();
+        if first.starts_with(b"MRF1") {
+            let _ = self.serve_direct_attachment(&mut channel, &first).await;
+            return;
+        }
         let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+            if let Some(result) = Box::pin(super::session::linear_file::serve(
+                &mut channel,
+                &store,
+                &first,
+            ))
+            .await?
+            {
+                return Ok(result);
+            }
             if let Some(result) = Box::pin(super::session::recent_history::serve(
                 &mut channel,
                 &store,
@@ -1229,14 +1290,27 @@ impl Node {
             }
             #[cfg(test)]
             let mut frame_tag = [0_u8; 4];
+            let Ok(Ok(bytes)) = tokio::time::timeout(SERVE_IDLE_TIMEOUT, channel.recv()).await
+            else {
+                break;
+            };
+            if bytes.starts_with(b"MRF1") {
+                let _ = self.serve_direct_attachment(&mut channel, &bytes).await;
+                break;
+            }
             let result = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                let bytes = match channel.recv().await {
-                    Ok(bytes) => bytes,
-                    Err(_) => return Ok(Served::Closed),
-                };
                 #[cfg(test)]
                 if let Some(tag) = bytes.get(..4) {
                     frame_tag.copy_from_slice(tag);
+                }
+                if let Some(result) = Box::pin(super::session::linear_file::serve(
+                    &mut channel,
+                    &store,
+                    &bytes,
+                ))
+                .await?
+                {
+                    return Ok(result);
                 }
                 if let Some(result) = Box::pin(super::session::recent_history::serve(
                     &mut channel,
@@ -1277,6 +1351,89 @@ impl Node {
         }
         range_state.retire(&store);
         recent_state.retire(&store);
+    }
+
+    async fn serve_direct_attachment(
+        &self,
+        channel: &mut SecureChannel<TcpStream>,
+        offer: &[u8],
+    ) -> Result<Served, super::session::SessionError> {
+        use super::session::raw_file;
+        if let Some((file, feedback)) = raw_file::fetch_conversation(offer) {
+            return Box::pin(self.serve_plain_file_fetch(channel, file, feedback))
+                .await
+                .map(|handled| {
+                    if handled {
+                        Served::Handled(file)
+                    } else {
+                        Served::Closed
+                    }
+                });
+        }
+        let Some(conv) = raw_file::offer_conversation(offer) else {
+            return Ok(Served::Closed);
+        };
+        let Some(manifest) = self.files.lock().expect("files lock").manifest(conv)? else {
+            return Ok(Served::Closed);
+        };
+        if manifest.transfer_mode().is_encrypted()
+            || manifest.protection().is_some()
+            || self.storage.participant_database().is_none()
+        {
+            return Ok(Served::Closed);
+        }
+        let author = channel.peer_identity().ed25519_pub;
+        let authorized = || {
+            self.attachment_chunk_author_allowed(conv, &author)
+                .unwrap_or(false)
+        };
+        if !authorized() {
+            return Ok(Served::Closed);
+        }
+        self.receive_plain_offer(channel, offer, manifest, authorized)
+            .await
+    }
+
+    async fn receive_plain_offer(
+        &self,
+        channel: &mut SecureChannel<TcpStream>,
+        offer: &[u8],
+        manifest: crate::file::AnyManifest,
+        authorized: impl Fn() -> bool + Send,
+    ) -> Result<Served, super::session::SessionError> {
+        use super::session::raw_file::{self, ReceiveOutcome};
+        let conv = manifest.file_conv();
+        let mode = manifest.transfer_mode();
+        let chunks = manifest.chunk_count();
+        let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
+            self.storage.clone(),
+            manifest,
+        )
+        .with_publication_guard(&self.raw_receive_claims);
+        let Some(_receive) = store.claim(&self.raw_receive_claims) else {
+            return Ok(Served::Closed);
+        };
+        let receive = raw_file::receive_preluded(channel, &store, conv, offer, authorized, || {
+            self.note_file_progress_change()
+        });
+        let outcome = if mode == crate::file::TransferMode::PlainTcp {
+            receive.await
+        } else {
+            let Ok(outcome) =
+                tokio::time::timeout(raw_file::legacy_exchange_timeout(chunks), receive).await
+            else {
+                return Ok(Served::Closed);
+            };
+            outcome
+        };
+        match outcome? {
+            ReceiveOutcome::Complete { .. } => {
+                self.note_file_change();
+                Ok(Served::Handled(conv))
+            }
+            ReceiveOutcome::AlreadyComplete => Ok(Served::Handled(conv)),
+            ReceiveOutcome::Partial { .. } => Ok(Served::Closed),
+        }
     }
 
     pub(in crate::node) fn request_reception_scope<'a, 'node>(
@@ -1534,6 +1691,51 @@ impl Node {
     /// from the pending set; an unreachable peer is just skipped and retried next tick.
     /// Fetch only from the signed sender or accepted sharing members. Work is
     /// bounded across files and sources; an unresponsive holder cannot pin the queue.
+    /// Test-only DM-manifest sync. Pulls the DM conversation directly and
+    /// processes file manifests, bypassing background discovery timing.
+    #[doc(hidden)]
+    /// Test-only: flush one outgoing file card by its file conversation.
+    pub async fn test_flush_file_by_conv(
+        self: &std::sync::Arc<Self>,
+        conv: crate::eventlog::ConversationId,
+    ) {
+        let cards = {
+            let delivery = self.delivery.lock().expect("delivery lock");
+            delivery.cards_for_file(conv);
+            let scanned: Vec<_> = delivery
+                .file_cards()
+                .filter(|card| card.file_conversation == conv)
+                .cloned()
+                .collect();
+            scanned
+        };
+        for card in cards {
+            self.flush_file_delivery(card.id).await;
+        }
+    }
+
+    pub async fn test_sync_dm_manifest(
+        self: &std::sync::Arc<Self>,
+        peer: &crate::discovery::PeerRecord,
+    ) -> Result<(), super::session::SessionError> {
+        let conv = super::conversation::dm_conversation_id(&self.identity.public(), &peer.public);
+        self.deliver_direct(peer, conv).await?;
+        self.process_file_events(conv);
+        Ok(())
+    }
+
+    /// Test-only convenience: resolve a peer by user ID and sync the DM manifest.
+    #[doc(hidden)]
+    pub async fn test_sync_dm_manifest_by_user_id(
+        self: &std::sync::Arc<Self>,
+        user_id: &str,
+    ) -> Result<(), super::session::SessionError> {
+        let peer = self
+            .routing_peer(user_id)
+            .ok_or(super::session::SessionError::ResourceUnavailable)?;
+        self.test_sync_dm_manifest(&peer).await
+    }
+
     pub async fn pull_pending_files(&self) {
         tokio::join!(
             self.pull_pending_files_direct(),
@@ -1541,231 +1743,858 @@ impl Node {
         );
     }
     pub(super) async fn pull_pending_files_direct(&self) {
-        let result: Result<(), NodeError> = async {
-            use futures_util::stream::{self, StreamExt};
-            let Ok(_pull) = self.file_pull_gate.try_lock() else {
-                return Ok(());
-            };
-            let generation=self.attachment_consent.lock().expect("consent lock").generation()?;
-            let book=self.files.lock().expect("files lock").clone();
-            book.discover_downloads(generation)?;
-            let pending=book.claim_downloads()?;
-            let cursor=self.file_pull_cursor.fetch_add(8,std::sync::atomic::Ordering::Relaxed);
-            stream::iter(pending)
-                .for_each_concurrent(2, |work| async move {
-                    let fc=work.file;
-                    let result: Result<(), NodeError> = async {
-                        if match self.attachment_consent_status(fc) {
-                            Ok(status) => status,
-                            Err(error) => {
-                                log::warn!("attachment consent lookup deferred: {error}");
-                                return Ok(());
-                            }
-                        } != Some(super::attachment_consent::ReceiveDecision::Accepted)
-                        {
-                            self.files.lock().expect("files lock").finish_download(work)?;
-                            return Ok(());
-                        }
-                        if self.local_media_recovery_complete(fc)? {
-                            let progressed = match self.complete_sticker_aliases(fc) {
-                                Ok(progressed) => progressed,
-                                Err(error) => {
-                                    log::warn!("sticker completion deferred: {error}");
-                                    return Ok(());
-                                }
-                            };
-                            let pending = self.pending_sticker_aliases(fc)?;
-                            if !pending {
-                                self.commit_file_completion(fc, &[])?;
-                                self.files.lock().expect("files lock").finish_download(work)?;
-                            }
-                            if progressed || !pending {
-                                return Ok(());
-                            }
-                        }
-                        if self.file_progress(fc)?.is_none_or(|p| p.done < p.total) {
-                            let candidates = match self.file_recovery_sources(fc, cursor / 8) {
-                                Ok(candidates) => candidates,
-                                Err(error) => {
-                                    log::warn!("file recovery deferred: {error}");
-                                    return Ok(());
-                                }
-                            };
-                            let mut received = self.file_progress(fc)?.map(|progress| progress.done);
-                            // A replica can hold the original author's signed
-                            // blocks even though it did not issue its own offer.
-                            let signed_author = self.incoming_offer(fc, None, None)?
-                                .map(|(_, _, _, source)| Author::from_ed25519(source.ed25519_pub));
-                            let source_count = candidates.len() as u32;
-                            let chunk_base = received.unwrap_or(0);
-                            let round = ChunkRound::default();
-                            let round = &round;
-                            let mut pulls = stream::iter(candidates.into_iter().enumerate())
-                                .map(|(source, peer)| async move {
-                                    let _ = tokio::time::timeout(
-                                        super::delivery_runtime::FILE_EXCHANGE_TIMEOUT,
-                                        async {
-                                            let Ok(mut channel) = self
-                                                .privacy_sync_dial(peer.addr, &peer.public)
-                                                .await
-                                            else {
-                                                return;
-                                            };
-                                            if match self.attachment_consent_status(fc) {
-                                        Ok(status) => status,
-                                        Err(error) => {
-                                            log::warn!(
-                                                "attachment consent lookup deferred: {error}"
-                                            );
-                                            return;
-                                        }
-                                    } != Some(
-                                        super::attachment_consent::ReceiveDecision::Accepted,
-                                    ) {
-                                        return;
-                                    }
-                                    let store = self.sync_store(channel.peer_identity());
-                                    let manifests = self.files.lock().expect("files lock").offers(Some(fc),None);
-                                    let mut offered_manifest = None;
-                                    for offer in manifests {
-                                        let manifest=match offer {Ok(offer)=>offer.event,Err(error)=>{log::warn!("file offer lookup deferred: {error}");return;}};
-                                        match self.incoming_offer(fc, Some(manifest), Some(&peer.public)) {
-                                            Ok(Some(_)) => { offered_manifest = Some(manifest); break; },
-                                            Ok(None) => {},
-                                            Err(error) => { log::warn!("file offer lookup deferred: {error}"); return; }
-                                        }
-                                    }
-                                    if let Some(manifest) = offered_manifest
-                                        && self.exchange_file_message_identities(&mut channel, vec![(fc, manifest)], vec![]).await.is_err() {
-                                        drop(channel);
-                                        let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await else { return; };
-                                        channel = reconnected;
-                                    }
-                                    let sticker_offer = match self.sticker_recovery_offer(fc, &peer.public) {
-                                        Ok(offer) => offer,
-                                        Err(error) => { log::warn!("sticker recovery deferred: {error}"); return; }
-                                    };
-                                    if let Some(manifest) = sticker_offer {
-                                        match super::session::request_sticker_file_proof(&mut channel, fc, manifest).await {
-                                            Ok(Some(headers)) => {
-                                                use crate::eventlog::sync::SyncStore;
-                                                if let Err(error) = store.lock().expect("sync store lock").sticker_file_consent(&fc, &manifest, headers) {
-                                                    log::warn!("sticker consent deferred: {error}"); return;
-                                                }
-                                                if self.media.contains(fc) && self.has_verified_file_completion(fc) && match self.pending_sticker_aliases(fc) { Ok(pending) => !pending, Err(error) => { log::warn!("sticker completion deferred: {error}"); return; } } {
-                                                    self.recycle_sync_channel(channel);
-                                                    return;
-                                                }
-                                            }
-                                            Ok(None) => {}
-                                            Err(_) => {
-                                                drop(channel);
-                                                let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await else { return; };
-                                                channel = reconnected;
-                                                if !matches!(self.attachment_consent_status(fc), Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))) {
-                                                    return;
-                                                }
-                                            }
-                                        }
-                                    }
-                                            match self.try_pull_signed_file_chunk(
-                                                &mut channel, &store, fc, signed_author,
-                                                (chunk_base, source as u32, source_count, round),
-                                            ).await {
-                                                Ok(true) => {
-                                                    self.recycle_sync_channel(channel);
-                                                    return;
-                                                }
-                                                Ok(false) => {}
-                                                Err(error) => {
-                                                    log::debug!("signed chunk request deferred: {error}");
-                                                    drop(channel);
-                                                    let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await else {
-                                                        return;
-                                                    };
-                                                    channel = reconnected;
-                                                }
-                                            }
-                                            if !matches!(
-                                                self.attachment_consent_status(fc),
-                                                Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
-                                            ) {
-                                                return;
-                                            }
-                                            if self.file_progress(fc).is_ok_and(|progress| {
-                                                progress.is_some_and(|progress| progress.done >= progress.total)
-                                            }) {
-                                                self.recycle_sync_channel(channel);
-                                                return;
-                                            }
-                                            if super::session::request_file_round_paged(
-                                                &mut channel,
-                                                &store,
-                                                fc,
-                                            )
-                                            .await
-                                            .is_ok()
-                                            {
-                                                self.recycle_sync_channel(channel);
-                                            }
-                                        },
-                                    )
-                                    .await;
-                                })
-                                .buffer_unordered(2);
-                            while pulls.next().await.is_some() {
-                                let progress = self.file_progress(fc)?;
-                                let next = progress.as_ref().map(|progress| progress.done);
-                                if next > received {
-                                    self.note_file_change();
-                                    // New chunks justify a prompt continuation; an
-                                    // unchanged/failed peer attempt must not reset backoff.
-                                    self.file_pull_notify.notify_one();
-                                }
-                                received = next;
-                                if progress.is_some_and(|p| p.done >= p.total) {
-                                    break;
-                                }
-                            }
-                            drop(pulls);
-                            if let Err(error) = self.retry_round_file_chunks(fc, round) {
-                                log::debug!("staged signed chunks deferred: {error}");
-                            }
-                        }
-                        if self.file_progress(fc)?.is_some_and(|p| p.done >= p.total) {
-                            let saved = self.persist_media_if_complete(fc);
-                            let managed = self
-                                .files
-                                .lock()
-                                .expect("files lock not poisoned")
-                                .manifest(fc)?
-                                .as_ref().is_some_and(super::media_store::manifest_is_media);
-                            let finished = !managed || self.local_media_recovery_complete(fc)?;
-                            if finished {
-                                self.files.lock().expect("files lock").finish_download(work)?;
-                            }
-                            // Incomplete durable completion retains this download
-                            // for a real change or the bounded repair deadline;
-                            // an unchanged failure must not wake its own retry.
-                            if saved || finished {
-                                self.note_file_change();
-                            }
-                        }
-                        Ok(())
-                    }
-                    .await;
-                    if let Err(error) = result {
-                        log::warn!("file receive deferred after storage failure: {error}");
-                    }
-                })
-                .await;
+        tokio::join!(
+            self.pull_pending_files_with_inventory_limit(super::session::MAX_HAVE_IDS_TOTAL),
+            self.flush_plain_custody_withdrawals(),
+        );
+    }
 
-            Ok(())
+    async fn pull_direct_file(
+        &self,
+        manifest: &crate::file::AnyManifest,
+        cursor: usize,
+    ) -> Result<bool, super::session::raw_file::NativePullFailure> {
+        use super::session::raw_file::{self, NativePullFailure};
+        use futures_util::stream::{FuturesUnordered, StreamExt};
+        let file = manifest.file_conv();
+        let Some((_, _, offer, source)) = self
+            .incoming_offer(file, None, None)
+            .map_err(|_| NativePullFailure::LocalStorage)?
+        else {
+            return Ok(false);
+        };
+        if self
+            .attachment_consent_for_peer(file, offer, &source)
+            .map_err(|_| NativePullFailure::LocalStorage)?
+            != super::attachment_consent::ReceiveDecision::Accepted
+        {
+            return Err(NativePullFailure::AuthorizationChanged);
         }
+        let parent = self
+            .log
+            .lock()
+            .expect("log lock")
+            .event_conversation(&offer)
+            .map_err(|_| NativePullFailure::LocalStorage)?;
+        let group_seed_page = parent.map_or(0, |channel| {
+            self.plain_group_seed_page(channel, &source, manifest.chunk_count())
+        });
+        use mesh_talk_protocol::plain_custody::Frame;
+        let original = self
+            .routing_peer(&source.user_id())
+            .filter(|peer| peer.public == source);
+        let (replicas, failure) = match self.file_recovery_sources(file, cursor, None) {
+            Ok(replicas) => (replicas, None),
+            Err(_) => (Vec::new(), Some(NativePullFailure::LocalStorage)),
+        };
+        let manifest_digest: Option<[u8; 32]> = {
+            use sha2::Digest;
+            self.received_files
+                .lock()
+                .expect("received files lock")
+                .entry(offer)
+                .map_err(|_| NativePullFailure::LocalStorage)?
+                .and_then(|row| {
+                    crate::file::snapshot_layout::custody_manifest(&row.plaintext)
+                        .map(|public| sha2::Sha256::digest(public.as_ref()).into())
+                })
+        };
+        let direct = original
+            .into_iter()
+            .chain(replicas.into_iter().filter(|peer| peer.public != source))
+            .take(2)
+            .map(|peer| (false, peer));
+        let mut relays = self.post_office_drain_candidates();
+        if !relays.is_empty() {
+            let offset = cursor % relays.len();
+            relays.rotate_left(offset);
+        }
+        let relays = relays.into_iter().take(2).map(|peer| (true, peer));
+        let current = || {
+            self.attachment_consent_for_peer(file, offer, &source)
+                .is_ok_and(|value| value == super::attachment_consent::ReceiveDecision::Accepted)
+        };
+        let connect_source = |(relay, peer): (bool, PeerRecord)| {
+            let source = &source;
+            let current = &current;
+            async move {
+                let public = peer.public.clone();
+                let authorized = move || {
+                    current()
+                        && if relay {
+                            self.relay_receive_allowed(&public)
+                        } else {
+                            public == *source
+                                || parent.is_some_and(|channel| {
+                                    self.plain_group_replica_current(channel, &public)
+                                        .unwrap_or(false)
+                                })
+                        }
+                };
+                if !authorized() {
+                    return Err(NativePullFailure::AuthorizationChanged);
+                }
+                let dial = || async {
+                    self.privacy_dial(peer.addr, &peer.public)
+                        .await
+                        .map_err(|error| NativePullFailure::from(SessionError::from(error)))
+                };
+                let mut channel = dial().await?;
+                let (preface, feedback) = if relay {
+                    let Some(digest) = manifest_digest else {
+                        return Ok(None);
+                    };
+                    match raw_file::request_custody(
+                        &mut channel,
+                        &Frame::Fetch {
+                            file: *file.as_bytes(),
+                            manifest_digest: digest,
+                        },
+                    )
+                    .await?
+                    {
+                        Frame::Admitted => {}
+                        Frame::Unavailable => return Ok(None),
+                        _ => return Err(NativePullFailure::RouteInterrupted),
+                    }
+                    (raw_file::read_fetch_offer(&mut channel, file).await?, false)
+                } else {
+                    match raw_file::request_fetch(&mut channel, file, true).await {
+                        Ok(offer) => (offer, true),
+                        Err(_) if authorized() => {
+                            // An older responder closes on the optional fetch.
+                            // Reconcile on a fresh channel to the same authenticated peer.
+                            drop(channel);
+                            channel = dial().await?;
+                            (
+                                raw_file::request_fetch(&mut channel, file, false).await?,
+                                false,
+                            )
+                        }
+                        Err(_) => return Err(NativePullFailure::AuthorizationChanged),
+                    }
+                };
+                Ok(Some(
+                    raw_file::RangePeer::new(channel, preface, authorized).with_feedback(feedback),
+                ))
+            }
+        };
+        let mut attempts: FuturesUnordered<_> = direct.chain(relays).map(connect_source).collect();
+        let mut failure = failure;
+        let first = loop {
+            match attempts.next().await {
+                Some(Ok(Some(peer))) => break peer.with_group_seed_page(group_seed_page),
+                Some(Ok(None)) => continue,
+                Some(Err(error)) => failure = failure.max(Some(error)),
+                None => return failure.map_or(Ok(false), Err),
+            }
+        };
+        // The bounded dial and control futures stay owned by this receive.
+        // Poll them beside the first lane until they settle or the file is complete.
+        let others = attempts.filter_map(|attempt| std::future::ready(attempt.transpose()));
+        let prior_failures = futures_util::stream::iter(failure.map(Err));
+        let sources = prior_failures
+            .chain(futures_util::stream::once(std::future::ready(Ok(first))))
+            .chain(others);
+        let store = super::raw_receive_store::NodeRawReceiveStoreWithManifest::new(
+            self.storage.clone(),
+            manifest.clone(),
+        )
+        .with_publication_guard(&self.raw_receive_claims);
+        let Some(receive) = store.claim(&self.raw_receive_claims) else {
+            return Ok(false);
+        };
+        let Some(permit) = self.runtime_work.admit() else {
+            return Ok(false);
+        };
+        let advanced = std::sync::atomic::AtomicBool::new(false);
+        let outcome = raw_file::receive_from_sources(
+            sources,
+            store,
+            receive,
+            permit,
+            manifest.clone(),
+            current,
+            || {
+                advanced.store(true, std::sync::atomic::Ordering::Relaxed);
+                self.note_file_progress_change();
+            },
+        )
         .await;
+        if advanced.into_inner() {
+            self.file_pull_notify.notify_one();
+        }
+        outcome
+    }
+
+    pub(in crate::node) fn plain_group_replica_current(
+        &self,
+        channel: ConversationId,
+        replica: &crate::identity::device::PublicIdentity,
+    ) -> Result<bool, LogError> {
+        let book = self.channels.lock().expect("channels lock");
+        let Some(state) = book.state(&channel) else {
+            return Ok(false);
+        };
+        let user = replica.user_id();
+        Ok(self.channel_identity_is_current(state)?
+            && state.is_accepted_member(&user)
+            && state.members().contains(replica)
+            && book.replica_enabled(channel, &user))
+    }
+
+    /// Preferred verified page for this group recipient. The allocator still
+    /// claims every missing page and immediately falls back when a source
+    /// lacks the preferred one. No assignments need to survive a restart.
+    fn plain_group_seed_page(
+        &self,
+        channel: ConversationId,
+        original: &crate::identity::device::PublicIdentity,
+        chunks: u32,
+    ) -> usize {
+        use crate::file::verified_ranges::PAGE_CHUNKS;
+        let pages = chunks.div_ceil(PAGE_CHUNKS) as usize;
+        if pages < 2 || self.group_file_sharing_status().paused {
+            return 0;
+        }
+        let own = self.identity.public();
+        let book = self.channels.lock().expect("channels lock");
+        let Some(state) = book.state(&channel) else {
+            return 0;
+        };
+        if !state.is_accepted_member(&own.user_id())
+            || !book.replica_enabled(channel, &own.user_id())
+        {
+            return 0;
+        }
+        state
+            .members()
+            .iter()
+            .filter(|member| {
+                *member != original
+                    && member.ed25519_pub < own.ed25519_pub
+                    && state.is_accepted_member(&member.user_id())
+                    && book.replica_enabled(channel, &member.user_id())
+            })
+            .count()
+            % pages
+    }
+
+    /// Wake both the receive producer and an in-flight pass after the durable
+    /// queue accepts new demand. Progress-only mailbox and file wakes stay separate.
+    pub(in crate::node) fn note_file_download_demand(&self) {
+        self.file_download_demand
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+        self.file_pull_notify.notify_one();
+    }
+
+    pub(super) async fn pull_pending_files_with_inventory_limit(&self, inventory_limit: usize) {
+        if let Err(error) = self.pull_download_queue(inventory_limit, None).await {
+            log::warn!("pull_pending_files deferred after storage failure: {error}");
+        }
+    }
+
+    pub(super) async fn pull_pending_files_in_runtime(self: &Arc<Self>) {
+        let (result, ()) = tokio::join!(
+            self.pull_download_queue(super::session::MAX_HAVE_IDS_TOTAL, Some(self)),
+            self.flush_plain_custody_withdrawals()
+        );
         if let Err(error) = result {
             log::warn!("pull_pending_files deferred after storage failure: {error}");
         }
+    }
+
+    async fn pull_download_queue(
+        &self,
+        inventory_limit: usize,
+        runtime: Option<&Arc<Self>>,
+    ) -> Result<(), NodeError> {
+        use futures_util::{StreamExt, future::Abortable, stream::FuturesUnordered};
+        let Ok(_pull) = self.file_pull_gate.try_lock() else {
+            return Ok(());
+        };
+        // Subscribe before observing the durable queue. Progress-only
+        // notifications are separate from this attachment demand signal.
+        let mut changes = self.file_download_demand.subscribe();
+        let generation = self
+            .attachment_consent
+            .lock()
+            .expect("consent lock")
+            .generation()?;
+        let book = self.files.lock().expect("files lock").clone();
+        book.discover_downloads(generation)?;
+        let mut frontier = book.download_ticket_frontier()?;
+        let mut observed_end = frontier;
+        let pending = book.claim_downloads()?;
+        let cursor = self
+            .file_pull_cursor
+            .fetch_add(8, std::sync::atomic::Ordering::Relaxed)
+            / 8;
+        let seen: std::collections::HashMap<_, _> = pending
+            .iter()
+            .map(|work| (work.file, work.revision))
+            .collect();
+        let mut pending: Vec<_> = pending
+            .into_iter()
+            .map(|work| DownloadJob::new(&book, work))
+            .collect();
+        pending.sort_by_key(|job| !job.short);
+        let mut pending = std::collections::VecDeque::from(pending);
+        let mut turns = FuturesUnordered::new();
+        let mut active = Vec::with_capacity(DOWNLOAD_SLOTS);
+        let mut observed = std::collections::VecDeque::new();
+        let mut demand_available = true;
+        let mut preempting = None;
+        let mut next_preemption = tokio::time::Instant::now();
+        loop {
+            while active.len() < DOWNLOAD_SLOTS {
+                let Some(job) = pending.pop_front() else {
+                    break;
+                };
+                if job.wait_for_previous_receive {
+                    next_preemption = tokio::time::Instant::now() + DOWNLOAD_BULK_RESUME_GRACE;
+                }
+                let file = job.work.file;
+                let (abort, registration) = futures_util::future::AbortHandle::new_pair();
+                active.push(ActiveDownload {
+                    work: job.work,
+                    short: job.short,
+                    abort,
+                });
+                let book = &book;
+                turns.push(async move {
+                    let outcome = if let Some(runtime) = runtime {
+                        let Some(permit) = runtime.runtime_work.admit() else {
+                            return (file, Ok(Ok(())));
+                        };
+                        let runtime = Arc::clone(runtime);
+                        let book = book.clone();
+                        // Drive each file on its own tracked task. A blocking
+                        // filesystem checkpoint cannot stall another file's
+                        // state machine inside a single parent future.
+                        let mut worker = tokio::task::JoinSet::new();
+                        worker.spawn(permit.track(async move {
+                            Abortable::new(
+                                runtime.run_download_job(&book, job, cursor, inventory_limit),
+                                registration,
+                            )
+                            .await
+                        }));
+                        match worker.join_next().await.expect("download worker") {
+                            Ok(outcome) => outcome,
+                            Err(error) => {
+                                Ok(Err(NodeError::File(format!("download worker: {error}"))))
+                            }
+                        }
+                    } else {
+                        let attempt = self.run_download_job(book, job, cursor, inventory_limit);
+                        Abortable::new(attempt, registration).await
+                    };
+                    (file, outcome)
+                });
+            }
+            if active.is_empty() {
+                break;
+            }
+            tokio::select! {
+                Some((file, result)) = turns.next() => {
+                    if preempting == Some(file) {
+                        preempting = None;
+                    }
+                    let index = active
+                        .iter()
+                        .position(|turn| turn.work.file == file)
+                        .expect("download completion belongs to an active turn");
+                    let turn = active.remove(index);
+                    match result {
+                        Ok(Err(error)) => log::warn!("file receive deferred after storage failure: {error}"),
+                        Err(_) => {
+                            // The original durable ticket is still pending.
+                            // Give the promoted job first use of the slot, then
+                            // resume this turn without waiting for another file.
+                            let next = usize::from(pending.front().is_some_and(|job| job.short));
+                            let mut job = DownloadJob::new(&book, turn.work);
+                            job.wait_for_previous_receive = true;
+                            pending.insert(next, job);
+                        }
+                        Ok(Ok(())) => {}
+                    }
+                }
+                _ = tokio::time::sleep_until(next_preemption),
+                    if preempting.is_none()
+                        && active.len() == DOWNLOAD_SLOTS
+                        && active.iter().all(|turn| !turn.short)
+                        && pending.front().is_some_and(|job| job.short) =>
+                {
+                    // Keep the older bulk turn running. The displaced turn
+                    // receives an uninterrupted grace period after it returns.
+                    let turn = active.last().expect("occupied download slot");
+                    preempting = Some(turn.work.file);
+                    turn.abort.abort();
+                }
+                observe = async {
+                    if !observed.is_empty() || frontier < observed_end {
+                        tokio::task::yield_now().await;
+                        false
+                    } else {
+                        let _ = changes.changed().await;
+                        true
+                    }
+                }, if demand_available && !pending.front().is_some_and(|job| job.short) => {
+                    // One watch notification may represent many commits. Page
+                    // through its finite snapshot without losing the rest of
+                    // a page when one small file becomes ready to schedule.
+                    if observed.is_empty() {
+                        let page = (|| -> Result<_, crate::eventlog::LogError> {
+                            if observe {
+                                observed_end = book.download_ticket_frontier()?;
+                            }
+                            book.download_ticket_page(frontier, observed_end)
+                        })();
+                        match page {
+                            Ok((recent, next)) => {
+                                observed.extend(recent);
+                                frontier = next;
+                            }
+                            Err(error) => {
+                                log::warn!("new download demand observation deferred: {error}");
+                                demand_available = false;
+                                continue;
+                            }
+                        }
+                    }
+                    while let Some(work) = observed.pop_front() {
+                        if seen.get(&work.file).is_some_and(|&revision| revision >= work.revision)
+                            || active.iter().any(|turn| turn.work.file == work.file)
+                            || pending.iter().any(|job| job.work.file == work.file)
+                        {
+                            continue;
+                        }
+                        let job = DownloadJob::new(&book, work);
+                        if !job.short || !matches!(
+                            self.attachment_consent_status(work.file),
+                            Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
+                        ) {
+                            continue;
+                        }
+                        pending.push_front(job);
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn run_download_job(
+        &self,
+        book: &super::filebook::indexed::IndexedFileBook,
+        job: DownloadJob,
+        cursor: usize,
+        inventory_limit: usize,
+    ) -> Result<(), NodeError> {
+        if job.wait_for_previous_receive {
+            self.raw_receive_claims
+                .wait_until_released(job.work.file)
+                .await;
+        }
+        let _slot = self
+            .file_download_slots
+            .acquire()
+            .await
+            .map_err(|_| NodeError::File("download admission closed".into()))?;
+        let work = job.work;
+        if self.attachment_consent_status(work.file)?
+            != Some(super::attachment_consent::ReceiveDecision::Accepted)
+        {
+            book.finish_download(work)?;
+            return Ok(());
+        }
+        let status = match job.manifest? {
+            Some(manifest) if !manifest.transfer_mode().is_encrypted() => {
+                self.pull_native_attachment(&manifest, cursor).await?
+            }
+            manifest => {
+                self.pull_encrypted_attachment(
+                    work.file,
+                    cursor,
+                    inventory_limit,
+                    manifest.is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES),
+                )
+                .await?
+            }
+        };
+        if status.complete {
+            book.finish_download(work)?;
+        }
+        if status.notify {
+            self.note_file_change();
+        }
+        Ok(())
+    }
+
+    async fn pull_native_attachment(
+        &self,
+        manifest: &crate::file::AnyManifest,
+        cursor: usize,
+    ) -> Result<AttachmentPullStatus, NodeError> {
+        if self.file_ready_to_save(manifest.file_conv())? {
+            return Ok(AttachmentPullStatus {
+                complete: true,
+                notify: false,
+            });
+        }
+        let complete = if manifest.uses_verified_ranges() {
+            match self.pull_direct_file(manifest, cursor).await {
+                Ok(complete) => complete,
+                Err(failure) => {
+                    self.observe_native_pull_failure(failure);
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        Ok(AttachmentPullStatus {
+            complete,
+            notify: complete,
+        })
+    }
+
+    async fn pull_encrypted_attachment(
+        &self,
+        fc: ConversationId,
+        cursor: usize,
+        inventory_limit: usize,
+        short_custody: bool,
+    ) -> Result<AttachmentPullStatus, NodeError> {
+        use futures_util::stream::{self, StreamExt};
+        if self.local_media_recovery_complete(fc)? {
+            let progressed = match self.complete_sticker_aliases(fc) {
+                Ok(progressed) => progressed,
+                Err(error) => {
+                    log::warn!("sticker completion deferred: {error}");
+                    return Ok(AttachmentPullStatus::default());
+                }
+            };
+            let pending = self.pending_sticker_aliases(fc)?;
+            if !pending {
+                self.commit_file_completion(fc, &[])?;
+            }
+            if progressed || !pending {
+                return Ok(AttachmentPullStatus {
+                    complete: !pending,
+                    notify: false,
+                });
+            }
+        }
+        if self.file_progress(fc)?.is_none_or(|p| p.done < p.total)
+            && self.encrypted_attachment_receive_available(fc)?
+        {
+            let offer = self.incoming_offer(fc, None, None)?;
+            let original = offer.as_ref().map(|(_, _, _, original)| original);
+            let candidates = match self.file_recovery_sources(fc, cursor, original) {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    log::warn!("file recovery deferred: {error}");
+                    return Ok(AttachmentPullStatus::default());
+                }
+            };
+            let progress = self.file_progress(fc)?;
+            let range_required = progress
+                .as_ref()
+                .is_some_and(|progress| progress.total as usize > inventory_limit);
+            let mut received = progress.map(|progress| progress.done);
+            // A replica can hold the original author's signed
+            // blocks even though it did not issue its own offer.
+            let signed_author = offer
+                .as_ref()
+                .map(|(_, _, _, source)| Author::from_ed25519(source.ed25519_pub));
+            let source_count = candidates.len() as u32;
+            let round = ChunkRound::default();
+            let round = &round;
+            let mut pulls = stream::iter(candidates)
+                .map(|peer| {
+                    tokio::time::timeout(
+                        super::delivery_runtime::FILE_EXCHANGE_TIMEOUT,
+                        self.pull_encrypted_attachment_source(
+                            peer,
+                            fc,
+                            signed_author,
+                            (source_count, round),
+                            range_required,
+                        ),
+                    )
+                })
+                .buffer_unordered(2);
+            while pulls.next().await.is_some() {
+                let progress = self.file_progress(fc)?;
+                let next = progress.as_ref().map(|progress| progress.done);
+                if next > received {
+                    self.note_file_change();
+                    // New chunks justify a prompt continuation; an
+                    // unchanged/failed peer attempt must not reset backoff.
+                    self.file_pull_notify.notify_one();
+                }
+                received = next;
+                if progress.is_some_and(|p| p.done >= p.total) {
+                    break;
+                }
+            }
+            drop(pulls);
+            if let Err(error) = self.retry_round_file_chunks(fc, round) {
+                log::debug!("staged signed chunks deferred: {error}");
+            }
+            if short_custody
+                && let Some((_, _, offer, source)) = offer
+                && self.file_progress(fc)?.is_some_and(|p| p.done < p.total)
+            {
+                self.pull_short_attachment_from_post_office(fc, offer, &source, cursor)
+                    .await?;
+                if self.file_progress(fc)?.map(|p| p.done) > received {
+                    self.note_file_change();
+                    self.file_pull_notify.notify_one();
+                }
+            }
+        }
+        if self.file_progress(fc)?.is_some_and(|p| p.done >= p.total) {
+            let saved = self.persist_media_if_complete(fc);
+            let managed = self
+                .files
+                .lock()
+                .expect("files lock poisoned")
+                .manifest(fc)?
+                .as_ref()
+                .is_some_and(super::media_store::manifest_is_media);
+            let complete = !managed || self.local_media_recovery_complete(fc)?;
+            // Incomplete media remains queued for a real change or the repair deadline.
+            return Ok(AttachmentPullStatus {
+                complete,
+                notify: saved || complete,
+            });
+        }
+        Ok(AttachmentPullStatus::default())
+    }
+
+    async fn pull_encrypted_attachment_source(
+        &self,
+        peer: PeerRecord,
+        fc: ConversationId,
+        signed_author: Option<Author>,
+        lane: (u32, &ChunkRound),
+        range_required: bool,
+    ) {
+        let (source_count, _) = lane;
+        let Ok(mut channel) = self.privacy_sync_dial(peer.addr, &peer.public).await else {
+            return;
+        };
+        if match self.attachment_consent_status(fc) {
+            Ok(status) => status,
+            Err(error) => {
+                log::warn!("attachment consent lookup deferred: {error}");
+                return;
+            }
+        } != Some(super::attachment_consent::ReceiveDecision::Accepted)
+        {
+            return;
+        }
+        let store = self.sync_store(channel.peer_identity());
+        let manifests = self
+            .files
+            .lock()
+            .expect("files lock")
+            .offers(Some(fc), None);
+        let mut offered_manifest = None;
+        for offer in manifests {
+            let manifest = match offer {
+                Ok(offer) => offer.event,
+                Err(error) => {
+                    log::warn!("file offer lookup deferred: {error}");
+                    return;
+                }
+            };
+            match self.incoming_offer(fc, Some(manifest), Some(&peer.public)) {
+                Ok(Some(_)) => {
+                    offered_manifest = Some(manifest);
+                    break;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    log::warn!("file offer lookup deferred: {error}");
+                    return;
+                }
+            }
+        }
+        if let Some(manifest) = offered_manifest
+            && self
+                .exchange_file_message_identities(&mut channel, vec![(fc, manifest)], vec![])
+                .await
+                .is_err()
+        {
+            drop(channel);
+            let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await else {
+                return;
+            };
+            channel = reconnected;
+        }
+        let sticker_offer = match self.sticker_recovery_offer(fc, &peer.public) {
+            Ok(offer) => offer,
+            Err(error) => {
+                log::warn!("sticker recovery deferred: {error}");
+                return;
+            }
+        };
+        if let Some(manifest) = sticker_offer {
+            match super::session::request_sticker_file_proof(&mut channel, fc, manifest).await {
+                Ok(Some(headers)) => {
+                    use crate::eventlog::sync::SyncStore;
+                    if let Err(error) = store
+                        .lock()
+                        .expect("sync store lock")
+                        .sticker_file_consent(&fc, &manifest, headers)
+                    {
+                        log::warn!("sticker consent deferred: {error}");
+                        return;
+                    }
+                    if self.media.contains(fc)
+                        && self.has_verified_file_completion(fc)
+                        && match self.pending_sticker_aliases(fc) {
+                            Ok(pending) => !pending,
+                            Err(error) => {
+                                log::warn!("sticker completion deferred: {error}");
+                                return;
+                            }
+                        }
+                    {
+                        self.recycle_sync_channel(channel);
+                        return;
+                    }
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    drop(channel);
+                    let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await
+                    else {
+                        return;
+                    };
+                    channel = reconnected;
+                    if !matches!(
+                        self.attachment_consent_status(fc),
+                        Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
+                    ) {
+                        return;
+                    }
+                }
+            }
+        }
+        if !range_required || source_count > 1 {
+            match self
+                .pull_signed_file_turn(&mut channel, &store, fc, signed_author, lane)
+                .await
+            {
+                Ok(true) => {
+                    self.recycle_sync_channel(channel);
+                    return;
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    log::debug!("signed chunk request deferred: {error}");
+                    drop(channel);
+                    let Ok(reconnected) = self.privacy_sync_dial(peer.addr, &peer.public).await
+                    else {
+                        return;
+                    };
+                    channel = reconnected;
+                }
+            }
+            if !matches!(
+                self.attachment_consent_status(fc),
+                Ok(Some(super::attachment_consent::ReceiveDecision::Accepted))
+            ) {
+                return;
+            }
+            if self.file_progress(fc).is_ok_and(|progress| {
+                progress.is_some_and(|progress| progress.done >= progress.total)
+            }) {
+                self.recycle_sync_channel(channel);
+                return;
+            }
+        }
+        if range_required {
+            let store = self.pull_sync_store(channel.peer_identity());
+            if let Ok(complete) =
+                super::session::request_large_file_turn(&mut channel, &store, fc, None).await
+            {
+                self.recycle_sync_channel(channel);
+                if !complete {
+                    self.file_pull_notify.notify_one();
+                }
+            }
+            return;
+        }
+        if super::session::request_file_round_paged(&mut channel, &store, fc)
+            .await
+            .is_ok()
+        {
+            self.recycle_sync_channel(channel);
+        }
+    }
+
+    async fn pull_signed_file_turn(
+        &self,
+        channel: &mut SecureChannel<TcpStream>,
+        store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
+        file: ConversationId,
+        author: Option<Author>,
+        lane: (u32, &ChunkRound),
+    ) -> Result<bool, SessionError> {
+        let Some(author) = author else {
+            return Ok(false);
+        };
+        let (sources, round) = lane;
+        let max_window = SIGNED_PULL_AVAILABILITY_LIMIT / sources;
+        let mut window = if sources == 1 {
+            max_window
+        } else {
+            SIGNED_PULL_MULTI_SOURCE_WINDOW
+        };
+        let Some(manifest) = self
+            .active_attachment_manifest(file)
+            .map_err(|_| SessionError::UnexpectedMessage)?
+        else {
+            return Ok(false);
+        };
+        let mut advanced = false;
+        for _ in 0..SIGNED_PULL_WINDOWS_PER_TURN {
+            let Some((base, _)) =
+                self.signed_attachment_prefix(file, author, manifest.chunk_count())?
+            else {
+                // Irregular retained history is reconciled by the existing
+                // range/inventory path, which does not assume a dense prefix.
+                break;
+            };
+            let started = tokio::time::Instant::now();
+            if !self
+                .try_pull_signed_file_chunk(
+                    channel,
+                    store,
+                    file,
+                    author,
+                    (base, sources, round),
+                    window,
+                )
+                .await?
+            {
+                break;
+            }
+            advanced = true;
+            window = crate::file::next_receive_window(
+                window as usize,
+                max_window as usize,
+                started.elapsed(),
+            ) as u32;
+        }
+        Ok(advanced)
     }
 
     async fn try_pull_signed_file_chunk<
@@ -1773,14 +2602,12 @@ impl Node {
     >(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
-        store: &std::sync::Mutex<impl crate::eventlog::sync::network::NetworkSyncStore>,
+        store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
         file: ConversationId,
-        author: Option<Author>,
-        lane: (u32, u32, u32, &ChunkRound),
+        author: Author,
+        lane: (u32, u32, &ChunkRound),
+        window: u32,
     ) -> Result<bool, SessionError> {
-        let Some(author) = author else {
-            return Ok(false);
-        };
         let Some(progress) = self
             .file_progress(file)
             .map_err(|_| SessionError::UnexpectedMessage)?
@@ -1790,9 +2617,12 @@ impl Node {
         if progress.done >= progress.total {
             return Ok(false);
         }
-        let (base, source, source_count, round) = lane;
+        let (base, source_count, round) = lane;
         let claims = &round.claims;
-        let count = progress.total.saturating_sub(base).min(source_count * 4);
+        let count = progress
+            .total
+            .saturating_sub(base)
+            .min((source_count * window).min(SIGNED_PULL_AVAILABILITY_LIMIT));
         if count == 0 {
             return Ok(false);
         }
@@ -1802,11 +2632,11 @@ impl Node {
         else {
             return Ok(false);
         };
-        let preferred = (source..count).step_by(source_count as usize);
-        let alternatives = (0..count).filter(|offset| offset % source_count != source);
-        let mut requested = 0;
-        for offset in preferred.chain(alternatives) {
-            if requested == 4 {
+        let mut requested = Vec::with_capacity(window as usize);
+        // Prefer the earliest available run so its signed records can share
+        // a durable write. The round still gives each chunk a single owner.
+        for offset in 0..count {
+            if requested.len() == window as usize {
                 break;
             }
             if !availability[offset as usize] {
@@ -1826,7 +2656,7 @@ impl Node {
             if !claims.lock().expect("chunk claims lock").insert(key) {
                 continue;
             }
-            let _claim = ChunkClaim { claims, key };
+            let claim = ChunkClaim { claims, key };
 
             if self
                 .log
@@ -1844,17 +2674,100 @@ impl Node {
             ) {
                 break;
             }
-            requested += 1;
-            let Some(event) =
-                super::session::request_signed_chunk(channel, file, author, index).await?
-            else {
-                continue;
+            requested.push(claim);
+        }
+        // A bounded window uses the existing per-chunk frames but sends the
+        // requests together, so a large transfer does not pay an RTT per chunk.
+        for claim in &requested {
+            super::session::send_signed_chunk_request(channel, file, author, claim.key.1).await?;
+        }
+        let peer = channel.peer_identity().clone();
+        let batch = crate::eventlog::repository::STAGING_BATCH;
+        let mut buffered = Vec::with_capacity(batch);
+        let mut flush_at = None;
+        for claim in &requested {
+            let mut read = std::pin::pin!(super::session::read_signed_chunk_response(
+                channel,
+                file,
+                author,
+                claim.key.1,
+            ));
+            let response = if let Some(deadline) = flush_at {
+                match tokio::time::timeout_at(deadline, read.as_mut()).await {
+                    Ok(response) => response,
+                    Err(_) => {
+                        // A slow or interrupted peer must leave a usable prefix.
+                        // Retain the partially read frame while syncing this window.
+                        self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+                        flush_at = None;
+                        read.await
+                    }
+                }
+            } else {
+                read.await
             };
+            let event = match response {
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+                    return Err(error);
+                }
+            };
+            buffered.push(event);
+            if buffered.len() == batch {
+                self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+                flush_at = None;
+            } else if flush_at.is_none() {
+                flush_at =
+                    Some(tokio::time::Instant::now() + super::session::SIGNED_FILE_FLUSH_AFTER);
+            }
+        }
+        self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
+        self.retry_round_file_chunks(file, round)?;
+        self.file_progress(file)
+            .map(|current| current.is_some_and(|current| current.done > progress.done))
+            .map_err(|_| SessionError::UnexpectedMessage)
+    }
+
+    fn commit_signed_file_window(
+        &self,
+        store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
+        file: ConversationId,
+        round: &ChunkRound,
+        peer: &crate::identity::device::PublicIdentity,
+        events: &mut Vec<Event>,
+    ) -> Result<(), SessionError> {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        if events.is_empty() {
+            return Ok(());
+        }
+        let batched = store
+            .lock()
+            .expect("sync store lock")
+            .try_ingest_file_window(events);
+        match batched {
+            Ok(true) => {
+                self.remember_direct_attachment_chunks(
+                    events.iter().map(|event| (event.author, event.id)),
+                );
+                events.clear();
+                return self.retry_round_file_chunks(file, round);
+            }
+            Ok(false) => {}
+            // A bad or out-of-order record must not discard its valid neighbors.
+            Err(error) if error.is_peer_rejection() => {}
+            Err(error) => return Err(error.into()),
+        }
+        for event in events.drain(..) {
+            let author = event.author;
+            let index = (event.seq - 1) as u32;
+            let pending_key = (index, *author.ed25519_pub());
             if !matches!(
                 self.attachment_consent_status(file)?,
                 Some(super::attachment_consent::ReceiveDecision::Accepted)
             ) {
-                break;
+                return Err(SessionError::UnexpectedMessage);
             }
             // The ordinary image admission expects chunk one first. Keep a
             // verified later block in the same finite window until its exact
@@ -1870,12 +2783,17 @@ impl Node {
                     .pending
                     .lock()
                     .expect("pending chunk lock")
-                    .insert(pending_key, (channel.peer_identity().clone(), event));
+                    .insert(pending_key, (peer.clone(), event));
                 continue;
             }
             let admission = store.lock().expect("sync store lock").ingest(event.clone());
             match admission {
-                Ok(_) => self.retry_round_file_chunks(file, round)?,
+                Ok(outcome) => {
+                    if matches!(outcome, crate::eventlog::AppendOutcome::Appended) {
+                        self.remember_direct_attachment_chunks([(event.author, event.id)]);
+                    }
+                    self.retry_round_file_chunks(file, round)?;
+                }
                 Err(LogError::MissingParents(_))
                     if event.is_canonical()
                         && event.verify_integrity()
@@ -1885,16 +2803,13 @@ impl Node {
                         .pending
                         .lock()
                         .expect("pending chunk lock")
-                        .insert(pending_key, (channel.peer_identity().clone(), event));
+                        .insert(pending_key, (peer.clone(), event));
                 }
                 Err(error) if error.is_peer_rejection() => {}
                 Err(error) => return Err(error.into()),
             }
         }
-        self.retry_round_file_chunks(file, round)?;
-        self.file_progress(file)
-            .map(|current| current.is_some_and(|current| current.done > progress.done))
-            .map_err(|_| SessionError::UnexpectedMessage)
+        Ok(())
     }
 
     fn retry_round_file_chunks(
@@ -1935,7 +2850,12 @@ impl Node {
                 event.clone(),
             );
             match admission {
-                Ok(_) => false,
+                Ok(outcome) => {
+                    if matches!(outcome, crate::eventlog::AppendOutcome::Appended) {
+                        self.remember_direct_attachment_chunks([(event.author, event.id)]);
+                    }
+                    false
+                }
                 Err(LogError::MissingParents(_)) => true,
                 Err(error) if error.is_peer_rejection() => false,
                 Err(error) => {
@@ -1951,6 +2871,7 @@ impl Node {
         &self,
         file: ConversationId,
         cursor: usize,
+        original: Option<&crate::identity::device::PublicIdentity>,
     ) -> Result<Vec<PeerRecord>, NodeError> {
         let files = self.files.lock().expect("files lock").clone();
         // Only routing-peer metadata is retained. Scope pages remain bounded
@@ -1988,8 +2909,25 @@ impl Node {
         peers.sort_unstable_by_key(|peer| peer.public.user_id());
         peers.dedup_by_key(|peer| peer.public.user_id());
         if !peers.is_empty() {
-            let offset = cursor % peers.len();
+            // Independent group receivers spread their first replica probe.
+            // The retry cursor still rotates over every permitted route.
+            let group_offset = if channel_bound {
+                let key = self.identity.public().ed25519_pub;
+                usize::from(u16::from_be_bytes([key[0], key[1]]))
+            } else {
+                0
+            };
+            let offset = cursor.wrapping_add(group_offset) % peers.len();
             peers.rotate_left(offset);
+        }
+        if let Some(original) = original
+            && let Some(index) = peers.iter().position(|peer| peer.public == *original)
+            && index > 1
+        {
+            // Keep one author lane for a missing parent or sparse replica,
+            // while the other lane rotates among currently eligible holders.
+            let author = peers.remove(index);
+            peers.insert(1, author);
         }
         peers.truncate(3);
         Ok(peers)
@@ -2104,12 +3042,20 @@ impl Node {
     /// Install one already-published snapshot, using the same source fence and
     /// lock order for runtime turns and local admission.
     fn install_current_channel_metadata(&self, conv: ConversationId) -> Result<bool, LogError> {
-        let mut book = self.channels.lock().expect("channel book lock");
+        // Keep the book -> log commit order, but leave the book available to
+        // transport while an unrelated history writer owns the log.
+        let (mut book, log) = loop {
+            let book = self.channels.lock().expect("channel book lock");
+            match self.log.try_lock() {
+                Ok(log) => break (book, log),
+                Err(std::sync::TryLockError::Poisoned(_)) => panic!("log lock poisoned"),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    drop(book);
+                    drop(self.log.lock().expect("log lock"));
+                }
+            }
+        };
         let before = book.info_projection(conv);
-        // Recheck while holding the book guard, following outgoing's
-        // book -> log order; a concurrently appended control cannot install
-        // an old display as fresh membership for subsequent authoring.
-        let log = self.log.lock().expect("log lock");
         self.channel_checkpoints.queue_metadata_runtime(conv)?;
         let state = self.channel_checkpoints.current_state(conv)?;
         let Some(state) = state else {
@@ -2843,7 +3789,7 @@ impl Node {
         self.run_watched_post_office_drains().await;
     }
 
-    fn post_office_drain_candidates(&self) -> Vec<PeerRecord> {
+    pub(super) fn post_office_drain_candidates(&self) -> Vec<PeerRecord> {
         let candidates = {
             let roster = self.roster.lock().expect("roster mutex not poisoned");
             self.post_office_candidates(&roster)
@@ -2995,7 +3941,8 @@ impl Node {
                 Ok(Err(
                     super::session::SessionError::Serialization(_)
                     | super::session::SessionError::UnexpectedMessage
-                    | super::session::SessionError::ResourceUnavailable,
+                    | super::session::SessionError::ResourceUnavailable
+                    | super::session::SessionError::ShortCustodyUnsupported,
                 )) => Some(super::work_observation::reason::DRAIN_PROTOCOL_FAILED),
                 Err(_) => Some(super::work_observation::reason::DRAIN_TIMEOUT),
             };
@@ -3742,6 +4689,418 @@ mod file_recovery_tests {
     use crate::identity::{account::Account, device::DeviceIdentity};
 
     #[tokio::test]
+    async fn successive_small_attachments_advance_and_resume_yielded_bulk() {
+        use super::TcpListener;
+        use crate::file::{CHUNK_SIZE, FileKind};
+        use crate::node::{Node, test_support::node_with_files};
+        use std::time::Duration;
+
+        let profiles = tempfile::tempdir().unwrap();
+        let bulk_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let other_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let small_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bulk_identity = DeviceIdentity::generate();
+        let other_identity = DeviceIdentity::generate();
+        let small_identity = DeviceIdentity::generate();
+        let receiver_identity = DeviceIdentity::generate();
+        let bulk_account = Account::generate();
+        let other_account = Account::generate();
+        let small_account = Account::generate();
+        let receiver_account = Account::generate();
+        let bulk_proof = Announce::new_with_account(
+            &bulk_identity,
+            &bulk_account,
+            "Bulk",
+            bulk_listener.local_addr().unwrap().port(),
+        );
+        let other_proof = Announce::new_with_account(
+            &other_identity,
+            &other_account,
+            "Other bulk",
+            other_listener.local_addr().unwrap().port(),
+        );
+        let small_proof = Announce::new_with_account(
+            &small_identity,
+            &small_account,
+            "Small",
+            small_listener.local_addr().unwrap().port(),
+        );
+        let receiver_proof =
+            Announce::new_with_account(&receiver_identity, &receiver_account, "Receiver", 9);
+        for name in ["bulk", "other", "small", "receiver"] {
+            std::fs::create_dir(profiles.path().join(name)).unwrap();
+        }
+        let (bulk, _, _) = node_with_files(
+            &profiles.path().join("bulk"),
+            bulk_identity,
+            bulk_account,
+            &receiver_proof,
+        );
+        let (other_bulk, _, _) = node_with_files(
+            &profiles.path().join("other"),
+            other_identity,
+            other_account,
+            &receiver_proof,
+        );
+        let (small, _, _) = node_with_files(
+            &profiles.path().join("small"),
+            small_identity,
+            small_account,
+            &receiver_proof,
+        );
+        let (receiver, _, _) = node_with_files(
+            &profiles.path().join("receiver"),
+            receiver_identity,
+            receiver_account,
+            &bulk_proof,
+        );
+        for proof in [&small_proof, &other_proof] {
+            receiver.roster.lock().unwrap().update(
+                proof,
+                "127.0.0.1".parse().unwrap(),
+                &receiver.user_id(),
+            );
+        }
+        receiver.cached_peer_snapshot_async().await.unwrap();
+        receiver.set_post_office_enabled(false);
+        receiver.set_attachment_global_auto(true).unwrap();
+
+        async fn prepare_offer(
+            sender: &std::sync::Arc<Node>,
+            receiver: &Node,
+            path: &std::path::Path,
+            bytes: &[u8],
+        ) -> (crate::eventlog::ConversationId, crate::eventlog::Event) {
+            std::fs::write(path, bytes).unwrap();
+            let (id, file) = sender
+                .enqueue_file_to_account(&receiver.account_id(), path, FileKind::File)
+                .await
+                .unwrap();
+            let offer = sender
+                .delivery
+                .lock()
+                .unwrap()
+                .message(id)
+                .unwrap()
+                .destinations[0]
+                .event
+                .clone();
+            (file, offer)
+        }
+
+        fn admit_offer(
+            receiver: &Node,
+            (file, offer): (crate::eventlog::ConversationId, crate::eventlog::Event),
+        ) -> crate::eventlog::ConversationId {
+            receiver
+                .log
+                .lock()
+                .unwrap()
+                .append_durable(offer.clone())
+                .unwrap();
+            receiver.process_file_events(offer.conversation_id);
+            assert!(
+                receiver.file_progress(file).unwrap().is_some(),
+                "fixture received its signed manifest"
+            );
+            assert!(receiver.files.lock().unwrap().pending_for_test(file));
+            file
+        }
+
+        let bulk_bytes = vec![0x95; 16 * CHUNK_SIZE];
+        let first = prepare_offer(
+            &bulk,
+            &receiver,
+            &profiles.path().join("first"),
+            &bulk_bytes,
+        )
+        .await;
+        let second = prepare_offer(
+            &other_bulk,
+            &receiver,
+            &profiles.path().join("second"),
+            &bulk_bytes,
+        )
+        .await;
+        let first = admit_offer(&receiver, first);
+        let second = admit_offer(&receiver, second);
+        let wanted = b"latency-sensitive attachment";
+        let small_offer = prepare_offer(
+            &small,
+            &receiver,
+            &profiles.path().join("small-input"),
+            wanted,
+        )
+        .await;
+        let second_small_bytes = b"second latency-sensitive attachment";
+        let second_small_offer = prepare_offer(
+            &small,
+            &receiver,
+            &profiles.path().join("small-second"),
+            second_small_bytes,
+        )
+        .await;
+        let mut burst = Vec::new();
+        for index in 0..8 {
+            burst.push(
+                prepare_offer(
+                    &bulk,
+                    &receiver,
+                    &profiles.path().join(format!("bulk-{index}")),
+                    &bulk_bytes,
+                )
+                .await,
+            );
+        }
+        let remote = small.clone();
+        let small_server = tokio::spawn(remote.run_accept_loop(small_listener));
+        let running = receiver.clone();
+        let pull = tokio::spawn(async move { running.pull_pending_files_in_runtime().await });
+        let result = tokio::time::timeout(Duration::from_secs(12), async {
+            // Both bulk turns must reach their source before the small offer
+            // arrives. Keep the surviving turn blocked until the other resumes.
+            let (stalled_first, _) = bulk_listener.accept().await.unwrap();
+            let (stalled_second, _) = other_listener.accept().await.unwrap();
+            let mut changes = receiver.subscribe_file_changes();
+            // Install the entire burst without yielding to the scheduler so
+            // the demand watch can coalesce both small offers into one page.
+            let file = admit_offer(&receiver, small_offer);
+            let second_small = admit_offer(&receiver, second_small_offer);
+            for offer in burst {
+                admit_offer(&receiver, offer);
+            }
+            while !receiver.file_ready_to_save(file).unwrap() {
+                changes.changed().await.unwrap();
+            }
+            assert!(!pull.is_finished());
+            assert!(!receiver.file_ready_to_save(first).unwrap());
+            assert!(!receiver.file_ready_to_save(second).unwrap());
+            let exported = profiles.path().join("saved");
+            receiver.save_file(file, &exported).unwrap();
+            assert_eq!(std::fs::read(exported).unwrap(), wanted);
+            let resumed = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::select! {
+                    socket = bulk_listener.accept() => socket,
+                    socket = other_listener.accept() => socket,
+                }
+            })
+            .await
+            .expect("the yielded bulk job must reuse the free slot in this pass")
+            .unwrap();
+            tokio::time::timeout(Duration::from_secs(6), async {
+                while !receiver.file_ready_to_save(second_small).unwrap() {
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("the next small file must advance during the same bulk pass");
+            let exported = profiles.path().join("saved-second");
+            receiver.save_file(second_small, &exported).unwrap();
+            assert_eq!(std::fs::read(exported).unwrap(), second_small_bytes);
+            assert!(!pull.is_finished());
+            drop((stalled_first, stalled_second, resumed));
+        })
+        .await;
+        pull.abort();
+        let _ = pull.await;
+        small_server.abort();
+        let _ = small_server.await;
+        result.expect("a small attachment must complete while a bulk route remains stalled");
+    }
+
+    #[tokio::test]
+    async fn encrypted_original_push_commits_a_page_in_one_transaction() {
+        use crate::file::{CHUNK_SIZE, FileKind};
+        use crate::node::{session::linear_file, test_support::node_with_files};
+        use crate::transport::SecureChannel;
+
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 9);
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", address.port());
+        let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        b.set_attachment_global_auto(true).unwrap();
+        let path = source.path().join("source.bin");
+        let payload = vec![0x53; 4 * CHUNK_SIZE];
+        std::fs::write(&path, &payload).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        let tail = a
+            .log
+            .lock()
+            .unwrap()
+            .count_and_last_id(&file)
+            .unwrap()
+            .1
+            .unwrap();
+        let commits = b.storage.database().successful_write_commits();
+        let receiver = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut channel = SecureChannel::accept(stream, &b.identity).await.unwrap();
+            let store = b.serve_sync_store(channel.peer_identity());
+            let request = channel.recv().await.unwrap();
+            assert!(
+                linear_file::serve(&mut channel, &store, &request)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+        };
+        let sender = async {
+            let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let public = b.identity.public();
+            let mut channel = SecureChannel::connect(socket, &a.identity, Some(&public))
+                .await
+                .unwrap();
+            let store = a.sync_store(channel.peer_identity());
+            assert_eq!(
+                linear_file::request(&mut channel, &store, file, Some(tail))
+                    .await
+                    .unwrap(),
+                Some(true)
+            );
+        };
+        tokio::join!(sender, receiver);
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 4);
+        // A new pack reserves its name once, then publishes the entire page.
+        assert_eq!(b.storage.database().successful_write_commits() - commits, 2);
+        let export = target.path().join("export.bin");
+        b.save_file(file, &export).unwrap();
+        assert_eq!(std::fs::read(export).unwrap(), payload);
+    }
+
+    #[tokio::test]
+    async fn encrypted_signed_pull_commits_a_window_in_one_transaction() {
+        use super::{ChunkRound, TcpListener};
+        use crate::eventlog::{Author, sync::network::NetworkSyncStore};
+        use crate::file::{CHUNK_SIZE, FileKind};
+        use crate::node::{session, test_support::node_with_files};
+
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let ap = Announce::new_with_account(&alice, &alice_account, "Alice", address.port());
+        let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
+        let (a, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        b.set_attachment_global_auto(true).unwrap();
+        let path = source.path().join("source.bin");
+        let payload = vec![0x53; 70 * CHUNK_SIZE];
+        std::fs::write(&path, &payload).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        let author = Author::from_ed25519(ap.public().ed25519_pub);
+        let server = tokio::spawn(a.run_accept_loop(listener));
+        let mut channel = b.privacy_sync_dial(address, &ap.public()).await.unwrap();
+        let store = b.sync_store(channel.peer_identity());
+        let first = session::request_signed_chunk(&mut channel, file, author, 0)
+            .await
+            .unwrap()
+            .unwrap();
+        store.lock().unwrap().ingest(first).unwrap();
+        let database = b.storage.database();
+        database
+            .transaction(|connection| {
+                connection.execute_batch(
+                    "CREATE TEMP TRIGGER reject_third_chunk BEFORE INSERT ON retained_events
+                 WHEN NEW.seq=x'0000000000000003'
+                 BEGIN SELECT RAISE(ABORT,'injected chunk index failure'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let failed = b
+            .try_pull_signed_file_chunk(
+                &mut channel,
+                &store,
+                file,
+                author,
+                (1, 1, &ChunkRound::default()),
+                crate::eventlog::repository::STAGING_BATCH as u32,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &failed,
+                session::SessionError::Store(crate::eventlog::LogError::Database(error))
+                    if matches!(error.downcast_ref::<rusqlite::Error>(),
+                        Some(rusqlite::Error::SqliteFailure(error, _))
+                            if error.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER)
+            ),
+            "expected the injected SQL trigger failure: {failed:?}"
+        );
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+        database
+            .transaction(|connection| {
+                connection.execute_batch("DROP TRIGGER reject_third_chunk")?;
+                Ok(())
+            })
+            .unwrap();
+        let commits = b.storage.database().successful_write_commits();
+        assert!(
+            b.try_pull_signed_file_chunk(
+                &mut channel,
+                &store,
+                file,
+                author,
+                (1, 2, &ChunkRound::default()),
+                crate::eventlog::repository::STAGING_BATCH as u32,
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 9);
+        assert_eq!(b.storage.database().successful_write_commits() - commits, 1);
+        assert!(
+            b.pull_signed_file_turn(
+                &mut channel,
+                &store,
+                file,
+                Some(author),
+                (1, &ChunkRound::default()),
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(
+            b.file_progress(file).unwrap().unwrap().done,
+            70,
+            "one admitted connection must drain multiple independently durable request windows"
+        );
+        let export = target.path().join("export.bin");
+        b.save_file(file, &export).unwrap();
+        assert_eq!(std::fs::read(export).unwrap(), payload);
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn attachment_recovery_scans_file_scopes_once_for_multiple_peers() {
         use crate::node::filebook::{indexed::OFFER_PAGE_QUERIES, scopes::SCOPE_PAGE_QUERIES};
         let source = tempfile::tempdir().unwrap();
@@ -3788,7 +5147,7 @@ mod file_recovery_tests {
         OFFER_PAGE_QUERIES.with(|count| count.set(0));
         SCOPE_PAGE_QUERIES.with(|count| count.set(0));
         let writes = b.storage.database().successful_write_commits();
-        let sources = b.file_recovery_sources(file, 0).unwrap();
+        let sources = b.file_recovery_sources(file, 0, None).unwrap();
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].public, ap.public());
         assert_eq!(
@@ -3814,7 +5173,7 @@ mod file_recovery_tests {
                     Ok(())
                 })
                 .unwrap();
-            let failed = b.file_recovery_sources(file, 0);
+            let failed = b.file_recovery_sources(file, 0, None);
             b.storage
                 .database()
                 .transaction(|c| {
@@ -3825,7 +5184,7 @@ mod file_recovery_tests {
                 })
                 .unwrap();
             assert!(failed.is_err(), "{table} read failure must propagate");
-            let restored = b.file_recovery_sources(file, 0).unwrap();
+            let restored = b.file_recovery_sources(file, 0, None).unwrap();
             assert_eq!(restored.len(), 1);
             assert_eq!(restored[0].public, ap.public());
         }
@@ -3870,10 +5229,12 @@ mod file_recovery_tests {
             .unwrap();
         let mut expected: Vec<_> = identities.iter().map(DeviceIdentity::public).collect();
         expected.sort_unstable_by_key(|peer| peer.user_id());
+        let key = node.identity.public().ed25519_pub;
+        let group_offset = usize::from(u16::from_be_bytes([key[0], key[1]]));
         let expected_three = |all: &[crate::identity::device::PublicIdentity], cursor: usize| {
             let mut order = all.to_vec();
             if !order.is_empty() {
-                let offset = cursor % order.len();
+                let offset = cursor.wrapping_add(group_offset) % order.len();
                 order.rotate_left(offset);
             }
             order.truncate(3);
@@ -3881,12 +5242,22 @@ mod file_recovery_tests {
         };
         for cursor in [0, 2, 7] {
             let actual: Vec<_> = node
-                .file_recovery_sources(file, cursor)
+                .file_recovery_sources(file, cursor, None)
                 .unwrap()
                 .into_iter()
                 .map(|peer| peer.public)
                 .collect();
             assert_eq!(actual, expected_three(&expected, cursor));
+            let original = &expected[4];
+            let candidates = node
+                .file_recovery_sources(file, cursor, Some(original))
+                .unwrap();
+            assert!(
+                candidates
+                    .iter()
+                    .take(2)
+                    .any(|peer| &peer.public == original)
+            );
         }
         // Publish an actual member-signed replica opt-out and install it through
         // the canonical metadata owner before asking for recovery sources again.
@@ -3920,7 +5291,7 @@ mod file_recovery_tests {
         );
         expected.retain(|public| public != &peer.public());
         let actual: Vec<_> = node
-            .file_recovery_sources(file, 0)
+            .file_recovery_sources(file, 0, None)
             .unwrap()
             .into_iter()
             .map(|peer| peer.public)
@@ -3931,7 +5302,7 @@ mod file_recovery_tests {
             .unwrap();
         expected.retain(|public| public != &identities[1].public());
         let actual: Vec<_> = node
-            .file_recovery_sources(file, 0)
+            .file_recovery_sources(file, 0, None)
             .unwrap()
             .into_iter()
             .map(|peer| peer.public)
@@ -3973,7 +5344,7 @@ mod file_recovery_tests {
             .clone();
         b.log.lock().unwrap().append_durable(event.clone()).unwrap();
         b.process_file_events(event.conversation_id);
-        let sources = b.file_recovery_sources(file, 0).unwrap();
+        let sources = b.file_recovery_sources(file, 0, None).unwrap();
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0].public, ap.public());
     }

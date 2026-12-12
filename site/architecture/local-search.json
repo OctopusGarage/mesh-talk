@@ -1,0 +1,120 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "How local message search finds matches",
+    "locale": "en",
+    "output": "site/architecture/local-search.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/OctopusGarage/mesh-talk.git",
+      "revision": "1180563f2474b7ec36173a4426471f5ea3480b2b"
+    }
+  },
+  "participants": [
+    {
+      "id": "p0",
+      "type": "frontend",
+      "label": "Desktop search",
+      "sublabel": "Keyword query",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 1540,
+          "end_line": 1550,
+          "label": "Global versus conversation search"
+        }
+      ]
+    },
+    {
+      "id": "p1",
+      "type": "backend",
+      "label": "History query",
+      "sublabel": "Eligible conversations",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 1540,
+          "end_line": 1550,
+          "label": "Bounded substring scan"
+        }
+      ]
+    },
+    {
+      "id": "p2",
+      "type": "database",
+      "label": "History index",
+      "sublabel": "Recent message positions",
+      "sources": [
+        {
+          "path": "docs/ARCHITECTURE.md",
+          "line": 1540,
+          "end_line": 1550,
+          "label": "Persistent history-order index"
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 160,
+      "to": 298,
+      "label": "Choose candidates"
+    },
+    {
+      "from": 328,
+      "to": 376,
+      "label": "Match local content"
+    }
+  ],
+  "messages": [
+    {
+      "id": "step-1",
+      "y": 182,
+      "label": "Submit search keyword",
+      "variant": "emphasis",
+      "from": "p0",
+      "to": "p1"
+    },
+    {
+      "id": "step-2",
+      "y": 227,
+      "label": "Select recent eligible entries",
+      "variant": "default",
+      "from": "p1",
+      "to": "p2"
+    },
+    {
+      "id": "step-3",
+      "y": 272,
+      "label": "Return indexed message positions",
+      "variant": "return",
+      "from": "p2",
+      "to": "p1"
+    },
+    {
+      "id": "step-4",
+      "y": 350,
+      "label": "Return substring matches",
+      "variant": "return",
+      "from": "p1",
+      "to": "p0"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Bounded history selection",
+      "items": [
+        "Global search selects up to 2,000 recent entries per eligible local conversation. A missing or stale index can require older reads during preparation."
+      ]
+    },
+    {
+      "dot": "orange",
+      "title": "In-conversation find",
+      "items": [
+        "The history dialog filters the entries already loaded in that dialog."
+      ]
+    }
+  ]
+}

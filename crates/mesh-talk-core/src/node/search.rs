@@ -256,8 +256,8 @@ impl Node {
                 Err(_) => return Ok(None),
             },
         };
-        if bytes.len() as u64 != manifest.size()
-            || crate::file::file_checksum(&bytes) != manifest.checksum()
+        if bytes.len() as u64 != manifest.original_size()
+            || crate::file::file_checksum(&bytes) != manifest.original_checksum()
             || !crate::node::media_store::raster_signature_matches(manifest.mime(), &bytes)
             || self.protected_image_protection(reference)? != Some(protection)
         {

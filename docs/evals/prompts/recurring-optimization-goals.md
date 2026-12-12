@@ -10,6 +10,7 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
 | [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
+| [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
 
 ## Post-office performance
 
@@ -130,27 +131,76 @@ Set a goal to bring Mesh Talk's documentation and implementation into agreement 
 6. Commit verified, task-owned changes on requirements-work. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
 ```
 
-## Improve discovery in AI assistants (GEO)
-
-Suggested cadence: monthly and after a material change to the public site or
-product positioning. Supply the previous run artifact when available. Use the
-[public discovery review](public-discovery-review.md) for sampling and scoring
-and the [publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
-for content ownership.
+## Architecture diagram maintenance
 
 ```text
-Set a goal to improve how accurately people discover Mesh-Talk when asking AI assistants for decentralized instant messaging or offline LAN chat. Complete one measurement and improvement cycle.
+Set a goal to keep the Mesh-Talk architecture gallery aligned with the current implementation
+and maintained documentation. Review the project overview, the featured core
+and distinctive capabilities, and the categorized diagram catalog.
 
-1. Identify the live site revision if known and the previous comparable run. Follow docs/evals/prompts/public-discovery-review.md. Select assistants and query languages representative of the audience for this run. Record provider, search mode, language, exact prompts and unavailable coverage. On the first run, establish the baseline.
-2. Run unbranded selection questions first, in fresh sessions. Cover decentralized messaging, LAN chat and file sharing without internet access, and an unsupported use case. Reuse the exact prompts from the baseline for comparable samples. Use separate branded and direct-retrieval controls to locate where discovery or factual accuracy breaks down.
-3. Compare like-for-like samples using the review rubric. Report counts and denominators by provider and language. Trace the most consequential repeatable gap to a public source: inspect the cited passage, the deployed page available without JavaScript, its incoming links and the authoritative product behavior. An omission alone is insufficient grounds for a content edit.
-4. Where the evidence identifies a fix, update the owning README, site copy, manual topic or publication generator. Verify the affected publishing tests and inspect the built artifact for the original gap. If the sources are already accurate and reachable, record the observation and a specific follow-up hypothesis.
-5. Save dated evidence under target/geo/ or in a retained evaluation artifact. Finish with the baseline, change and validation evidence, remaining gaps and a pointer for the next run. After deployment and recrawl, repeat the same prompts and conditions. If publication or recrawl is pending, carry the live comparison into the next run.
+1. Record the revision under review. If the previous reviewed revision is
+   available, use the intervening source and documentation changes to prioritize
+   the review. If it is unavailable, compare the current capability index and
+   owning guides with the gallery inventory.
+2. Check relevant diagrams against the current code and owning guides. Verify
+   who performs each action, arrow direction and order, permissions, prerequisites,
+   alternate paths, and what counts as completion. Distinguish confirmed issues
+   from intentional simplifications and open questions.
+3. Use Archify to fix misleading diagrams, update changed behavior or stale
+   evidence, and add diagrams for important uncovered capabilities. Reuse
+   existing pages for related explanations when that keeps the diagram clear.
+   Leave accurate diagrams in place. If there are no material gaps or errors,
+   record that outcome and finish without changing files.
+4. For each changed diagram, update the definition and its verified source
+   references, regenerate the standalone HTML, and apply the gallery maintenance
+   instructions in docs/DOCUMENTATION_GUIDELINES.md. Check the overview, featured links and catalog
+   when adding, renaming or moving a diagram. Build the public site and run the
+   applicable discovery and browser checks. Verify that changed diagrams render
+   clearly on desktop and mobile and that cited sources remain accessible.
+5. Finish with a brief summary of the reviewed revision, diagrams added or
+   corrected, validation run and any remaining gaps. Keep review evidence in
+   ignored output or the associated PR, and use the existing review and
+   publication workflow for any release.
+```
+
+Start with the [capability index](../../../specifications/TODO.md), the
+[network design reference](../../network-design-reference.md), and the
+[architecture guide](../../ARCHITECTURE.md). Follow each diagram's references
+to the implementation or guide that owns the behavior being checked.
+
+## Improve discovery in AI assistants (GEO)
+
+Run a broad review monthly or after a material product or positioning change.
+Run a focused comparison after deploying a GEO change. Supply the previous
+artifact and any authorized search surfaces if available. Use the
+[public discovery review](public-discovery-review.md) for scoring and the
+[publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
+for content ownership.
+
+Use [seo-audit](https://github.com/coreyhaines31/marketingskills/blob/e3c5fbbd53ff1d45fd9e868025a78f23064383e3/skills/seo-audit/SKILL.md)
+for the publication audit and [ai-seo](https://github.com/coreyhaines31/marketingskills/blob/e3c5fbbd53ff1d45fd9e868025a78f23064383e3/skills/ai-seo/SKILL.md)
+for answer and citation diagnosis. Consult
+[seo-geo](https://github.com/AgriciDaniel/claude-seo/blob/b209a0976b2bf5b1363c537c2505a53c2680316f/skills/seo-geo/SKILL.md)
+for crawler or entity ambiguity and
+[geo-citability](https://github.com/zubair-trabzada/geo-seo-claude/blob/989cae01e8ebbc42a9ec798eb9e7cb423f5ec89c/skills/geo-citability/SKILL.md)
+for an official passage that assistants repeatedly misread. Use the reviewed
+skill files as reference when they are unavailable locally. Audit scores help
+prioritize work. Live answers supply recommendation evidence.
+
+```text
+Set a goal to improve discovery of Mesh-Talk for open-source LAN messaging and factual accuracy about its capabilities. Complete one evidence-backed cycle using docs/evals/prompts/public-discovery-review.md.
+
+1. Resume from the previous artifact and identify the current source SHA, last successful Pages deployment SHA, published documentation version, latest Stable tag and local candidate. Fetch any previously changed passage from its public URL. Carry pending deployment or recrawl forward explicitly. If the candidate is unpublished, retain the live result as a baseline and label candidate results separately.
+2. Audit publication with seo-audit. Check the organization host's robots policy by crawler purpose, the project sitemap and its canonical HTML targets, the no-JavaScript entry points, and the Markdown alternates. Check representative topic links and anchors, HTTP status, media type and visible version attribution. Review Search Console or Bing citation data when authorized. Record HTTP access, observed index coverage and AI retrieval independently.
+3. Sample live answers with ai-seo. For a broad review, use or refresh docs/evals/public-discovery-live-scenario-suite.json against the current product and Stable release. Run fresh English sessions for unbranded discovery, branded research, direct retrieval and unsupported-fit controls. Keep evidence URLs out of unbranded prompts. For a focused comparison, use exactly the same affected prompts and provider settings, with at least three fresh sessions per comparison question. Separate consumer interfaces from API or CLI samples and mark unavailable surfaces as not run.
+4. Diagnose the gap before editing. Track attempts, usable answers, official URLs surfaced in recorded traces, correct project mentions, citations, supported recommendations and material claim errors. Identify whether the failure was publication, retrieval, passage selection, factual accuracy or release attribution. Use branded search or direct retrieval to isolate the failure. Consult seo-geo or geo-citability only when that diagnosis calls for it. Record quota limits, empty answers and missing traces explicitly.
+5. Fix the highest-priority supported gap at the authoritative page or build owner. Check the current implementation and applicable release before adding claims. Prefer self-contained answers, precise links and existing canonical sources. Run affected checks, inspect generated HTML and Markdown, and run the existing copy evaluation when its provider is available. Report candidate checks separately from live results. A cycle can finish with a verified diagnosis and no source edit.
+6. Save a dated artifact under ignored tmp/ or target/geo/, or in retained PR artifacts. Include the exact prompts and answers, retrieved and cited URLs, per-scenario scores, provider settings, source and deployment evidence, changes and executed checks. Summarize comparable before and after counts with denominators by provider and scenario. After deployment, verify the public change and repeat the matched cases. Mark indexing or recommendation impact as unverified until directly observed.
 ```
 
 ## CI feedback time and reliability
 
-Use this goal periodically, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
+Use this goal weekly or bi-weekly, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
 
 ```text
 Set a goal to shorten the time to trustworthy PR feedback and improve first-attempt reliability. Keep local gates lightweight and cross-platform acceptance in CI. Start with the branch in scope and its comparison base. Follow docs/ci-maintenance.md and docs/testing-feedback-loop.md.
@@ -158,7 +208,7 @@ Set a goal to shorten the time to trustworthy PR feedback and improve first-atte
 1. Sample recent comparable PR heads and main pushes, including failures and cancellations. Record source, event, change scope, runner class, cache state when known, and sample size. Measure time to first actionable failure, first-attempt completion, final green, first-attempt pass rate and runner-minutes. Separate dependency waits, dispatch, execution and delay before rerun. Count an unassigned cancelled job as waiting. Trace the critical path from timestamps and dependencies.
 2. Map expensive jobs to their evidence: behavior, platform/runtime, build features, instrumentation, assertions and consumers. Look for repeated installation, compilation, browser setup and equivalent journeys. Compare relevant upstream desktop workflows and official tool guidance, accounting for hardware and acceptance scope. Use make validation-report and make validation-audit where applicable before proposing a narrower gate.
 3. Investigate the most costly repeatable bottleneck or failure. Distinguish infrastructure loss, test setup races and product defects from logs and artifacts. Change one variable at a time. Keep fast affected checks local and retain required Linux, Windows and macOS coverage, native integration, security checks and product deadlines. Qualify any consolidation against an equivalent inventory and the failures it must still detect.
-4. Verify the candidate through normal entry points and the affected hosted workflows. For artifact or sharding changes, exercise a partial rerun: prove each required test ran, receipts match the same source and producer, and missing or failed shards still block acceptance. When a merge is in scope, verify all workflows on the exact main push as well.
+4. Verify the candidate through normal entry points and the affected hosted workflows. For artifact or sharding changes, exercise a partial rerun: prove each required test ran, receipts match the same source and producer, and missing or failed shards still block acceptance. When a merge is in scope, verify only the designated `main` push workflows and avoid re-running heavyweight suites that already passed on the exact PR candidate unless a documented guard requires a fresh run.
 5. Compare equivalent runs before and after, reporting wall time and resource cost separately. Include run links, failure signatures, coverage differences and uncertainty. Finish with a verified improvement or a measured baseline if evidence does not justify a change. Leave the next discriminating measurement for the next cycle. Keep run-specific results in PRs or evaluation artifacts.
 ```
 

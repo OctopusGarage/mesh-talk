@@ -18,6 +18,7 @@ import {
   type ForwardedFile,
   type ForwardedRecord,
 } from "@/lib/forwardedRecord";
+import { suggestedImageName } from "@/lib/attachmentSave";
 import { humanSize } from "@/lib/format";
 import { captureChatOwnership, useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
@@ -42,7 +43,7 @@ function RecordAttachment({
     setSaving(true);
     setSaveError(false);
     try {
-      const destination = await save({ defaultPath: file.name });
+      const destination = await save({ defaultPath: suggestedImageName(file) });
       if (typeof destination !== "string" || !lease.current()) return;
       await messageForwarding.exportAttachment(
         lease.owner,

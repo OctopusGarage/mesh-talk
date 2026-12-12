@@ -114,11 +114,12 @@ export async function prepareBrowser(browser, {
   const browsers = JSON.parse(await readFile(join(packageRoot, "browsers.json"), "utf8"));
   const descriptor = browsers.browsers.find(value => value.name === browser);
   assert.ok(descriptor?.revision, "Pinned browser revision is missing");
+  const maximumMs = 8 * 60000;
   return runUi([], { ...options, directory, cwd: frontend,
-    deadline: Math.min(deadline, Date.now() + 5 * 60000),
+    deadline: Math.min(deadline, Date.now() + maximumMs),
     command: [process.execPath, resolve(frontend, "node_modules/@playwright/test/cli.js"), "install", "--with-deps", browser],
     preparation: { browser, playwrightVersion: manifest.version, browserRevision: descriptor.revision,
-      revisionOverrides: descriptor.revisionOverrides ?? {}, logLimitBytes: 8 * 1024 * 1024, maximumMs: 5 * 60000 },
+      revisionOverrides: descriptor.revisionOverrides ?? {}, logLimitBytes: 8 * 1024 * 1024, maximumMs },
   });
 }
 

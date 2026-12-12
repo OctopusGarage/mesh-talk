@@ -20,6 +20,17 @@ On Mac, choose Apple Silicon for M-series chips or Intel for older Intel-based M
 
 Each platform has one desktop package. The app starts without optional avatar, theme, or sticker packs and retains light, dark, and OLED themes. Install packs from the marketplace or a local ZIP. Upgrading preserves packs already installed on the device.
 
+### Install or update with AI
+
+Copy this prompt into an AI assistant that can run commands on your computer.
+
+```text
+Install Mesh Talk __TAG__ on this computer, or update my existing installation to that version. Use the official release page:
+https://github.com/__REPOSITORY__/releases/tag/__TAG__
+
+Detect my OS, CPU architecture, and installed version. If this version is already installed, confirm it and stop. Ask before downgrading. Use the matching desktop package and follow the page’s verification and installation steps. Preserve my account and data, and confirm the installed version when finished.
+```
+
 __RELEASE_HIGHLIGHTS__
 
 ### Installation
@@ -112,6 +123,21 @@ On macOS and Windows, the installer can trigger a publisher warning. Follow
 **Verifying your download** above before opening the package. If verification
 fails, discard the download and obtain a fresh copy from this release. For
 platform-specific launch issues, see the [troubleshooting guide](https://github.com/__REPOSITORY__/blob/__TAG__/specifications/troubleshooting_guide.md#platform-specific-issues).
+
+- **macOS:** After verifying the download, move `mesh-talk.app` to Applications
+  and try opening it. For an unidentified-developer warning, use **System
+  Settings → Privacy & Security → Open Anyway** if offered. If macOS reports
+  the verified app as “damaged”, quit the app and run this in Terminal, then
+  reopen it. The full path selects Apple's tool even if Homebrew or Conda
+  supplies another version.
+
+  ```sh
+  /usr/bin/xattr -dr com.apple.quarantine /Applications/mesh-talk.app
+  ```
+
+- **Windows:** If SmartScreen warns that the verified installer has an
+  unrecognized publisher, choose **More info → Run anyway** if your device
+  policy allows it.
 
 ### Using it
 

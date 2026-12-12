@@ -89,7 +89,9 @@ for (const theme of ["light", "dark"] as const) {
     );
     await page.getByTestId(`conversation-row-${BOB.account}`).click();
     const quote = page.getByTestId("message-parent-snippet");
-    await expect(quote).toHaveRole("button");
+    // The 62-message history can take slightly longer than the default
+    // assertion timeout to mount on a busy macOS full-suite shard.
+    await expect(quote).toHaveRole("button", { timeout: 15_000 });
     await expect(quote).toContainText("bob");
     await expect(quote).not.toContainText("image.png");
     // Quoted context follows the reply, outside the primary bubble.

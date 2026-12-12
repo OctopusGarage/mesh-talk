@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./tauri-mock";
 import { enterChat } from "./helpers/session";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
@@ -20,7 +21,7 @@ type Probe = {
   constraints: MediaStreamConstraints[];
   denyCamera: boolean;
 };
-async function prepare(page: import("@playwright/test").Page) {
+async function prepare(page: Page) {
   await page.addInitScript(() => {
     const w = window as unknown as { __deviceProbe: Probe };
     w.__deviceProbe = { streams: [], constraints: [], denyCamera: false };
@@ -44,7 +45,22 @@ async function prepare(page: import("@playwright/test").Page) {
   await page.locator("#setting-calls").click();
   await expect(page.getByTestId("media-device-check")).toBeVisible();
 }
-async function liveTracks(page: import("@playwright/test").Page) {
+async function startDeviceCheck(page: Page, kind: "audio" | "video") {
+  await page.getByTestId(`media-check-${kind}`).click();
+  const captureFinished = page.getByTestId("media-check-status").filter({
+    hasText:
+      kind === "audio"
+        ? /Microphone connected|Microphone access works/
+        : "Camera connected",
+  });
+  const error = page.getByTestId("media-check-error");
+  // Capture and enumeration each allow 10s. The meter has a separate
+  // readiness assertion because AudioContext.resume() may still be pending.
+  await expect(captureFinished.or(error)).toBeVisible({ timeout: 25_000 });
+  if (await error.isVisible()) throw new Error(await error.innerText());
+}
+
+async function liveTracks(page: Page) {
   return page.evaluate(
     () =>
       (window as unknown as { __deviceProbe: Probe }).__deviceProbe.streams
@@ -66,7 +82,7 @@ test("call settings check real generated devices and bounded local media without
           .constraints.length,
     ),
   ).toBe(0);
-  await page.getByTestId("media-check-audio").click();
+  await startDeviceCheck(page, "audio");
   await expect(page.getByTestId("media-check-level")).toBeVisible();
   await expect.poll(() => liveTracks(page)).toBe(1);
   expect(
@@ -85,7 +101,7 @@ test("call settings check real generated devices and bounded local media without
   );
   await page.getByTestId("media-check-stop").click();
   await expect.poll(() => liveTracks(page)).toBe(0);
-  await page.getByTestId("media-check-video").click();
+  await startDeviceCheck(page, "video");
   const preview = page.getByTestId("media-check-camera-preview");
   await expect(preview).toBeVisible();
   await expect
@@ -155,7 +171,7 @@ test("camera rejection keeps microphone check available and closing settings sto
   await page.getByTestId("media-check-video").click();
   await expect(page.getByTestId("media-check-error")).toBeVisible();
   expect(await liveTracks(page)).toBe(0);
-  await page.getByTestId("media-check-audio").click();
+  await startDeviceCheck(page, "audio");
   await expect(page.getByTestId("media-check-level")).toBeVisible();
   await expect.poll(() => liveTracks(page)).toBe(1);
   await page

@@ -301,6 +301,15 @@ impl SessionLease {
     }
 }
 fn validate_origin(conversation: &ConversationId, first: u64, now: u64) -> Result<(), LogError> {
+    if let Some(expiry) = crate::postoffice::opaque::RelayMailbox::short_expiry(conversation)
+        && (expiry <= now
+            || expiry > now.saturating_add(crate::postoffice::SHORT_ATTACHMENT_AGE.as_secs())
+            || first != crate::postoffice::federation_retention_origin(conversation, first))
+    {
+        return Err(LogError::AdmissionRejected(
+            "invalid short-retention federation horizon".into(),
+        ));
+    }
     if !crate::postoffice::opaque::RelayMailbox::is_federated_id(conversation)
         || first
             .checked_add(MAX_RELAY_AGE.as_secs())

@@ -15,6 +15,7 @@ pub mod handshake;
 /// TCP listener) shared by discovery and the node runtime. Dependency-free of the
 /// higher layers, so it sits at the bottom of the stack.
 pub mod net;
+pub(crate) mod plain_file;
 mod presence_auth;
 pub mod session;
 

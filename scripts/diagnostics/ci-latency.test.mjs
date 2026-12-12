@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { versions } from "../ci/windows-coverage.mjs";
+import { archiveProfile, versions } from "../ci/windows-coverage.mjs";
 import { nextestProfileSection, replaceNextestProfileText } from "./test-fixtures/nextest.mjs";
 
 // Also runs in cheap PR validation. Keep this owner limited to configuration
@@ -12,6 +12,7 @@ import { nextestProfileSection, replaceNextestProfileText } from "./test-fixture
 
 const read = name => readFileSync(new URL(`../../.github/workflows/${name}`, import.meta.url), "utf8");
 const step = (source, name) => source.split(/^      - /m).find(value => value.startsWith(`name: ${name}\n`));
+const macShards = archiveProfile("macos-remaining").partitions;
 
 const workflowJob = (source, id) => source.split(`  ${id}:\n`)[1]?.split(/^  [a-z][\w-]*:\n/m)[0];
 
@@ -94,7 +95,7 @@ test("documentation scope retains every required matrix identity and guards expe
           `${file}/${id}: work after scope verification must explicitly select full or docs`);
       }
       if (/matrix\.os/u.test(block)) {
-        assert.match(block, /runs-on: \$\{\{ .* == 'true' && matrix\.os \|\| 'ubuntu-latest' \}\}/u,
+        assert.match(block, /runs-on: \$\{\{ .* == 'true' && (?:matrix\.runner|\(matrix\.runner \|\| matrix\.os\)|matrix\.os) \|\| 'ubuntu-latest' \}\}/u,
           `${file}/${id}: docs retain names without admitting native runners`);
       }
     }
@@ -108,7 +109,7 @@ test("docs eligibility is recomputed locally and never fabricates provider or te
   assert.match(action, /scripts\/ci\/docs-scope\.mjs --expected-full "\$EXPECTED_FULL" --upstream-result "\$UPSTREAM_RESULT"/u);
   assert.match(action, /working-directory: \$\{\{ github.workspace \}\}/u);
   assert.doesNotMatch(action, /continue-on-error|checks: write|statuses: write|npm ci|rust-cache/u);
-  const empty = step(read("ci.yml"), "Report documentation-only coverage through Codecov");
+  const empty = step(read("ci.yml"), "Report scoped non-product changes through Codecov");
   assert.match(empty, /steps\.scope\.outputs\.full == 'false'/u);
   assert.match(empty, /run_command: empty-upload/u);
   assert.match(empty, /version: v11\.3\.2/u);
@@ -123,21 +124,22 @@ test("docs eligibility is recomputed locally and never fabricates provider or te
 });
 
 test("Linux archives preserve the sole native cache writer and strict required aggregate", () => {
-  const ci=read("ci.yml"), producer=workflowJob(ci,"checks"), aggregate=workflowJob(ci,"checks-linux");
+  const ci=read("ci.yml"), producer=workflowJob(ci,"checks"), aggregate=workflowJob(ci,"checks-linux"), staticQuality=workflowJob(ci,"linux-static-quality");
   assert.match(producer,/name: Linux native archive producer/u);
   assert.match(producer,/shared-key: workspace-checks-checks/u);
   assert.match(producer,/save-if: \$\{\{ github.ref == 'refs\/heads\/main' \}\}/u);
-  for(const command of ["cargo clippy --workspace --all-targets -- -D warnings","cargo build --workspace --locked","cargo test --workspace --doc --locked","linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);
+  for(const command of ["linux-workspace-cli.test.mjs","backend-coverage.test.mjs"]) assert.ok(producer.includes(command),command);
   assert.ok(producer.indexOf("linux-workspace-cli.test.mjs")<producer.indexOf("linux-workspace.sh produce"));
+  for(const command of ["cargo clippy --workspace --all-targets -- -D warnings","cargo test --workspace --doc --locked"]) assert.ok(staticQuality.includes(command),command);
   assert.match(aggregate,/name: checks \(ubuntu-latest\)/u);
-  assert.match(aggregate,/needs: \[scope, dependencies, checks, linux-default-tests, linux-ignored-tests\]/u);
+  assert.match(aggregate,/needs: \[scope, verified-workspace, dependencies, checks, linux-default-tests, linux-ignored-tests, linux-static-quality\]/u);
   assert.match(aggregate,/timeout-minutes: 15/u);assert.match(producer,/timeout-minutes: 90/u);
   const guard=step(aggregate,"Require every actual Linux lane before collection");
   assert.ok(guard); assert.ok(aggregate.indexOf("Require every actual Linux lane")<aggregate.indexOf("uses: actions/download-artifact@"));
   assert.match(step(aggregate,"Upload coverage to Codecov"),/files:.*linux-default-results-1\/coverage.lcov.*linux-default-results-2\/coverage.lcov.*backend-eval-results\/coverage.lcov/u);
   const upload=step(aggregate,"Upload coverage to Codecov");
   assert.ok(upload.includes("name: workspace-ubuntu-latest-"));assert.match(upload,/fail_ci_if_error: true/u);
-  assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
+  assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
 
   const consumer=read("linux-workspace-consumer.yml");
   assert.ok(producer.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
@@ -159,7 +161,7 @@ test("Codecov action and downloaded CLI versions are pinned independently", () =
       uploads++;
     }
   }
-  assert.equal(uploads, 6);
+  assert.equal(uploads, 8);
 });
 
 test("browser and native dependency installation use the same Linux-only preparation", async () => {
@@ -260,14 +262,14 @@ test("browser and native dependency installation use the same Linux-only prepara
 
 test("only auxiliary diagnostic transport is optional; acceptance artifacts stay mandatory", () => {
   const optional = {
-    "check-health.yml": ["health-diagnostics-", "frontend-coverage-"],
+    "check-health.yml": ["health-diagnostics-"],
     "ci.yml": ["runner-storage-", "native-crash-linux-", "test-timing-", "macos-remaining-producer-log-"],
     "linux-workspace-consumer.yml": ["native-crash-linux-", "runner-storage-"],
     "sanitizers.yml": ["runner-storage-", "asan-build-diagnostics-"],
     "mutants.yml": ["runner-storage-"],
     "hidden-contacts-native.yml": ["runner-storage-"],
     "release.yml": ["runner-storage-"],
-    "e2e-ui.yml": ["merged-ui-", "webkit-diagnostics-"],
+    "e2e-ui.yml": ["merged-ui-", "webkit-diagnostics-", "frontend-coverage-"],
     "ui-shards.yml": ["ui-failure-attachments-"],
     "fuzz.yml": ["fuzz-crashes"],
   };
@@ -281,6 +283,11 @@ test("only auxiliary diagnostic transport is optional; acceptance artifacts stay
         assert.match(block, /id: idle_artifact/);
         assert.match(block, /continue-on-error: true/);
         assert.match(block, /if-no-files-found: error/);
+      }
+      else if (file === "e2e-ui.yml" && artifact.startsWith("verified-browser-lcov-")) {
+        assert.match(block, /id: stage/);
+        assert.match(block, /continue-on-error: true/);
+        assert.match(read(file), /steps.stage.outcome == 'success' && steps.stage.outputs.artifact-id && steps.desktop.outputs.linux_source/);
       }
       else if (prefix) assert.match(block, /^        continue-on-error: true$/mu, `${file}: ${artifact}`);
       else assert.doesNotMatch(block, /^        continue-on-error:/mu, `${file}: ${artifact} is mandatory`);
@@ -394,71 +401,70 @@ test("portable diagnostics declare the Rust toolchain needed by their real Cargo
   assert.ok(toolchain >= 0 && toolchain < platform.indexOf("node --test --test-reporter=spec"));
 });
 
-test("portable validation runs beside native compilation using existing health runners", () => {
+test("portable validation runs beside native compilation and unit coverage stays in UI lane", () => {
   const ci = read("ci.yml");
+  const ui = read("e2e-ui.yml");
   const health = read("check-health.yml");
-  for (const command of ["npm run test:coverage", "node --test --test-reporter=spec", "python3 -m unittest discover", "node --test tools/help/*.test.mjs"]) {
+  for (const command of ["node --test --test-reporter=spec", "python3 -m unittest discover", "node --test tools/help/*.test.mjs"]) {
     assert.ok(health.includes(command), `Health must retain ${command}`);
     assert.ok(!ci.includes(command), `native compilation must not wait for ${command}`);
   }
+  assert.ok(ui.includes("name: Frontend unit tests and coverage"));
+  assert.ok(ui.includes("run: npm run test:coverage"));
+  assert.ok(!health.includes("run: npm run test:coverage"));
   assert.match(ci.split("  checks:\n")[1], /timeout-minutes: 90/);
-  assert.match(health, /name: Upload frontend coverage/);
-  assert.match(health, /files: frontend\/coverage\/lcov.info/);
+  assert.match(ui, /name: Upload frontend coverage/);
+  assert.match(ui, /files: frontend\/coverage\/lcov.info/);
 });
 
 test("one complete Linux frontend unit cohort owns coverage without duplicate OS execution", () => {
-  const health = read("check-health.yml");
-  const coverage = step(health, "Frontend unit tests and coverage");
+  const ui = read("e2e-ui.yml");
+  const lane = workflowJob(ui, "unit-coverage");
+  const coverage = step(lane, "Frontend unit tests and coverage");
   assert.ok(coverage, "the complete unit coverage cohort must exist");
-  assert.equal(health.split(/^      - /m).filter(value => value.startsWith("name: Frontend unit tests")).length, 1);
-  assert.match(coverage, /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(runner.os == 'Linux'\) \}\}$/m);
+  assert.equal(ui.split(/^      - /m).filter(value => value.startsWith("name: Frontend unit tests")).length, 1);
+  assert.match(lane, /runs-on: ubuntu-24\.04/);
+  assert.match(coverage, /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}$/m);
   assert.match(coverage, /^        run: npm run test:coverage$/m);
-  assert.match(coverage, /^        working-directory: frontend$/m);
   assert.doesNotMatch(coverage, /continue-on-error|timeout|--exclude|--testNamePattern/);
   const { scripts } = JSON.parse(readFileSync(new URL("../../frontend/package.json", import.meta.url), "utf8"));
   assert.equal(scripts.test, "vitest run");
   assert.equal(scripts["test:coverage"], `${scripts.test} --coverage`);
-  assert.match(step(health, "Seal browser unit line map from this run"), /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(runner.os == 'Linux'\) \}\}$/m);
+  assert.match(step(lane, "Seal browser unit line map from this run"), /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}$/m);
 });
 
 test("CI caches the workspace output and retains native lint and build coverage", () => {
   const ci = read("ci.yml");
   assert.match(ci, /workspaces: ['"]?\. -> target/);
+  assert.match(workflowJob(ci, "linux-static-quality"), /if: \$\{\{ !cancelled\(\) && needs\.scope\.result == 'success' && needs\.scope\.outputs\.full == 'true' && needs\.verified-workspace\.outputs\.linux_source == '' \}\}/u);
   assert.match(step(ci, "Clippy"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
-  assert.match(step(ci, "Build workspace"), /cargo build --workspace --locked/);
-  assert.match(step(ci, "Build workspace"), /if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
 });
 
 test("health owns fast checks without repeating Rust or browser suites", () => {
   const health = read("check-health.yml");
-  assert.doesNotMatch(health, /bash scripts\/check-health\.sh|cargo (?:build|clippy|test)|npx playwright|src-tauri\/target/);
+  assert.doesNotMatch(health, /bash scripts\/check-health\.sh|cargo (?:build|clippy|test)|npx playwright|src-tauri\/target|npm run test:coverage/);
   for (const command of ["npm run format:check", "npm run lint", "npm run typecheck", "npm run audit:ci", "cargo fmt --all -- --check", "cargo deny check", "cargo machete", "shellcheck", "actionlint", "typos"]) assert.ok(health.includes(command), command);
-  assert.match(health, /matrix:\n        os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
+  assert.match(health, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
   const ci = read("ci.yml");
   assert.match(step(health, "Build retention safeguards (all platforms)"), /python3 -m unittest discover -s scripts -p test_build_retention.py -v/);
   for (const command of ["npm run lint", "cargo fmt", "cargo deny", "cargo machete", "shellcheck", "actionlint", "crate-ci/typos"]) assert.ok(!ci.includes(command), `duplicate ${command}`);
 });
 
-test("full browser coverage remains on every desktop OS with bounded shards", () => {
+test("full browser coverage keeps Linux shards bounded", () => {
   const ui = read("e2e-ui.yml");
   const shardWorkflow = read("ui-shards.yml");
   assert.match(step(shardWorkflow, "Install dependencies"), /timeout-minutes: 5\s+run: npm ci --no-audit --no-fund --prefer-offline/u);
   assert.match(read("check-health.yml"), /run: npm run audit:ci/u);
   const baseline = shardWorkflow.split("  e2e:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
   assert.match(ui, /operating_systems: '\["ubuntu-24.04"\]'/);
-  assert.match(ui, /operating_systems: '\["macos-26-intel"\]'/);
-  assert.match(ui, /operating_systems: '\["windows-latest"\]'/);
-  const mac = ui.split("  desktop:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
-  const windows = ui.split("  desktop-windows:\n")[1].split(/^  [a-z][\w-]*:\n/m)[0];
-  assert.match(mac, /needs: \[health, portable-shards, scope\]/);
-  assert.doesNotMatch(mac, /windows-latest/);
-  assert.match(windows, /needs: \[health, scope\]/);
-  assert.doesNotMatch(windows, /portable|max_parallel:/);
-  assert.match(windows, /shards: '\[1,2,3,4\]'\n      shard_total: 4/);
+  assert.doesNotMatch(ui, /desktop-windows:/);
   assert.match(baseline, /os: \$\{\{ fromJSON\(inputs.operating_systems\) \}\}/);
   assert.match(baseline, /shard: \$\{\{ fromJSON\(inputs.shards\) \}\}/);
   assert.match(baseline, /fail-fast: false/);
   assert.match(step(shardWorkflow, "Run UI E2E"), /--workers=1 --retries=0 --shard=\$\{\{ matrix.shard \}\}\/\$\{\{ inputs.shard_total \}\}/);
+  assert.match(shardWorkflow, /default: '\[1,2,3,4,5,6,7,8\]'/);
+  assert.match(shardWorkflow, /default: 8\n        description: Full-suite partition count/u);
+  assert.match(shardWorkflow, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
   assert.match(baseline, /name: playwright-ui-\$\{\{ matrix.os \}\}-\$\{\{ matrix.shard \}\}-\$\{\{ github.run_attempt \}\}/);
   assert.match(baseline, /if-no-files-found: error/);
   assert.doesNotMatch(baseline, /test:coverage|codecov/);
@@ -468,11 +474,12 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
   const ui = read("e2e-ui.yml");
   const coverage = ui.split("  coverage:\n")[1]?.split("  packs:\n")[0];
   assert.ok(coverage);
-  assert.match(coverage, /needs: \[linux, health, scope\]/);
+  assert.match(coverage, /needs: \[linux, unit-coverage, scope\]/);
   assert.match(coverage, /actions\/download-artifact@/);
   assert.match(coverage, /collect-ui-coverage.mjs/);
+  assert.match(coverage, /SOURCE_SHARDS: \$\{\{ vars\.UI_LINUX_SHARD_TOTAL != '' && vars\.UI_LINUX_SHARD_TOTAL \|\| '4' \}\}/);
   assert.match(coverage, /merge-e2e-coverage.mjs/);
-  assert.match(ui, /needs: \[linux, desktop, desktop-windows, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope\]/);
+  assert.match(ui, /needs: \[linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope\]/);
   assert.match(ui, /COVERAGE: \$\{\{ needs.coverage.result \}\}/);
   assert.match(ui, /test "\$COVERAGE" = success/);
 });
@@ -493,10 +500,9 @@ test("direct checks replace redundant runner-backed summary gates", () => {
 });
 
 test("the final UI gate rejects failed, cancelled or missing required jobs", () => {
-  const env = { LINUX: "success", DESKTOP: "success", WINDOWS: "success", COVERAGE: "success", REPORTS: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
+  const env = { LINUX: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
   assert.equal(runGate("e2e-ui.yml", "Require complete selected UI matrices", env).status, 0);
-  assert.equal(runGate("e2e-ui.yml", "Require complete selected UI matrices", { ...env, REPORTS: "failure" }).status, 0, "HTML presentation is independent of test acceptance");
-  for (const job of ["LINUX", "DESKTOP", "WINDOWS", "COVERAGE", "PACKS", "CHROMIUM", "PORTABLE", "FIREFOX"]) {
+  for (const job of ["LINUX", "COVERAGE", "PACKS", "CHROMIUM", "PORTABLE", "FIREFOX"]) {
     for (const result of ["failure", "cancelled", "skipped", "", "unknown"]) assert.notEqual(runGate("e2e-ui.yml", "Require complete selected UI matrices", { ...env, [job]: result }).status, 0, `${job}=${result}`);
   }
   assert.notEqual(runGate("e2e-ui.yml", "Require complete selected UI matrices", { ...env, EXTENDED: "true" }).status, 0);
@@ -513,15 +519,16 @@ test("the protected Full Linux UI regression name remains a fail-closed check", 
 });
 
 
-test("UI coverage consumers share Health's same-run Linux unit coverage", () => {
+test("UI coverage consumers share unit coverage from the dedicated UI lane", () => {
   const ui = read("e2e-ui.yml"), health = read("check-health.yml");
-  assert.equal((ui.match(/run: npm run test:coverage/g) || []).length, 0);
+  assert.equal((ui.match(/run: npm run test:coverage/g) || []).length, 1);
   assert.match(ui, /uses: \.\/\.github\/workflows\/check-health\.yml/);
-  assert.match(health, /unit-coverage-artifact.mjs seal/);
-  assert.match(health, /name: ui-unit-coverage-\$\{\{ github.sha \}\}-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
+  assert.doesNotMatch(health, /unit-coverage-artifact\.mjs seal/);
+  assert.match(workflowJob(ui, "unit-coverage"), /unit-coverage-artifact\.mjs seal/);
+  assert.match(workflowJob(ui, "unit-coverage"), /name: ui-unit-coverage-\$\{\{ github.sha \}\}-\$\{\{ github.run_id \}\}-\$\{\{ github.run_attempt \}\}/);
   for (const job of ["coverage"]) {
     const consumer = ui.split(`  ${job}:\n`)[1].split(/^  [a-z][\w-]*:\n/m)[0];
-    assert.match(consumer, /needs:.*health/);
+    assert.match(consumer, /needs:.*unit-coverage/);
     assert.match(consumer, /unit-coverage-artifact.mjs restore/);
     assert.match(consumer, /actions\/download-artifact@/);
     assert.doesNotMatch(consumer, /run-id:|github-token:/);
@@ -532,7 +539,7 @@ test("full Chromium execution owns portable evidence while unique engines remain
   const ui = read("e2e-ui.yml");
   const portable = ui.split("  portable:\n")[1].split("  chromium-extended:\n")[0];
   assert.doesNotMatch(portable, /browser: chromium/);
-  assert.match(portable, /name: Portable UI \(macos-26-intel, webkit\)/);
+  assert.match(portable, /name: WebKit portable evidence/);
   assert.match(portable, /needs: \[portable-shards, scope\]/);
   assert.match(ui, /name: Chromium portable evidence/);
   assert.match(read("ui-shards.yml"), /chromium-evidence.mjs extract/);
@@ -549,7 +556,8 @@ test("full Chromium execution owns portable evidence while unique engines remain
 
 test("CI runs release workflow diagnostics only through the shared glob", () => {
   const ci = read("check-health.yml");
-  assert.match(ci, /scripts\/diagnostics\/\*.test.mjs/);
+  assert.match(ci, /find scripts\/diagnostics -maxdepth 1 -name '\*\.test\.mjs'/);
+  assert.ok(ci.includes("grep -q '\\.github/workflows/'"));
   assert.doesNotMatch(ci, /node --test scripts\/diagnostics\/release-workflow.test.mjs/);
 });
 
@@ -630,9 +638,7 @@ test("Windows producer validates native Perl before every Cargo build boundary",
   );
   for (const boundary of [
     "scripts/ci/backend-coverage.test.mjs",
-    "cargo clippy",
-    "cargo build",
-    "cargo test",
+    "windows-coverage.mjs produce",
     "cargo llvm-cov show-env",
   ]) {
     assert.ok(bootstrap < producer.indexOf(boundary), boundary);
@@ -656,7 +662,7 @@ test("actual native Perl acceptance runs in the serial Windows producer after bo
     producer.indexOf("node scripts/ci/windows-native-deps.mjs") <
       producer.indexOf("scripts/ci/windows-native-deps.test.mjs"),
   );
-  const scopeGuard = /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}\n/mu;
+  const scopeGuard = /^        if: \$\{\{ steps\.scope\.outputs\.full == 'true' && inputs\.verified_source == '' \}\}\n/mu;
   assert.match(contract, scopeGuard);
   assert.doesNotMatch(contract.replace(scopeGuard, ""), /continue-on-error|\|\| true|\n\s*if:/u);
 });
@@ -738,12 +744,15 @@ test("macOS archives start independently and retain the complete native Host own
   const producer = workflowJob(ci, "macos-remaining-build");
   const consumers = workflowJob(ci, "macos-remaining-tests");
   const collector = workflowJob(ci, "checks-macos");
-  for (const block of [linux, native, producer]) assert.match(block, /^    needs: \[scope\]$/mu);
+  assert.match(linux, /^    needs: \[scope, verified-workspace\]$/mu);
+  for (const block of [native, producer]) assert.match(block, /^    needs: \[scope\]$/mu);
   assert.match(linux, /name: Linux native archive producer/u);
   assert.doesNotMatch(linux, /matrix:|needs:.*macos/u);
   assert.match(native, /runs-on: macos-latest/u);
   assert.match(native, /needs\.scope\.outputs\.full == 'true'/u);
-  for (const command of ["cargo clippy --workspace --all-targets -- -D warnings", "cargo build --workspace --locked", "cargo test --workspace --doc", "npm ci --prefix frontend", "npm run build", "npm run check:build-syntax"]) assert.ok(native.includes(command), command);
+  for (const command of ["cargo check --workspace --locked", "npm ci --prefix frontend", "npm run build"]) assert.ok(native.includes(command), command);
+  assert.doesNotMatch(native, /cargo test --workspace --doc/u);
+  for (const excluded of ["cargo clippy --workspace --all-targets -- -D warnings", "npm run check:build-syntax"]) assert.ok(!native.includes(excluded), excluded);
   assert.match(native, /workspace-coverage\.sh macos-host\n/u);
   assert.doesNotMatch(native, /workspace-coverage\.sh macos\n/u);
   const fixture = step(native, "Verify coverage accumulation with the actual tool");
@@ -754,7 +763,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.ok(toolInstall < native.indexOf("scripts/ci/macos-remaining-cli.test.mjs"));
   assert.equal((ci.match(/scripts\/ci\/macos-remaining-cli.test.mjs/gu) ?? []).length, 1);
   assert.match(consumers, /^    needs: \[scope, macos-remaining-build\]$/mu);
-  assert.match(consumers, /fail-fast: false[\s\S]*shard: \[1, 2\]/u);
+  const shardList = macShards.join(", ");
+  assert.match(consumers, new RegExp(`fail-fast: false[\\s\\S]*shard: \\[${shardList}\\]`, "u"));
   for (const block of [producer, consumers]) {
     assert.match(block, /runs-on: macos-latest/u);
     assert.match(block, /node-version: 22/u);
@@ -770,7 +780,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.match(consumers, /RUST_TEST_THREADS: '4'/u);
   assert.doesNotMatch(consumers, /rust-cache|cargo install/u);
   assert.match(consumers, /consume-macos-remaining .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
-  for (const block of [linux, native, producer]) {
+  assert.match(linux, /^    needs: \[scope, verified-workspace\]$/mu);
+  for (const block of [native, producer]) {
     assert.match(block, /shared-key: workspace-checks-checks/u);
     assert.doesNotMatch(block, /^          key:/mu);
     const cache = block.split("uses: Swatinem/rust-cache@v2")[0];
@@ -785,7 +796,8 @@ test("macOS archives start independently and retain the complete native Host own
   assert.match(collector, /needs: \[scope, macos-native, macos-remaining-build, macos-remaining-tests\]/u);
   assert.doesNotMatch(collector, /macos-remaining-binaries|rust-toolchain|rust-cache|receipt\.json.*write/u);
   assert.match(collector, /collect-macos-remaining .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
-  for (const [variable, job] of [["NATIVE", "macos-native"], ["PRODUCER", "macos-remaining-build"], ["CONSUMERS", "macos-remaining-tests"]]) assert.ok(collector.includes(`MESH_MACOS_${variable}_RESULT: \${{ needs.${job}.result }}`));
+  for (const [variable, job] of [["NATIVE", "macos-native"], ["PRODUCER", "macos-remaining-build"]]) assert.ok(collector.includes(`MESH_MACOS_${variable}_RESULT: \${{ needs.${job}.result }}`));
+  assert.ok(collector.includes("MESH_MACOS_CONSUMERS_RESULT: ${{ steps.normalize_macos_consumers.outputs.result }}"));
   assert.equal((ci.match(/run_command: empty-upload/gu) ?? []).length, 1);
 });
 
@@ -803,6 +815,78 @@ test("macOS full-scope readiness rejects every unsuccessful native, producer or 
   assert.equal(spawnSync("bash", ["-e", "-c", command], { env: { ...process.env, NATIVE_RESULT: "success", PRODUCER_RESULT: "success", CONSUMERS_RESULT: "success" } }).status, 0);
 });
 
+test("macOS partial rerun gate accepts abandoned aggregate only with resolved shard attempts", () => {
+  const collector = workflowJob(read("ci.yml"), "checks-macos");
+  const guard = step(collector, "Require producer and resolved shard evidence on partial reruns");
+  const command = guard.split("        run: |\n")[1].replace(/^          /gmu, "");
+  const base = {
+    ...process.env,
+    GITHUB_RUN_ATTEMPT: "2",
+    NATIVE_RESULT: "success",
+    PRODUCER_RESULT: "success",
+    CONSUMERS_RESULT: "abandoned",
+    MESH_MACOS_SHARD_1_ATTEMPT: "1",
+    MESH_MACOS_SHARD_2_ATTEMPT: "1",
+    MESH_MACOS_SHARD_3_ATTEMPT: "2",
+    MESH_MACOS_SHARD_4_ATTEMPT: "2",
+    MESH_MACOS_SHARD_5_ATTEMPT: "2",
+  };
+  assert.equal(spawnSync("bash", ["-e", "-c", command], { env: base }).status, 0);
+  for (const status of ["failure", "cancelled", "skipped", "unknown", ""]) {
+    assert.notEqual(spawnSync("bash", ["-e", "-c", command], { env: { ...base, CONSUMERS_RESULT: status } }).status, 0, `CONSUMERS_RESULT=${status}`);
+  }
+  for (const variable of [
+    "MESH_MACOS_SHARD_1_ATTEMPT",
+    "MESH_MACOS_SHARD_2_ATTEMPT",
+    "MESH_MACOS_SHARD_3_ATTEMPT",
+    "MESH_MACOS_SHARD_4_ATTEMPT",
+    "MESH_MACOS_SHARD_5_ATTEMPT",
+  ]) {
+    assert.notEqual(spawnSync("bash", ["-e", "-c", command], { env: { ...base, [variable]: "0" } }).status, 0, `${variable}=0`);
+  }
+});
+
+
+test("a verified main push reuses only the two uninstrumented macOS partitions", () => {
+  const ci = read("ci.yml");
+  const scope = workflowJob(ci, "scope");
+  assert.match(scope, /if: github\.event_name == 'push' && github\.ref == 'refs\/heads\/main' && !github\.event\.forced && !github\.event\.created && steps\.scope\.outputs\.full == 'true' && vars\.MAIN_CI_REUSE != 'off'/u);
+  assert.ok(scope.includes("steps.evidence.outcome == 'success' && steps.evidence.outputs.source || ''"));
+  assert.ok(scope.includes("run: node scripts/ci/macos-reuse-inputs.mjs"));
+  assert.ok(scope.includes("if: steps.macos_inputs.outcome == 'success' && steps.macos_inputs.outputs.eligible == 'true'"));
+  assert.ok(scope.includes("run: node scripts/ci/verified-main-results.mjs ci"));
+  assert.ok(workflowJob(ci, "macos-remaining-build").includes("needs.scope.outputs.macos_source == ''"));
+  assert.ok(workflowJob(ci, "macos-remaining-tests").includes("needs.macos-remaining-build.result == 'success'"));
+  for (const job of ["checks", "linux-default-tests", "linux-ignored-tests", "checks-linux", "macos-native", "windows"])
+    assert.doesNotMatch(workflowJob(ci, job), /macos_source/u, job);
+
+  const collector = workflowJob(ci, "checks-macos");
+  const [reuse, ...fresh] = collector.split(/^      - /mu).slice(3);
+  assert.ok(reuse.includes("needs.scope.outputs.macos_source != ''"));
+  const reduced = fresh.find((block) =>
+    block.startsWith("name: Accept reduced macOS scope when PR changes are non-native\n"),
+  );
+  assert.ok(reduced);
+  assert.ok(reduced.includes("needs.scope.outputs.macos_required != 'true'"));
+  for (const block of fresh) {
+    if (block === reduced) continue;
+    assert.ok(block.includes("needs.scope.outputs.macos_source == ''"));
+  }
+  const guard = "Accept verified PR partitions and require fresh native coverage";
+  const env = { NATIVE_RESULT: "success", PRODUCER_RESULT: "skipped", CONSUMERS_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
+  assert.equal(runGate("ci.yml", guard, env).status, 0);
+  for (const variable of ["NATIVE_RESULT", "PRODUCER_RESULT", "CONSUMERS_RESULT"]) {
+    for (const result of ["success", "skipped", "cancelled", "failure", ""]) {
+      if (result !== env[variable]) assert.notEqual(runGate("ci.yml", guard, { ...env, [variable]: result }).status, 0, `${variable}=${result}`);
+    }
+  }
+  const candidate = workflowJob(ci, "candidate");
+  assert.ok(candidate.includes("github.event_name == 'pull_request' && github.base_ref == 'main'"));
+  assert.ok(candidate.includes("needs.scope.outputs.full == 'true'"));
+  for (const job of ["scope", "checks-linux", "checks-macos", "windows"])
+    assert.ok(candidate.includes(`needs.${job}.result == 'success'`));
+  assert.ok(candidate.includes("Verified ci for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}"));
+});
 
 test("macOS archives bind transient binaries and shard receipts to their producing jobs", () => {
   const ci = read("ci.yml");
@@ -814,7 +898,7 @@ test("macOS archives bind transient binaries and shard receipts to their produci
   assert.match(binary, /compression-level: 0/u);
   assert.match(binary, /retention-days: 1\n/u);
   const metadata = step(producer, "Upload sealed small metadata");
-  for (const file of ["manifest.json", "inventory-0.json", "inventory-1.json", "inventory-2.json", "feature-resolution.json"]) assert.ok(metadata.includes(file));
+  for (const file of ["manifest.json", "inventory-*.json", "feature-resolution.json"]) assert.ok(metadata.includes(file));
   assert.doesNotMatch(metadata, /workspace\.tar|target\/|dSYM/u);
   assert.match(metadata, /if-no-files-found: error/u);
   const diagnostics = step(producer, "Preserve raw producer diagnostics");
@@ -832,56 +916,75 @@ test("macOS archives bind transient binaries and shard receipts to their produci
   for (const role of ["binariesId", "metadataId"]) {
     assert.ok(consumers.includes(`artifact-ids: ${"$"}{{ needs.macos-remaining-build.outputs.${role} }}`));
   }
-  assert.ok(collector.includes("node scripts/ci/windows-coverage.mjs resolve-macos-attempts"));
-  for (const shard of [1, 2]) assert.ok(collector.includes(`env.MESH_MACOS_SHARD_${shard}_ATTEMPT || github.run_attempt`));
-  assert.equal((collector.match(/uses: actions\/download-artifact@/gu) ?? []).length, 3);
+  assert.ok(collector.includes("ARCHIVE_PLATFORM: macos"));
+  assert.ok(collector.includes("run: *resolve_archive_attempts"));
+  for (const shard of macShards) assert.ok(collector.includes(`env.MESH_MACOS_SHARD_${shard}_ATTEMPT || github.run_attempt`));
+  assert.equal((collector.match(/uses: actions\/download-artifact@/gu) ?? []).length, 1 + macShards.length);
 });
 
 
-test("pure source gates are canonical while real checker portability stays on every OS", async () => {
+test("pure source gates are canonical while portable checks stay on Ubuntu", async () => {
   for (const file of ["ci.yml", "windows-workspace.yml"]) {
     assert.doesNotMatch(read(file), /node scripts\/(?:validation\/standards|check-repository-hygiene)\.mjs/u, file);
   }
   const health = read("check-health.yml");
   const platform = workflowJob(health, "platform"), source = workflowJob(health, "source");
-  assert.match(platform, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/u);
+  assert.match(platform, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/u);
+  assert.doesNotMatch(platform, /macos-26-intel|windows-latest/u);
   assert.equal((platform.match(/node scripts\/check-repository-hygiene\.mjs/gu) ?? []).length, 1);
-  assert.match(platform, /scripts\/validation\/stage\.mjs diagnostics[^\n]*scripts\/diagnostics\/\*\.test\.mjs/u);
+  assert.match(platform, /scripts\/validation\/stage\.mjs diagnostics/u);
+  assert.match(platform, /find scripts\/diagnostics -maxdepth 1 -name '\*\.test\.mjs'/u);
+  assert.ok(platform.includes("grep -q '\\.github/workflows/'"));
   for (const file of ["standards-wiring", "repository-hygiene", "validation-standards"]) assert.ok(readdirSync(new URL("./", import.meta.url)).includes(`${file}.test.mjs`));
   const docs = step(source, "Check documentation ownership, whitespace and hygiene");
   assert.match(docs, /if: steps\.scope\.outputs\.full == 'false'/u);
   for (const command of ["git diff --check HEAD^1 HEAD", "node scripts/validation/standards.mjs", "node scripts/check-repository-hygiene.mjs"]) assert.ok(docs.includes(command));
   const ui = read("e2e-ui.yml");
-  assert.match(workflowJob(ui, "health"), /needs: \[scope\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
-  const { releaseSourceChecks, releaseSourceWorkflows } = await import("../ci/required-checks.mjs");
-  assert.ok(releaseSourceChecks.includes("health / Portable checks (ubuntu-latest)"));
-  assert.equal(releaseSourceWorkflows["health / Portable checks (ubuntu-latest)"], ".github/workflows/e2e-ui.yml");
+  assert.match(workflowJob(ui, "health"), /needs: \[scope, verified-health\][\s\S]*uses: \.\/\.github\/workflows\/check-health\.yml[\s\S]*full: \$\{\{ needs\.scope\.outputs\.full \}\}/u);
+
 });
 
 test("Codecov receives the frontend and Rust coverage produced by CI", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const step = workflow.split(/^      - /m).find((value) => value.startsWith("name: Upload coverage to Codecov\n"));
   assert.ok(step, "the Codecov upload step must exist");
-  const health = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
-  assert.match(health, /files: frontend\/coverage\/lcov\.info/, "Health publishes current frontend coverage");
+  const ui = readFileSync(new URL("../../.github/workflows/e2e-ui.yml", import.meta.url), "utf8");
+  assert.match(ui, /files: frontend\/coverage\/lcov\.info/, "UI unit lane publishes current frontend coverage");
   assert.match(step, /files:.*linux-default-results-1\/coverage.lcov.*linux-default-results-2\/coverage.lcov.*backend-eval-results\/coverage.lcov/, "all three genuine Rust coverage cohorts must upload");
 });
 
 test("native workspace jobs retain their own builds, doctests and platform coverage", () => {
   const workflow=read("ci.yml");
+  const staticQuality=workflowJob(workflow,"linux-static-quality");
   for(const [id,os] of [["checks","ubuntu-latest"],["macos-native","macos-latest"]]) {
     const block=workflowJob(workflow,id);
     assert.match(block,new RegExp(`runs-on: ${os}`,"u"));assert.match(block,/shell: bash/u);assert.doesNotMatch(block,/matrix:/u);
     const install=step(block,"Install cargo-llvm-cov and cargo-nextest");
-    assert.match(install,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' \}\}/u);
+    assert.ok(install.includes(id === "checks" ? "steps.scope.outputs.full == 'true' && needs.verified-workspace.outputs.linux_source == ''" : "steps.scope.outputs.full == 'true' }}"));
     assert.ok(install.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
-    for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Build workspace","cargo build --workspace --locked"]]) {
-      const boundary=step(block,name);assert.ok(boundary.includes(command));
-      assert.match(boundary,/working-directory: src-tauri/u);assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
-      assert.ok(block.indexOf("name: Build frontend")<block.indexOf(`name: ${name}`));
+    if (id === "checks") {
+      assert.equal(step(block, "Clippy"), undefined);
+      assert.equal(step(block, "Build workspace"), undefined);
+    } else {
+      assert.equal(step(block, "Clippy"), undefined);
+      const build = step(block, "Check workspace compile (macOS)");
+      assert.ok(build.includes("cargo check --workspace --locked"));
+      assert.match(build, /working-directory: src-tauri/u);
+      assert.match(build, /steps\.scope\.outputs\.full == 'true'/u);
+      assert.ok(block.indexOf("name: Build frontend") < block.indexOf("name: Check workspace compile (macOS)"));
     }
-    assert.deepEqual([...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map(match=>match[1].trim()),[id==="checks"?"--doc --locked":"--doc"],"native doctests must remain without a duplicate default execution");
+    assert.deepEqual(
+      [...block.matchAll(/cargo test --workspace([^\n]*)/gu)].map((match) => match[1].trim()),
+      [],
+      "native jobs must avoid duplicate standalone cargo test execution",
+    );
   }
+  for(const [name,command] of [["Clippy","cargo clippy --workspace --all-targets -- -D warnings"],["Workspace doctests (Linux)","cargo test --workspace --doc --locked"]]) {
+    const boundary=step(staticQuality,name);assert.ok(boundary.includes(command));
+    if (name !== "Workspace doctests (Linux)") assert.match(boundary,/working-directory: src-tauri/u);
+    assert.match(boundary,/steps.scope.outputs.full == 'true'/u);
+  }
+  assert.ok(staticQuality.indexOf("name: Build frontend") < staticQuality.indexOf("name: Clippy"));
   const linux=workflowJob(workflow,"checks");
   assert.match(step(linux,"Produce sealed Linux workspace archive"),/linux-workspace.sh produce/u);
   assert.doesNotMatch(linux,/workspace-coverage.sh linux|name: Upload coverage to Codecov/u);
@@ -891,46 +994,55 @@ test("native workspace jobs retain their own builds, doctests and platform cover
   assert.doesNotMatch(pass,/run_coverage|cargo llvm-cov/u);
   assert.match(pass,/RUST_TEST_THREADS: 4\n          NEXTEST_TEST_THREADS: 4/u);
   const upload=step(mac,"Upload coverage to Codecov");
-  assert.match(upload,/^          files: ['"]?src-tauri\/lcov\.info['"]?$/mu);
+  assert.ok(upload.split("\n").some(line => line.trim() === "files: src-tauri/lcov.info,src-tauri/native-icons.lcov"),
+    "macOS must upload both workspace and packaged icon coverage");
   assert.ok(upload.includes("name: workspace-macos-latest-"));
   assert.match(upload,/if: \$\{\{ steps\.scope\.outputs\.full == 'true' && \(!\(github\.event_name == 'pull_request' && github\.base_ref == 'dev' && github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'\)\) \}\}/u);
   assert.match(upload,/fail_ci_if_error: true/u);assert.doesNotMatch(upload,/frontend\/coverage|matrix\.os/u);
   const windows=read("windows-workspace.yml");
-  for(const command of ["cargo test --workspace --doc --locked","cargo build --workspace --locked","cargo clippy --workspace --all-targets -- -D warnings","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
+  for(const command of ["windows-coverage.mjs produce","windows-coverage.mjs consume","fail_ci_if_error: true"]) assert.ok(windows.includes(command),command);
+  const windowsProducer=workflowJob(windows,"build");
+  for (const removed of ["cargo test --workspace --doc --locked", "cargo build --workspace --locked", "cargo clippy --workspace --all-targets -- -D warnings"]) {
+    assert.doesNotMatch(windowsProducer, new RegExp(removed.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"), removed);
+  }
 });
 
-test("macOS browsers, Health and backend use Intel while Rust and native retain ARM", () => {
+test("portable labels stay stable while their execution shifts off scarce macOS runners", () => {
   const ui = read("e2e-ui.yml");
   const job = id => workflowJob(ui, id);
   const health = readFileSync(new URL("../../.github/workflows/check-health.yml", import.meta.url), "utf8");
   const rust = readFileSync(new URL("../../.github/workflows/ci.yml", import.meta.url), "utf8");
   const native = readFileSync(new URL("../../.github/workflows/hidden-contacts-native.yml", import.meta.url), "utf8");
-  assert.match(job("desktop"), /operating_systems: '\["macos-26-intel"\]'\n      shards: '\[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16\]'\n      shard_total: 16/);
-  assert.match(job("desktop-windows"), /operating_systems: '\["windows-latest"\]'\n      shards: '\[1,2,3,4\]'\n      shard_total: 4/);
-  assert.match(job("portable-shards"), /runs-on: macos-26-intel/);
-  assert.match(job("portable"), /name: Portable UI \(macos-26-intel, webkit\)/);
-  assert.match(job("chromium-extended"), /os: \[ubuntu-24.04, macos-26-intel, windows-latest\]/);
+  assert.equal(job("desktop"), undefined);
+  assert.equal(job("desktop-windows"), undefined);
+  assert.match(job("portable-shards"), /runs-on: ubuntu-24.04/);
+  assert.match(job("portable"), /name: WebKit portable evidence/);
+  assert.match(job("chromium-extended"), /name: Extended Chromium portable \(\$\{\{ matrix\.lane \}\}\)/);
+  assert.match(job("chromium-extended"), /- lane: extended-a\n\s+os: ubuntu-24\.04/);
+  assert.doesNotMatch(job("chromium-extended"), /lane: extended-b|lane: extended-c/);
   assert.match(job("portable-evidence"), /chromium-evidence.mjs collect-artifacts/);
   assert.match(job("reports"), /chromium-evidence.mjs render-artifacts/);
-  assert.match(health, /os: \[ubuntu-latest, macos-26-intel, windows-latest\]/);
+  assert.match(health, /matrix:\n        include:\n          - os: ubuntu-latest\n            lane: portable-a/);
+  assert.match(workflowJob(health, "platform"), /runs-on: .*matrix\.os/);
   assert.match(workflowJob(rust, "checks"), /runs-on: ubuntu-latest/);
   for (const id of ["macos-native", "macos-remaining-build", "macos-remaining-tests"])
     assert.match(workflowJob(rust, id), /runs-on: macos-latest/);
   assert.match(workflowJob(rust, "checks-macos"), /runs-on: ubuntu-latest/);
-  assert.match(native, /os: \[ubuntu-24.04, windows-2022, macos-latest\]/);
-  assert.match(workflowJob(read("e2e-backend.yml"), "backend-platform"), /os: \[windows-2022, macos-26-intel\]/);
+  assert.match(native, /- os: macos-latest\n\s+lane: native-c\n\s+runner: ubuntu-24.04/);
+  assert.match(workflowJob(read("e2e-backend.yml"), "backend-platform"), /- os: macos-26-intel\n\s+lane: backend-b\n\s+runner: ubuntu-latest/);
 });
 
 
 test("Linux full-scope aggregate rejects unsuccessful or missing lanes before downloads", () => {
   const collector=workflowJob(read("ci.yml"),"checks-linux");
-  const values={PRODUCER_RESULT:"success",CONSUMERS_RESULT:"success",IGNORED_RESULT:"success"};
+  const values={METADATA_ID:"123",PRODUCER_RESULT:"success",CONSUMERS_RESULT:"success",IGNORED_RESULT:"success",STATIC_RESULT:"success"};
   assert.equal(runGate("ci.yml","Require every actual Linux lane before collection",values).status,0);
-  for(const variable of Object.keys(values)) for(const status of ["failure","cancelled","skipped","unknown",""]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,[variable]:status}).status,0);
+  for (const id of ["", "0", "abc"]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,METADATA_ID:id}).status,0);
+  for(const variable of ["PRODUCER_RESULT","CONSUMERS_RESULT","IGNORED_RESULT","STATIC_RESULT"]) for(const status of ["failure","cancelled","skipped","unknown",""]) assert.notEqual(runGate("ci.yml","Require every actual Linux lane before collection",{...values,[variable]:status}).status,0);
   assert.match(collector,/collect-linux .*"\$MANIFEST_SHA" "\$ARCHIVE_SHA"/u);
   assert.doesNotMatch(collector,/linux-workspace-binaries|rust-toolchain|rust-cache/u);
-  for(const value of ["PRODUCER","CONSUMERS","IGNORED"]) assert.ok(collector.includes(`MESH_LINUX_${value}_RESULT`));
-  for(const lane of ["linux-default-tests","linux-ignored-tests"]) assert.match(workflowJob(read("ci.yml"),lane),/needs: \[scope, checks\]/u);
+  for(const value of ["PRODUCER","CONSUMERS","IGNORED","STATIC"]) assert.ok(collector.includes(`MESH_LINUX_${value}_RESULT`));
+  for(const lane of ["linux-default-tests","linux-ignored-tests"]) assert.match(workflowJob(read("ci.yml"),lane),/needs: \[scope, verified-workspace, checks\]/u);
 });
 
 for (const profile of ["help", "frontend"]) {
@@ -1003,10 +1115,25 @@ test("macOS native notification coverage is appended once after defaults and bef
   assert.match(native, /--test-concurrency=1 [^\n]*scripts\/ci\/notification-native\.test\.mjs/u);
 });
 
-test("Linux archive consumers reuse the producer's pinned tools across consumer attempts", () => {
+test("Linux archive consumers bind tools, binaries, metadata and receipts to their producing attempts", () => {
   const producer = read("ci.yml");
   const consumer = read("linux-workspace-consumer.yml");
   assert.match(producer, /toolsArtifactId: \$\{\{ steps\.validation_tools\.outputs\.artifact-id \}\}/u);
+  const aggregate = workflowJob(producer, "checks-linux");
+  for (const id of ["binaries", "metadata"]) {
+    assert.ok(workflowJob(producer, "checks").includes(`${id}Id: \${{ steps.linux_${id}.outputs.artifact-id }}`));
+    for (const caller of ["linux-default-tests", "linux-ignored-tests"]) {
+      assert.ok(workflowJob(producer, caller).includes(`${id}_id: \${{ needs.checks.outputs.${id}Id }}`));
+      assert.ok(workflowJob(producer, caller).includes("producer_attempt: ${{ needs.checks.outputs.producerAttempt }}"));
+    }
+    assert.ok(consumer.includes(`artifact-ids: \${{ inputs.${id}_id }}`));
+  }
+  assert.ok(consumer.includes("MESH_LINUX_PRODUCER_ATTEMPT: ${{ inputs.producer_attempt }}"));
+  assert.ok(aggregate.includes("artifact-ids: ${{ needs.checks.outputs.metadataId }}"));
+  assert.ok(aggregate.includes("ARCHIVE_PLATFORM: linux"));
+  for (const role of ["SHARD_1", "SHARD_2", "IGNORED"]) {
+    assert.ok(aggregate.includes(`env.MESH_LINUX_${role}_ATTEMPT || github.run_attempt`));
+  }
   assert.match(consumer, /artifact-ids: \$\{\{ inputs\.tools_artifact_id \}\}/u);
   assert.match(consumer, /sha256sum --check --strict SHA256SUMS/u);
   assert.match(consumer, /diff -u identity/u);
@@ -1023,25 +1150,59 @@ test("Linux sealed tool identity permits a consumer rerun without accepting anot
   assert.ok(validation, "producer attempt validation must be present");
   const script = "set -e\n" + validation.replace(/^          /gm, "");
   const sha = "a".repeat(40);
-  for (const [identity, expected] of [
-    [`${sha} 123 1`, 0], [`${sha} 123 2`, 0],
+  for (const [identity, expected, producerAttempt = "1"] of [
+    [`${sha} 123 1`, 0], [`${sha} 123 2`, 0, "2"], [`${sha} 123 1`, 1, "2"],
     [`${sha} 123 3`, 1], [`${sha} 456 1`, 1],
     [`${"b".repeat(40)} 123 1`, 1], [`${sha} 123 0`, 1],
     [`${sha} 123 999999999999999999999999999999`, 1], [`${sha} 123 invalid`, 1], [`${sha} 123 1 extra`, 1],
   ]) {
     const result = spawnSync("bash", ["-c", script.replace("< identity", "<<< \"$TEST_IDENTITY\"").replace("diff -u identity", "diff -u <(printf '%s\\n' \"$TEST_IDENTITY\")")], {
       encoding: "utf8",
-      env: { ...process.env, GITHUB_SHA: sha, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", TEST_IDENTITY: identity },
+      env: { ...process.env, GITHUB_SHA: sha, GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2", TEST_IDENTITY: identity, MESH_LINUX_PRODUCER_ATTEMPT: producerAttempt },
     });
     assert.equal(result.status === 0 ? 0 : 1, expected, `${identity}: ${result.stderr}`);
   }
 });
 
-test("Intel Mac compiles native backend fixtures before timed scenario execution", () => {
+test("portable backend lanes no longer include dead macOS-only setup steps", () => {
   const job = workflowJob(read("e2e-backend.yml"), "backend-platform");
-  const build = step(job, "Build native backend scenario binaries");
-  assert.match(build, /runner.os == 'macOS'/u);
-  assert.match(build, /timeout-minutes: 35/u);
-  assert.match(build, /backend-runner\.mjs --build-native/u);
-  assert.ok(job.indexOf(build) < job.indexOf("name: Run multi-process E2E"));
+  assert.doesNotMatch(job, /Configure hosted macOS multicast route/u);
+  assert.doesNotMatch(job, /Build native backend scenario binaries/u);
+  assert.match(job, /name: Run multi-process E2E/u);
+});
+
+test("main Rust coverage reuse is platform-specific and requires successful publication and fresh Linux idle evidence", () => {
+  const ci = read("ci.yml");
+  const scope = workflowJob(ci, "verified-workspace");
+  for (const lane of ["linux-default-tests", "linux-ignored-tests"]) {
+    assert.match(workflowJob(ci, lane), /^    if: .*needs\.verified-workspace\.outputs\.linux_source == ''/mu);
+  }
+  for (const [platform, shards] of [["linux", [0, 1, 2]], ["windows", [1, 2, 3, 4, 5, 6, 7, 8]]]) {
+    assert.ok(scope.includes(`${platform}_source: ${"$"}{{ steps.${platform}_coverage.outcome == 'success' && steps.rust_evidence.outputs.${platform} || '' }}`));
+    const upload = step(scope, `Publish verified ${platform === "linux" ? "Linux" : "Windows"} coverage on the main commit`);
+    assert.ok(upload.includes(`steps.rust_evidence.outputs.${platform} != ''`));
+    assert.match(upload, /disable_search: true/u);
+    for (const shard of shards) assert.ok(upload.includes(`/${platform}-${shard}.lcov`));
+  }
+  const gate = "Accept verified Linux execution with the current resource build";
+  const values = { PRODUCER_RESULT: "success", DEFAULT_RESULT: "skipped", IGNORED_RESULT: "skipped", STATIC_RESULT: "skipped", GITHUB_STEP_SUMMARY: "/dev/null" };
+  assert.equal(runGate("ci.yml", gate, values).status, 0);
+  for (const key of Object.keys(values).filter(key => key.endsWith("_RESULT"))) {
+    for (const result of ["success", "skipped", "cancelled", "failure", ""]) {
+      if (values[key] !== result) assert.notEqual(runGate("ci.yml", gate, { ...values, [key]: result }).status, 0);
+    }
+  }
+  const linuxProducer = workflowJob(ci, "checks");
+  for (const name of ["Install frontend dependencies", "Build frontend", "Install Tauri system dependencies (Linux)"]) {
+    assert.ok(step(linuxProducer, name).includes("needs.verified-workspace.outputs.linux_source == ''"), name);
+  }
+  const headless = step(linuxProducer, "Build headless node for current Linux measurements");
+  assert.ok(headless.includes("steps.scope.outputs.full == 'true'"));
+  assert.doesNotMatch(headless, /linux_source/u);
+  assert.match(headless, /run: cargo build -p mesh-talk-core --locked --bin mesh-talk-node$/mu);
+  for (const name of ["Measure Linux headless idle resources", "Preserve Linux resource benchmark", "Prepare and verify Linux native crash evidence", "Collect Linux native crash evidence and retire its storage"]) {
+    assert.doesNotMatch(step(workflowJob(ci, "checks"), name), /linux_source/u);
+  }
+  assert.doesNotMatch(step(workflowJob(ci, "checks-linux"), "Require Linux idle measurement and evidence"), /linux_source/u);
+  assert.ok(workflowJob(ci, "windows").includes("verified_source: ${{ needs.verified-workspace.outputs.windows_source }}"));
 });

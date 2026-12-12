@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Distributed group audio acceptance</title>
+  </head>
+  <body>
+    <script type="module">
+      const member = new URLSearchParams(location.search).get("member");
+      if (member === null) {
+        const { FanoutNetwork, devices } =
+          await import("./group-fanout-network.ts");
+        window.fanoutFixture = new FanoutNetwork();
+        for (const [index, id] of devices.entries()) {
+          const frame = document.createElement("iframe");
+          frame.name = id;
+          frame.src = "?member=" + index;
+          document.body.append(frame);
+        }
+      } else {
+        const { mount } = await import("./group-fanout-renderer.ts");
+        await mount(Number(member));
+      }
+    </script>
+  </body>
+</html>

@@ -34,6 +34,7 @@ fn incoming_file_wal_reserves_completion_and_erase_exactly_once_at_tight_cap() {
         file_conversation: manifest.file_conv,
         final_chunk: None,
         chunk_count: 1,
+        transfer_mode: crate::file::TransferMode::Encrypted,
         destinations: vec![],
         completion_binding: Some(FileCompletionBinding {
             source: source.public(),
@@ -109,6 +110,7 @@ fn verified_file_completion_spends_reserved_bytes_after_reopen_and_erases_its_in
         file_conversation: ConversationId::new([73; 32]),
         final_chunk: None,
         chunk_count: 1,
+        transfer_mode: crate::file::TransferMode::Encrypted,
         destinations: vec![],
         completion_binding: Some(FileCompletionBinding {
             source: source.public(),
@@ -172,6 +174,7 @@ fn completion_compaction_keeps_live_aliases_and_erased_alias_stays_suppressed() 
         file_conversation: ConversationId::new([73; 32]),
         final_chunk: None,
         chunk_count: 1,
+        transfer_mode: crate::file::TransferMode::Encrypted,
         destinations: vec![],
         completion_binding: Some(FileCompletionBinding {
             source: source.public(),
@@ -246,6 +249,7 @@ fn completion_binding_rejects_certificate_for_other_source_before_acceptance() {
         file_conversation: ConversationId::new([73; 32]),
         final_chunk: None,
         chunk_count: 1,
+        transfer_mode: crate::file::TransferMode::Encrypted,
         destinations: vec![],
         completion_binding: Some(FileCompletionBinding {
             source: source.public(),
@@ -273,6 +277,7 @@ fn accepted_file_erasure_uses_reserved_bytes_at_tight_cap_after_reopen() {
         file_conversation: ConversationId::new([83; 32]),
         final_chunk: None,
         chunk_count: 1,
+        transfer_mode: crate::file::TransferMode::Encrypted,
         destinations: Vec::new(),
         completion_binding: None,
     };
@@ -308,6 +313,7 @@ fn file_retirement_spends_only_its_reserved_slot_and_keeps_erasure_reserve() {
         file_conversation: ConversationId::new([83; 32]),
         final_chunk: Some(EventId::new([84; 32])),
         chunk_count: 1,
+        transfer_mode: crate::file::TransferMode::Encrypted,
         destinations: vec![FileDestination {
             active: true,
             binding: DeliveryReference {
@@ -2836,6 +2842,7 @@ fn duplicate_group_file_reservation_does_not_resync_confirmed_outbox() {
         file_conversation: ConversationId::new([73; 32]),
         final_chunk: None,
         chunk_count: 1,
+        transfer_mode: crate::file::TransferMode::Encrypted,
         destinations: vec![],
         completion_binding: Some(FileCompletionBinding {
             source: source.public(),

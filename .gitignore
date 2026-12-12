@@ -133,3 +133,7 @@ docs/superpowers/
 
 # Local Workers runtime caches
 .wrangler/
+
+# Local Entire configuration and generated Pi extension.
+/.entire/
+/.pi/extensions/entire/

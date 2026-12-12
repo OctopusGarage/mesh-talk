@@ -1,6 +1,20 @@
 //! Authenticated indexed facts used without fetching plaintext at startup.
 use super::*;
 impl TranscriptRepository {
+    /// Read the three current plaintext-length counters in one snapshot. File
+    /// cards contain offer metadata, while file chunks live in the event store.
+    pub(in crate::node) fn history_data_bytes(profile: &ProfileStorage) -> Result<u64, LogError> {
+        profile.database().read(|c| {
+            let bytes: i64 = c
+                .prepare_cached(
+                    "SELECT SUM(body_bytes) FROM transcript_sources
+                 WHERE kind IN (?1,?2,?3) AND published=1 HAVING COUNT(*)=3",
+                )?
+                .query_row(params![SENT, RECEIVED, FILES], |row| row.get(0))?;
+            u64::try_from(bytes).map_err(|_| invalid("invalid transcript byte count"))
+        })
+    }
+
     /// One indexed clock seek per transcript kind, including conversations with only old rows.
     pub(in crate::node) fn has_history_since(
         profile: &ProfileStorage,

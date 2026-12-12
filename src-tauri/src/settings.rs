@@ -25,6 +25,31 @@ pub enum PrivacyLevel {
     Custom,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatMessageSide {
+    Left,
+    #[default]
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatMessageSpacing {
+    #[default]
+    Comfortable,
+    Compact,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatTextSize {
+    #[default]
+    Standard,
+    Large,
+    Larger,
+}
+
 /// The persisted, user-facing toggles (both default on: a messenger should keep
 /// running in the background and tell you when something arrives).
 ///
@@ -34,7 +59,7 @@ pub enum PrivacyLevel {
 /// still loads (the missing field falls back to its default) instead of failing the
 /// whole parse and silently resetting every toggle. New fields MUST carry a
 /// `#[serde(default = ...)]` (or a `Default`-backed `#[serde(default)]`) for this.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     /// Closing the window hides it to the tray instead of quitting.
     #[serde(default = "default_true")]
@@ -109,6 +134,12 @@ pub struct AppSettings {
     pub confirm_sensitive_copy: bool,
     #[serde(default)]
     pub clipboard_clear_seconds: u32,
+    #[serde(default)]
+    pub chat_message_side: ChatMessageSide,
+    #[serde(default)]
+    pub chat_message_spacing: ChatMessageSpacing,
+    #[serde(default)]
+    pub chat_text_size: ChatTextSize,
     /// Capture bindings remain local to this account on this device.
     #[serde(default)]
     pub screenshot_shortcuts: ScreenshotShortcuts,
@@ -151,6 +182,9 @@ impl Default for AppSettings {
             lock_when_hidden: false,
             confirm_sensitive_copy: false,
             clipboard_clear_seconds: 0,
+            chat_message_side: ChatMessageSide::default(),
+            chat_message_spacing: ChatMessageSpacing::default(),
+            chat_text_size: ChatTextSize::default(),
             screenshot_shortcuts: ScreenshotShortcuts::default(),
         }
     }
@@ -219,6 +253,9 @@ struct AccountSettings {
     lock_when_hidden: bool,
     confirm_sensitive_copy: bool,
     clipboard_clear_seconds: u32,
+    chat_message_side: ChatMessageSide,
+    chat_message_spacing: ChatMessageSpacing,
+    chat_text_size: ChatTextSize,
     screenshot_shortcuts: ScreenshotShortcuts,
 }
 
@@ -250,6 +287,9 @@ impl From<&AppSettings> for AccountSettings {
             lock_when_hidden: value.lock_when_hidden,
             confirm_sensitive_copy: value.confirm_sensitive_copy,
             clipboard_clear_seconds: value.clipboard_clear_seconds,
+            chat_message_side: value.chat_message_side,
+            chat_message_spacing: value.chat_message_spacing,
+            chat_text_size: value.chat_text_size,
             screenshot_shortcuts: value.screenshot_shortcuts.clone(),
         }
     }
@@ -282,6 +322,9 @@ impl AccountSettings {
             lock_when_hidden: self.lock_when_hidden,
             confirm_sensitive_copy: self.confirm_sensitive_copy,
             clipboard_clear_seconds: self.clipboard_clear_seconds,
+            chat_message_side: self.chat_message_side,
+            chat_message_spacing: self.chat_message_spacing,
+            chat_text_size: self.chat_text_size,
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
         }
     }
@@ -797,11 +840,42 @@ async fn apply_relay_settings(
                 (!settings.bridge_hub_id.is_empty()).then_some(settings.bridge_hub_id.as_str()),
             )
             .map_err(|error| CommandError::InvalidInput(error.into()))?;
+            node.set_relay_calls_enabled(settings.calls_enabled);
             node.set_bridge_discovery_enabled(settings.bridge_discovery_enabled);
             Ok(())
         })
     })?;
     Ok(())
+}
+
+/// Install the saved disclosure setting on the still-private runtime. Publishing
+/// it first lets another command open a channel under the startup default.
+pub(crate) async fn prepare_origin_for_publication(
+    node: &mesh_talk_core::node::Node,
+    authority: &crate::chat_commands::RuntimeAuthority,
+    app: &crate::state::AppState,
+    state: &SettingsState,
+) -> Result<(), CommandError> {
+    let owner = authority.lease.owner();
+    let (revision, settings) = state.snapshot(owner)?;
+    if node.origin_sharing_enabled() == settings.origin_sharing_enabled {
+        return Ok(());
+    }
+    let lock_revision = app.app_lock().authorization_revision()?;
+    node.set_origin_sharing_enabled_if(settings.origin_sharing_enabled, |commit| {
+        authority
+            .current(|_| {
+                app.app_lock().with_unchanged_revision(lock_revision, || {
+                    state.commit_current(owner, revision, || Ok(commit()))
+                })
+            })
+            .map_err(std::io::Error::other)?
+            .map_err(|error| {
+                std::io::Error::new(std::io::ErrorKind::PermissionDenied, error.to_string())
+            })?
+    })
+    .await
+    .map_err(|error| CommandError::Authorization(error.to_string()))
 }
 
 /// Startup shares the same application serialization and commit authority as saves.
@@ -1104,6 +1178,44 @@ fn requires_identity_verification(previous: &AppSettings, next: &AppSettings) ->
         || longer_or_disabled(previous.retention_days, next.retention_days)
 }
 
+/// Reading controls affect only the renderer. Stage the account file without
+/// holding session authority and keep any in-flight node policy revision valid.
+async fn save_chat_reading(
+    admission: RuntimeAdmission,
+    state: SettingsState,
+    patch: serde_json::Value,
+    expected_account: Option<String>,
+) -> Result<(), CommandError> {
+    let serialization = state.1.clone().lock_owned().await;
+    admission
+        .blocking_at_commit(move |runtime, admission, lock_revision| {
+            let _serialization = serialization;
+            require_settings_account(runtime, expected_account.as_deref())?;
+            let owner = admission.lease().owner();
+            let (revision, previous) = state.snapshot(owner)?;
+            let next = shared::patch(&previous, &patch)?;
+            if previous == next {
+                return Ok(());
+            }
+            let file = config_store::prepare_account_write(
+                &state.account_path(owner)?,
+                &AccountSettings::from(&next),
+            )?;
+            admission.checked_at_lock_revision(runtime, lock_revision, || {
+                let mut inner = state.0.lock().unwrap();
+                if inner.owner.as_deref() != Some(owner) || inner.revision != revision {
+                    return Err(CommandError::Authorization("settings superseded".into()));
+                }
+                file.commit()?;
+                inner.current.chat_message_side = next.chat_message_side;
+                inner.current.chat_message_spacing = next.chat_message_spacing;
+                inner.current.chat_text_size = next.chat_text_size;
+                Ok(())
+            })
+        })
+        .await
+}
+
 /// Update the toggles and persist them. If "stay signed in" was just turned OFF,
 /// immediately forget the saved keychain secret + `last_user` so the next launch
 /// shows the login screen (the toggle is the user's control over the stored secret).
@@ -1119,6 +1231,19 @@ pub async fn set_app_settings<R: tauri::Runtime>(
     expected_account: Option<String>,
     password: Option<String>,
 ) -> Result<(), CommandError> {
+    if patch.as_ref().is_some_and(shared::chat_reading_patch) {
+        let owner = owner
+            .as_deref()
+            .ok_or_else(|| CommandError::Authorization("settings owner required".into()))?;
+        let admission = RuntimeAdmission::capture(&app_state, &node_state, owner)?;
+        return save_chat_reading(
+            admission,
+            state.inner().clone(),
+            patch.unwrap(),
+            expected_account,
+        )
+        .await;
+    }
     let previous = state.get();
     let proposed = match patch.as_ref() {
         Some(patch) => shared::patch(&previous, patch)?,
@@ -1526,6 +1651,57 @@ mod tests {
     }
 
     #[test]
+    fn chat_reading_preferences_restore_per_local_account() {
+        let root = tempfile::tempdir().unwrap();
+        let global_path = root.path().join(SETTINGS_FILE);
+        let state = SettingsState::isolated(global_path.clone());
+        let alice = state.account_path("alice").unwrap();
+        config_store::write_account(&alice, &serde_json::json!({"notifications": false})).unwrap();
+        state.activate("alice").unwrap();
+        let legacy = state.get_for_owner("alice").unwrap();
+        assert!(!legacy.notifications);
+        let defaults = serde_json::json!({
+            "chat_message_side": "right",
+            "chat_message_spacing": "comfortable",
+            "chat_text_size": "standard",
+        });
+        let edits = serde_json::json!({
+            "chat_message_side": "left",
+            "chat_message_spacing": "compact",
+            "chat_text_size": "larger",
+        });
+        let assert_preferences = |settings: &AppSettings, expected: &serde_json::Value| {
+            let settings = serde_json::to_value(settings).unwrap();
+            for (key, value) in expected.as_object().unwrap() {
+                assert_eq!(&settings[key], value, "{key}");
+            }
+        };
+        assert_preferences(&legacy, &defaults);
+        let changed = shared::patch(&legacy, &edits).unwrap();
+        assert!(!shared::installation_patch(&edits));
+        assert!(shared::changed(&legacy, &changed).is_empty());
+        for key in edits.as_object().unwrap().keys() {
+            assert!(!shared::values(&changed).contains_key(&format!("settings.{key}")));
+            assert!(shared::patch(&legacy, &serde_json::json!({(key): "invalid"})).is_err());
+        }
+        config_store::write_account(&alice, &AccountSettings::from(&changed)).unwrap();
+        let reopened = SettingsState::isolated(global_path);
+        reopened.activate("bob").unwrap();
+        assert!(reopened.get_for_owner("alice").is_err());
+        assert_preferences(&reopened.get_for_owner("bob").unwrap(), &defaults);
+        reopened.activate("alice").unwrap();
+        let restored = reopened.get_for_owner("alice").unwrap();
+        assert_preferences(&restored, &edits);
+        assert!(!restored.notifications);
+        let resized =
+            shared::patch(&restored, &serde_json::json!({"chat_text_size": "large"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(resized).unwrap()["chat_text_size"],
+            "large"
+        );
+    }
+
+    #[test]
     fn screenshot_shortcuts_persist_per_device_without_portable_export() {
         let initial = AppSettings::default();
         let mut changed = initial.clone();
@@ -1713,6 +1889,43 @@ mod tests {
         .expect("save must release serialization before applying")
         .unwrap();
         assert_eq!(state.get().ringtone, "digital");
+        let chat_patch = |expected_account, side| {
+            set_app_settings(
+                app.handle().clone(),
+                app.state(),
+                app.state(),
+                app.state(),
+                Some(lease.owner().into()),
+                state.get(),
+                Some(serde_json::json!({"chat_message_side": side})),
+                expected_account,
+                None,
+            )
+        };
+        assert!(matches!(
+            chat_patch(Some("stale".into()), "left").await,
+            Err(CommandError::Authorization(_))
+        ));
+        assert_eq!(state.get().chat_message_side, ChatMessageSide::Right);
+        // A reading-only edit leaves in-flight runtime policy and retention work valid.
+        let policy_revision = state.snapshot(lease.owner()).unwrap().0;
+        chat_patch(Some(account.clone()), "left").await.unwrap();
+        assert_eq!(state.snapshot(lease.owner()).unwrap().0, policy_revision);
+        assert_eq!(state.get().chat_message_side, ChatMessageSide::Left);
+        let chat_file = state.account_path(lease.owner()).unwrap();
+        let saved_chat_file = root.path().join("saved-account.json");
+        std::fs::rename(&chat_file, &saved_chat_file).unwrap();
+        std::fs::create_dir(&chat_file).unwrap();
+        // Replaying the same edit needs no write; a failed replacement keeps the accepted value.
+        chat_patch(Some(account.clone()), "left").await.unwrap();
+        assert!(matches!(
+            chat_patch(Some(account.clone()), "right").await,
+            Err(CommandError::Io(_))
+        ));
+        assert_eq!(state.get().chat_message_side, ChatMessageSide::Left);
+        std::fs::remove_dir(&chat_file).unwrap();
+        std::fs::rename(saved_chat_file, &chat_file).unwrap();
+
         assert!(state.account_path(lease.owner()).unwrap().exists());
         assert!(state.1.try_lock().is_ok());
         let global_path = root.path().join("settings.json");
@@ -2352,6 +2565,19 @@ mod tests {
                 change == "current",
                 "origin disclosure policy for {change}"
             );
+            if change == "current" || change == "lock" {
+                let authority = crate::chat_commands::RuntimeAuthority::request(
+                    app.session().clone(),
+                    admission.lease().clone(),
+                    node.clone(),
+                )
+                .unwrap();
+                handle.set_origin_sharing_enabled(false).await;
+                let prepared =
+                    prepare_origin_for_publication(&handle, &authority, &app, &state).await;
+                assert_eq!(prepared.is_ok(), change == "current");
+                assert_eq!(handle.origin_sharing_enabled(), change == "current");
+            }
             node.0.write().await.take().unwrap().stop().await;
         }
     }

@@ -117,7 +117,14 @@ impl Node {
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
         for id in &file_ids {
+            let direct = delivery
+                .file_card(*id)
+                .filter(|file| !file.transfer_mode.is_encrypted())
+                .map(|file| file.file_conversation);
             if delivery.erase_file(conv, *id)? {
+                if let Some(file) = direct {
+                    self.reclaim_inactive_raw_source(&delivery, file);
+                }
                 self.privacy
                     .generation
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -525,7 +532,14 @@ impl Node {
                                 .lock()
                                 .expect("suppression mutex")
                                 .suppress(h.conversation, logical)?;
+                            let direct = delivery
+                                .file_card(id)
+                                .filter(|file| !file.transfer_mode.is_encrypted())
+                                .map(|file| file.file_conversation);
                             if delivery.erase_file(h.conversation, id)? {
+                                if let Some(file) = direct {
+                                    self.reclaim_inactive_raw_source(delivery, file);
+                                }
                                 self.privacy
                                     .generation
                                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -626,6 +640,9 @@ impl Node {
                 }
             }
             if !live {
+                super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                    .remove_unreferenced(&self.raw_receive_claims, file_conv)
+                    .map_err(|error| NodeError::Log(error.into()))?;
                 self.media
                     .remove(file_conv)
                     .map_err(|e| NodeError::Log(e.into()))?;

@@ -121,7 +121,7 @@ impl ChannelCheckpointStore {
             let ids = self.profile.database().read(|c| {
                 self.check_file_preview_on(c,preview)?;
                 let chain=preview.checkpoint();
-                pending::read_page(c,"SELECT p.event,e.stored_bytes FROM channel_pending p INDEXED BY channel_pending_gap JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.author=?3 AND p.epoch=?4 AND p.kind=?5 AND p.reason=3 AND p.admitted=1 AND p.wake_at<=?6 AND p.event<>?7 ORDER BY p.wake_at,p.ordinal,p.event LIMIT 64",
+                pending::read_page(c,"SELECT p.event,e.encoded_bytes FROM channel_pending p INDEXED BY channel_pending_gap JOIN retained_events e ON e.domain=?1 AND e.id=p.event WHERE p.channel=?2 AND p.author=?3 AND p.epoch=?4 AND p.kind=?5 AND p.reason=3 AND p.admitted=1 AND p.wake_at<=?6 AND p.event<>?7 ORDER BY p.wake_at,p.ordinal,p.event LIMIT 64",
                     params![b"MeshPartEventsV1".as_slice(),channel.as_bytes().as_slice(),chain.author,chain.epoch.to_be_bytes().as_slice(),EventKind::FileManifest as i64,i64::from(chain.next_position),preview.first.event.as_bytes().as_slice()])
             })?;
             if !ids.is_empty() {

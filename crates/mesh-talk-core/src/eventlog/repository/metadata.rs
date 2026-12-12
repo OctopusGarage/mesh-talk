@@ -71,9 +71,36 @@ impl EventRepository {
     ) -> Result<u64, LogError> {
         self.database.read(|c| {
             self.require_active_on(c, conv)?;
+            if kind == EventKind::Message && !self.has_non_message_on(c, conv)? {
+                return Ok(self.metadata_on(c, conv)?.map_or(0, |metadata| metadata.count));
+            }
             let count: i64 = c.prepare_cached("SELECT count(*) FROM retained_events INDEXED BY retained_events_kind_author WHERE domain=?1 AND conversation=?2 AND kind=?3")?.query_row(params![self.domain.0.as_slice(),conv.as_bytes().as_slice(),kind as i64],|r|r.get(0))?;
             Ok(nonnegative(count)? as u64)
         })
+    }
+
+    /// Chunk-only streams can be large. Probe the first indexed kind above
+    /// Message (the lowest wire tag) without counting or loading their events.
+    pub(crate) fn has_non_message_event(&self, conv: &ConversationId) -> Result<bool, LogError> {
+        self.database.read(|c| {
+            self.require_active_on(c, conv)?;
+            self.has_non_message_on(c, conv)
+        })
+    }
+
+    fn has_non_message_on(&self, c: &Connection, conv: &ConversationId) -> Result<bool, LogError> {
+        Ok(c.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_kind_author
+                 WHERE domain=?1 AND conversation=?2 AND kind>?3)",
+        )?
+        .query_row(
+            params![
+                self.domain.0.as_slice(),
+                conv.as_bytes().as_slice(),
+                EventKind::Message as i64
+            ],
+            |row| row.get(0),
+        )?)
     }
 
     /// A covering kind index answers capability admission without event bodies.
@@ -157,6 +184,62 @@ impl EventRepository {
             }
             Ok((count, last))
         })
+    }
+    /// Persist only a locally verified fresh linear chain. The foreign key
+    /// retires the witness with the signed terminal event, including pruning.
+    pub(crate) fn remember_original_file_head(
+        &self,
+        file: ConversationId,
+        author: Author,
+        count: u64,
+        head: EventId,
+    ) -> Result<(), LogError> {
+        let sql_count = i64::try_from(count).map_err(|_| LogError::RepositoryCounterExhausted)?;
+        self.database.transaction(|c| {
+            c.execute_batch(
+                "CREATE TABLE IF NOT EXISTS participant_original_file_heads(
+                    domain BLOB NOT NULL, id BLOB NOT NULL, PRIMARY KEY(domain,id),
+                    FOREIGN KEY(domain,id) REFERENCES retained_events(domain,id) ON DELETE CASCADE
+                ) WITHOUT ROWID",
+            )?;
+            c.execute(
+                "INSERT OR IGNORE INTO participant_original_file_heads
+                 SELECT e.domain,e.id FROM retained_events e JOIN event_conversations s
+                   ON s.domain=e.domain AND s.conversation=e.conversation
+                 WHERE e.domain=?1 AND e.id=?2 AND e.conversation=?3 AND e.author=?4
+                   AND e.seq=?5 AND e.kind=?6 AND s.lifecycle=0 AND s.destructive_epoch=0
+                   AND s.event_count=?7 AND s.revision=s.event_count",
+                params![
+                    self.domain.0.as_slice(),
+                    head.as_bytes().as_slice(),
+                    file.as_bytes().as_slice(),
+                    author.ed25519_pub().as_slice(),
+                    count.to_be_bytes().as_slice(),
+                    EventKind::Message as i64,
+                    sql_count
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn original_file_head_known(&self, head: EventId) -> Result<bool, LogError> {
+        self.database.read(|c| {
+            let installed: bool=c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='participant_original_file_heads')",
+                [],|r|r.get(0),
+            )?;
+            if !installed {return Ok(false)}
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM participant_original_file_heads WHERE domain=?1 AND id=?2)",
+                params![self.domain.0.as_slice(),head.as_bytes().as_slice()],|r|r.get(0),
+            )?)
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn network_header_reads(&self) -> usize {
+        self.network_header_fetches
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
     /// Optional sender provenance only. Missing/retired originals never qualify.
     pub(crate) fn profile_publication_id(

@@ -6,3 +6,4 @@ pub mod legacy_event;
 pub mod legacy_round;
 pub mod legacy_wire;
 pub mod mailbox;
+pub mod plain_custody;

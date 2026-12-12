@@ -12,7 +12,7 @@ export function mountCallDialog() {
 
 export async function mountGroupVoice(
   self: string,
-  peer: string,
+  peers: string[],
   group: string,
 ) {
   const { GroupVoiceControls, GroupVoiceEntry } =
@@ -28,7 +28,7 @@ export async function mountGroupVoice(
         group={group}
         self={self}
         owner={self}
-        memberDevices={() => [peer]}
+        memberDevices={() => peers}
       />
       <GroupVoiceControls />
     </>,

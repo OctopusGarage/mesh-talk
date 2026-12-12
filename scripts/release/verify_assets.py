@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from delta_assets import equivalent
 from sevenzip import sevenzip_tool
+from macos_icons import ICON_FILES, icon_metadata
 
 PLATFORMS = {
     "macos_arm64": ("dmg",),
@@ -178,32 +179,44 @@ def native_metadata(path, extension, version, platform=None):
         binary = archive_member(path, "mesh-talk.app/Contents/MacOS/mesh-talk")
         expected_cpu = 0x0100000C if platform == "macos_arm64" else 0x01000007
         require(binary[:8] == b"\xcf\xfa\xed\xfe" + expected_cpu.to_bytes(4, "little"), "DMG embedded application architecture")
-        return {"macho": hashlib.sha256(binary).hexdigest()}
+        return {"macho": hashlib.sha256(binary).hexdigest(),
+                "iconKit": icon_metadata(metadata, lambda name: archive_member(path, "mesh-talk.app/" + name), expected_cpu)}
     return {}
 
 
 def mac_updater_metadata(source, version, platform):
     found = {}
     total = 0
+    seen = set()
+    required = {"mesh-talk.app/Contents/Info.plist", "mesh-talk.app/Contents/MacOS/mesh-talk",
+                *("mesh-talk.app/" + relative for relative in ICON_FILES)}
+    parents = {str(parent) for name in required for parent in PurePosixPath(name).parents if str(parent) != "."}
     with tarfile.open(fileobj=source, mode="r|gz") as archive:
         for count, member in enumerate(archive):
             total += member.size
             require(count < 10000 and total <= MAX_UNCOMPRESSED, "updater archive exceeds size limits")
-            name = member.name.removeprefix("./")
+            name = member.name.removeprefix("./").rstrip("/")
             require(name.startswith("mesh-talk.app/") or name == "mesh-talk.app", "unexpected updater app root")
             require(".." not in PurePosixPath(name).parts and "\\" not in name, "unsafe updater archive path")
-            if name in ("mesh-talk.app/Contents/Info.plist", "mesh-talk.app/Contents/MacOS/mesh-talk"):
-                require(member.isfile() and name not in found and 0 < member.size <= 512 * 1024**2, "invalid updater executable or metadata")
+            name = str(PurePosixPath(name))
+            require(name not in seen, "duplicate updater archive path")
+            seen.add(name)
+            if name in parents:
+                require(member.isdir(), "linked or invalid updater icon ancestor")
+            if name in required:
+                limit = 512 * 1024**2 if name == "mesh-talk.app/Contents/MacOS/mesh-talk" else 8 * 1024**2
+                require(member.isfile() and name not in found and 0 < member.size <= limit, "invalid updater executable or metadata")
                 found[name] = archive.extractfile(member).read()
-                if name.endswith("/mesh-talk"):
+                if name.endswith(("/mesh-talk", "/MeshTalkTile")):
                     require(member.mode & 0o111, "updater binary is not executable")
-    require(len(found) == 2, "missing updater executable or metadata")
+    require(len(found) == 2 + len(ICON_FILES), "missing updater executable, metadata or icon kit")
     metadata = plistlib.loads(found["mesh-talk.app/Contents/Info.plist"])
     require(metadata.get("CFBundleShortVersionString") == version and metadata.get("CFBundleExecutable") == "mesh-talk", "updater application version")
     binary = found["mesh-talk.app/Contents/MacOS/mesh-talk"]
     cpu = 0x0100000C if platform == "macos_arm64" else 0x01000007
     require(binary[:8] == b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), "updater application architecture")
-    return {"macho": hashlib.sha256(binary).hexdigest()}
+    return {"macho": hashlib.sha256(binary).hexdigest(),
+            "iconKit": icon_metadata(metadata, lambda name: found["mesh-talk.app/" + name], cpu)}
 
 
 def updater_name(tag, platform):
@@ -342,7 +355,7 @@ def verify_archive(path, platform, version, check_installers, updater=None, delt
         if updater and platform.startswith("macos_") and check_installers:
             with (path.parent / updater).open("rb") as source:
                 metadata = mac_updater_metadata(source, version, platform)
-            require(metadata == installer_metadata["dmg"], "updater/versioned DMG executable mismatch")
+            require(metadata == installer_metadata["dmg"], "updater/versioned DMG executable mismatch or icon kit mismatch")
         if updater and not platform.startswith("macos_"):
             extension = "exe" if platform.startswith("windows_") else "AppImage"
             original = next(name for name in installers if name.endswith("." + extension))

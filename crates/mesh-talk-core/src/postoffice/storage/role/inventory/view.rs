@@ -62,7 +62,9 @@ impl IndexedRelayState {
             }
             // Do not advance expiry here. A due policy transition selects the
             // ordinary path, whose existing transaction owns its durable cutoff.
-            if self.next_arrival_on(c, cutoff)?.and_then(|first| first.checked_add(crate::postoffice::MAX_RELAY_AGE.as_secs())).is_some_and(|deadline| deadline <= now) {
+            if self.next_short_deadline_on(c)?.is_some_and(|deadline| deadline <= now)
+                || self.next_arrival_on(c, cutoff)?.and_then(|first| first.checked_add(crate::postoffice::MAX_RELAY_AGE.as_secs())).is_some_and(|deadline| deadline <= now)
+            {
                 return Ok(None);
             }
             let mut hash = Sha256::new();
@@ -141,7 +143,10 @@ impl IndexedRelayState {
                     entries.push(FederatedMailbox {
                         id: *id,
                         digest: cached.federation,
-                        first_seen_secs: binding.first,
+                        first_seen_secs: crate::postoffice::federation_retention_origin(
+                            id,
+                            binding.first,
+                        ),
                     });
                 }
             }
@@ -246,7 +251,7 @@ impl IndexedRelayState {
                     self.demand_on(c,&conv,cutoff)?;
                     return Err(LogError::RelayCapacityUnavailable)
                 };
-                entries.push(FederatedMailbox{id:conv,digest:cache.federation,first_seen_secs:binding.first});
+                entries.push(FederatedMailbox{id:conv,digest:cache.federation,first_seen_secs:crate::postoffice::federation_retention_origin(&conv,binding.first)});
             }
             self.validate_inventory_on(c,cutoff,view)?;
             let after=(rows.len()==examined && rows.last()!=view.upper.as_ref()).then(||InventoryCursor{after:rows.last().expect("nonzero budget").clone(),token:view.token.clone()});

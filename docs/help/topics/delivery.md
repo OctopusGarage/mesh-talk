@@ -71,6 +71,10 @@ forwarded. If an item fails, review its error and use **Retry unfinished items**
 in the same operation. Accepted items are not sent again. **Waiting for a linked
 device** means the item is still pending.
 
+## Send a code snippet
+
+In the conversation composer, choose **Code block**, optionally set **Code language**, and paste or type the snippet. Enter inserts a line break. Choose **Send** when ready. Indentation and line breaks are preserved in the message. Recipients can expand a long block or choose **Copy code** on an ordinary message to copy just the snippet. Copying follows the device’s clipboard privacy settings. Code is displayed as text and never executed by the code block viewer.
+
 ## Expiring messages
 
 Choose an expiry duration in the composer before sending. The countdown starts when you send and appears beside each expiring message. Updated clients remove the message from both sender and recipient history when the deadline passes, even while the conversation stays open. Delayed arrivals have only the remaining time; messages arriving after their deadline are hidden. Reading does not restart the countdown.

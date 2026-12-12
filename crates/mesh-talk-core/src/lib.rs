@@ -44,3 +44,4 @@ pub mod recovery;
 pub mod storage;
 pub mod transport;
 pub mod util;
+pub mod voice_fanout;

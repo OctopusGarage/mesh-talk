@@ -14,6 +14,7 @@ type BridgeResponse = (
     Vec<Announce>,
     Option<(String, u16)>,
     HashMap<String, bridge_directory::PresenceDeadline>,
+    bool,
 );
 
 const DIRECTORY_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -24,7 +25,7 @@ const DIRECTORY_MEMBERSHIP_TTL: Duration = crate::discovery::roster::PUBLIC_PRES
 
 #[derive(Default)]
 pub(in crate::node) struct BridgeRefreshState {
-    generation: Option<(u64, u64)>,
+    generation: Option<(u64, u64, bool)>,
     relays: HashMap<([u8; 32], [u8; 32]), RelayQueryState>,
     active: Arc<Mutex<HashSet<DirectoryQueryKey>>>,
 }
@@ -188,7 +189,13 @@ impl Node {
         !self.physical_lan_only()
             && self.post_office_enabled.load(Ordering::Acquire)
             && self.bridge_discovery_enabled.load(Ordering::Acquire)
-            && !self.privacy_snapshot().invisible
+            && !self
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock")
+                .as_ref()
+                .is_some_and(|s| s.policy.invisible())
     }
 
     /// Explicitly share this device's public presence with a discovered relay
@@ -212,6 +219,9 @@ impl Node {
     }
 
     pub(in crate::node) fn clear_bridge_introductions(&self) {
+        if self.relay_calls_enabled.load(Ordering::Acquire) {
+            self.reset_call_reception_epoch();
+        }
         self.bridge_generation.fetch_add(1, Ordering::AcqRel);
         self.sessions.clear_directory();
         self.bridge_dm_pull_peers
@@ -302,7 +312,11 @@ impl Node {
             return 0;
         };
         let policy = BridgePolicyStamp::capture(self);
-        let generation = (policy.directory, policy.privacy);
+        let generation = (
+            policy.directory,
+            policy.privacy,
+            self.relay_call_participation(),
+        );
         if refresh.generation != Some(generation) {
             refresh.relays.clear();
             refresh.generation = Some(generation);
@@ -360,8 +374,13 @@ impl Node {
             }
         }))
         .buffer_unordered(MAX_CONCURRENT_DIRECTORY_QUERIES);
-        while let Some(response) = responses.next().await {
-            let Some((relay, response, received, _query)) = response else {
+        let mut drains = stream::FuturesUnordered::new();
+        loop {
+            let response = tokio::select! {
+                _ = drains.next(), if !drains.is_empty() => continue,
+                item = responses.next() => match item { Some(item) => item, None => break },
+            };
+            let Some((relay, response, received, query)) = response else {
                 continue;
             };
             if !policy.current(self) {
@@ -395,7 +414,7 @@ impl Node {
                             upgrade_at,
                         },
                     );
-                    Some(response)
+                    Some((response, version))
                 }
                 Err(_) => {
                     let previous = refresh
@@ -408,16 +427,25 @@ impl Node {
                 }
             };
             drop(refresh);
-            if let Some((proofs, gateway, expiries)) = response
+            if let Some(((proofs, gateway, expiries, calls_pending), version)) = response
                 && let Some(ids) = self
                     .publish_bridge_response_with_expiry(
                         &relay, proofs, gateway, received, &policy, expiries,
                     )
                     .await
             {
+                self.record_call_office(&relay, version == 0, received, policy.directory);
+                if calls_pending {
+                    drains.push(async move {
+                        let _query = query;
+                        self.drain_relay_calls(&relay, generation.0, generation.1)
+                            .await;
+                    });
+                }
                 introduced.extend(ids);
             }
         }
+        while drains.next().await.is_some() {}
         self.expire_bridge_introductions();
         introduced.len()
     }
@@ -590,6 +618,7 @@ impl Node {
             let requests = [
                 // Construct consent only after the guarded dial below. Preparing
                 // it here could carry an old opt-in across a new channel epoch.
+                bridge_directory::REQUEST_V8,
                 bridge_directory::REQUEST_V7,
                 bridge_directory::origin_request_header(),
                 bridge_directory::provenance_request(),
@@ -599,6 +628,12 @@ impl Node {
                 bridge_directory::legacy_request(),
             ];
             for (version, request) in requests.into_iter().enumerate().skip(start_version) {
+                if request == bridge_directory::REQUEST_V8
+                    && (!self.relay_call_participation()
+                        || !self.relay_receive_allowed(&relay.public))
+                {
+                    continue;
+                }
                 match self.query_bridge_relay_once(relay, request, &policy).await {
                     Ok(response) => {
                         if !self.bridge_directory_allowed() || !self.relay_allowed(&relay.public) {
@@ -624,7 +659,11 @@ impl Node {
     ) -> Result<BridgeResponse, QueryFailure> {
         let started = Instant::now();
         let protocol = super::session_pool::SessionProtocol::Directory(policy.directory);
-        let pooled = if request == bridge_directory::REQUEST_V7 {
+        let reusable_request = matches!(
+            request,
+            bridge_directory::REQUEST_V7 | bridge_directory::REQUEST_V8
+        );
+        let pooled = if reusable_request {
             self.checkout_reusable_channel(protocol, relay.addr, &relay.public)
                 .await
                 .map_err(|_| QueryFailure::Unavailable)?
@@ -639,7 +678,6 @@ impl Node {
                 .await
                 .map_err(|_| QueryFailure::Unavailable)?,
         };
-        let reusable_request = request == bridge_directory::REQUEST_V7;
         let request = if reusable_request || request == bridge_directory::origin_request_header() {
             let _guard = self.privacy.gate.read().await;
             if !channel.io_admitted() || !self.bridge_directory_allowed() {
@@ -665,7 +703,11 @@ impl Node {
         };
         channel
             .send_if(&request, |commit| {
-                if !policy.current(self) || !self.relay_allowed(&relay.public) {
+                if !policy.current(self)
+                    || !self.relay_allowed(&relay.public)
+                    || (request.starts_with(bridge_directory::REQUEST_V8)
+                        && !self.relay_call_participation())
+                {
                     return Err(crate::transport::TransportError::AdmissionDenied);
                 }
                 commit()
@@ -683,11 +725,18 @@ impl Node {
             match response.add_page(&bytes).ok_or(QueryFailure::Invalid)? {
                 bridge_directory::DirectoryProgress::More => {}
                 bridge_directory::DirectoryProgress::Complete(snapshot) => {
+                    if request.starts_with(bridge_directory::REQUEST_V8)
+                        && !response.supports_calls()
+                    {
+                        return Err(QueryFailure::Unsupported);
+                    }
                     self.observe_control_exchange(&channel, started);
                     if reusable_request && response.negotiated_reuse() && policy.current(self) {
                         self.recycle_channel(protocol, channel);
                     }
-                    return Ok((snapshot.0, snapshot.1, response.expiries));
+                    let calls_pending = request.starts_with(bridge_directory::REQUEST_V8)
+                        && response.calls_pending();
+                    return Ok((snapshot.0, snapshot.1, response.expiries, calls_pending));
                 }
             }
         }
@@ -1202,6 +1251,8 @@ mod tests {
     async fn authenticated_legacy_rejection_is_negotiated_once_and_cached() {
         let dir = tempfile::tempdir().unwrap();
         let node = directory_client(dir.path());
+        node.set_relay_calls_enabled(true);
+        node.settle_relay_call_clock_for_test();
         let relay = DeviceIdentity::generate();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1225,7 +1276,8 @@ mod tests {
                     .unwrap();
                 let request = channel.recv().await.unwrap();
                 received.lock().unwrap().push(request.clone());
-                if request.starts_with(bridge_directory::REQUEST_V7)
+                if request.starts_with(bridge_directory::REQUEST_V8)
+                    || request.starts_with(bridge_directory::REQUEST_V7)
                     || request.starts_with(bridge_directory::origin_request_header())
                     || request == bridge_directory::provenance_request()
                     || request == bridge_directory::freshness_request()
@@ -1248,6 +1300,12 @@ mod tests {
         assert_eq!(
             *requests.lock().unwrap(),
             vec![
+                bridge_directory::registration_request(
+                    bridge_directory::REQUEST_V8,
+                    &node.identity,
+                    &proof.public(),
+                    false
+                ),
                 bridge_directory::registration_request(
                     bridge_directory::REQUEST_V7,
                     &node.identity,
@@ -1284,6 +1342,195 @@ mod tests {
         .unwrap();
         node.set_bridge_discovery_enabled(true);
         node
+    }
+
+    #[tokio::test]
+    async fn directory_only_devices_exchange_ephemeral_calls_through_pinned_office() {
+        let temp = tempfile::tempdir().unwrap();
+        let alice_dir = tempfile::tempdir().unwrap();
+        let bob_dir = tempfile::tempdir().unwrap();
+        let alice = directory_client(alice_dir.path());
+        let bob = directory_client(bob_dir.path());
+        alice.set_relay_calls_enabled(true);
+        bob.set_relay_calls_enabled(true);
+        assert!(!alice.relay_call_participation());
+        assert!(!bob.relay_call_participation());
+
+        let relay = DeviceIdentity::generate();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proof = Announce::new_post_office_with_account(
+            &relay,
+            &Account::generate(),
+            "office",
+            addr.port(),
+        );
+        for node in [&alice, &bob] {
+            node.roster
+                .lock()
+                .unwrap()
+                .update(&proof, addr.ip(), &node.user_id());
+        }
+        let (ed, x) = relay.secret_bytes();
+        let office = Arc::new(Mutex::new(
+            crate::postoffice::PostOffice::open(&temp.path().join("office.log"), "pw", relay)
+                .unwrap(),
+        ));
+        let server = tokio::spawn(
+            super::super::postbox::run_federated_relay_accept_loop_with_directory(
+                DeviceIdentity::from_secret_bytes(ed, x),
+                listener,
+                office,
+                Arc::new(HashSet::new()),
+                crate::postoffice::federation::FederationDirectory::new(),
+            ),
+        );
+        // The first wave still registers ordinary presence during the clock
+        // fence. Its V7 result must not suppress V8 on the next eligible wave.
+        bob.refresh_bridge_directory().await;
+        alice.refresh_bridge_directory().await;
+        let legacy = alice.routing_peer(&bob.user_id()).unwrap();
+        assert!(!alice.has_relay_call_route(&legacy));
+        alice.settle_relay_call_clock_for_test();
+        bob.settle_relay_call_clock_for_test();
+        bob.refresh_bridge_directory().await;
+        alice.refresh_bridge_directory().await;
+        let peer = alice.routing_peer(&bob.user_id()).unwrap();
+        assert!(!peer.has_direct_route());
+        assert!(alice.has_relay_call_route(&peer));
+        assert!(
+            alice
+                .send_call_signal(
+                    &bob.user_id(),
+                    br#"{"kind":"offer","protocol":"group-voice-1"}"#
+                )
+                .await
+                .is_err()
+        );
+        let mut inbox = bob.take_call_signal_receiver().unwrap();
+        alice
+            .send_call_signal(&bob.user_id(), br#"{"kind":"offer"}"#)
+            .await
+            .unwrap();
+        assert!(inbox.try_recv().is_err());
+        bob.refresh_bridge_directory().await;
+        assert_eq!(
+            inbox.try_recv().unwrap(),
+            crate::node::ReceivedCallSignal {
+                from: alice.user_id(),
+                payload: br#"{"kind":"offer"}"#.to_vec()
+            }
+        );
+        let mut answers = alice.take_call_signal_receiver().unwrap();
+        bob.send_call_signal(&alice.user_id(), br#"{"kind":"ringing"}"#)
+            .await
+            .unwrap();
+        bob.send_call_signal(&alice.user_id(), br#"{"kind":"answer"}"#)
+            .await
+            .unwrap();
+        alice.refresh_bridge_directory().await;
+        assert_eq!(
+            answers.try_recv().unwrap().payload,
+            br#"{"kind":"ringing"}"#
+        );
+        assert_eq!(answers.try_recv().unwrap().payload, br#"{"kind":"answer"}"#);
+        let mut admission_checks = 0;
+        let revoked = alice
+            .send_call_signal_if(&bob.user_id(), br#"{"kind":"offer"}"#, |commit| {
+                admission_checks += 1;
+                if admission_checks == 2 {
+                    alice.set_post_office_permissions(true, false);
+                }
+                commit()
+            })
+            .await;
+        assert!(revoked.is_err());
+        assert_eq!(
+            admission_checks, 2,
+            "withdraw just before the encrypted frame is committed"
+        );
+        bob.refresh_bridge_directory().await;
+        assert!(inbox.try_recv().is_err());
+        alice.set_post_office_permissions(true, true);
+        alice.settle_relay_call_clock_for_test();
+        alice.refresh_bridge_directory().await;
+        // Previously advertised LAN listener stopped answering. Keep its port
+        // reserved to exercise a stalled handshake without racing port reuse.
+        let stale = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = stale.local_addr().unwrap();
+        let stale_proof = bob.signed_announce("client", addr.port());
+        alice
+            .roster
+            .lock()
+            .unwrap()
+            .update(&stale_proof, addr.ip(), &alice.user_id());
+        let observed = alice.routing_peer(&bob.user_id()).unwrap();
+        assert!(observed.has_direct_route() && alice.has_relay_call_route(&observed));
+        alice
+            .send_call_signal(&bob.user_id(), br#"{"kind":"bye"}"#)
+            .await
+            .unwrap();
+        bob.refresh_bridge_directory().await;
+        assert_eq!(inbox.try_recv().unwrap().payload, br#"{"kind":"bye"}"#);
+        drop(stale);
+        bob.set_personal_privacy_guarded(Some(&alice.account_id()), true, |commit| commit())
+            .await
+            .unwrap();
+        alice
+            .send_call_signal(&bob.user_id(), br#"{"kind":"offer"}"#)
+            .await
+            .unwrap();
+        bob.refresh_bridge_directory().await;
+        assert!(
+            inbox.try_recv().is_err(),
+            "blocked account rang through relay"
+        );
+        bob.set_post_office_permissions(false, true);
+        bob.refresh_bridge_directory().await;
+        assert!(
+            !bob.relay_call_participation(),
+            "receive-only client cannot answer"
+        );
+        assert!(
+            alice
+                .send_call_signal(&bob.user_id(), br#"{"kind":"offer"}"#)
+                .await
+                .is_err(),
+            "receive-only lease accepted ringing"
+        );
+        let wrong = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = wrong.local_addr().unwrap();
+        let proof = bob.signed_announce("client", addr.port());
+        alice
+            .roster
+            .lock()
+            .unwrap()
+            .update(&proof, addr.ip(), &alice.user_id());
+        let impostor = tokio::spawn(async move {
+            let (socket, _) = wrong.accept().await.unwrap();
+            let _ =
+                crate::transport::SecureChannel::accept(socket, &DeviceIdentity::generate()).await;
+        });
+        let error = alice
+            .send_call_signal(&bob.user_id(), br#"{"kind":"offer"}"#)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            NodeError::Session(super::super::session::SessionError::Transport(
+                crate::transport::TransportError::UnexpectedPeer
+            ))
+        ));
+        impostor.await.unwrap();
+        alice.set_post_office_permissions(false, true);
+        assert!(!alice.has_relay_call_route(&peer));
+        assert!(
+            alice
+                .send_call_signal(&bob.user_id(), br#"{"kind":"bye"}"#)
+                .await
+                .is_err()
+        );
+        server.abort();
     }
 
     #[tokio::test]

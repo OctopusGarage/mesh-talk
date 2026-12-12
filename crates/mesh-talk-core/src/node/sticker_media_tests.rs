@@ -439,6 +439,50 @@ async fn channel_sticker_reuses_only_its_own_group_transfer() {
 }
 
 #[tokio::test]
+async fn sender_can_recall_pending_ordinary_attachment() {
+    let ad = tempfile::tempdir().unwrap();
+    let peer = Account::generate();
+    let target = peer.account_id();
+    let announce = crate::discovery::Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &peer,
+        "offline",
+        4000,
+    );
+    let (a, _, _) = super::test_support::node_with_files(
+        ad.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &announce,
+    );
+    let attachment = ad.path().join("report.txt");
+    std::fs::write(&attachment, b"draft").unwrap();
+    let (pending, _) = a
+        .enqueue_file_to_account(&target, &attachment, FileKind::File)
+        .await
+        .unwrap();
+    let has_pending_delivery = || {
+        a.delivery
+            .lock()
+            .unwrap()
+            .file_card(pending)
+            .unwrap()
+            .destinations
+            .iter()
+            .any(|destination| destination.active)
+    };
+    assert!(has_pending_delivery());
+    a.recall_account(&target, pending).await.unwrap();
+    assert!(!has_pending_delivery());
+    assert!(
+        a.account_history(&target, 10)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == pending && row.recalled && row.file.is_none())
+    );
+}
+
+#[tokio::test]
 async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_installation() {
     use crate::discovery::Announce;
     use tokio::net::TcpListener;
@@ -533,6 +577,10 @@ async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_i
     );
     serving.abort();
     let _ = serving.await;
+    b.runtime_work.close();
+    tokio::time::timeout(std::time::Duration::from_secs(5), b.runtime_work.drain())
+        .await
+        .expect("recipient sticker fixture must drain admitted work before reopen");
     drop(b);
     let reopened = open(
         bd.path(),
@@ -551,6 +599,17 @@ async fn v2_sticker_media_delivers_label_after_source_removal_without_receiver_i
     assert_eq!(media.name, name);
     let metadata = crate::file::sticker::from_name(&media.name).unwrap();
     assert_eq!(metadata.label.as_deref(), Some("静下心"));
+    a.runtime_work.close();
+    reopened.runtime_work.close();
+    tokio::time::timeout(std::time::Duration::from_secs(5), a.runtime_work.drain())
+        .await
+        .expect("sender sticker fixture must drain admitted work");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        reopened.runtime_work.drain(),
+    )
+    .await
+    .expect("reopened recipient sticker fixture must drain admitted work");
 }
 
 #[tokio::test]

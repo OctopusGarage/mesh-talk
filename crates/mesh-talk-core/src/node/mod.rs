@@ -34,8 +34,8 @@ mod account_session;
 pub(crate) mod file_message_identity;
 pub use account_documents::{
     AccountDocument, AccountDocumentDomain, AccountDocumentKey, AccountDocumentMeta,
-    AccountDocumentPage, ConversationPersonalState, DocumentConversation, DocumentVersion,
-    GroupInventoryMember, GroupInventoryReference,
+    AccountDocumentPage, CallOutcome, CallSummary, ConversationPersonalState, DocumentConversation,
+    DocumentVersion, GroupInventoryMember, GroupInventoryReference,
 };
 pub(crate) mod account_suppression;
 pub(crate) mod account_sync;
@@ -74,6 +74,7 @@ pub(crate) mod dm_ratchet;
 pub(crate) mod expiry_policy;
 pub(crate) mod favorites;
 mod forwarding;
+pub(crate) mod relay_call;
 pub use forwarding::{
     ForwardBatch, ForwardInspection, ForwardItem, ForwardRequest, ForwardResult, ForwardTarget,
 };
@@ -121,6 +122,8 @@ mod profile_receive_work;
 pub(crate) mod profile_store;
 pub(crate) mod queries;
 pub(crate) mod ratchet_sessions;
+pub(crate) mod raw_receive_store;
+mod raw_source_store;
 pub(crate) mod reaction;
 mod reaction_store;
 pub(crate) mod reactions;
@@ -171,7 +174,10 @@ pub use account_preferences::AccountPreference;
 pub use account_sync::{DeviceSyncStatus, SyncPhase};
 pub use account_sync_policy::{DeviceSyncPolicy, SyncCategory};
 pub use attachment_consent::ReceiveDecision;
-pub use call::{CallSignal, ReceivedCallSignal};
+pub use call::{
+    CallSignal, ConferenceGrants, ConferenceHost, ConferenceMode, ConferenceScope,
+    MeetingMediaGrant, ReceivedCallSignal,
+};
 pub use channel::checkpoint::activity::{
     ChannelActivityCursor, ChannelActivityPage, ChannelActivityPageLimit,
 };
@@ -184,7 +190,11 @@ pub use discovery_origin::{OriginConsent, RegistrationOrigin};
 pub use dm_envelope::{DmEnvelope, DmRoute, ReactionEnvelope, RecallEnvelope};
 pub use dm_ratchet::DmRatchet;
 pub use filebook::{FileBook, ReceivedFile};
-pub use files::{FileProgress, ManualExportDestination, ManualExportSource, OutgoingFileProgress};
+pub use files::{
+    AttachmentCardStatus, AttachmentRelayNotice, FileProgress, ManualExportDestination,
+    ManualExportSource, OutgoingFileProgress,
+};
+pub use group_file_delivery::{GroupAttachmentReceipt, GroupAttachmentReceipts};
 pub use linking::LinkingError;
 pub use message::{MessageBody, MessageProtection};
 pub use node::{

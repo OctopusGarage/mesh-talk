@@ -41,7 +41,7 @@ impl From<NodeError> for IntegrationError {
                 "SCOPE_DENIED",
                 "The current grant or host session does not allow this operation",
             ),
-            NodeError::UnknownPeer(_) => {
+            NodeError::UnknownPeer(_) | NodeError::CallRouteUnavailable => {
                 Self::new("DESTINATION_UNAVAILABLE", "Destination unavailable")
             }
             NodeError::RequestConflict => Self::new(

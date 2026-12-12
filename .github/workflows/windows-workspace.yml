@@ -9,6 +9,9 @@ on:
       upstream_result:
         type: string
         default: success
+      verified_source:
+        type: string
+        default: ''
       diagnostic_timing:
         type: boolean
         default: false
@@ -28,7 +31,7 @@ jobs:
   build:
     if: ${{ !cancelled() }}
     name: Windows workspace build
-    runs-on: ${{ (inputs.full || 'true') == 'true' && 'windows-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 60
     outputs:
       rust: ${{ steps.compiler.outputs.rust }}
@@ -47,34 +50,42 @@ jobs:
         with:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
+      - name: Accept verified Windows execution and main coverage publication
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
+        env:
+          SOURCE: ${{ inputs.verified_source }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/main
+          printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Use runner-owned native temporary storage
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         shell: pwsh
         run: |
           Write-Host "Native temporary storage: $([IO.Path]::GetTempPath()) -> $env:RUNNER_TEMP"
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - name: Validate Windows native build dependencies
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         run: node scripts/ci/windows-native-deps.mjs
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
-          components: clippy, rustfmt, llvm-tools-preview
+          components: clippy, llvm-tools-preview
       - name: Pin producer compiler for consumers
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         id: compiler
         run: |
           rustc --version | awk '{print "rust=" $2}' >> "$GITHUB_OUTPUT"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@v2
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         env:
           CARGO_TERM_COLOR: always
           RUST_TEST_THREADS: ''
@@ -84,42 +95,36 @@ jobs:
           shared-key: workspace-checks-checks
           cache-on-failure: true
       - name: Install frontend dependencies
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         run: |
-          npm ci --prefix frontend
+          npm ci --prefix frontend --no-audit --no-fund --prefer-offline
       - uses: taiki-e/install-action@v2.90.3
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
           tool: cargo-nextest@0.9.150,cargo-llvm-cov@0.9.1
           fallback: none
       - name: Validate archive and coverage contracts
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         # Native environment probes and real Cargo fixtures belong to this
         # serial owner, outside the parallel portable diagnostic suite.
         run: node --test --test-concurrency=1 scripts/ci/windows-native-deps.test.mjs scripts/ci/backend-coverage.test.mjs scripts/ci/rust-profile.test.mjs scripts/ci/windows-coverage-cli.test.mjs scripts/diagnostics/windows-coverage.test.mjs
       - name: Build frontend
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         working-directory: frontend
         run: |
           npm run build
           npm run check:build-syntax
-      - name: Clippy
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        run: cargo clippy --workspace --all-targets -- -D warnings
-      - name: Build production workspace
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        run: cargo build --workspace --locked
-      - name: Workspace doctests
-        if: ${{ steps.scope.outputs.full == 'true' }}
-        run: cargo test --workspace --doc --locked
+      # Linux static-quality remains the single owner of clippy/build/doctest
+      # assertions. Keep the Windows producer focused on the sealed archive so
+      # partitioned Windows tests can start as soon as their artifact is ready.
       - name: Build one instrumented workspace archive
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         run: |
           eval "$(cargo llvm-cov show-env --sh)"
           node scripts/ci/windows-coverage.mjs produce "$RUNNER_TEMP/windows-workspace-archive"
       - name: Upload sealed workspace archive
         id: workspace_archive
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         uses: actions/upload-artifact@v7
         with:
           name: windows-workspace-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -132,7 +137,7 @@ jobs:
     if: ${{ !cancelled() && (inputs.full != 'true' || needs.build.result == 'success') }}
     name: Windows workspace tests (${{ matrix.shard }}/8)
     needs: build
-    runs-on: ${{ (inputs.full || 'true') == 'true' && 'windows-latest' || 'ubuntu-latest' }}
+    runs-on: ${{ (inputs.full || 'true') == 'true' && inputs.verified_source == '' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -151,36 +156,44 @@ jobs:
         with:
           full: ${{ (inputs.full || 'true') }}
           upstream_result: ${{ inputs.upstream_result || 'success' }}
+      - name: Accept verified Windows execution and main coverage publication
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source != '' }}
+        env:
+          SOURCE: ${{ inputs.verified_source }}
+        run: |
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/main
+          printf 'Accepted Windows workspace evidence from %s\n' "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
       - name: Use runner-owned native temporary storage
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         shell: pwsh
         run: |
           Write-Host "Native temporary storage: $([IO.Path]::GetTempPath()) -> $env:RUNNER_TEMP"
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
           node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
           toolchain: ${{ needs.build.outputs.rust }}
           components: llvm-tools-preview
       - uses: taiki-e/install-action@v2.90.3
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
           tool: cargo-nextest@0.9.150,cargo-llvm-cov@0.9.1
           fallback: none
       # No Cargo cache, dependency fetch, frontend rebuild or test compilation.
       - uses: actions/download-artifact@v8
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         with:
           # A shard-only rerun retains its producer's original artifact ID.
           artifact-ids: ${{ needs.build.outputs.archive_id }}
           path: ${{ runner.temp }}/windows-workspace-archive
       - name: Run validated serial shard and export partial coverage
-        if: ${{ steps.scope.outputs.full == 'true' }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         env:
           MESH_WINDOWS_PRODUCER_ATTEMPT: ${{ needs.build.outputs.producer_attempt }}
           CARGO_NET_OFFLINE: 'true'
@@ -190,15 +203,21 @@ jobs:
           eval "$(cargo llvm-cov show-env --sh)"
           node scripts/ci/windows-coverage.mjs consume "${{ matrix.shard }}" "$RUNNER_TEMP/windows-workspace-archive" "$RUNNER_TEMP/windows-workspace-results"
       - name: Preserve inventory, execution receipt and coverage
-        if: ${{ steps.scope.outputs.full == 'true' && (always()) }}
+        id: results
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' && (always()) }}
         uses: actions/upload-artifact@v7
         with:
           name: windows-workspace-results-${{ matrix.shard }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/windows-workspace-results/
           if-no-files-found: error
           retention-days: 14
+      - name: Sealed Rust coverage artifact ${{ steps.results.outputs.artifact-id }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' && github.event_name == 'pull_request' && github.base_ref == 'main' }}
+        env:
+          ARTIFACT_ID: ${{ steps.results.outputs.artifact-id }}
+        run: '[[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
       - name: Upload validated partial coverage to Codecov
-        if: ${{ steps.scope.outputs.full == 'true' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' && (!(github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.pull_request.user.login == 'dependabot[bot]')) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5
         with:
           version: v11.3.2

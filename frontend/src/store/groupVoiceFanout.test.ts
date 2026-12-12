@@ -1,0 +1,662 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openVoiceFanout } from "./groupVoiceFanout";
+import type { TrackControl } from "./groupVoiceTrackPacket";
+
+type Message<Op extends TrackControl["op"]> = Extract<TrackControl, { op: Op }>;
+type Media = {
+  owner: string;
+  group: string;
+  meeting: string;
+  stream: string;
+  handle: string;
+  sequence: number;
+  bytes: number[];
+};
+
+const f = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  audio: vi.fn(),
+  createKey: vi.fn(),
+  importKey: vi.fn(),
+  seal: vi.fn(),
+  open: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: f.invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: f.listen }));
+vi.mock("./groupAudioCodec", () => ({ openGroupAudio: f.audio }));
+vi.mock("./groupVoiceDistribution", async (original) => ({
+  ...(await original<typeof import("./groupVoiceDistribution")>()),
+  createVoiceKey: f.createKey,
+  importVoiceKey: f.importKey,
+  sealVoiceFrame: f.seal,
+  openVoiceFrame: f.open,
+}));
+
+const scope = { owner: "owner", group: "group", meeting: "meeting" };
+const self = "self";
+let hosts: string[];
+let capture: (frame: Uint8Array) => void;
+let receive: (event: { payload: Media }) => void;
+const unlisten = vi.fn();
+const codec = { play: vi.fn(), remove: vi.fn(), close: vi.fn() };
+const frame = Uint8Array.of(5, 9);
+const active: Awaited<ReturnType<typeof openVoiceFanout>>[] = [];
+
+const tick = (ms = 180) => vi.advanceTimersByTimeAsync(ms);
+const calls = (op: string) =>
+  f.invoke.mock.calls
+    .filter(([name]) => name === "group_voice_fanout_" + op)
+    .map(([, args]) => args);
+const tickets = (devices: string[], prefix: string) =>
+  Object.fromEntries(devices.map((id) => [id, prefix + ":" + id]));
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.useFakeTimers({
+    toFake: [
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "performance",
+    ],
+  });
+  hosts = ["office", self];
+  f.audio.mockImplementation(async (_mic, callback) => {
+    capture = callback;
+    return codec;
+  });
+  f.listen.mockImplementation(async (_event, callback) => {
+    receive = callback;
+    return unlisten;
+  });
+  f.createKey.mockResolvedValue({
+    key: { key: "publisher" },
+    secret: "secret",
+    publicKey: "public",
+  });
+  f.importKey.mockResolvedValue("receiver");
+  f.seal.mockResolvedValue(frame);
+  f.open.mockResolvedValue(frame);
+  f.invoke.mockImplementation(async (command, args) => {
+    switch (command) {
+      case "group_voice_fanout_candidates":
+        return [...hosts];
+      case "group_voice_fanout_open":
+        return {
+          publisher: "publisher:" + args.host,
+          subscribers: tickets(args.subscribers, args.host),
+        };
+      case "group_voice_fanout_connect":
+        return "handle:" + args.ticket;
+      default:
+        return undefined;
+    }
+  });
+});
+
+afterEach(() => {
+  for (const call of active.splice(0)) call.close();
+  vi.useRealTimers();
+});
+
+async function room() {
+  const send = vi
+    .fn<(id: string, packet: TrackControl) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  const connected = vi.fn();
+  const call = await openVoiceFanout(
+    scope,
+    self,
+    {} as MediaStream,
+    send,
+    connected,
+  );
+  active.push(call);
+  function packet<Op extends TrackControl["op"]>(id: string, op: Op) {
+    return send.mock.calls
+      .slice()
+      .reverse()
+      .find(([device, m]) => device === id && m.op === op)?.[1] as
+      Message<Op> | undefined;
+  }
+  return { call, send, connected, packet };
+}
+
+function offer(from: string, generation = 1): Message<"receive"> {
+  return {
+    op: "receive",
+    stream: from + ".stream" + generation,
+    generation,
+    ticket: from + ":" + generation,
+    secret: "secret",
+    publicKey: "public",
+  };
+}
+
+function media(
+  m: Message<"receive">,
+  sequence: number,
+  override: Partial<Media> = {},
+) {
+  receive({
+    payload: {
+      ...scope,
+      stream: m.stream,
+      handle: "handle:" + m.ticket,
+      sequence,
+      bytes: [5, 9],
+      ...override,
+    },
+  });
+}
+
+describe("shared group voice publication", () => {
+  it("publishes one sealed frame, reuses tickets and retires keys after membership changes", async () => {
+    const { call, packet } = await room();
+    capture(frame);
+    call.sync([self, "a", "b"]);
+    expect(packet("a", "want")).toEqual({ op: "want", hosts: ["office"] });
+    await call.control("unknown", { op: "want", hosts: [] });
+    await call.control("a", { op: "want", hosts: [] });
+    await call.control("b", { op: "want", hosts: [] });
+    await tick();
+    const first = packet("a", "receive")!;
+    expect(first.generation).toBe(1);
+    expect(calls("open")).toEqual([
+      expect.objectContaining({
+        ...scope,
+        subscribers: ["a", "b"],
+        host: "office",
+      }),
+    ]);
+    capture(frame);
+    await tick(0);
+    expect(calls("send")).toEqual([
+      {
+        ...scope,
+        sequence: 0,
+        handle: "handle:publisher:office",
+        bytes: [5, 9],
+      },
+    ]);
+    await call.control("a", { op: "want", hosts: [] });
+    expect(packet("a", "receive")).toEqual(first);
+    await call.control("a", {
+      op: "want",
+      hosts: [],
+      retry: true,
+      degraded: true,
+    });
+    expect(calls("open")).toHaveLength(1);
+
+    call.sync(["a"]);
+    capture(frame);
+    expect(calls("close")).toContainEqual({ ...scope, stream: first.stream });
+    await tick();
+    expect(packet("a", "receive")!.generation).toBe(2);
+    expect(calls("open").slice(-1)[0].subscribers).toEqual(["a"]);
+    expect(calls("send")).toHaveLength(1);
+    call.close();
+    call.close();
+    expect(codec.close).toHaveBeenCalledTimes(1);
+    expect(unlisten).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates a branch through its delegate and moves a degraded listener to its dormant root ticket", async () => {
+    const { call, packet, send } = await room();
+    send.mockImplementation(async (id, m) => {
+      if (m.op !== "allocate") return;
+      expect(m.upstream).toBe("office:" + id);
+      await call.control(id, {
+        op: "allocated",
+        stream: m.stream,
+        publisher: "branch-publisher",
+        subscribers: tickets(m.devices, m.host),
+      });
+    });
+    call.sync(["a", "b"]);
+    await call.control("a", { op: "want", hosts: ["remote"] });
+    await call.control("b", { op: "want", hosts: ["remote"] });
+    await tick();
+    const branch = packet("b", "receive")!;
+    expect(branch.ticket).toBe("remote:b");
+    expect(calls("connect")).toHaveLength(1);
+    await call.control("b", {
+      op: "want",
+      hosts: ["office", "remote"],
+      retry: true,
+      degraded: true,
+      generation: branch.generation,
+    });
+    const replacement = packet("b", "receive")!;
+    expect(replacement).toMatchObject({
+      stream: branch.stream,
+      ticket: "office:b",
+      generation: branch.generation + 1,
+    });
+    await call.control("b", {
+      op: "want",
+      hosts: ["office"],
+      retry: true,
+      generation: branch.generation,
+    });
+    expect(packet("b", "receive")).toEqual(replacement);
+    call.close();
+    expect(packet("a", "release")).toEqual({
+      op: "release",
+      stream: branch.stream,
+    });
+  });
+
+  it("backs off after a local relay fails and falls back to the listener's consenting relay", async () => {
+    const { call, packet, send } = await room();
+    f.invoke.mockImplementationOnce(async () => {
+      throw Error("offline");
+    });
+    send.mockImplementation(async (id, m) => {
+      if (m.op === "allocate") {
+        await call.control(id, {
+          op: "allocated",
+          stream: m.stream,
+          publisher: "fallback",
+          subscribers: tickets(m.devices, m.host),
+        });
+      }
+    });
+    call.sync(["a"]);
+    await call.control("a", { op: "want", hosts: ["remote"] });
+    await tick();
+    expect(packet("a", "receive")).toBeUndefined();
+    await tick(600);
+    expect(packet("a", "receive")).toMatchObject({ ticket: "remote:a" });
+    expect(calls("connect").slice(-1)[0]).toMatchObject({
+      ticket: "fallback",
+      mode: "publish",
+    });
+  });
+
+  it("keeps root playback when branch allocation is declined and retries after the cooling interval", async () => {
+    const { call, packet, send } = await room();
+    send.mockImplementation(async (id, m) => {
+      if (m.op === "allocate")
+        await call.control(id, { op: "unavailable", stream: m.stream });
+    });
+    call.sync(["a", "b"]);
+    await call.control("a", { op: "want", hosts: ["remote"] });
+    await call.control("b", { op: "want", hosts: ["remote"] });
+    await tick();
+    expect(packet("a", "receive")).toMatchObject({
+      ticket: "office:a",
+      generation: 1,
+    });
+    await tick(12680);
+    expect(packet("a", "receive")).toMatchObject({
+      ticket: "office:a",
+      generation: 2,
+    });
+  });
+
+  it("retires the previous handle after overlap and drops sealed work that finishes after close", async () => {
+    const { call, packet } = await room();
+    call.sync(["a", "b"]);
+    await call.control("a", { op: "want", hosts: [] });
+    await tick();
+    const original = packet("a", "receive")!;
+    await call.control("b", { op: "want", hosts: [] });
+    await tick();
+    expect(packet("a", "receive")!.stream).not.toBe(original.stream);
+    capture(frame);
+    await tick(0);
+    expect(calls("send")).toHaveLength(2);
+    await tick(3000);
+    expect(calls("close")).toContainEqual({
+      ...scope,
+      stream: original.stream,
+    });
+    let finish!: (bytes: Uint8Array) => void;
+    f.seal.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    for (let i = 0; i < 7; i++) capture(frame);
+    expect(f.seal).toHaveBeenCalledTimes(8);
+    call.close();
+    finish(frame);
+    await tick(0);
+    expect(calls("send")).toHaveLength(2);
+  });
+});
+
+describe("shared group voice receive and relay lifecycle", () => {
+  it("allows a replacement only after its first authenticated frame and ignores stale or foreign events", async () => {
+    const { call, connected } = await room();
+    call.sync(["a"]);
+    const old = offer("a");
+    const next = offer("a", 2);
+    await call.control("a", old);
+    media(old, 1, { group: "foreign" });
+    media(old, 1, { handle: "wrong" });
+    media(old, 1);
+    await tick(0);
+    expect(connected).toHaveBeenCalledExactlyOnceWith(true);
+    expect(codec.play).toHaveBeenCalledExactlyOnceWith("a", 1, frame);
+    await call.control("a", next);
+    await call.control("a", old);
+    f.open.mockRejectedValueOnce(Error("bad signature"));
+    media(next, 2);
+    media(old, 3);
+    await tick(0);
+    expect(codec.play).toHaveBeenLastCalledWith("a", 3, frame);
+    expect(calls("disconnect")).toHaveLength(0);
+    media(next, 4);
+    await tick(0);
+    expect(calls("disconnect")).toContainEqual({
+      ...scope,
+      handle: "handle:a:1",
+    });
+    media(old, 5);
+    await tick(0);
+    expect(codec.play).toHaveBeenLastCalledWith("a", 4, frame);
+    call.sync([]);
+    expect(codec.remove).toHaveBeenCalledWith("a");
+    expect(connected).toHaveBeenLastCalledWith(false);
+  });
+
+  it("requests subscriber repair after sustained loss and refreshes stale routes when new candidates appear", async () => {
+    const { call, packet } = await room();
+    call.sync(["a", "b"]);
+    const m = offer("a");
+    await call.control("a", m);
+    media(m, 1);
+    await tick(3200);
+    media(m, 100);
+    await tick(0);
+    expect(packet("a", "want")).toMatchObject({
+      retry: true,
+      generation: 1,
+      degraded: true,
+    });
+    await tick(7500);
+    expect(packet("a", "want")).toMatchObject({ retry: true, generation: 1 });
+    hosts = ["new-office"];
+    await tick(12500);
+    expect(packet("b", "want")).toEqual({ op: "want", hosts: ["new-office"] });
+  });
+
+  it("disconnects late or superseded bindings, and retries after an import failure", async () => {
+    const { call, packet } = await room();
+    call.sync(["a"]);
+    f.importKey.mockRejectedValueOnce(Error("invalid key"));
+    await call.control("a", offer("a"));
+    expect(packet("a", "want")).toMatchObject({ retry: true, generation: 1 });
+    await call.control("a", offer("a", 2));
+    await call.control("a", offer("a", 3));
+    expect(calls("disconnect")).toContainEqual({
+      ...scope,
+      handle: "handle:a:2",
+    });
+    let complete!: (handle: string) => void;
+    f.invoke.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const late = call.control("a", offer("a", 4));
+    await tick(0);
+    call.close();
+    complete("late");
+    await late;
+    expect(calls("disconnect")).toContainEqual({ ...scope, handle: "late" });
+  });
+
+  it("requires consent for a member relay and releases pending grants across withdrawal", async () => {
+    const { call, packet } = await room();
+    call.sync(["a", "b"]);
+    const allocation: Message<"allocate"> = {
+      op: "allocate",
+      stream: "a.first",
+      host: self,
+      devices: ["b"],
+    };
+    await call.control("a", allocation);
+    expect(packet("a", "unavailable")).toEqual({
+      op: "unavailable",
+      stream: allocation.stream,
+    });
+    call.setSharing(true);
+    expect(packet("a", "want")).toEqual({
+      op: "want",
+      hosts: ["office", self],
+    });
+    await call.control("a", { ...allocation, devices: ["outsider"] });
+    expect(calls("open")).toHaveLength(0);
+    await call.control("a", allocation);
+    expect(packet("a", "allocated")).toMatchObject({
+      subscribers: { b: "self:b" },
+    });
+    await call.control("a", allocation);
+    expect(calls("open")).toHaveLength(1);
+    await call.control("a", { op: "release", stream: allocation.stream });
+    expect(calls("close")).toContainEqual({
+      ...scope,
+      stream: allocation.stream,
+    });
+    await call.control("a", { ...allocation, stream: "a.second" });
+    let complete!: (g: object) => void;
+    f.invoke.mockReturnValueOnce(
+      new Promise((resolve) => {
+        complete = resolve;
+      }),
+    );
+    const late = call.control("a", { ...allocation, stream: "a.late" });
+    call.setSharing(false);
+    complete({ publisher: "late", subscribers: {} });
+    await late;
+    expect(calls("close").map((e) => e.stream)).toEqual([
+      "a.first",
+      "a.second",
+      "a.late",
+      "a.late",
+    ]);
+  });
+
+  it("closes the codec when registration fails and tolerates unavailable discovery", async () => {
+    f.listen.mockRejectedValueOnce(Error("listen failed"));
+    await expect(room()).rejects.toThrow("listen failed");
+    expect(codec.close).toHaveBeenCalledTimes(1);
+    f.invoke.mockRejectedValueOnce(Error("discovery failed"));
+    const { call, packet } = await room();
+    call.sync(["a"]);
+    expect(packet("a", "want")).toEqual({ op: "want", hosts: [] });
+    await call.control("a", { op: "want", hosts: [] });
+    await tick();
+    expect(calls("open")).toHaveLength(0);
+  });
+});
+
+it("coalesces roster changes during an in-flight bind and never publishes a removed member's key", async () => {
+  const { call, packet } = await room();
+  let finish!: (handle: string) => void;
+  const bind = new Promise<string>((resolve) => {
+    finish = resolve;
+  });
+  const native = f.invoke.getMockImplementation()!;
+  f.invoke.mockImplementation((cmd, args) =>
+    cmd === "group_voice_fanout_connect" && calls("connect").length === 1
+      ? bind
+      : native(cmd, args),
+  );
+  call.sync(["a", "b"]);
+  await call.control("a", { op: "want", hosts: [] });
+  await tick();
+  expect(calls("connect")).toHaveLength(1);
+  call.sync(["b"]);
+  await call.control("b", { op: "want", hosts: [] });
+  await tick();
+  expect(calls("connect")).toHaveLength(1);
+  finish("obsolete");
+  await tick();
+  expect(calls("disconnect")).toContainEqual({ ...scope, handle: "obsolete" });
+  expect(packet("a", "receive")).toBeUndefined();
+  expect(packet("b", "receive")).toMatchObject({ ticket: "office:b" });
+});
+
+it("retires temporary bindings when a queued frame finishes after its source leaves", async () => {
+  const { call, connected } = await room();
+  call.sync(["a", "b"]);
+  const playing = offer("a");
+  const switching = offer("b");
+  await call.control("a", playing);
+  await tick(250);
+  media(playing, 1);
+  await tick(0);
+  await call.control("b", switching);
+  let finish!: (bytes: Uint8Array) => void;
+  f.open.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  media(switching, 2);
+  call.sync(["a"]);
+  expect(calls("disconnect")).toContainEqual({
+    ...scope,
+    handle: "handle:b:1",
+  });
+  finish(frame);
+  await tick(0);
+  expect(codec.play).toHaveBeenCalledExactlyOnceWith("a", 1, frame);
+  expect(connected).toHaveBeenLastCalledWith(true);
+});
+
+it("answers failed remote grants and releases open streams when the publisher leaves", async () => {
+  const { call, packet } = await room();
+  call.sync(["a", "b"]);
+  call.setSharing(true);
+  call.setSharing(true);
+  const allocation: Message<"allocate"> = {
+    op: "allocate",
+    stream: "a.stream",
+    host: self,
+    devices: ["b"],
+  };
+  await call.control("a", { ...allocation, stream: "b.forbidden" });
+  expect(calls("open")).toHaveLength(0);
+  f.invoke.mockRejectedValueOnce(Error("relay rejected"));
+  await call.control("a", allocation);
+  expect(packet("a", "unavailable")).toEqual({
+    op: "unavailable",
+    stream: allocation.stream,
+  });
+  await call.control("a", allocation);
+  call.sync(["b"]);
+  expect(calls("close")).toEqual(
+    Array(2).fill({ ...scope, stream: allocation.stream }),
+  );
+});
+
+it("uses the ingress delegate once and retires that lease when its provisional stream closes", async () => {
+  hosts = [];
+  const { call, packet, send } = await room();
+  let resolve!: () => void;
+  send.mockImplementation(async (id, m) => {
+    if (m.op === "allocate")
+      resolve = () => {
+        void call.control(id, {
+          op: "allocated",
+          stream: m.stream,
+          publisher: "root",
+          subscribers: tickets(m.devices, m.host),
+        });
+      };
+  });
+  call.sync(["a", "b"]);
+  await call.control("a", { op: "want", hosts: ["remote"] });
+  await call.control("b", { op: "want", hosts: ["remote"] });
+  await tick();
+  expect(
+    send.mock.calls.filter(([, m]) => m.op === "allocate").map(([id]) => id),
+  ).toEqual(["a"]);
+  resolve();
+  await tick(0);
+  expect(packet("b", "receive")).toMatchObject({ ticket: "remote:b" });
+  await call.control("b", {
+    op: "want",
+    hosts: ["remote"],
+    retry: true,
+    generation: 1,
+  });
+  await tick();
+  call.close();
+  expect(packet("a", "release")).toEqual({
+    op: "release",
+    stream: packet("a", "allocate")!.stream,
+  });
+});
+
+it("refreshes an old publication even when no more listeners have joined", async () => {
+  const { call, packet } = await room();
+  call.sync(["a"]);
+  await call.control("a", { op: "want", hosts: [] });
+  await tick();
+  const initial = packet("a", "receive");
+  await tick(20 * 60 * 1000 + 3000);
+  expect(packet("a", "receive")).toMatchObject({ generation: 2 });
+  expect(packet("a", "receive")!.stream).not.toBe(initial!.stream);
+});
+
+it("releases a root allocated after key setup was invalidated by closing", async () => {
+  const { call, packet, send } = await room();
+  hosts = [];
+  let respond!: () => void;
+  send.mockImplementation(async (id, m) => {
+    if (m.op === "allocate")
+      respond = () => {
+        void call.control(id, { op: "unavailable", stream: m.stream });
+      };
+  });
+  // Drop the local candidates before the publisher plans a route.
+  call.sync(["a"]);
+  await tick(22500);
+  await call.control("a", { op: "want", hosts: ["remote"] });
+  await tick();
+  const remote = packet("a", "allocate")!;
+  expect(remote).toMatchObject({ host: "remote" });
+  call.close();
+  respond();
+  await tick(0);
+  expect(packet("a", "release")).toEqual({
+    op: "release",
+    stream: remote.stream,
+  });
+  expect(packet("a", "receive")).toBeUndefined();
+});
+
+it("backs off after a failed remote allocation signal and does not keep a failed route forever", async () => {
+  hosts = [];
+  const { call, packet, send } = await room();
+  send.mockImplementation(async (id, m) => {
+    if (m.op === "allocate") {
+      if (m.host === "first") throw Error("no route to delegate");
+      await call.control(id, {
+        op: "allocated",
+        stream: m.stream,
+        publisher: "backup",
+        subscribers: tickets(m.devices, m.host),
+      });
+    }
+  });
+  call.sync(["a"]);
+  await call.control("a", { op: "want", hosts: ["first", "second"] });
+  await tick(780);
+  expect(packet("a", "receive")).toMatchObject({ ticket: "second:a" });
+  await tick(12000);
+  expect(
+    send.mock.calls.filter(([, m]) => m.op === "allocate" && m.host === "first")
+      .length,
+  ).toBeGreaterThan(1);
+  expect(calls("connect").slice(-1)[0]).toMatchObject({ ticket: "backup" });
+});

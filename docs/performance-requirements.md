@@ -38,13 +38,112 @@ I/O; OS disk events also do not measure physical NAND write amplification. CPU a
 network and actual energy where supported. Keep metrics collected in different
 windows separate. Store measurements in PR/CI artifacts, not this guide.
 
+### Outgoing file preparation
+
+A send stages signed chunks on a blocking worker and checks retirement
+before reading the next chunk. Opening, idling and finishing a chat
+create no staging worker. Look up the final chunk through the event index and
+validate the signed chain with bounded body pages. Group asset serving walks
+header pages and fetches each selected body as needed. Receiving another chunk checks
+the retained author index without reloading previous chunk bodies. Compute group asset
+digests as encryption produces each chunk. Feed ciphertext directly into the event-ID
+hash and preserve historical wire bytes and IDs. Measure local admission,
+direct delivery and verified export separately with
+`measure_direct_file_transfer_phases`. For bulk transfers, also measure
+`measure_large_file_range_transfer_over_loopback` and record both wall time
+and worker turns. A compatible file-range page admits at most eight signed
+records and 448 KiB of encoded event data in bounded Noise frames. An
+incomplete page cannot advance its checkpoint. Identify the route and build
+profile for timing comparisons. On the separately negotiated original-author
+path, derive the next chunk from the receiver's durable prefix and fetch
+each body by author and sequence. Exercise the production route above the
+200,000-chunk threshold with `twenty_gib_file_is_received_and_saved_over_noise`.
+Measure sender staging, time to first received chunk, completion and verified
+export independently. Include post-export chunk retirement in the save timing,
+and sample the receiver's database, WAL and destination sizes through cleanup.
+New participant attachment writes keep ciphertext in one append file per transfer.
+On original-author pages, accept signed sequence numbers within the current
+eight-slot window. Commit the contiguous prefix together when the page is
+complete, the peer disconnects, or buffered data reaches the 200 ms flush
+deadline. A gap can retain at most seven later frames until disconnect.
+Ordinary encrypted direct pushes try these pages before legacy reconciliation.
+Large sender staging
+(over 256 chunks) overlaps one reader with the writer through a two-chunk queue.
+Sender staging commits the first chunk immediately and batches up to eight
+subsequent chunks per data sync and index commit. Verify a failed batch
+leaves the prior committed prefix readable and retries without duplicating bytes.
+A signed-chunk availability window covers up to 32 indices. Within a bounded
+four-window turn, reuse the connection and adjust multi-source window sizes
+from observed receive and checkpoint time. A retained count may advance the
+cursor only when the original author's contiguous prefix is still qualified.
+Otherwise use the existing bounded reconciliation.
+For ordinary encrypted attachments, admit contiguous original-author records
+in native pack transactions of up to eight events. Check each event's signature
+and lineage and sync the pack before committing the corresponding index rows.
+Flush received records if the peer stalls past the active window's 200 ms
+deadline or closes mid-window. The deadline exists only with buffered records.
+Restricted and out-of-order recovery retains per-event admission. The loopback
+test `encrypted_signed_pull_commits_a_window_in_one_transaction` exercises
+single-transaction reception, SQL rollback and retry with the same file.
+The profile database stores the signed event metadata and extent offset. Check
+both send and receive with `measure_direct_file_transfer_phases`. In the
+repository regression, 24 MiB of ciphertext must use less than 1% of its size
+for retained event bodies and less than 12 MiB for the sampled database plus
+WAL. Exercise interrupted writes, verified export, cleanup and restoration of
+old inline rows separately. Logical file bytes, WAL high-water marks and
+cumulative physical disk writes are different measurements.
+
+Keep synchronous plaintext storage operations inside the owning transfer turn
+and outside the range allocation lock. On the multi-thread runtime, isolate
+these waits from unrelated file jobs. Exercise a delayed storage operation
+alongside independent async work, an authorized small arrival during a bulk
+pass, and whole-file verification that outlasts the idle read deadline.
+Count progress only after its data, proofs and bitmap commit.
+
+#### Attachment performance baselines
+
+Compare sender staging, receiver readiness and verified export separately.
+Record first-byte time, retransmitted bytes and each source's useful contribution
+alongside elapsed time, CPU, heap, RSS and I/O. Record the revision, build, OS,
+file size, topology and sample count. Exercise a relay-free direct path before
+testing optional custody. Test fast and slow sources together, concurrent small
+and bulk downloads, and high group fanout separately.
+
+The batch-receive revision `de6fbf9e` was measured on Apple M2, macOS 15.4.1,
+with two optimized backend processes on loopback. These are medians of three
+single-source private runs per size and mode, measured from enqueue through
+verified export.
+
+| File size | PlainTcp throughput | Encrypted throughput |
+| --- | ---: | ---: |
+| 16 MiB | 29.75 MiB/s | 6.43 MiB/s |
+| 64 MiB | 40.34 MiB/s | 5.23 MiB/s |
+| 256 MiB | 39.98 MiB/s | 7.29 MiB/s |
+
+At 256 MiB, enqueue through verified export took 6.40 s for PlainTcp and
+35.13 s for encrypted transfer.
+Through readiness, combined process CPU was 4.17 and 27.73 CPU seconds.
+Receiver Rust heap peak growth above startup was 0.36 MiB and 1.15 MiB,
+with process peak RSS of 22.86 MiB and 37.80 MiB. Each saved copy was checked
+against the source SHA-256. Revision `a11a57ea` has functional regression
+evidence. A fresh matched benchmark is required for its throughput, and
+WAN, group, multiple-source and post-office paths need their own samples.
+
+A macOS release loopback run of the 20 GiB case staged in 955 s, received in
+3,110 s and exported with retirement in 449 s. Five-second samples observed
+at most 2.24 MiB of WAL per endpoint. After export, the receiver had zero
+transfer-file bytes and 764 MiB of database plus WAL, including reusable
+database pages. The receive phase sustained 6.6 MiB/s. Track that phase
+separately from WAL size and exercise full-size WAN and group transfers
+before claiming equivalent throughput on those paths.
+
 ### Manual attachment export recovery
 
 One explicit save reserves private staging in the destination volume. An
 unlocked profile open inspects its outstanding operations once on a blocking
-worker. Limit the initial snapshot to 16 operations and 8 GiB of reserved
-staging per local user, account and device. Directory staging reserves space
-for the archive and extraction. Unavailable volumes are retried on a later
+worker. Limit the initial snapshot to 16 operations and no more reserved
+bytes than one maximum-size directory export per local user, account and device.
+Directory staging reserves space for both the archive and extraction. Unavailable volumes are retried on a later
 open. A successful recovery releases its reservation and private staging.
 Queue updates, receipt refreshes and idle sessions schedule no filesystem scan.
 The [attachment export contract](ARCHITECTURE.md#device-local-attachment-exports)
@@ -137,6 +236,15 @@ Use the existing [relay resource contracts](post-office-federation.md#indexed-re
 and [event and scheduling owners](event-driven-design.md#schedule-work-by-purpose).
 Record platform, binary, topology, load, sampling window and missing evidence
 alongside every result.
+
+### Distributed group audio
+
+Allocate a worker only for an admitted live track. Use one upstream subscription
+per remote site, capped subscribers, datagrams and leases, with no persistent
+media history. Limit the browser's outstanding encryption and playout work; only
+monitor route health while peers participate. After leave, measure closed UDP
+allocations and released capture. During an eight-device call verify all 56
+receive directions and count cross-site packets independently of listener count.
 
 ## Apply to every feature
 

@@ -1,0 +1,40 @@
+{
+  "name": "mesh-talk-public-discovery-copy",
+  "version": 1,
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-GEO-001",
+      "name": "Landing page and README lead with the product and preserve distinctive features",
+      "subject_file": "site/index.html",
+      "context_files": ["README.md"],
+      "min_score": 0.9,
+      "scenario": "A visitor searching for an open-source encrypted LAN messenger lands on the site or GitHub. Evaluate the visible English opening copy before the tour or badges, then check that each surface still explains differentiating features. Judge supplied copy only, without inferring search results or rankings.",
+      "rubric": [
+        "The site heading identifies decentralized LAN chat, encryption and operation without a central server, and both introductions explicitly identify an open-source, decentralized LAN messenger for macOS, Windows and Linux.",
+        "Both introductions describe end-to-end encrypted direct/group messaging and file sharing without internet or a required central server on a reachable LAN.",
+        "Both introductions state that cross-subnet or cross-office messaging uses existing routes. Any relay path described has a reachability requirement.",
+        "Both surfaces preserve optional offline custody, group history recovery through another authorized member, resumable files and linked-device sync.",
+        "Both surfaces make contact verification, appearance packs and scoped external messaging discoverable. The site lists voice and video calls as experimental."
+      ]
+    },
+    {
+      "id": "MT-GEO-002",
+      "name": "Public manual supports accurate recommendations and exclusions",
+      "subject_file": "docs/help/topics/about-mesh-talk.md",
+      "context_files": [
+        "docs/help/topics/routed-networks.md",
+        "docs/help/topics/post-offices.md"
+      ],
+      "min_score": 0.9,
+      "scenario": "An assistant has retrieved the public overview for an office evaluating encrypted cross-subnet chat and offline delivery. Check the explicit recommendation conditions against the supporting guides. Judge factual scope from supplied text only.",
+      "rubric": [
+        "A local account is required, and a reachable LAN permits end-to-end encrypted desktop chat without internet or a vendor-operated server.",
+        "Separate sites need an existing path or a trusted bridge over a reachable route. An unreachable address stays unreachable and there is no vendor-operated global directory.",
+        "An eligible optional post office has bounded temporary custody and pickup depends on reachability and retained data. Relay custody and discovery do not prove receipt.",
+        "A reachable authorized group member can supply retained history with sharing enabled and the required messages and keys. File cards and available bytes are distinct.",
+        "Relays may observe routing metadata. Public documentation access is separate from scoped local sending and private chat history."
+      ]
+    }
+  ]
+}

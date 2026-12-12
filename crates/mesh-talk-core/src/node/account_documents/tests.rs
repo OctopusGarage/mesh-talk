@@ -72,6 +72,63 @@ fn signed_documents_survive_restart_and_enforce_cas_tombstones_and_account_scope
             .is_none()
     );
 }
+#[test]
+fn call_history_checkpoint_reopens_and_completion_replaces_one_peer_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let writer = DeviceIdentity::generate().public().user_id();
+    let open =
+        || AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub).unwrap();
+    let peer = "a".repeat(32);
+    let key = AccountDocumentKey::CallHistory {
+        floor: None,
+        peer_account: peer.clone(),
+        started_ms: 42,
+        call_id: "call-1".into(),
+    };
+    let mut store = open();
+    let provisional = br#"{"outgoing":true,"video":false,"outcome":"interrupted","seconds":null}"#;
+    let completed = br#"{"outgoing":true,"video":false,"outcome":"completed","seconds":8}"#;
+    let checkpoint = store
+        .put(
+            &account,
+            writer.clone(),
+            key.clone(),
+            provisional,
+            None,
+            false,
+        )
+        .unwrap();
+    drop(store);
+    let mut store = open();
+    assert_eq!(
+        store.recent_calls(&peer, 1, 0).unwrap()[0].payload(),
+        provisional
+    );
+    store
+        .put(
+            &account,
+            writer,
+            key,
+            completed,
+            Some(&checkpoint.version()),
+            false,
+        )
+        .unwrap();
+    drop(store);
+    let store = open();
+    let rows = store.recent_calls(&peer, 10, 0).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].payload(), completed);
+    assert!(store.recent_calls(&peer, 10, 43).unwrap().is_empty());
+    assert!(
+        store
+            .recent_calls(&"b".repeat(32), 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
 pub(super) fn node(path: &std::path::Path, account: &Account) -> std::sync::Arc<Node> {
     node_with_identity(path, account, DeviceIdentity::generate())
 }
@@ -3708,6 +3765,7 @@ async fn policy_off_on_while_payload_is_inflight_denies_document_commit() {
             },
             AccountHistoryFrame::DocumentsComplete {
                 body: serde_json::to_vec(&wire::DocumentComplete {
+                    call_history: true,
                     enabled: true,
                     domain: AccountDocumentDomain::Draft,
                     next: None,
@@ -3779,9 +3837,7 @@ fn equal_revision_and_writer_use_content_hash_as_the_only_value_tie_break() {
 
 #[tokio::test]
 async fn private_dm_reaction_catches_up_through_a_third_certified_device() {
-    use crate::{discovery::roster::PeerRecord, node::account_devices::AccountDevice};
-    use std::{sync::Arc, time::Instant};
-    use tokio::net::TcpListener;
+    use crate::node::account_devices::AccountDevice;
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
     let source = node(&dir.path().join("reaction-source"), &account);
@@ -3808,27 +3864,7 @@ async fn private_dm_reaction_catches_up_through_a_third_certified_device() {
     let expected = source.account_reactions(&peer_account).unwrap();
     assert_eq!(expected.len(), 1);
     for (from, to) in [(&source, &relay), (&relay, &fresh)] {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let serving = Arc::clone(from);
-        let task = tokio::spawn(async move { Box::pin(serving.run_accept_loop(listener)).await });
-        let peer = PeerRecord {
-            public: from.identity.public(),
-            addr: address,
-            name: "source".into(),
-            account_id: Some(account.account_id()),
-            last_seen: Instant::now(),
-            post_office: false,
-            routes: Vec::new(),
-        };
-        let mut cursor = sync::DocumentSyncCursor::default();
-        for _ in 0..8 {
-            to.pull_account_documents_page(&peer, &mut cursor)
-                .await
-                .unwrap();
-        }
-        task.abort();
-        let _ = task.await;
+        pull_document_cycle(from, to, &account).await;
     }
     assert_eq!(
         fresh.account_reactions(&peer_account).unwrap(),
@@ -3840,7 +3876,7 @@ async fn private_dm_reaction_catches_up_through_a_third_certified_device() {
         "a committed remote control must invalidate already-open history and reaction views"
     );
     let revision = fresh.account_history_revision();
-    pull_control_documents(&source, &fresh, &account).await;
+    pull_document_cycle(&source, &fresh, &account).await;
     assert_eq!(
         fresh.account_history_revision(),
         revision,
@@ -3848,7 +3884,7 @@ async fn private_dm_reaction_catches_up_through_a_third_certified_device() {
     );
 }
 
-async fn pull_control_documents(
+async fn pull_document_cycle(
     from: &std::sync::Arc<Node>,
     to: &std::sync::Arc<Node>,
     account: &Account,
@@ -3880,13 +3916,50 @@ async fn pull_control_documents(
         routes: Vec::new(),
     };
     let mut cursor = sync::DocumentSyncCursor::default();
-    for _ in 0..8 {
+    for _ in 0..super::DOMAIN_COUNT * 4 {
         to.pull_account_documents_page(&peer, &mut cursor)
             .await
             .unwrap();
+        if !cursor.pending {
+            break;
+        }
     }
+    assert!(
+        !cursor.pending,
+        "document sync did not finish its first cycle"
+    );
     task.abort();
     let _ = task.await;
+}
+
+#[tokio::test]
+async fn call_history_sync_uses_certified_sibling_history_exchange() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let source = node(&dir.path().join("source"), &account);
+    let sibling = node(&dir.path().join("sibling"), &account);
+    let peer = Account::generate().account_id();
+    let key = AccountDocumentKey::CallHistory {
+        floor: None,
+        peer_account: peer.clone(),
+        started_ms: 42,
+        call_id: "call-1".into(),
+    };
+    let payload = br#"{"outgoing":true,"video":true,"outcome":"completed","seconds":8}"#;
+    source
+        .put_account_document_if(key, payload.to_vec(), None, |commit| commit())
+        .unwrap();
+    pull_document_cycle(&source, &sibling, &account).await;
+    assert!(
+        sibling
+            .contact_history_account_ids(&[])
+            .unwrap()
+            .contains(&peer)
+    );
+    assert_eq!(
+        sibling.recent_call_documents(&peer, 1, 0).unwrap()[0].payload(),
+        payload
+    );
 }
 
 #[tokio::test]
@@ -3920,7 +3993,7 @@ async fn private_dm_recall_catches_up_before_a_late_original_message() {
         .recall_account(&peer, crate::eventlog::EventId::new(target))
         .await
         .unwrap();
-    pull_control_documents(&source, &fresh, &account).await;
+    pull_document_cycle(&source, &fresh, &account).await;
     fresh
         .import_account_backfill(&[BackfillRecord {
             conv: *conv.as_bytes(),
@@ -4006,7 +4079,7 @@ async fn private_peer_reaction_witness_reaches_an_offline_linked_device() {
         .unwrap()
         .fail_index_for_test(false);
     observer.emit_new_messages(conv);
-    pull_control_documents(&observer, &fresh, &account).await;
+    pull_document_cycle(&observer, &fresh, &account).await;
     let got = fresh
         .account_reactions(&actor_account.account_id())
         .unwrap();
@@ -4156,12 +4229,12 @@ async fn private_controls_obey_history_policy_survive_restart_and_reject_another
     source
         .set_device_sync_category(SyncCategory::History, false)
         .unwrap();
-    pull_control_documents(&source, &fresh, &account).await;
+    pull_document_cycle(&source, &fresh, &account).await;
     assert!(fresh.account_reactions(&peer).unwrap().is_empty());
     source
         .set_device_sync_category(SyncCategory::History, true)
         .unwrap();
-    pull_control_documents(&source, &fresh, &account).await;
+    pull_document_cycle(&source, &fresh, &account).await;
     let expected = source.account_reactions(&peer).unwrap();
     assert_eq!(fresh.account_reactions(&peer).unwrap(), expected);
     let key = AccountDocumentKey::DmReaction {
@@ -4192,7 +4265,7 @@ async fn private_controls_obey_history_policy_survive_restart_and_reject_another
         .react_to_account(&peer, target, "👍", true)
         .await
         .unwrap();
-    pull_control_documents(&source, &reopened, &account).await;
+    pull_document_cycle(&source, &reopened, &account).await;
     assert!(reopened.account_reactions(&peer).unwrap().is_empty());
     assert!(
         !reopened

@@ -1,5 +1,6 @@
 //! Bounded mailbox replication. Cursors record transport progress, never delivery.
 use super::*;
+use crate::eventlog::Author;
 use crate::node::work_observation::reason;
 
 mod checkpoints;
@@ -22,9 +23,158 @@ pub(in crate::node) const HISTORY_PUBLICATION_KEY_SUFFIX: &[u8] = b"\0history-pu
 /// A single transport owner fetches a federated wrapper at a time, even when
 /// multiple relays advertise it. A cancelled owner releases the claim.
 #[derive(Default)]
-pub(in crate::node) struct BodyRequests(
-    std::sync::Mutex<std::collections::HashSet<(ConversationId, EventId)>>,
-);
+pub(in crate::node) struct BodyRequests {
+    active: Mutex<HashSet<(ConversationId, EventId)>>,
+    direct: Mutex<DirectAttachmentHints>,
+}
+
+// Both windows are participant-local hints. A mailbox ID is derived from the
+// exact peer and relay keys; no attachment identity is sent to a post office.
+const DIRECT_ATTACHMENT_IDS: usize = crate::eventlog::repository::STAGING_BATCH;
+const DIRECT_ATTACHMENT_MAILBOXES: usize = 8;
+
+#[derive(Default)]
+struct DirectAttachmentHints {
+    recent: VecDeque<(Author, EventId)>,
+    generation: u64,
+    projections: VecDeque<DirectAttachmentProjection>,
+    projecting: HashSet<ConversationId>,
+}
+
+struct DirectAttachmentProjection {
+    mailbox: ConversationId,
+    generation: u64,
+    // IDs only, including unavailable bodies so a failed optional projection
+    // falls back to normal GET without repeating storage and crypto work.
+    wrappers: HashMap<EventId, Option<EventId>>,
+}
+
+impl DirectAttachmentHints {
+    fn remember(&mut self, chunks: impl IntoIterator<Item = (Author, EventId)>) {
+        for chunk in chunks {
+            if self.recent.contains(&chunk) {
+                continue;
+            }
+            if self.recent.len() == DIRECT_ATTACHMENT_IDS {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(chunk);
+            self.generation = self.generation.saturating_add(1);
+        }
+    }
+
+    fn projection_update(
+        &self,
+        mailbox: ConversationId,
+        author: Author,
+    ) -> Option<(DirectAttachmentProjection, Vec<EventId>)> {
+        let known = self
+            .projections
+            .iter()
+            .find(|entry| entry.mailbox == mailbox);
+        if known.is_some_and(|entry| entry.generation == self.generation) {
+            return None;
+        }
+        let mut ids: Vec<_> = self
+            .recent
+            .iter()
+            .filter_map(|(source, id)| (*source == author).then_some(*id))
+            .collect();
+        if ids.is_empty() {
+            return None;
+        }
+        let mut projection = DirectAttachmentProjection {
+            mailbox,
+            generation: self.generation,
+            wrappers: known.map_or_else(HashMap::new, |entry| entry.wrappers.clone()),
+        };
+        projection.wrappers.retain(|id, _| ids.contains(id));
+        ids.retain(|id| !projection.wrappers.contains_key(id));
+        Some((projection, ids))
+    }
+
+    fn install_projection(&mut self, projection: DirectAttachmentProjection) {
+        if let Some(index) = self
+            .projections
+            .iter()
+            .position(|entry| entry.mailbox == projection.mailbox)
+        {
+            if self.projections[index].generation > projection.generation {
+                return;
+            }
+            self.projections.remove(index);
+        } else if self.projections.len() == DIRECT_ATTACHMENT_MAILBOXES {
+            self.projections.pop_front();
+        }
+        self.projections.push_back(projection);
+    }
+
+    fn matching_inner(&self, mailbox: ConversationId, outer: EventId) -> Option<EventId> {
+        self.projections
+            .iter()
+            .find(|entry| entry.mailbox == mailbox)?
+            .wrappers
+            .iter()
+            .find_map(|(&inner, &wrapped)| (wrapped == Some(outer)).then_some(inner))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn direct_attachment_projection_is_mailbox_scoped_and_reuses_unchanged_work() {
+    let mut hints = DirectAttachmentHints::default();
+    let mailbox = ConversationId::new([1; 32]);
+    let other_mailbox = ConversationId::new([2; 32]);
+    let author = Author::from_ed25519([3; 32]);
+    let other_author = Author::from_ed25519([4; 32]);
+    let inner = EventId::new([5; 32]);
+    let next = EventId::new([6; 32]);
+    let outer = EventId::new([7; 32]);
+    hints.remember([(author, inner)]);
+    assert!(
+        hints
+            .projection_update(other_mailbox, other_author)
+            .is_none()
+    );
+    let (mut projection, work) = hints.projection_update(mailbox, author).unwrap();
+    assert_eq!(work, vec![inner]);
+    projection.wrappers.insert(inner, Some(outer));
+    hints.install_projection(projection);
+    hints.remember([(author, inner)]);
+    assert!(hints.projection_update(mailbox, author).is_none());
+    assert_eq!(hints.matching_inner(mailbox, outer), Some(inner));
+    assert_eq!(hints.matching_inner(other_mailbox, outer), None);
+    hints.remember([(author, next)]);
+    let (_, work) = hints.projection_update(mailbox, author).unwrap();
+    assert_eq!(work, vec![next]);
+    for value in 10..=35 {
+        let mailbox = ConversationId::new([value; 32]);
+        let (projection, _) = hints.projection_update(mailbox, author).unwrap();
+        hints.install_projection(projection);
+    }
+    assert_eq!(hints.projections.len(), DIRECT_ATTACHMENT_MAILBOXES);
+    for value in 10..=35 {
+        hints.remember([(author, EventId::new([value; 32]))]);
+    }
+    assert_eq!(hints.recent.len(), DIRECT_ATTACHMENT_IDS);
+    let (projection, _) = hints.projection_update(mailbox, author).unwrap();
+    assert!(!projection.wrappers.contains_key(&inner));
+}
+
+struct DirectProjectionClaim<'a> {
+    owner: &'a Mutex<DirectAttachmentHints>,
+    mailbox: ConversationId,
+}
+
+impl Drop for DirectProjectionClaim<'_> {
+    fn drop(&mut self) {
+        self.owner
+            .lock()
+            .expect("direct attachment hints")
+            .projecting
+            .remove(&self.mailbox);
+    }
+}
 
 struct BodyRequest<'a> {
     owner: &'a BodyRequests,
@@ -32,8 +182,33 @@ struct BodyRequest<'a> {
 }
 
 impl BodyRequests {
+    fn claim_projection(
+        &self,
+        mailbox: ConversationId,
+        author: Author,
+    ) -> Option<(
+        DirectProjectionClaim<'_>,
+        DirectAttachmentProjection,
+        Vec<EventId>,
+    )> {
+        let mut hints = self.direct.lock().expect("direct attachment hints");
+        if hints.projecting.contains(&mailbox) {
+            return None;
+        }
+        let (projection, ids) = hints.projection_update(mailbox, author)?;
+        hints.projecting.insert(mailbox);
+        Some((
+            DirectProjectionClaim {
+                owner: &self.direct,
+                mailbox,
+            },
+            projection,
+            ids,
+        ))
+    }
+
     fn try_claim(&self, key: (ConversationId, EventId)) -> Option<BodyRequest<'_>> {
-        let mut active = self.0.lock().expect("mailbox body requests");
+        let mut active = self.active.lock().expect("mailbox body requests");
         if active.len() >= MAX_PENDING || !active.insert(key) {
             return None;
         }
@@ -44,7 +219,7 @@ impl BodyRequests {
 impl Drop for BodyRequest<'_> {
     fn drop(&mut self) {
         self.owner
-            .0
+            .active
             .lock()
             .expect("mailbox body requests")
             .remove(&self.key);
@@ -71,6 +246,23 @@ fn federated_body_claims_are_exact_and_released_on_cancellation() {
     );
     drop(claim);
     assert!(requests.try_claim((mailbox, id)).is_some());
+}
+
+#[cfg(test)]
+#[test]
+fn cancelled_direct_projection_releases_exact_mailbox_without_publishing() {
+    let requests = BodyRequests::default();
+    let mailbox = ConversationId::new([1; 32]);
+    let other = ConversationId::new([2; 32]);
+    let author = Author::from_ed25519([3; 32]);
+    let inner = EventId::new([4; 32]);
+    requests.direct.lock().unwrap().remember([(author, inner)]);
+    let (claim, _, ids) = requests.claim_projection(mailbox, author).unwrap();
+    assert_eq!(ids, vec![inner]);
+    assert!(requests.claim_projection(mailbox, author).is_none());
+    assert!(requests.claim_projection(other, author).is_some());
+    drop(claim);
+    assert!(requests.claim_projection(mailbox, author).is_some());
 }
 
 pub(in crate::node) const WRAPPER_PAGE_IDS: usize = 16;
@@ -529,6 +721,12 @@ pub(super) enum Mode {
     Legacy,
     Active(Box<State>),
 }
+impl OpaqueMailboxProgress {
+    pub(in crate::node) fn acknowledged_new_upload(&self) -> bool {
+        matches!(&self.incremental, Mode::Active(state) if state.wrote)
+    }
+}
+
 pub(super) struct QuietControlProof(controls::ControlScope);
 pub(super) struct State {
     key: Vec<u8>,
@@ -1030,6 +1228,77 @@ impl Node {
                 std::time::Instant::now(),
             ))
     }
+    /// Direct signed attachment readers report only authenticated retained chunks.
+    pub(in crate::node) fn remember_direct_attachment_chunks(
+        &self,
+        chunks: impl IntoIterator<Item = (Author, EventId)>,
+    ) {
+        self.opaque_body_requests
+            .direct
+            .lock()
+            .expect("direct attachment hints")
+            .remember(chunks);
+    }
+
+    async fn retained_direct_attachment(&self, p: &OpaqueMailboxProgress, outer: EventId) -> bool {
+        let mailbox = p.mailbox.id();
+        let author = Author::from_ed25519(p.recipient.ed25519_pub);
+        if let Some((_claim, mut projection, ids)) =
+            self.opaque_body_requests.claim_projection(mailbox, author)
+        {
+            for id in ids {
+                if !self.incremental_receive_allowed(p) {
+                    return false;
+                }
+                // Read at most one ordinary chunk at a time and release storage
+                // before sealing. Legacy segmented records use the normal GET.
+                let event = self
+                    .log
+                    .lock()
+                    .expect("log lock")
+                    .repository()
+                    .and_then(|repo| {
+                        repo.get_bounded(&id, 3 * MAX_INNER_BYTES + std::mem::size_of::<Event>())
+                    })
+                    .ok()
+                    .flatten();
+                let wrapper = event
+                    .filter(|event| event.author == author && event.kind == EventKind::Message)
+                    .and_then(|event| p.mailbox.wrap(&event).ok())
+                    .map(|wrapper| wrapper.id);
+                projection.wrappers.insert(id, wrapper);
+                tokio::task::yield_now().await;
+            }
+            self.opaque_body_requests
+                .direct
+                .lock()
+                .expect("direct attachment hints")
+                .install_projection(projection);
+        }
+        let id = self
+            .opaque_body_requests
+            .direct
+            .lock()
+            .expect("direct attachment hints")
+            .matching_inner(mailbox, outer);
+        if let Some(inner) = id {
+            let retained = self
+                .log
+                .lock()
+                .expect("log lock")
+                .has(&inner)
+                .unwrap_or(false);
+            if retained && self.incremental_receive_allowed(p) {
+                self.opaque_receive_cache
+                    .lock()
+                    .expect("opaque cache")
+                    .remember(mailbox, &[(outer, inner)]);
+                return true;
+            }
+        }
+        false
+    }
+
     fn advance_retained_mailbox_prefix(
         &self,
         p: &mut OpaqueMailboxProgress,
@@ -1173,6 +1442,8 @@ impl Node {
                 .unwrap_or_default()
                 .contains(&id)
         };
+        let retained = retained
+            || (p.required_parent.is_none() && self.retained_direct_attachment(p, id).await);
         if retained {
             self.observe_mailbox_work(reason::RETAINED_HIT, None);
         }

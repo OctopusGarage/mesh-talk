@@ -1,3 +1,4 @@
+import { useMarketplaceBrowser } from "./usePackMarketplaces";
 import { useEffect, useRef, useState } from "react";
 import { Download, FolderOpen, Trash2 } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
@@ -8,16 +9,16 @@ import { useTheme } from "@/lib/theme";
 import { MAX_PACK_ZIP_BYTES } from "@/lib/pack";
 import {
   MARKET_BASE,
-  MAX_CUSTOM_MARKETS,
   digest,
   downloadMarketplacePack,
-  fetchMarketplace,
-  marketplaceUrl,
   officialMarketplace,
   type CatalogEntry,
   type MarketplaceSource,
 } from "@/lib/marketplace";
-import { usePackMarketplaces } from "./usePackMarketplaces";
+import {
+  MarketplaceSourceControls,
+  MarketplaceSourceStatus,
+} from "./MarketplaceSourceControls";
 import { captureRuntimeOwner } from "@/store/ownership";
 
 export function PackManager({
@@ -37,22 +38,8 @@ export function PackManager({
   const install = usePacks((s) => s.install);
   const remove = usePacks((s) => s.remove);
   const installedOrigin = usePacks((s) => s.marketplaceOrigin);
-  const scope = usePacks((s) => s.scope);
-  const { registry, refresh, refreshing, catalog } = usePackMarketplaces(
-    scope?.owner,
-    scope?.account,
-    scope?.session,
-  );
-  const [manage, setManage] = useState(false);
-  const [filter, setFilter] = useState("");
-  const [link, setLink] = useState("");
-  const [editing, setEditing] = useState<MarketplaceSource>();
-  const [preview, setPreview] = useState<{
-    source: MarketplaceSource;
-    entries: CatalogEntry[];
-    current: () => boolean;
-    replacing?: MarketplaceSource;
-  }>();
+  const browser = useMarketplaceBrowser();
+  const { registry, refreshing, catalog, scope } = browser;
   const [replacement, setReplacement] = useState<{
     key: string;
     expected: string;
@@ -71,35 +58,6 @@ export function PackManager({
       : cause instanceof Error
         ? cause.message
         : String(cause);
-
-  const previewMarketplace = async () => {
-    const { current } = captureRuntimeOwner();
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy("preview");
-    setPreview(undefined);
-    setError("");
-    try {
-      if (!scope) return;
-      const url = marketplaceUrl(link);
-      const existing = registry.find(url);
-      if (existing) {
-        setFilter(existing.id);
-        setLink("");
-        setError(t("packs.marketAlreadyAdded"));
-        return;
-      }
-      const source = { id: editing?.id ?? crypto.randomUUID(), url };
-      const entries = await fetchMarketplace(source, controller.signal);
-      if (current() && !controller.signal.aborted)
-        setPreview({ source, entries, current, replacing: editing });
-    } catch (cause) {
-      if (current() && !controller.signal.aborted)
-        setError(errorMessage(cause));
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const installBytes = async (
     bytes: Uint8Array,
@@ -159,7 +117,7 @@ export function PackManager({
       runtime.current() &&
       !controller.signal.aborted &&
       registry.current(source);
-    const key = `${source.id}/${item.file}`;
+    const key = `${source.url}/${item.file}`;
     // Load durable metadata before authorizing replacement, including a pack
     // installed while this manager was closed.
     const store = usePacks.getState();
@@ -227,22 +185,15 @@ export function PackManager({
     }
   };
 
-  const available = registry.sources
-    .filter(
-      (source) =>
-        !filter ||
-        !registry.sources.some(({ id }) => id === filter) ||
-        source.id === filter,
-    )
-    .flatMap((source) =>
-      catalog(source)
-        .entries.filter(
-          (item) =>
-            item.kind === kind &&
-            (kind !== "avatar" || item.category === category),
-        )
-        .map((item) => ({ item, source })),
-    );
+  const available = browser.visible.flatMap((source) =>
+    catalog(source)
+      .entries.filter(
+        (item) =>
+          item.kind === kind &&
+          (kind !== "avatar" || item.category === category),
+      )
+      .map((item) => ({ item, source })),
+  );
   const sourceName = (source: MarketplaceSource) =>
     source.id === officialMarketplace.id
       ? t("packs.marketOfficial")
@@ -297,171 +248,7 @@ export function PackManager({
           ))}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        <label>
-          {t("packs.marketSource")}{" "}
-          <select
-            value={
-              registry.sources.some(({ id }) => id === filter) ? filter : ""
-            }
-            onChange={(event) => setFilter(event.target.value)}
-            className="rounded border border-border bg-background px-2 py-1"
-          >
-            <option value="">{t("packs.marketAllSources")}</option>
-            {registry.sources.map((source) => (
-              <option key={source.id} value={source.id}>
-                {source.id === officialMarketplace.id
-                  ? sourceName(source)
-                  : source.url}
-              </option>
-            ))}
-          </select>
-        </label>
-        {scope && (
-          <button
-            type="button"
-            className="text-primary underline"
-            aria-expanded={manage}
-            onClick={() => setManage(!manage)}
-          >
-            {t("packs.marketManage")}
-          </button>
-        )}
-      </div>
-      {manage && scope && (
-        <div className="space-y-2 rounded-md border border-border p-2 text-xs">
-          <ul className="space-y-1">
-            {registry.sources.map((source) => (
-              <li key={source.id} className="flex flex-wrap items-center gap-2">
-                <span className="min-w-0 break-all">
-                  {source.id === officialMarketplace.id
-                    ? sourceName(source)
-                    : source.url}
-                </span>
-                <button
-                  type="button"
-                  className="text-primary underline"
-                  disabled={refreshing}
-                  onClick={() => refresh(source)}
-                >
-                  {t("packs.marketRefresh")}
-                </button>
-                {source.id !== officialMarketplace.id && (
-                  <button
-                    type="button"
-                    disabled={busy !== null}
-                    className="text-primary underline"
-                    onClick={() => {
-                      setEditing(source);
-                      setLink(source.url);
-                      setPreview(undefined);
-                    }}
-                  >
-                    {t("packs.marketChangeLink")}
-                  </button>
-                )}
-                {source.id !== officialMarketplace.id && (
-                  <button
-                    type="button"
-                    className="text-destructive underline"
-                    onClick={async () => {
-                      try {
-                        await registry.remove(source);
-                        setReplacement(undefined);
-                      } catch (cause) {
-                        setError(errorMessage(cause));
-                      }
-                    }}
-                  >
-                    {t("packs.marketRemoveSource")}
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          {(editing || registry.sources.length <= MAX_CUSTOM_MARKETS) && (
-            <form
-              className="flex flex-wrap gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void previewMarketplace();
-              }}
-            >
-              <input
-                aria-label={t("packs.marketUrl")}
-                type="url"
-                required
-                maxLength={2048}
-                placeholder="https://example.com/catalog.json"
-                value={link}
-                onChange={(event) => {
-                  setLink(event.target.value);
-                  setPreview(undefined);
-                }}
-                disabled={busy !== null}
-                className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1"
-              />
-              {editing && (
-                <button
-                  type="button"
-                  disabled={busy !== null}
-                  onClick={() => {
-                    setEditing(undefined);
-                    setLink("");
-                    setPreview(undefined);
-                  }}
-                >
-                  {t("packs.marketCancel")}
-                </button>
-              )}
-              <button type="submit" disabled={busy !== null}>
-                {t("packs.marketPreview")}
-              </button>
-            </form>
-          )}
-          {preview && preview.current() && (
-            <div className="space-y-1">
-              {preview.replacing && (
-                <p className="break-all">
-                  {t("packs.marketPreviousLink", {
-                    url: preview.replacing.url,
-                  })}
-                </p>
-              )}
-              <p className="break-all">{preview.source.url}</p>
-              <p>
-                {t("packs.marketPreviewCount", {
-                  count: preview.entries.length,
-                })}
-              </p>
-              <button
-                type="button"
-                className="text-primary underline"
-                onClick={async () => {
-                  try {
-                    if (!preview.current()) return;
-                    await registry.save(preview.source, preview.replacing);
-                    if (!preview.current()) return;
-                    registry.cache(preview.source, preview.entries);
-                    setFilter(preview.source.id);
-                    setPreview(undefined);
-                    setLink("");
-                    setEditing(undefined);
-                  } catch (cause) {
-                    setError(errorMessage(cause));
-                  }
-                }}
-              >
-                {t(
-                  preview.replacing
-                    ? "packs.marketSaveLink"
-                    : "packs.marketAdd",
-                )}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      <MarketplaceSourceControls browser={browser} disabled={busy !== null} />
       {available.length > 0 && (
         <div
           className="space-y-1"
@@ -472,7 +259,7 @@ export function PackManager({
             {t("packs.marketplace")}
           </p>
           {available.map(({ item, source }) => {
-            const key = `${source.id}/${item.file}`;
+            const key = `${source.url}/${item.file}`;
             const confirming = replacement?.key === key;
             const installed = packs.find((pack) => pack.id === item.id);
             const changesSource =
@@ -546,37 +333,10 @@ export function PackManager({
           })}
         </div>
       )}
-      {registry.sources
-        .filter((source) => catalog(source).failed)
-        .map((source) => (
-          <div
-            key={source.id}
-            className="flex items-center gap-2 text-xs text-muted-foreground"
-            role="status"
-          >
-            <span>
-              {sourceName(source)} · {t("packs.marketUnavailable")}
-              {catalog(source).checkedAt && (
-                <span className="block">
-                  {t("packs.marketLastChecked", {
-                    time: new Date(catalog(source).checkedAt!).toLocaleString(),
-                  })}
-                </span>
-              )}
-            </span>
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => refresh(source)}
-              className="shrink-0 text-primary underline"
-            >
-              {t("packs.retry")}
-            </button>
-          </div>
-        ))}
-      {(error || registry.error) && (
+      <MarketplaceSourceStatus browser={browser} />
+      {error && (
         <p role="alert" className="text-xs text-destructive">
-          {error || registry.error}
+          {error}
         </p>
       )}
       <a

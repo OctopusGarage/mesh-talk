@@ -45,6 +45,11 @@ counters make cache admission O(1), without scanning the cached tree each turn.
 Failed builds reuse their namespace after bounded retirement. Navigation and
 blocked frontiers stop at 4,096 entries rather than growing without bound.
 
+An exact body request names content IDs in range order. On receipt, the node
+orders the validated page by its included parent edges before submitting each
+record to the existing admission gate. A parent outside the page still requires
+retained ancestry or repair. This work is local to the received body budget.
+
 Negotiated v2 ordered repair seeks ascending source-rank windows near at most
 32 missing-parent anchors, preserving strict admission and ordinary turn limits.
 An exhausted repair page resets Merkle verification; it cannot directly claim

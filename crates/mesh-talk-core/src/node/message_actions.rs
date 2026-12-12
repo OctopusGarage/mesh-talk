@@ -53,7 +53,8 @@ impl MessageActionInput {
 pub(in crate::node) struct MessageActionTarget {
     pub original: Event,
     pub expires_at_ms: Option<u64>,
-    pub protected_file: bool,
+    #[serde(rename = "protected_file")] // Preserve persisted action witnesses.
+    pub validated_file: bool,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MessageActionWitness {
@@ -78,7 +79,7 @@ fn validate_recall_target(
     group: ConversationId,
     author: Author,
     target: &Event,
-    protected_file: bool,
+    validated_file: bool,
     expires_at_ms: Option<u64>,
     admitted_at_ms: u64,
 ) -> Result<(), &'static str> {
@@ -89,7 +90,7 @@ fn validate_recall_target(
         return Err("can only recall your own message");
     }
     if target.kind != EventKind::Message
-        && !(target.kind == EventKind::FileManifest && protected_file)
+        && !(target.kind == EventKind::FileManifest && validated_file)
     {
         return Err("not a message");
     }
@@ -148,7 +149,7 @@ pub(in crate::node) fn expected_payload(
                 group,
                 Author::from_ed25519(witness.own.ed25519_pub),
                 &source.original,
-                source.protected_file,
+                source.validated_file,
                 source.expires_at_ms,
                 witness.admitted_at_ms,
             )
@@ -468,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn recall_requires_validated_protection_for_file_manifests() {
+    fn recall_requires_validation_for_file_manifests() {
         let identity = DeviceIdentity::generate();
         let group = ConversationId::new([1; 32]);
         let event = target(&identity, group, EventKind::FileManifest);

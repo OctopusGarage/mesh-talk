@@ -285,6 +285,22 @@ export async function resolveScope({
           };
       }
     }
+    const [only] = records;
+    if (
+      sameRepository &&
+      pr.base.ref === "main" &&
+      records.length === 1 &&
+      only.path === ".gitleaks.toml" &&
+      only.status === "M" &&
+      only.oldMode === "100644" &&
+      only.newMode === "100644" &&
+      !plan.blockers.length
+    ) {
+      decision.full = false;
+      decision.profile = "gitleaks";
+      decision.reason =
+        "only the scanner configuration changed; require scanner acceptance";
+    }
     if (!sameRepository)
       decision.reason = "fork PR requires full protected provider verification";
   }
@@ -325,7 +341,7 @@ async function main() {
       decision.full
         ? "CI scope: full verification required.\n"
         : decision.profile !== "docs"
-          ? `CI scope: ${decision.profile} dependency acceptance. Full product/native matrices not executed; selected checks remain required.\n`
+          ? `CI scope: ${decision.profile} scoped acceptance. Full product/native matrices not executed; selected checks remain required.\n`
           : "CI scope: documentation only. N/A: product tests not executed. Structural policy checks remain required.\n",
     );
   if (process.env.GITHUB_OUTPUT)

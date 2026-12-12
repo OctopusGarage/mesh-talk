@@ -341,6 +341,7 @@ test("a replacement theme uses its declared base for omitted colors", async ({
     "aria-pressed",
     "true",
   );
+  await page.getByTestId("appearance-marketplace-toggle").click();
   await page
     .getByTestId("pack-manager-theme")
     .locator('input[type="file"]')

@@ -1,3 +1,4 @@
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { useEffect, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { CircleAlert, Loader2, MessagesSquare } from "lucide-react";
@@ -159,6 +160,7 @@ export function UnlockingState() {
 }
 
 export function StartupFailureState() {
+  const appName = useAppDisplayName();
   const { t } = useTranslation();
   const setError = useChat((s) => s.setError);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -180,7 +182,7 @@ export function StartupFailureState() {
       </div>
       <div className="max-w-md">
         <p className="font-display text-lg font-semibold tracking-tight">
-          {t("conversation.startFailedTitle")}
+          {t("conversation.startFailedTitle", { appName })}
         </p>
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
           {t("conversation.startFailedDesc")}

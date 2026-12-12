@@ -1,23 +1,49 @@
-import { createElement } from "react";
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import i18n, { SUPPORTED_LANGUAGES } from "@/lib/i18n";
+import { useAppBrand } from "@/lib/appIconTheme";
 import { LoginScreen } from "./LoginScreen";
 
-const { authState } = vi.hoisted(() => ({
+const { authState, trayListen } = vi.hoisted(() => ({
   authState: {
+    savedLoginPrompt: null as null | "retry" | "code",
+    tryAutoLogin: vi.fn(),
     login: vi.fn(),
     register: vi.fn(),
     clearError: vi.fn(),
     loading: false,
     error: null as string | null,
   },
+  trayListen: {
+    handlers: [] as Array<(event: { payload: string }) => void>,
+    unlisten: vi.fn(),
+    pending: null as Promise<() => void> | null,
+  },
 }));
 
 vi.mock("@/store/auth", () => ({ useAuth: () => authState }));
-vi.mock("@/lib/api", () => ({ settings: { get: vi.fn() } }));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(
+    (event: string, handler: (event: { payload: string }) => void) => {
+      if (event === "tray-navigate") trayListen.handlers.push(handler);
+      return trayListen.pending ?? Promise.resolve(trayListen.unlisten);
+    },
+  ),
+}));
+vi.mock("@/lib/api", () => ({
+  settings: {
+    get: vi.fn().mockResolvedValue({ stay_signed_in: true }),
+    update: vi.fn().mockResolvedValue(undefined),
+  },
+}));
 vi.mock("./RestoreBackup", () => ({ RestoreBackup: () => null }));
-vi.mock("@/features/help/HelpDialog", () => ({ HelpDialog: () => null }));
+vi.mock("@/features/help/HelpDialog", () => ({
+  HelpDialog: ({ open }: { open?: boolean }) =>
+    open ? createElement("div", { "data-testid": "login-help-dialog" }) : null,
+}));
 
 function alertText() {
   const html = renderToStaticMarkup(createElement(LoginScreen));
@@ -26,6 +52,12 @@ function alertText() {
 
 afterEach(async () => {
   authState.error = null;
+  authState.savedLoginPrompt = null;
+  trayListen.handlers = [];
+  trayListen.pending = null;
+  trayListen.unlisten.mockClear();
+  useAppBrand.setState({ text: null, png: null, imageWait: null });
+  vi.clearAllMocks();
   await i18n.changeLanguage("en");
 });
 
@@ -64,6 +96,15 @@ it.each(SUPPORTED_LANGUAGES)(
   },
 );
 
+it.each(SUPPORTED_LANGUAGES)(
+  "explains incomplete sign-out cleanup in %s",
+  async (language) => {
+    await i18n.changeLanguage(language);
+    authState.error = "SAVED_LOGIN_CLEANUP_FAILED";
+    expect(alertText()).toBe(i18n.t("login.cleanupFailed"));
+  },
+);
+
 it("renders no error alert before a failure", () => {
   expect(alertText()).toBeNull();
 });
@@ -88,3 +129,124 @@ it.each(["TOTP_REQUIRED", "TOTP_INVALID"])(
     );
   },
 );
+
+it.each(["code", "retry"] as const)(
+  "submits the saved %s prompt and can return to manual sign-in",
+  async (prompt) => {
+    authState.savedLoginPrompt = prompt;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const input = async (id: string, value: string) => {
+      const element = host.querySelector<HTMLInputElement>(id)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(element, value);
+        element.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    try {
+      await act(async () => root.render(createElement(LoginScreen)));
+      const submit = host.querySelector<HTMLButtonElement>(
+        'button[type="submit"]',
+      )!;
+      expect(host.querySelector("#password")).toBeNull();
+      expect(submit.disabled).toBe(prompt === "code");
+      if (prompt === "code") await input("#totp", "123456");
+      await act(async () => submit.click());
+      expect(authState.tryAutoLogin).toHaveBeenCalledExactlyOnceWith(
+        prompt === "code" ? "123456" : undefined,
+      );
+      const manual = [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === i18n.t("login.manual"),
+      )!;
+      await act(async () => manual.click());
+      expect(host.querySelector<HTMLInputElement>("#totp")!.value).toBe("");
+      await input("#username", " alice ");
+      await input("#password", " raw password ");
+      const reveal = host.querySelector<HTMLButtonElement>(
+        "button[aria-pressed]",
+      )!;
+      await act(async () => reveal.click());
+      expect(host.querySelector<HTMLInputElement>("#password")!.type).toBe(
+        "text",
+      );
+      const stay = host.querySelector<HTMLInputElement>(
+        '[data-testid="login-stay-signed-in"]',
+      )!;
+      await act(async () => stay.click());
+      expect(stay.checked).toBe(false);
+      await act(async () => submit.click());
+      expect(authState.login).toHaveBeenCalledExactlyOnceWith(
+        "alice",
+        " raw password ",
+        undefined,
+      );
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it("responds to tray help/about navigation, reflects brand text, and retires late listeners", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      useAppBrand.setState({ text: "Ball Talk" });
+      root.render(createElement(LoginScreen));
+    });
+    expect(host.querySelector("h1")?.textContent).toBe("Ball Talk");
+    const emitTray = (payload: string) =>
+      act(async () => {
+        for (const handler of trayListen.handlers) handler({ payload });
+      });
+    await emitTray("other");
+    expect(host.querySelector('[data-testid="login-help-dialog"]')).toBeNull();
+    await emitTray("help");
+    expect(
+      host.querySelector('[data-testid="login-help-dialog"]'),
+    ).not.toBeNull();
+    await emitTray("about");
+    expect(host.querySelector('[data-testid="login-help-dialog"]')).toBeNull();
+    await act(async () => root.unmount());
+    expect(trayListen.unlisten).toHaveBeenCalledTimes(1);
+
+    let resolveLate!: (stop: () => void) => void;
+    trayListen.handlers = [];
+    trayListen.pending = new Promise((resolve) => {
+      resolveLate = resolve;
+    });
+    const lateStop = vi.fn();
+    const lateRoot = createRoot(host);
+    await act(async () => lateRoot.render(createElement(LoginScreen)));
+    await act(async () => lateRoot.unmount());
+    await act(async () => resolveLate(lateStop));
+    expect(lateStop).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

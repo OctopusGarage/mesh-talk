@@ -173,7 +173,7 @@ impl EventRepository {
         keep: &HashSet<ConversationId>,
     ) -> Result<usize, LogError> {
         let conversations = self.collect_conversations()?;
-        self.database.transaction(|tx| {
+        let removed = self.database.transaction(|tx| {
             let mut removed = 0usize;
             for conversation in conversations {
                 if !keep.contains(&conversation) {
@@ -183,7 +183,9 @@ impl EventRepository {
                 }
             }
             Ok(removed)
-        })
+        })?;
+        self.reap_payload_files()?;
+        Ok(removed)
     }
     #[cfg(test)]
     pub(crate) fn before_mutation(&mut self, hook: Box<dyn FnOnce() + Send + Sync>) {

@@ -8,6 +8,9 @@ import { useAuth } from "./auth";
 beforeEach(() => {
   invoke.mockReset();
   useAuth.setState({
+    previousLoginName: null,
+    suggestedLoginName: null,
+    savedLoginPrompt: null,
     createdUsername: null,
     newAccount: false,
     savedSession: null,
@@ -424,5 +427,65 @@ describe("device enrollment session publication", () => {
     });
     expect(await previous).toBe(false);
     expect(useAuth.getState().user?.id).toBe("replacement");
+  });
+});
+
+it.each([
+  ["TOTP_REQUIRED", "code", null],
+  ["TOTP_INVALID", "code", "TOTP_INVALID"],
+  ["SAVED_LOGIN_UNAVAILABLE", "retry", null],
+  ["provider offline", null, null],
+])("handles the saved login outcome %s", async (reason, prompt, error) => {
+  invoke.mockRejectedValueOnce(reason);
+  await useAuth.getState().tryAutoLogin();
+  expect(useAuth.getState()).toMatchObject({
+    savedLoginPrompt: prompt,
+    error,
+    user: null,
+    booting: false,
+    loading: false,
+  });
+  invoke.mockResolvedValueOnce({
+    id: "saved",
+    username: "alice",
+    display_name: "Alice",
+  });
+  await useAuth.getState().tryAutoLogin("123456");
+  expect(invoke).toHaveBeenLastCalledWith("auto_login", {
+    showSavedLogin: true,
+    totp: "123456",
+  });
+  expect(useAuth.getState()).toMatchObject({
+    user: { id: "saved" },
+    savedLoginPrompt: null,
+    error: null,
+  });
+});
+it("only suggests the original login after switching away from the alternate account", async () => {
+  invoke.mockResolvedValue(undefined);
+  const user = { id: "a", username: "alice", display_name: "Alice" };
+  useAuth.setState({ user });
+  await useAuth.getState().logout("switch");
+  expect(useAuth.getState().suggestedLoginName).toBeNull();
+  useAuth.setState({ user: { ...user, id: "b", username: "bob" } });
+  await useAuth.getState().logout("switch");
+  expect(useAuth.getState().suggestedLoginName).toBe("alice");
+  await useAuth.getState().logout();
+  expect(useAuth.getState()).toMatchObject({
+    previousLoginName: null,
+    suggestedLoginName: null,
+  });
+});
+
+it("reports saved credential removal failure after retiring the session", async () => {
+  invoke.mockRejectedValue({
+    kind: "io",
+    message: "SAVED_LOGIN_CLEANUP_FAILED",
+  });
+  await useAuth.getState().logout();
+  expect(useAuth.getState()).toMatchObject({
+    user: null,
+    loggingOut: false,
+    error: "SAVED_LOGIN_CLEANUP_FAILED",
   });
 });

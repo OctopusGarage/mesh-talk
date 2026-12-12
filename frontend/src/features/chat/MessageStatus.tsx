@@ -11,7 +11,6 @@ import {
 export function MessageStatus({
   label,
   icon,
-  count,
   delivery,
   deliveryCustody,
   custody,
@@ -21,7 +20,6 @@ export function MessageStatus({
 }: {
   label: string;
   icon: ReactNode;
-  count?: string;
   delivery?: string;
   deliveryCustody?: import("@/lib/api/chat").DeliveryCustody;
   custody?: number | "unknown";
@@ -60,11 +58,6 @@ export function MessageStatus({
         className="inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center gap-0.5 rounded-sm px-1 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {icon}
-        {count && (
-          <span data-status-count aria-hidden="true">
-            {count}
-          </span>
-        )}
         <span className="sr-only">{label}</span>
       </button>
       {/* Reserve the scroll track before WebKit measures the wrapped flex row. */}

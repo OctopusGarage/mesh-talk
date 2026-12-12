@@ -8,8 +8,13 @@ impl EventRepository {
         &self,
         token: ProfileMaintenanceToken,
     ) -> Result<MaintenanceApply, LogError> {
-        self.database
-            .transaction(|c| self.apply_profile_maintenance_on(c, token))
+        let applied = self
+            .database
+            .transaction(|c| self.apply_profile_maintenance_on(c, token))?;
+        if applied.dropped > 0 {
+            self.reap_payload_files()?;
+        }
+        Ok(applied)
     }
     fn apply_profile_maintenance_on(
         &self,
@@ -96,7 +101,7 @@ impl EventRepository {
             loop {
                 // Release both statement/row lifetimes before any mutation.
                 let candidate = {
-                    let mut stmt=c.prepare("SELECT x.id,x.author,x.estimated_bytes,e.ciphertext_bytes,e.parent_count,e.stored_bytes,e.kind,e.conversation,e.author,e.commit_ordinal FROM event_profile_candidates x LEFT JOIN retained_events e ON e.domain=?1 AND e.id=x.id WHERE x.job=?2 AND x.conversation=?3 ORDER BY x.id LIMIT 1")?;
+                    let mut stmt=c.prepare("SELECT x.id,x.author,x.estimated_bytes,e.ciphertext_bytes,e.parent_count,e.encoded_bytes,e.kind,e.conversation,e.author,e.commit_ordinal FROM event_profile_candidates x LEFT JOIN retained_events e ON e.domain=?1 AND e.id=x.id WHERE x.job=?2 AND x.conversation=?3 ORDER BY x.id LIMIT 1")?;
                     let mut rows = stmt.query(params![domain, job_id, conv.as_slice()])?;
                     rows.next()?
                         .map(|r| {

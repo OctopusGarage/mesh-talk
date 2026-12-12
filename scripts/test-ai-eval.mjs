@@ -261,6 +261,8 @@ test("source rubric cases include the owners of delegated guarantees", () => {
     ["scheduled-work", "MT-SCHEDULE-002", ["frontend/src/features/chat/useSerialPoll.ts", "frontend/src/lib/readDeadline.ts"]],
     ["scheduled-work", "MT-SCHEDULE-003", ["frontend/src/lib/recoveryRefresh.ts", "frontend/src/lib/readDeadline.ts", "frontend/src/lib/api/notifications.ts", "src-tauri/src/notifications.rs"]],
     ["scheduled-work", "MT-SCHEDULE-004", ["AGENTS.md", "docs/event-driven-design.md", "docs/performance-requirements.md"]],
+    ["personal-calls", "MT-CALL-001", ["frontend/src/store/calls.test.ts", "crates/mesh-talk-core/src/node/call.rs", "crates/mesh-talk-core/src/node/call/relayed.rs"]],
+    ["personal-calls", "MT-CALL-002", ["crates/mesh-talk-core/src/node/call/relayed.rs", "frontend/e2e/call-media-turn.spec.ts", "frontend/e2e/helpers/call-signaling-host.ts", "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture.rs"]],
     ["tray-menu", "MT-TRAY-001", ["docs/platform-validation.md", "src-tauri/src/window_visibility.rs", "frontend/src/features/chat/sidebar/SidebarUtilities.tsx", "frontend/src/features/auth/LoginScreen.tsx", "src-tauri/src/lib.rs"]],
     ["validation-velocity", "MT-VALIDATION-001", ["scripts/validation/contracts.mjs", "crates/mesh-talk-core/validation.json", "scripts/validation/validation.json", "scripts/validation/stage.mjs", "scripts/validation/stage-inputs.mjs", "scripts/validation/feedback.mjs"]],
     ["validation-velocity", "MT-VALIDATION-003", ["scripts/ci/collect-ui-coverage.mjs", ".github/workflows/gitleaks.yml"]],

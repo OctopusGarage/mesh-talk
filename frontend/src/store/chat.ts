@@ -43,6 +43,7 @@ import {
   supportsPushState,
 } from "@/lib/syncInvalidation";
 import { readWithDeadline } from "@/lib/readDeadline";
+import { releaseOutgoingMediaPreview } from "./outgoingMediaPreviews";
 import { notifyIncomingFileDismissed } from "@/lib/incomingFileDismissal";
 import { saveAttachment } from "@/lib/attachmentSave";
 import { create } from "zustand";
@@ -111,6 +112,7 @@ import {
 } from "./conversationHistory";
 import {
   convKey,
+  completeSendIntentState,
   expireConversationMessages,
   openConversationState,
   deleteConversationMessage,
@@ -528,12 +530,14 @@ export interface ChatState
     expiresAtMs?: number | null,
     protection?: import("@/lib/types").MessageProtection | null,
   ) => boolean;
+  dismissFailedSend: (clientId: string) => void;
   retry: (clientId: string) => Promise<void>;
   sendFile: (
     path: string,
     media: boolean,
     expiresAtMs?: number | null,
     localPreview?: Blob,
+    transferMode?: import("@/lib/types").AttachmentTransferMode,
   ) => Promise<void>;
   admitImage: (
     path: string,
@@ -2190,6 +2194,23 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     );
   },
 
+  dismissFailedSend: (clientId) => {
+    const state = get();
+    const intent = state.intents[clientId];
+    if (
+      !captureChat(get).current() ||
+      !state.active ||
+      !intent ||
+      convKey(state.active) !== convKey(intent.conversation) ||
+      !intent.message.failed ||
+      intent.message.pending ||
+      intent.message.id
+    )
+      return;
+    rawSet(completeSendIntentState(state, intent.conversation, clientId, null));
+    releaseOutgoingMediaPreview(clientId);
+  },
+
   // Re-send a previously-failed optimistic bubble (reusing its clientId/text/replyTo).
   // Clears the failed state, shows pending again, then runs the same dispatch as send().
   retry: async (clientId) => {
@@ -2205,6 +2226,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       !intent ||
       convKey(intent.conversation) !== key ||
       !orig?.failed ||
+      orig.failReason === "file-too-large" ||
       orig.id
     )
       return;
@@ -2242,11 +2264,17 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     // Local transfer gives the bubble sole retry ownership, including native failure.
     return (await admission) ? "accepted" : "failed";
   },
-  sendFile: async (path, media, expiresAtMs, localPreview) => {
+  sendFile: async (path, media, expiresAtMs, localPreview, transferMode) => {
     const lease = captureChat(get);
     if (!lease.current()) return;
     const c = get().active;
     if (!get().ready || !c) return;
+    const imageDimensions = media
+      ? await chat
+          .localImageDimensions(lease.owner!, path)
+          .catch(() => undefined)
+      : undefined;
+    if (!lease.current()) return;
     const sending = beginSendIntent(
       rawSet,
       get,
@@ -2255,7 +2283,9 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         kind: "file",
         path,
         media,
+        imageDimensions,
         expiresAtMs,
+        transferMode,
       },
       { localPreview },
     );

@@ -155,7 +155,11 @@ tauri-dev:
 	$(MANAGED_BUILD) node frontend/node_modules/@tauri-apps/cli/tauri.js dev
 
 tauri-build:
+ifeq ($(shell uname -s),Darwin)
+	python3 scripts/build-retention.py run --archive bundle -- sh -ec 'node_bin=$$(command -v node); PATH="/usr/bin:$$PATH" "$$node_bin" frontend/node_modules/@tauri-apps/cli/tauri.js build; bash scripts/release/package-app.sh verify-macos-app target/release/bundle/macos/mesh-talk.app'
+else
 	python3 scripts/build-retention.py run --archive bundle -- node frontend/node_modules/@tauri-apps/cli/tauri.js build
+endif
 
 # Help
 .PHONY: help

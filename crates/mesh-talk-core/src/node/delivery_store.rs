@@ -343,6 +343,7 @@ pub(crate) struct FileCard {
     pub(crate) file_conversation: ConversationId,
     pub(crate) final_chunk: Option<EventId>,
     pub(crate) chunk_count: u32,
+    pub(crate) transfer_mode: crate::file::TransferMode,
     pub(crate) destinations: Vec<FileDestination>,
     pub(crate) completion_binding: Option<FileCompletionBinding>,
 }
@@ -360,6 +361,7 @@ impl FileCard {
             wall_clock: received.wall_clock,
             file_conversation: manifest.file_conv(),
             chunk_count: manifest.chunk_count(),
+            transfer_mode: manifest.transfer_mode(),
             final_chunk: None,
             destinations: vec![],
             completion_binding: Some(binding),
@@ -737,6 +739,13 @@ pub(crate) struct DeliveryStore {
     // Insertions extend or invalidate it. Removals preserve it. WAL intents
     // remain independently qualified before each recovery.
     validated_outbox_owner: Option<(PublicIdentity, String)>,
+    // Bounded local hints. The WAL remains independently verifiable after
+    // eviction, restart, or a revision change in the staged conversation.
+    staged_chains: VecDeque<(
+        ConversationId,
+        super::files::ChunkChain,
+        crate::eventlog::repository::network::HistorySyncBinding,
+    )>,
     #[cfg(test)]
     outbox_owner_scans: usize,
     #[cfg(test)]
@@ -1166,6 +1175,7 @@ impl DeliveryStore {
             deferred_profile_binding: false,
             deferred_receipts: VecDeque::new(),
             validated_outbox_owner: None,
+            staged_chains: VecDeque::new(),
             #[cfg(test)]
             outbox_owner_scans: 0,
             #[cfg(test)]
@@ -1360,7 +1370,30 @@ impl DeliveryStore {
         let request = tx
             .request()
             .ok_or_else(|| invalid("group file request binding required"))?;
-        group_file::validate_parent_view(operation, request, witness, tx.body(), log)
+        group_file::validate_parent_view(
+            operation,
+            request,
+            witness,
+            tx.body(),
+            log,
+            |file, author, count| self.staged_chain_current(log, file, author, count),
+        )?;
+        if witness.payload.native_asset_fingerprint().is_some() {
+            let descriptor = witness
+                .payload
+                .descriptor
+                .as_ref()
+                .ok_or_else(|| invalid("file preparation missing"))?;
+            let manifest = super::files::validated_manifest(&descriptor.manifest)
+                .ok_or_else(|| invalid("native file manifest missing"))?;
+            let directory = self
+                .journal_path
+                .parent()
+                .ok_or_else(|| invalid("native file profile directory missing"))?;
+            super::raw_receive_store::NodeRawReceiveStore::open_replica_in(directory, &manifest)
+                .map_err(LogError::from)?;
+        }
+        Ok(())
     }
 
     pub(in crate::node) fn preflight_group_file_transaction(
@@ -1835,7 +1868,9 @@ impl DeliveryStore {
                 if received.from != author.user_id() {
                     return Err(invalid("invalid outgoing manifest recovery author"));
                 }
-                self.validate_staged_file(file, log, &author)?;
+                if file.transfer_mode.is_encrypted() {
+                    self.validate_staged_file(file, log, &author)?;
+                }
                 for destination in &message.destinations {
                     log.append_durable(destination.event.clone())?;
                 }
@@ -2378,34 +2413,68 @@ impl DeliveryStore {
         Ok(())
     }
 
+    pub(in crate::node) fn remember_staged_chain(
+        &mut self,
+        file: ConversationId,
+        chain: super::files::ChunkChain,
+        log: &PersistentEventLog,
+    ) -> Result<(), LogError> {
+        let Ok(repository) = log.repository() else {
+            return Ok(());
+        };
+        let binding = repository.history_sync_binding(&file)?;
+        if binding.fresh_appends(chain.count)
+            && log.count_and_last_id(&file)? == (chain.count, chain.last)
+        {
+            if chain.count > super::session::MAX_HAVE_IDS_TOTAL as u64
+                && let (Some(author), Some(head)) = (chain.source, chain.last)
+            {
+                repository.remember_original_file_head(file, author, chain.count, head)?;
+            }
+            if self.staged_chains.len() == 8 {
+                self.staged_chains.pop_front();
+            }
+            self.staged_chains.push_back((file, chain, binding));
+        }
+        Ok(())
+    }
+
+    pub(in crate::node) fn staged_chain_current(
+        &self,
+        log: &PersistentEventLog,
+        file: ConversationId,
+        author: crate::eventlog::Author,
+        count: u64,
+    ) -> Result<bool, LogError> {
+        let Some((_, _, binding)) = self.staged_chains.iter().find(|(conversation, chain, _)| {
+            *conversation == file && chain.count == count && chain.source == Some(author)
+        }) else {
+            return Ok(false);
+        };
+        Ok(log.repository()?.history_sync_binding(&file)? == *binding)
+    }
+
     pub(crate) fn validate_staged_file(
         &self,
         file: &FileCard,
         log: &PersistentEventLog,
         author: &crate::eventlog::Author,
     ) -> Result<(), LogError> {
-        let chunks = log.events(&file.file_conversation)?;
-        if chunks.len() != file.chunk_count as usize
-            || chunks.last().map(|e| e.id) != file.final_chunk
-        {
+        let (count, last) = log.count_and_last_id(&file.file_conversation)?;
+        if count != u64::from(file.chunk_count) || last != file.final_chunk {
             return Err(invalid("invalid immutable file chunk count"));
         }
-        for (index, event) in chunks.iter().enumerate() {
-            let parents = if index == 0 {
-                vec![]
-            } else {
-                vec![chunks[index - 1].id]
-            };
-            if event.kind != EventKind::Message
-                || event.seq != index as u64 + 1
-                || event.parents != parents
-                || !event.verify_integrity()
-                || !event.verify_signature()
-                || &event.author != author
-                || (index > 0 && event.author != chunks[0].author)
-            {
-                return Err(invalid("invalid immutable file chunk ancestry"));
-            }
+        if self.staged_chain_current(log, file.file_conversation, *author, count)? {
+            return Ok(());
+        }
+        let mut chain = super::files::ChunkChain::default();
+        // project_events pages signed bodies. Its unit projection retains no payloads.
+        let mut valid = true;
+        log.project_events(&file.file_conversation, |event| {
+            valid = valid && &event.author == author && chain.accept(&event);
+        })?;
+        if !valid || chain.count != count || chain.last != last {
+            return Err(invalid("invalid immutable file chunk ancestry"));
         }
         Ok(())
     }
@@ -2451,11 +2520,9 @@ impl DeliveryStore {
             conversation: message.conversation,
             wall_clock: message.wall_clock,
             file_conversation: manifest.file_conv(),
-            final_chunk: log
-                .events(&manifest.file_conv())?
-                .last()
-                .map(|event| event.id),
+            final_chunk: log.count_and_last_id(&manifest.file_conv())?.1,
             chunk_count: manifest.chunk_count(),
+            transfer_mode: manifest.transfer_mode(),
             destinations: message
                 .destinations
                 .iter()
@@ -2471,7 +2538,11 @@ impl DeliveryStore {
                 .collect(),
             completion_binding: None,
         };
-        self.validate_staged_file(&file, log, &author)?;
+        // Raw mode keeps chunk data in the original source file, not the event log,
+        // so there is no staged chunk ancestry to validate here.
+        if file.transfer_mode.is_encrypted() {
+            self.validate_staged_file(&file, log, &author)?;
+        }
         let received = Box::new(ReceivedEntry {
             event_id: message.logical_id,
             conversation: message.conversation,
@@ -3838,7 +3909,9 @@ impl DeliveryStore {
                     })
                     || file.chunk_count == 0
                     || file.destinations.len() > self.limits.destinations
-                    || (!file.destinations.is_empty() && file.final_chunk.is_none())
+                    || (!file.destinations.is_empty()
+                        && file.final_chunk.is_none()
+                        && file.transfer_mode.is_encrypted())
                     || file.destinations.iter().any(|d| {
                         !ids.insert(d.binding.event_id)
                             || !devices.insert(d.binding.device.ed25519_pub)

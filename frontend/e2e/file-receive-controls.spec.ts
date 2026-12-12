@@ -28,6 +28,9 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
           done: win.__transferReady ? 4 : 2,
           total: 4,
           ready: win.__transferReady,
+          transfer_mode: "plainTcp",
+          short_custody_deadline_ms: Date.now() - 60_000,
+          short_custody_elapsed: true,
         }));
       }
       if (cmd === "save_file" || cmd === "save_file_to_dir")
@@ -45,8 +48,9 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
             reply_to: null,
             file: {
               file_conv: "fc_incomplete_attachment",
+              transfer_mode: "plainTcp",
               name: "report.pdf",
-              size: 4096,
+              size: 70_000_000,
               mime: "application/pdf",
               media: false,
             },
@@ -58,7 +62,7 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
       conv: account,
       from: device,
       name: "report.pdf",
-      size: 4096,
+      size: 70_000_000,
       mime: "application/pdf",
       file_conv: "fc_incomplete_attachment",
       media: false,
@@ -72,6 +76,12 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
     "50",
   );
   await expect(bubble.getByRole("button", { name: "Loading…" })).toBeDisabled();
+  await expect(bubble.getByTestId("file-transfer-mode")).toHaveText(
+    "Unencrypted transfer",
+  );
+  await expect(bubble.getByTestId("file-custody-deadline")).toContainText(
+    "still supply the file",
+  );
 
   await page.getByTestId("conversation-history-trigger").click();
   const history = page.getByTestId("conversation-history-dialog");
@@ -79,6 +89,10 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
   const historyFile = history
     .getByTestId("history-file-item")
     .filter({ hasText: "report.pdf" });
+  await expect(historyFile.getByTestId("file-custody-deadline")).toBeVisible();
+  await expect(historyFile.getByTestId("file-transfer-mode")).toHaveText(
+    "Unencrypted transfer",
+  );
   await expect(historyFile.getByRole("progressbar")).toHaveAttribute(
     "aria-valuenow",
     "50",
@@ -90,6 +104,10 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
 
   await page.getByTestId("sidebar-action-files").click();
   const tray = page.getByTestId("files-tray");
+  await expect(tray.getByTestId("file-custody-deadline")).toBeVisible();
+  await expect(tray.getByTestId("file-transfer-mode")).toHaveText(
+    "Unencrypted transfer",
+  );
   await expect(tray.getByRole("progressbar")).toHaveAttribute(
     "aria-valuenow",
     "50",
@@ -125,6 +143,11 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
   });
   await expect(tray.getByRole("button", { name: "Reveal" })).toBeVisible();
   await expect(bubble.getByRole("progressbar")).toHaveCount(0);
+  await expect(bubble.getByTestId("file-custody-deadline")).toHaveCount(0);
+  await expect(bubble.getByTestId("file-transfer-mode")).toHaveText(
+    "Unencrypted transfer",
+  );
+
   await expect(tray.getByRole("button", { name: "Reveal" })).toBeVisible();
   expect(
     await page.evaluate(

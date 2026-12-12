@@ -8,7 +8,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::sync::Arc;
 
 mod ancestry;
+mod attachment_payload;
 pub(crate) use ancestry::AncestorSelection;
+pub(crate) use attachment_payload::STAGING_BATCH;
 mod decode;
 pub(crate) mod import;
 pub(crate) mod maintenance;
@@ -112,6 +114,7 @@ struct PublishedOrder {
 pub(crate) struct EventRepository {
     database: RepositoryOwner,
     domain: EventDomainId,
+    payload_schema: std::sync::OnceLock<()>,
     signature_proofs: Box<std::sync::Mutex<std::collections::HashSet<SignatureProof>>>,
     #[cfg(test)]
     before_mutation: std::sync::Mutex<Option<Box<dyn FnOnce() + Send + Sync>>>,
@@ -226,8 +229,9 @@ impl EventRepository {
                 .ok_or_else(|| corrupt("missing database identity"))?;
             blob(row, 0)
         })?;
-        Ok(Self {
+        let repository = Self {
             database,
+            payload_schema: Default::default(),
             domain,
             signature_proofs: Default::default(),
             #[cfg(test)]
@@ -252,7 +256,9 @@ impl EventRepository {
             body_fetches: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             ancestry_vertices: std::sync::atomic::AtomicUsize::new(0),
-        })
+        };
+        repository.reap_payload_files()?;
+        Ok(repository)
     }
 
     pub(crate) fn append(&self, event: &Event) -> Result<AppendOutcome, LogError> {
@@ -295,6 +301,16 @@ impl EventRepository {
         &self,
         c: &Connection,
         event: &Event,
+        gate: impl FnOnce(u64) -> Result<AppendGate<B>, LogError>,
+    ) -> Result<GatedAppend<B>, LogError> {
+        self.append_stored_on(c, event, None, gate)
+    }
+
+    fn append_stored_on<B>(
+        &self,
+        c: &Connection,
+        event: &Event,
+        pack: Option<&mut attachment_payload::PayloadWriter>,
         gate: impl FnOnce(u64) -> Result<AppendGate<B>, LogError>,
     ) -> Result<GatedAppend<B>, LogError> {
         self.require_active_on(c, &event.conversation_id)?;
@@ -387,13 +403,19 @@ impl EventRepository {
         if let AppendGate::Block(reason) = gate(estimate as u64)? {
             return Ok(GatedAppend::Blocked(reason));
         }
-        let body = bincode::serialize(event).map_err(|e| LogError::Serialization(e.to_string()))?;
-        if body.len() != body_len {
-            return Err(corrupt("event serialization length changed"));
-        }
         let header = EventHeader::of(event, body_len);
+        let body = if let Some(writer) = pack {
+            self.pack_body(c, event, writer)?
+        } else {
+            let bytes =
+                bincode::serialize(event).map_err(|e| LogError::Serialization(e.to_string()))?;
+            if bytes.len() != body_len {
+                return Err(corrupt("event serialization length changed"));
+            }
+            bytes
+        };
         c.execute("INSERT INTO event_conversations(domain,conversation,revision,event_count,stored_bytes,max_lamport,v2_count,v3_count,v4_count) VALUES(?1,?2,0,0,0,?3,0,0,0) ON CONFLICT(domain,conversation) DO NOTHING",params![domain,conv,0_u64.to_be_bytes().as_slice()])?;
-        c.execute("INSERT INTO retained_events(domain,id,conversation,author,seq,lamport,wall_clock,kind,parent_count,encoded_bytes,ciphertext_bytes,signature_bytes,stored_bytes,body,commit_ordinal) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",params![domain,event.id.as_bytes().as_slice(),conv,event.author.ed25519_pub().as_slice(),event.seq.to_be_bytes().as_slice(),event.lamport.to_be_bytes().as_slice(),event.wall_clock.to_be_bytes().as_slice(),event.kind as i64,integer(header.parent_count)?,integer(header.encoded_bytes)?,integer(header.ciphertext_bytes)?,integer(header.signature_bytes)?,integer(header.stored_bytes)?,body,commit])?;
+        c.execute("INSERT INTO retained_events(domain,id,conversation,author,seq,lamport,wall_clock,kind,parent_count,encoded_bytes,ciphertext_bytes,signature_bytes,stored_bytes,body,commit_ordinal) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",params![domain,event.id.as_bytes().as_slice(),conv,event.author.ed25519_pub().as_slice(),event.seq.to_be_bytes().as_slice(),event.lamport.to_be_bytes().as_slice(),event.wall_clock.to_be_bytes().as_slice(),event.kind as i64,integer(header.parent_count)?,integer(header.encoded_bytes)?,integer(header.ciphertext_bytes)?,integer(header.signature_bytes)?,integer(body.len())?,body,commit])?;
         for parent in &event.parents {
             c.execute(
                 "INSERT INTO retained_event_parents VALUES(?1,?2,?3,?4)",
@@ -526,7 +548,7 @@ impl EventRepository {
                 return Ok(None);
             };
             let header = self.visible_header_on(c, row)?;
-            if size(row, 12)? != header.stored_bytes {
+            if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }
             #[cfg(test)]
@@ -540,22 +562,26 @@ impl EventRepository {
                 )?;
             (header, bytes)
         };
-        decode::preflight(&header, &bytes)?;
+        let packed = header.stored_bytes != bytes.len();
+        let mut disk_header = header;
+        if packed {
+            disk_header.ciphertext_bytes = 8;
+        }
+        decode::preflight(&disk_header, &bytes)?;
         #[cfg(test)]
         self.body_decodes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let limit = u64::try_from(bytes.len())
-            .map_err(|_| corrupt("event encoding exceeds decoder limit"))?;
-        let event: Event = bincode::DefaultOptions::new()
+        let mut event: Event = bincode::DefaultOptions::new()
             .with_fixint_encoding()
-            .with_limit(limit)
+            .with_limit(bytes.len() as u64)
             .reject_trailing_bytes()
             .deserialize(&bytes)
             .map_err(|e| LogError::Serialization(e.to_string()))?;
-        let body_len = bytes.len();
-        // Release encoded input before integrity hashing allocates its own
-        // content encoding. Body-page charges cover the decode overlap.
         drop(bytes);
+        if packed {
+            self.read_payload(c, &header, &mut event)?;
+        }
+        let body_len = header.stored_bytes;
         if event.id != *id
             || header != EventHeader::of(&event, body_len)
             || !event.is_canonical()
@@ -710,6 +736,20 @@ fn read_header(row: &Row<'_>) -> Result<EventHeader, LogError> {
         19 => EventKind::ChannelMetadata,
         _ => return Err(corrupt("unknown indexed event kind")),
     };
+    let stored = size(row, 11)?;
+    let encoded = size(row, 8)?;
+    let ciphertext = size(row, 9)?;
+    if stored < encoded
+        && !(kind == EventKind::Message
+            && ciphertext > 8
+            && stored
+                .checked_sub(8)
+                .and_then(|n| n.checked_add(ciphertext))
+                == Some(encoded)
+            && ciphertext <= crate::file::CHUNK_SIZE + 1024)
+    {
+        return Err(corrupt("invalid indexed event encoding length"));
+    }
     Ok(EventHeader {
         id: EventId::new(blob(row, 0)?),
         conversation: ConversationId::new(blob(row, 1)?),
@@ -722,7 +762,7 @@ fn read_header(row: &Row<'_>) -> Result<EventHeader, LogError> {
         encoded_bytes: size(row, 8)?,
         ciphertext_bytes: size(row, 9)?,
         signature_bytes: size(row, 10)?,
-        stored_bytes: size(row, 11)?,
+        stored_bytes: encoded.max(stored),
     })
 }
 

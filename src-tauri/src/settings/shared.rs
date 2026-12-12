@@ -93,6 +93,18 @@ pub(super) fn installation_patch(patch: &Value) -> bool {
     })
 }
 
+/// Reading-only patches need the local profile writer but no node policy application.
+pub(super) fn chat_reading_patch(patch: &Value) -> bool {
+    const FIELDS: &[&str] = &[
+        "chat_message_side",
+        "chat_message_spacing",
+        "chat_text_size",
+    ];
+    patch.as_object().is_some_and(|fields| {
+        !fields.is_empty() && fields.keys().all(|field| FIELDS.contains(&field.as_str()))
+    })
+}
+
 /// Apply a renderer patch to the latest acknowledged document inside host authority.
 /// This prevents an intervening sibling update from being overwritten by a stale read.
 pub(super) fn patch(settings: &AppSettings, patch: &Value) -> Result<AppSettings, CommandError> {

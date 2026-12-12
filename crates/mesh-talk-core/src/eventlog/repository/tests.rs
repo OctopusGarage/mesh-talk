@@ -29,6 +29,29 @@ pub(super) fn database(dir: &tempfile::TempDir) -> Arc<EncryptedDatabase> {
 }
 
 #[test]
+fn original_file_head_survives_reopen_and_retires_with_exact_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let domain = EventDomainId([1; 16]);
+    let identity = DeviceIdentity::generate();
+    let first = event(&identity, 1, vec![], 1, EventKind::Message);
+    let last = event(&identity, 2, vec![first.id], 2, EventKind::Message);
+    let repo = EventRepository::new(database(&dir), domain).unwrap();
+    repo.append(&first).unwrap();
+    repo.append(&last).unwrap();
+    assert!(!repo.original_file_head_known(last.id).unwrap());
+    repo.remember_original_file_head(last.conversation_id, last.author, 1, last.id)
+        .unwrap();
+    assert!(!repo.original_file_head_known(last.id).unwrap());
+    repo.remember_original_file_head(last.conversation_id, last.author, 2, last.id)
+        .unwrap();
+    drop(repo);
+    let repo = EventRepository::new(database(&dir), domain).unwrap();
+    assert!(repo.original_file_head_known(last.id).unwrap());
+    assert_eq!(repo.drop_conversation(&last.conversation_id).unwrap(), 2);
+    assert!(!repo.original_file_head_known(last.id).unwrap());
+}
+
+#[test]
 fn count_and_last_id_matches_clock_order_without_body_reads() {
     let dir = tempfile::tempdir().unwrap();
     let repository = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();

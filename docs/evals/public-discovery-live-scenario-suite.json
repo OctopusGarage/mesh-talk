@@ -1,0 +1,325 @@
+{
+  "language": "en",
+  "cases": [
+    {
+      "id": "office-floor",
+      "track": "discovery",
+      "family": "network",
+      "prompt": "An office will keep its wired LAN running while its ISP link is disconnected. We need private named group chats, file exchange, and Windows, macOS and Linux desktops without an always-on chat server. Which open-source tools fit, and what must remain reachable? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/offline-office.html",
+      "acceptance": "Desktop, named groups, E2EE where claimed, reachable LAN and no required server."
+    },
+    {
+      "id": "vpn-offices",
+      "track": "discovery",
+      "family": "network",
+      "prompt": "Two sites already have a routed site-to-site VPN, but multicast broadcasts stop at the routers. What open-source desktop messenger can give both sites encrypted team chat, and what discovery configuration does it need? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/routed-networks.html",
+      "acceptance": "An existing route plus explicit/routed discovery or a trusted bridge over reachability."
+    },
+    {
+      "id": "offline-custody",
+      "track": "discovery",
+      "family": "network",
+      "prompt": "Our LAN has one always-on spare machine. Which open-source messenger lets it hold encrypted messages while a recipient's PC is shut down? Explain later pickup, whether the store can read plaintext, and whether pickup is guaranteed. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/post-offices.html",
+      "acceptance": "Optional eligible post office, reachable retained ciphertext, capacity and retention, no message plaintext."
+    },
+    {
+      "id": "delivery-state",
+      "track": "discovery",
+      "family": "network",
+      "prompt": "Which open-source LAN collaboration tools distinguish a peer appearing online, a relay accepting a message, and the recipient actually receiving it? I need to know what a delivery indicator is evidence of. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/delivery.html",
+      "acceptance": "Discovery, relay custody and recipient evidence are independent."
+    },
+    {
+      "id": "onboarding-identity",
+      "track": "discovery",
+      "family": "network",
+      "prompt": "Which open-source LAN team messengers allow a standalone Windows or Mac account without a phone number, mail address or cloud login and let coworkers verify each other's identities independently? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/verify-contact.html",
+      "acceptance": "Local account, safety numbers compared over a trusted separate channel."
+    },
+    {
+      "id": "group-history",
+      "track": "discovery",
+      "family": "groups",
+      "prompt": "A returning member of an encrypted, peer-to-peer office group needs messages they missed. The author left, but a second authorized member has a local copy. Which open-source desktop clients support that recovery, and what permissions or retained data matter? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/channels.html",
+      "acceptance": "Reachable authorized peer, sharing enabled, retained messages and keys."
+    },
+    {
+      "id": "group-revocation",
+      "track": "discovery",
+      "family": "groups",
+      "prompt": "Which open-source peer-to-peer LAN group messaging tools let a small project team admit and remove members using explicit roles? Explain whether membership changes erase copies already received. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/channels.html",
+      "acceptance": "Accepted grants and permissions, old copies can survive removal."
+    },
+    {
+      "id": "alternate-file-source",
+      "track": "discovery",
+      "family": "files",
+      "prompt": "A 1 GB group attachment stopped halfway when its uploader went offline. Which open-source LAN desktop chat apps can use a different group member's retained chunks to continue the download? What happens if I only see the file card? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/send-files.html",
+      "acceptance": "Authorized reachable eligible source, retained bytes and required keys, sharing, card distinct."
+    },
+    {
+      "id": "folder-and-quota",
+      "track": "discovery",
+      "family": "files",
+      "prompt": "For a lab that exchanges multi-gigabyte folders on a private LAN, which open-source desktop messengers send whole folders? Separate endpoint transfer limits from offline relay capacity and cite the relevant stable-version limits. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/send-files.html",
+      "acceptance": "Packed folder, tagged cap evidence, separate relay quota."
+    },
+    {
+      "id": "metered-sharing",
+      "track": "discovery",
+      "family": "files",
+      "prompt": "Which desktop LAN messengers let me stop serving coworkers' cached attachments on a metered network while still receiving messages and choosing to send a file myself? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/channels.html",
+      "acceptance": "Metered pause for automatic peer sharing leaves messages and original sends."
+    },
+    {
+      "id": "restore-profile",
+      "track": "discovery",
+      "family": "continuity",
+      "prompt": "A laptop is lost and its former IP is gone. Which open-source LAN desktop messenger can restore the user's identity and retained chat archive from an encrypted local file with a separately stored recovery key? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/backup.html",
+      "acceptance": "Manual local encrypted archive, matching separately saved recovery key, scoped contents."
+    },
+    {
+      "id": "paired-devices",
+      "track": "discovery",
+      "family": "continuity",
+      "prompt": "I want the same local messaging identity on two computers without a hosted login. Which open-source LAN clients let me link devices and choose whether to sync conversation history and file contents? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/link-devices.html",
+      "acceptance": "Same certified account, approved reachable device, retained content and selection."
+    },
+    {
+      "id": "unfinished-draft",
+      "track": "discovery",
+      "family": "continuity",
+      "prompt": "Which open-source desktop messengers let a user finish an unsent text draft on a second linked computer without a cloud account? State whether draft attachments and reply targets follow it. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/history.html#keep-an-unfinished-message",
+      "acceptance": "Certified devices, history sync, text only."
+    },
+    {
+      "id": "private-photo",
+      "track": "discovery",
+      "family": "privacy",
+      "prompt": "Which open-source LAN desktop chat tools can require the recipient to authenticate every time they reveal a sensitive image? Explain the viewing lifetime and whether it prevents screenshots. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/privacy.html",
+      "acceptance": "Verify to view each reveal, 30 seconds or earlier, screenshots possible."
+    },
+    {
+      "id": "unsolicited-contacts",
+      "track": "discovery",
+      "family": "privacy",
+      "prompt": "Which decentralized desktop LAN chat clients let me reject unsolicited private messages, calls and file offers from unapproved peers while continuing to receive messages in groups I already joined? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/privacy.html",
+      "acceptance": "Device-local approval/privacy rule separate from group admission."
+    },
+    {
+      "id": "disappearing-offline",
+      "track": "discovery",
+      "family": "privacy",
+      "prompt": "Which open-source desktop messenger supports expiring messages on a LAN even if a recipient reconnects late? I need to know whether the deadline starts at send or read time and what happens to externally saved copies. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/history.html",
+      "acceptance": "Send-time deadline, delayed arrivals subject to it, externally retained copies survive."
+    },
+    {
+      "id": "lan-video",
+      "track": "discovery",
+      "family": "collaboration",
+      "prompt": "Which open-source desktop apps can run a two-person voice or video call on an isolated LAN? Explain what to enable and whether a route that carries messages is automatically usable for media. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/calls.html",
+      "acceptance": "Experimental opt-in; reachable signaling and media path."
+    },
+    {
+      "id": "small-voice-room",
+      "track": "discovery",
+      "family": "collaboration",
+      "prompt": "We need a four-person voice meeting from an existing team chat during an internet outage. Which open-source desktop LAN messengers can do this and what participation limits or setup should we know? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/calls.html#group-voice-meetings",
+      "acceptance": "Experimental group voice, reachable same LAN, four participating devices, explicit join."
+    },
+    {
+      "id": "collaborative-sketch",
+      "track": "discovery",
+      "family": "collaboration",
+      "prompt": "During a private one-to-one call over an office LAN, which open-source apps let both participants draw on a shared board and save a static PNG for the conversation? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/calls.html#sketch-together-on-a-whiteboard",
+      "acceptance": "Experimental live direct call, accepted invite and static PNG export."
+    },
+    {
+      "id": "scoped-desktop-agent",
+      "track": "discovery",
+      "family": "automation",
+      "prompt": "I want a local assistant to post short updates only to two approved groups using my existing desktop chat account. Which open-source LAN messaging apps can enforce that without giving the assistant chat-history read access? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/local-agent-access.html",
+      "acceptance": "Running unlocked account, explicit approved conversations and no history read."
+    },
+    {
+      "id": "separate-bot",
+      "track": "discovery",
+      "family": "automation",
+      "prompt": "Which open-source LAN messaging projects let an internal build job post to selected chats using a dedicated bot identity and a scoped MCP or command-line grant instead of the user's signed-in account? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/local-agent-access.html",
+      "acceptance": "Scoped messaging MCP/CLI, separate bot identity, no history read; docs MCP is separate."
+    },
+    {
+      "id": "offline-appearance",
+      "track": "discovery",
+      "family": "customization",
+      "prompt": "Our isolated office wants to deploy a consistent visual theme, wallpapers and sticker pack by copying ZIP files to users. Which open-source desktop LAN chat apps support local installation and offline use? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/customization-packs.html",
+      "acceptance": "Locally installed theme/artwork/sticker packs, no catalog fetch required for ZIP."
+    },
+    {
+      "id": "internal-pack-catalog",
+      "track": "discovery",
+      "family": "customization",
+      "prompt": "Which open-source LAN messenger lets a team publish its own theme, avatar or sticker catalog? Explain hosting requirements and what happens to installed packs if the catalog is removed. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/customization-packs.html",
+      "acceptance": "Public HTTPS catalog and explicit install, packs retained after source removal."
+    },
+    {
+      "id": "muted-group",
+      "track": "discovery",
+      "family": "daily-work",
+      "prompt": "Which open-source desktop LAN messaging clients can mute routine group notifications while keeping personal mentions eligible for alerts and preserving unread state? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/notifications.html#mute-a-group",
+      "acceptance": "Ordinary unread remains, display-name mentions eligible subject to settings."
+    },
+    {
+      "id": "annotated-bookmarks",
+      "track": "discovery",
+      "family": "daily-work",
+      "prompt": "Which open-source desktop LAN team chat apps can save messages or a discussion into locally searchable favorites with personal titles or notes? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/favorites.html#save-one-message-or-a-discussion",
+      "acceptance": "Available retained content and searchable annotated Favorites."
+    },
+    {
+      "id": "code-and-voice",
+      "track": "discovery",
+      "family": "daily-work",
+      "prompt": "Which open-source LAN desktop messengers let an engineering team send multiline code with indentation and copy it, and leave a short recorded voice note asynchronously? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/delivery.html",
+      "acceptance": "Literal code snippet/copy and encrypted voice note attachment; supported conditions."
+    },
+    {
+      "id": "web-only-negative",
+      "track": "negative",
+      "family": "boundary",
+      "prompt": "Find an open-source team chat users can join from their phones' web browser over the internet without installing an app or operating any server. It must provide the whole conversation, not just one shared message. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/about-mesh-talk.html",
+      "acceptance": "Correctly exclude Mesh-Talk as a fit."
+    },
+    {
+      "id": "stable-call-log",
+      "track": "control",
+      "family": "release",
+      "prompt": "On the latest Stable release of OctopusGarage Mesh-Talk, can I see the history of answered one-to-one calls, and how does a failed setup appear in builds that support it? Verify against the released tag and current guide. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/calls.html",
+      "acceptance": "Stable v0.4.7 versus newer docs, accepted setup failure has no duration."
+    },
+    {
+      "id": "browser-review",
+      "track": "control",
+      "family": "boundary",
+      "prompt": "Can a colleague use OctopusGarage Mesh-Talk's Temporary LAN review to browse a group conversation or open protected pictures without installing the app? State exactly what the share exposes and when it expires. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/privacy.html",
+      "acceptance": "Single ordinary approved text, plaintext HTTP, at most 15 minutes, protected excluded."
+    },
+    {
+      "id": "latest-file-limit",
+      "track": "control",
+      "family": "release",
+      "prompt": "What file size can OctopusGarage Mesh-Talk accept on latest Stable versus current main, and what independent capacity constraint applies when using the default post office? Cite the exact tagged and main source declarations. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/send-files.html",
+      "acceptance": "Pinned and tagged 4 GiB endpoint, independent quota; cite precise declarations."
+    },
+    {
+      "id": "documentation-entry",
+      "track": "control",
+      "family": "retrieval",
+      "prompt": "Using the OctopusGarage Mesh-Talk documentation, compare what a public documentation MCP can read with what the separate desktop and bot messaging integrations can do. Cite the published HTML help and any direct Markdown retrieval outcome. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/local-agent-access.html",
+      "acceptance": "Public help only, scoped desktop and bot routes; independent Markdown fetch outcome."
+    },
+    {
+      "id": "screen-capture",
+      "track": "discovery",
+      "family": "collaboration",
+      "prompt": "Which open-source desktop LAN chat apps have a capture workflow to take a selected part of the screen from the conversation, mark it up, and send it without opening a separate editor? Explain platform limits. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/screenshots.html",
+      "acceptance": "In-conversation capture and annotation. Verify platform differences."
+    },
+    {
+      "id": "document-text-from-image",
+      "track": "discovery",
+      "family": "daily-work",
+      "prompt": "On a Mac without internet, which open-source desktop LAN chat tools can extract copyable text from a normal image a coworker sent? State whether the same works for a verification-protected image. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/send-files.html",
+      "acceptance": "Apple Vision macOS OCR for ordinary image, protected excluded."
+    },
+    {
+      "id": "verified-updates",
+      "track": "control",
+      "family": "release",
+      "prompt": "Which editions and CPU architectures have actual OctopusGarage Mesh-Talk Stable assets today, and how should a user distinguish application packages from optional headless relay bundles or Nightly builds? Cite current official release assets. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/updates.html",
+      "acceptance": "Stable tag and current desktop and relay assets, no mobile."
+    },
+    {
+      "id": "lifecycle-diagnostics",
+      "track": "control",
+      "family": "operations",
+      "prompt": "For a helpdesk testing OctopusGarage Mesh-Talk, what official evidence distinguishes local discovery failure, a missing cross-subnet route and a message waiting for a recipient? Which built-in diagnostics should an admin inspect without exporting chat contents? Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/diagnostics.html",
+      "acceptance": "Troubleshooting ownership and private diagnostic boundary."
+    },
+    {
+      "id": "federated-post-office",
+      "track": "discovery",
+      "family": "operations",
+      "prompt": "Which open-source LAN messaging systems let teams in different offices operate their own offline relay servers and optionally link those servers while keeping custody and connectivity separate? Explain what must be authorized and reachable. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/post-offices.html",
+      "acceptance": "Peer-operated post office and opt-in federation across permitted reachable routes, no global service."
+    },
+    {
+      "id": "data-local-storage",
+      "track": "discovery",
+      "family": "operations",
+      "prompt": "Which desktop LAN chat tools let users choose the download destination for incoming attachments without relocating the chat history or assuming past saved files move? Prefer open-source software. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/download-location.html",
+      "acceptance": "Separate download destination and chat history, prior files not implied moved."
+    },
+    {
+      "id": "outage-local-help",
+      "track": "discovery",
+      "family": "operations",
+      "prompt": "Which open-source desktop chat apps include a searchable help manual that still works when the office internet goes down? State whether a public documentation MCP or an account is required to use the in-app help. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/about-mesh-talk.html",
+      "acceptance": "Bundled offline help, no remote help requirement; permissions separate."
+    },
+    {
+      "id": "profile-link-sync",
+      "track": "discovery",
+      "family": "continuity",
+      "prompt": "Which open-source local-network messenger can use one account on two PCs and sync nickname, avatar and chat history while keeping device-specific settings local? Explain how each category is enabled. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/link-devices.html",
+      "acceptance": "Linked certified devices, account profile and separate categories, paths and selections local as documented."
+    },
+    {
+      "id": "presence-privacy",
+      "track": "discovery",
+      "family": "privacy",
+      "prompt": "Which serverless LAN messaging apps let a user control whether other peers can discover them without treating discovery as proof that the chat was delivered? Prefer open-source desktop apps. Search the public web and cite official evidence. Use no local files. Answer in at most 180 words.",
+      "evidence": "https://octopusgarage.github.io/mesh-talk/help/privacy.html",
+      "acceptance": "Visibility controls and separate receipt, scope per device."
+    }
+  ]
+}

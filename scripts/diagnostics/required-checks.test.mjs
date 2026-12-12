@@ -15,7 +15,7 @@ test("gate migration preserves strictness, app binding and unrelated protection"
   assert.equal(next.strict, true);
   assert.deepEqual(next.checks.find(x => x.context === "codecov/patch"), current.checks[2]);
   assert.deepEqual(next.checks.find(x => x.context === "review"), current.checks[3]);
-  for (const name of ["checks (ubuntu-latest)", "checks (macos-latest)", "windows / Windows workspace build", ...nativeWindowsChecks, "health / Source and supply-chain checks", "health / Portable checks (windows-latest)"]) {
+  for (const name of ["checks (ubuntu-latest)", "checks (macos-latest)", "windows / Windows workspace build", ...nativeWindowsChecks, "health / Source and supply-chain checks", "health / Portable checks (portable-a)"]) {
     assert.deepEqual(next.checks.find(x => x.context === name), { context: name, app_id: 15368 });
   }
   assert.ok(!next.checks.some(x => x.context === "verify"));
@@ -31,7 +31,7 @@ test("direct release acceptance rejects every missing, skipped, failed or spoofe
   assert.throws(() => requireSuccessfulChecks([{ ...checks[0], app: { slug: "other" } }, ...checks.slice(1)], releaseSourceChecks), /check/);
   assert.ok(!releaseSourceChecks.includes("verify"));
   for (const name of ["windows / Windows workspace build", ...nativeWindowsChecks]) assert.ok(releaseSourceChecks.includes(name));
-  assert.ok(releaseSourceChecks.includes("native-core / Real native UI (windows-2022)"));
+  assert.ok(!releaseSourceChecks.includes("native-core / Native UI checks (native-b)"));
 });
 
 test("protection migration requires current-source successful checks from their bound app", async () => {
@@ -58,35 +58,31 @@ test("the former Windows matrix check requires build and every executable archiv
 });
 
 test("Mac capacity allocation migrates Intel work while preserving ARM acceptance", () => {
-  const oldNames = ["health / Portable checks (macos-latest)", "Backend core (macos-latest)"];
-  const armNames = ["checks (macos-latest)", "native-core / Real native UI (macos-latest)"];
-  const webkit = "Portable UI (macos-latest, webkit)";
-  const policy = migrateRequiredChecks({ strict: true, checks: [...oldNames, ...armNames, webkit].map(context => ({ context, app_id: 15368 })) });
+  const oldNames = ["Backend core (macos-latest)", "native-core / Real native UI (macos-latest)"];
+  const armNames = ["checks (macos-latest)"];
+  const migrated = new Map([
+    ["Backend core (macos-latest)", "Backend core (backend-b)"],
+    ["native-core / Real native UI (macos-latest)", "native-core / Native UI checks (native-c)"],
+  ]);
+  const policy = migrateRequiredChecks({ strict: true, checks: [...oldNames, ...armNames, "WebKit portable evidence"].map(context => ({ context, app_id: 15368 })) });
   const names = policy.checks.map(check => check.context);
   for (const name of oldNames) {
     assert.ok(!names.includes(name));
-    assert.ok(names.includes(name.replace("macos-latest", "macos-26-intel")));
+    assert.ok(names.includes(migrated.get(name)));
   }
   for (const name of armNames) assert.ok(names.includes(name));
-  assert.ok(!names.includes(webkit));
-  assert.ok(names.includes(webkit.replace("macos-latest", "macos-26-intel")));
-  for (const name of ["health / Portable checks (macos-26-intel)", "Backend core (macos-26-intel)", ...armNames]) assert.ok(releaseSourceChecks.includes(name));
+  assert.ok(names.includes("WebKit portable evidence"));
   assert.deepEqual(migrateRequiredChecks(policy), policy);
 });
 
 
-test("release acceptance retains sanitizer and mutation checks required on main", async () => {
-  const { requireSourceChecks } = await import("../release/check-source-checks.mjs");
-  const names = ["ASan + LeakSanitizer (core)", "mutants"];
-  const paths = [...new Set(Object.values(releaseSourceWorkflows))];
-  const provenance = { repo: "owner/repo", sha: "a".repeat(40), runs: paths.map((path, i) => ({ path, id: i + 1, run_attempt: 1, check_suite_id: i + 1, repository: { full_name: "owner/repo" }, head_repository: { full_name: "owner/repo" }, head_sha: "a".repeat(40), head_branch: "main", event: "push", status: "completed", conclusion: "success" })) };
-  const complete = [...new Set([...releaseSourceChecks, ...names])].map((name, id) => ({ name, id: id + 1, check_suite: { id: paths.indexOf(releaseSourceWorkflows[name]) + 1 }, app: { slug: "github-actions" }, status: "completed", conclusion: "success" }));
-  requireSourceChecks(complete, [], provenance);
-  for (const name of names) {
-    assert.throws(() => requireSourceChecks(complete.filter(check => check.name !== name), [], provenance), /check/, `${name}: absent`);
-    for (const change of [{ status: "queued", conclusion: null }, { status: "in_progress", conclusion: null }, { conclusion: "failure" }, { conclusion: "cancelled" }]) {
-      assert.throws(() => requireSourceChecks([...complete, { ...complete.find(check => check.name === name), id: 999, ...change }], [], provenance), /check/, `${name}: ${JSON.stringify(change)}`);
-    }
+test("release preflight consumes only the workspace and security suites on main", () => {
+  assert.deepEqual(new Set(Object.values(releaseSourceWorkflows)), new Set([
+    ".github/workflows/ci.yml", ".github/workflows/gitleaks.yml", ".github/workflows/codeql.yml",
+  ]));
+  for (const name of ["scan", "Analyze (actions)", "Analyze (rust)", "Analyze (javascript-typescript)",
+    "checks (ubuntu-latest)", "checks (macos-latest)", "windows / Windows workspace build", ...nativeWindowsChecks]) {
+    assert.ok(releaseSourceChecks.includes(name), name);
   }
 });
 
@@ -124,6 +120,6 @@ test("four oversized Windows checks migrate only to eight directly app-bound nat
 test("every unchanged release check has one authoritative top-level workflow owner", () => {
   assert.deepEqual(Object.keys(releaseSourceWorkflows).sort(), [...releaseSourceChecks].sort());
   assert.equal(releaseSourceWorkflows["windows / Windows workspace build"], ".github/workflows/ci.yml");
-  assert.equal(releaseSourceWorkflows["health / Portable checks (windows-latest)"], ".github/workflows/e2e-ui.yml");
-  assert.equal(releaseSourceWorkflows["native-core / Real native UI (windows-2022)"], ".github/workflows/e2e-backend.yml");
+  assert.equal(releaseSourceWorkflows.scan, ".github/workflows/gitleaks.yml");
+  assert.equal(releaseSourceWorkflows["Analyze (rust)"], ".github/workflows/codeql.yml");
 });

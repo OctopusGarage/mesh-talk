@@ -1,6 +1,7 @@
 //! Production participant network adapter. A finite authorization selection lives
 //! in the encrypted profile DB; unchanged pages only check scalar revisions.
 //! Preparation advances bounded header/edge pages and yields in the session owner.
+mod linear_file;
 mod recent_history;
 use super::prepared_views::Purpose;
 use super::*;
@@ -2575,6 +2576,14 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         manifest: &EventId,
     ) -> Result<Option<Event>, LogError> {
         SyncStore::signed_file_consent(self, file, manifest)
+    }
+    fn group_file_progress(
+        &self,
+        file: &ConversationId,
+        manifest: &EventId,
+    ) -> Result<Option<super::super::FileProgress>, LogError> {
+        self.node
+            .direct_group_file_progress(*file, *manifest, &self.peer)
     }
     fn file_message_identity(
         &self,

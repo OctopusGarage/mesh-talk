@@ -138,8 +138,8 @@ it("cancels attachment export without writing, then exports the exact message in
             wall_clock: 1,
             text: "",
             file: {
-              name: "note.bin",
-              mime: "application/octet-stream",
+              name: "image.png",
+              mime: "image/png",
               size: 1,
               data_base64: "YQ==",
             },
@@ -153,6 +153,9 @@ it("cancels attachment export without writing, then exports the exact message in
     ...document.querySelectorAll<HTMLButtonElement>("button"),
   ].find((button) => button.textContent === "messageForwarding.recordSave")!;
   await act(async () => button.click());
+  expect(state.save).toHaveBeenCalledWith({
+    defaultPath: expect.stringMatching(/^MeshTalk-.*\.png$/),
+  });
   expect(state.exportAttachment).not.toHaveBeenCalled();
   state.save.mockResolvedValue("/tmp/export.bin");
   await act(async () => button.click());

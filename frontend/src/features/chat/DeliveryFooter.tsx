@@ -20,11 +20,13 @@ import type { ChatMessage } from "@/store/chat";
 /** Automatic receipt means the card reached its exact target, not download/read. */
 export function DeliveryFooter({
   message,
+  onRight = message.fromMe,
   isChannel,
   isPersonal = false,
   showTime = true,
 }: {
   message: ChatMessage;
+  onRight?: boolean;
   isChannel: boolean;
   isPersonal?: boolean;
   showTime?: boolean;
@@ -132,7 +134,7 @@ export function DeliveryFooter({
     return null;
   return (
     <div
-      className={`mt-1 flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 px-1 text-[11px] tabular-nums text-muted-foreground ${message.fromMe ? "justify-end" : ""}`}
+      className={`mt-1 flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 px-1 text-[11px] tabular-nums text-muted-foreground ${onRight ? "justify-end" : ""}`}
     >
       {seconds !== null && (
         <span
@@ -209,15 +211,6 @@ export function DeliveryFooter({
             ) : (
               <Copy className="h-3 w-3" aria-hidden="true" />
             )
-          }
-          count={
-            custody === "unknown"
-              ? "?"
-              : !postOfficeOnly && custody > 0
-                ? custody === 1
-                  ? "1"
-                  : "2+"
-                : undefined
           }
         >
           {() => (
