@@ -618,6 +618,7 @@
       ],
       "consumers": ["release-publication"],
       "escalation": [
+        "Standalone Backend E2E uses the same test-only core override for all four CLI suites and the exact large-folder case. Validate matching arguments and all nine scenarios on Ubuntu and Windows, retaining serial execution and original deadlines.",
         "Require full candidate and first-pass job proof for every reused Rust platform, including shared frontend build, syntax and upload, separate Linux static checks, and exact execution intervals across retries. Verify the real dispatch run file independently of the GitHub event payload.",
         "Both Ubuntu native sessions require independent execution with the same source and digest verified build. Windows builds independently.",
         "Idle resource changes require the resource_benchmark.py unit suite and the Linux quiet and pressure controls. The Linux collector requires a fresh-node sample and report even when it accepts tested PR workspace results. Verify single-metric failures, comparable baseline deltas, and absent or incompatible baseline handling. For desktop acceptance check native CLI-to-DOM latency and visible Linux host counters. Weekly/manual Backend E2E requires a full retained-relay idle hour followed by actual recipient recovery. See docs/performance-requirements.md.",

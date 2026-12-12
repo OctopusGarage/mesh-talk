@@ -820,6 +820,10 @@ archiving pass the same manifest-bound Cargo override for unoptimized
 `mesh-talk-core` tests. Preserve optimized crypto dependencies, debug assertions,
 line tables, Linux and Windows LLVM coverage, and runtime deadlines. Compare
 producer plus slowest shard and verify actual LCOV reports and complete inventories.
+Standalone Backend E2E uses the same core test override through
+`backend-runner.mjs --ci-profile` and the separate large-folder command. Keep
+the four real CLI suites and exact large-folder test serial on each platform.
+Compare compilation and scenario times separately on cold and warm runs.
 Resource measurement and release builds keep their own profiles. The ASan
 producer independently seals its instrumented build arguments.
 
