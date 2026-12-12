@@ -701,6 +701,13 @@ Upgrade this CI toolchain dependency through a reviewed PR with the full native
 Linux union and real clean/use-after-free controls on all eight runners; a local
 stable archive-protocol fixture does not qualify instrumentation or a cache hit.
 
+The ASan archive identity includes the exact Cargo build arguments. Override
+only the core test package to opt-level 0 during archive creation. Keep the
+instrumented standard library, original dependency profiles, ASan and leak
+detection flags, all eight smoke controls and the complete runnable union.
+Check compilation plus the longest serial partition before accepting a speedup.
+A different profile must fail identity validation before consumer execution.
+
 ASan's archive producer admits two Cargo compiler jobs, including LLVM jobserver
 work, on the hosted Linux runner. Apply this bound only at the compile step after
 cache restoration to retain the compatible dependency cohort. The CLI rejects an
@@ -798,7 +805,8 @@ archiving pass the same manifest-bound Cargo override for unoptimized
 `mesh-talk-core` tests. Preserve optimized crypto dependencies, debug assertions,
 line tables, Linux and Windows LLVM coverage, and runtime deadlines. Compare
 producer plus slowest shard and verify actual LCOV reports and complete inventories.
-This override does not apply to sanitizer, resource measurement or release builds.
+Resource measurement and release builds keep their own profiles. The ASan
+producer independently seals its instrumented build arguments.
 
 The hosted `macos-remaining` profile in `scripts/ci/windows-coverage.mjs`
 requires identical absolute checkout and target paths for embedded CLI lookups.

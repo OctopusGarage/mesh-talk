@@ -6,7 +6,7 @@ import { existsSync, readFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, w
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { reservedCohorts } from "../ci/asan.mjs";
+import { asanArchiveArgs, reservedCohorts } from "../ci/asan.mjs";
 import { versions } from "../ci/windows-coverage.mjs";
 
 const owner = new URL("../ci/asan.mjs", import.meta.url);
@@ -238,6 +238,11 @@ test("ASan artifact collector binds source, run, attempt and the receipt's actua
 
 test("ASan compiles once and binds every consumer to the current producer archive", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
+  assert.deepEqual(asanArchiveArgs, [
+    "--locked", "-p", "mesh-talk-core", "--lib",
+    "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+    "-Z", "build-std", "--target", "x86_64-unknown-linux-gnu",
+  ]);
   const producer = workflow.split("  cohort:\n")[1].split("  shards:\n")[0];
   const consumers = workflow.split("  shards:\n")[1].split("  asan:\n")[0];
   assert.match(producer, /node scripts\/ci\/asan.mjs build tmp\/asan-build/u);

@@ -15,19 +15,20 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 const [owner, root, mode] = process.argv.slice(2);
-const { runPartition, verifyAsanUnion, partitionArgs, verifySmoke, produceArchive, reuseArchive, verifyArchive, observeBuild } = await import(pathToFileURL(owner));
+const { asanArchiveArgs, runPartition, verifyAsanUnion, partitionArgs, verifySmoke, produceArchive, reuseArchive, verifyArchive, observeBuild } = await import(pathToFileURL(owner));
 const { command: runLogged } = await import(pathToFileURL(path.join(path.dirname(owner), "windows-coverage.mjs")));
 process.chdir(root);
 const identity = JSON.parse(process.env.MESH_ASAN_PROTOCOL_IDENTITY);
 const host = (await runLogged(["-vV"], { binary: "rustc" })).split(String.fromCharCode(10)).find(line => line.startsWith("host: ")).slice(6).trim();
-const buildArgs = ["--offline", "--locked", "-p", "asan-protocol-fixture", "--lib", "--target", host];
+// Exercise the same package and profile on stable, without nightly build-std.
+identity.archiveBuildArgs = ["--offline", ...asanArchiveArgs.slice(0, asanArchiveArgs.indexOf("-Z")), "--target", host];
 const directory = shard => path.join(root, "evidence", String(shard));
 const archiveDirectory = path.join(root, "archive");
 const archiveIdentity = () => ({ ...identity, archive: JSON.parse(readFileSync(path.join(root, "build-output.json"))) });
 const reuse = output => reuseArchive(archiveDirectory, path.join(root, output), archiveIdentity(), { env: { ...process.env, CARGO_NET_OFFLINE: "true" } });
 if (mode === "run") {
  const diagnostics = path.join(root, "compile-diagnostics");
- const archive = await observeBuild(diagnostics, () => produceArchive(archiveDirectory, { buildArgs, identity, diagnostics }));
+ const archive = await observeBuild(diagnostics, () => produceArchive(archiveDirectory, { identity, diagnostics }));
  writeFileSync(path.join(root, "build-output.json"), JSON.stringify(archive));
  rmSync(path.join(root, "target"), { recursive: true });
  const bundles = [];
@@ -40,15 +41,17 @@ if (mode === "run") {
 } else if (mode === "invalid-diagnostics") {
  const diagnostics = path.join(root, "invalid-diagnostics");
  mkdirSync(path.join(diagnostics, "compile.log"), { recursive: true });
- await produceArchive(path.join(root, "no-admission"), { buildArgs, identity, diagnostics });
+ await produceArchive(path.join(root, "no-admission"), { identity, diagnostics });
 } else if (mode === "fail") {
  await runPartition(1, path.join(root, "failed"), { ...await reuse("failed"), identity: archiveIdentity() });
 } else if (mode === "changed") {
  await runPartition(1, path.join(root, "changed"), { ...await reuse("changed"), identity: archiveIdentity(), afterExecution: async () => { throw Error("final identity changed"); } });
 } else if (mode === "changed-producer") {
- await produceArchive(path.join(root, "changed-producer"), { buildArgs, identity, afterBuild: async () => { throw Error("producer identity changed"); } });
+ await produceArchive(path.join(root, "changed-producer"), { identity, afterBuild: async () => { throw Error("producer identity changed"); } });
 } else if (mode === "invalid-producer") {
- await produceArchive(path.join(root, process.env.MESH_ASAN_INVALID_OUTPUT), { buildArgs, identity });
+ await produceArchive(path.join(root, process.env.MESH_ASAN_INVALID_OUTPUT), { identity });
+} else if (mode === "wrong-profile") {
+ await reuseArchive(archiveDirectory, path.join(root, mode), { ...archiveIdentity(), archiveBuildArgs: identity.archiveBuildArgs.map(arg => arg.replace("opt-level=0", "opt-level=1")) });
 } else if (mode === "wrong-source") {
  await reuseArchive(archiveDirectory, path.join(root, "wrong-source"), { ...archiveIdentity(), source: "wrong-source" });
 } else if (mode === "verify-archive") {
@@ -83,8 +86,11 @@ test("real pinned Nextest preserves the full default-lib union and rejects faile
   for (const directory of ["src", "tests", ".config", "scripts/ci"]) mkdirSync(path.join(root, directory), { recursive: true });
   for (const name of ["asan.mjs", "windows-coverage.mjs"]) copyFileSync(new URL(`./${name}`, import.meta.url), path.join(root, "scripts/ci", name));
   copyFileSync(new URL("../../.config/nextest-asan.toml", import.meta.url), path.join(root, ".config/nextest-asan.toml"));
-  writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname="asan-protocol-fixture"\nversion="0.0.0"\nedition="2024"\n[workspace]\n');
-  writeFileSync(path.join(root, "Cargo.lock"), 'version = 4\n[[package]]\nname = "asan-protocol-fixture"\nversion = "0.0.0"\n');
+  writeFileSync(path.join(root, "Cargo.toml"), '[package]\nname="mesh-talk-core"\nversion="0.0.0"\nedition="2024"\n[workspace]\n[profile.dev.package.mesh-talk-core]\nopt-level=1\n');
+  writeFileSync(path.join(root, "Cargo.lock"), 'version = 4\n[[package]]\nname = "mesh-talk-core"\nversion = "0.0.0"\n');
+  // Prove Cargo applied the override to the test package rather than just
+  // recording it in the receipt. The fixture inherits the production dev default.
+  writeFileSync(path.join(root, "build.rs"), 'fn main() { assert_eq!(std::env::var("OPT_LEVEL").unwrap(), "0"); }\n');
   const cases = Array.from({ length: 32 }, (_, index) => `#[test] fn case_${index}() { if let Some(path) = std::env::var_os("MESH_ASAN_PROTOCOL_FAIL") { match std::fs::OpenOptions::new().write(true).create_new(true).open(path) { Ok(_) => panic!("intentional protocol failure"), Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => (), Err(error) => panic!("failure sentinel: {error}") } } assert_eq!(std::env::var("RUST_TEST_THREADS").unwrap(), "1"); assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some()); }`).join("\n");
   const reserved = `mod eventlog { mod repository { mod selection { mod sql_range_tests {
     #[test] fn sql_range_exceeds_previous_memory_admission_without_index_reservations() {}
@@ -148,7 +154,7 @@ test("real pinned Nextest preserves the full default-lib union and rejects faile
     for (const name of ["receipt.json", "full.json", "selected.json", "execution.jsonl"]) assert.ok(files.some(entry => entry.name === name), `missing required evidence: ${name}`);
     assert.ok(!files.some(entry => entry.name === "binaries.json"), "binary metadata belongs outside execution evidence");
   }
-  for (const [mode, message] of [["wrong-source", /identity mismatch/u], ["missing-digests", /Missing trusted/u], ["wrong-inventory", /inventory differs/u]]) {
+  for (const [mode, message] of [["wrong-source", /identity mismatch/u], ["wrong-profile", /identity mismatch/u], ["missing-digests", /Missing trusted/u], ["wrong-inventory", /inventory differs/u]]) {
     const rejected = run(mode);
     assert.equal(rejected.status, 1, rejected.stderr);
     assert.match(rejected.stderr, message);
