@@ -152,7 +152,7 @@ mod tests {
                 .is_empty()
         );
         let path = root.path().join("data.bin");
-        std::fs::write(&path, vec![7; 300001]).unwrap();
+        std::fs::write(&path, vec![7; 3_000_001]).unwrap();
         run(
             &n,
             Import {
@@ -177,6 +177,32 @@ mod tests {
         let bytes = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         copy(ReplicaAction::Repair).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let (second, other) = host(&n, root.path()).await;
+        n.drive_replica(&second, &id, 1, ReplicaAction::Retain, |commit| commit())
+            .await
+            .unwrap();
+        let part = path.with_extension("partial");
+        std::fs::write(&part, &bytes[..262200]).unwrap();
+        std::fs::write(&path, b"untouched").unwrap();
+        let mut calls = 0;
+        assert!(
+            n.drive_resume(&id, 1, |commit| {
+                calls += 1;
+                if calls >= 6 {
+                    return Err(NodeError::RequestConflict);
+                }
+                commit()
+            })
+            .await
+            .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"untouched");
+        assert!(part.metadata().unwrap().len() > 2 << 20);
+        other.abort();
+        let _ = other.await;
+        n.drive_resume(&id, 1, |commit| commit()).await.unwrap();
+        assert!(!part.exists());
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         copy(ReplicaAction::Release).await.unwrap();
         run(

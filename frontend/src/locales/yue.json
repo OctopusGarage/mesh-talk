@@ -1,5 +1,6 @@
 {
   "meshDrive": {
+    "resume": "由多個副本續傳修復",
     "stores": "獨立儲存節點",
     "pin": "已核實嘅公鑰@IP:連接埠",
     "addStore": "新增或更新",

@@ -226,6 +226,13 @@ export default function Contents({ owner, accounts, channels }: Props) {
               : { op: "archiveRemove", group: item?.parent, id: item?.id };
         if (!["import", "export", "purge"].includes(op)) return;
         await invoke("owner_drive", { owner, action });
+      } else if (op === "resume") {
+        await invoke("owner_drive_remote", {
+          owner,
+          source: "office",
+          device: "",
+          action: { op, ...ref },
+        });
       } else if (["retain", "repair", "release"].includes(op)) {
         await invoke("owner_drive_remote", {
           owner,
@@ -727,6 +734,15 @@ export default function Contents({ owner, accounts, channels }: Props) {
                     >
                       {t("meshDrive.versions")}
                     </Button>
+                    {selected.replicas > 0 && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void run("resume")}
+                      >
+                        {t("meshDrive.resume")}
+                      </Button>
+                    )}
                     {(stores.length > 0 || peers.some((p) => p.post_office)) &&
                       (["retain", "repair", "release"] as const).map((op) => (
                         <Button

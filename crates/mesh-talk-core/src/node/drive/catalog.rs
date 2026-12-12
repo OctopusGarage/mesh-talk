@@ -32,6 +32,11 @@ impl Node {
             )?)
         })?;
         if pending {
+            match std::fs::remove_file(self.drive_root().join(format!("{uuid}.partial"))) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io(e)),
+            }
             match std::fs::remove_file(self.drive_root().join(uuid.to_string())) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

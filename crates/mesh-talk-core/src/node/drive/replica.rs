@@ -17,6 +17,14 @@ fn failed() -> NodeError {
     invalid("Office unavailable, storage refused, or replica incomplete")
 }
 
+mod resume;
+fn opaque(object: &Object, office: &str) -> Result<Uuid, NodeError> {
+    let mut digest = Sha256::new();
+    digest.update(b"mesh-drive-office-v1");
+    digest.update(object.id.as_bytes());
+    digest.update(office.as_bytes());
+    Uuid::from_slice(&digest.finalize()[..16]).map_err(|_| failed())
+}
 impl Node {
     pub async fn drive_replica(
         &self,
@@ -27,11 +35,7 @@ impl Node {
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
         let object = self.drive_object(id, revision)?;
-        let mut digest = Sha256::new();
-        digest.update(b"mesh-drive-office-v1");
-        digest.update(object.id.as_bytes());
-        digest.update(office.as_bytes());
-        let opaque = Uuid::from_slice(&digest.finalize()[..16]).map_err(|_| failed())?;
+        let opaque = opaque(&object, office)?;
         let len = object.size + object.size.div_ceil(256 * 1024) * 28;
         let root = self.drive_root();
         let path = root.join(object.id.to_string());

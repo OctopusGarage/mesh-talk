@@ -3,8 +3,12 @@
   "contracts": [
     {
       "id": "frontend-drive",
+      "escalation": [
+        "Run e2e/mesh-drive.spec.ts for desktop selection and replica recovery."
+      ],
       "paths": [
-        "frontend/src/features/chat/drive/"
+        "frontend/src/features/chat/drive/",
+        "frontend/e2e/mesh-drive.spec.ts"
       ],
       "frontend": [
         "src/features/chat/drive/DriveDialog.test.ts",

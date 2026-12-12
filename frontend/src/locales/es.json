@@ -1,5 +1,6 @@
 {
   "meshDrive": {
+    "resume": "Reanudar desde réplicas",
     "stores": "Nodos de almacenamiento",
     "pin": "Clave pública verificada@IP:puerto",
     "addStore": "Añadir o actualizar",

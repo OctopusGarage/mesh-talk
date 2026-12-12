@@ -190,3 +190,18 @@ The local encrypted database holds up to sixteen pins per account. Updating
 the address preserves the device identity. Release its copies before removal.
 Only explicit Drive operations dial the endpoint. Existing privacy and relay
 policy must allow it. Disabling post offices also disables standalone access.
+
+## Resumable repair
+
+Choose **Resume from replicas** on a personal file to retrieve ciphertext
+in groups of eight authenticated frames. Up to sixteen receipt holders are
+tried in deterministic rotation. A failed or corrupt source is skipped for
+this attempt. Each request expires after thirty seconds. Older offices
+without range support still work with single-office repair.
+
+One resumable repair runs at a time. An interruption leaves a partial
+encrypted file beside the object. A retry authenticates the saved prefix
+and discards a torn or invalid tail. The ordered full digest must match
+before atomic replacement. A mismatched digest clears the partial download.
+Permanent deletion reclaims both files. Reserve space for a second encrypted
+body and the 64 MiB free-space floor.

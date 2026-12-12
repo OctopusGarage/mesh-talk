@@ -1,6 +1,6 @@
 //! Device-isolated, quota-limited ciphertext. No user-controlled path components.
 use super::*;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,15 +85,23 @@ impl Vault {
                 crate::node::media_store::sync_parent(&path).ok()?;
                 ch.send(&hash).await.ok()?;
             }
-            Request::Retrieve(id) => {
+            Request::Retrieve(id) | Request::Range(id, _, _) => {
                 let path = root.join(id.to_string());
                 let meta = tokio::fs::symlink_metadata(&path).await.ok()?;
                 if !meta.is_file() || meta.len() > self.bytes_per_device {
                     return None;
                 }
                 let mut file = tokio::fs::File::open(path).await.ok()?;
-                ch.send(&meta.len().to_le_bytes()).await.ok()?;
-                let mut left = meta.len();
+                let mut left = if let Request::Range(_, offset, len) = request {
+                    if len == 0 || len > 3 << 20 || offset.checked_add(len)? > meta.len() {
+                        return None;
+                    }
+                    file.seek(std::io::SeekFrom::Start(offset)).await.ok()?;
+                    len
+                } else {
+                    meta.len()
+                };
+                ch.send(&left.to_le_bytes()).await.ok()?;
                 let mut buf = vec![0; 32768];
                 while left > 0 {
                     let len = left.min(32768) as usize;

@@ -1,0 +1,136 @@
+//! Resume only authenticated ciphertext. Recheck the full ordered digest before publication.
+use super::*;
+use tokio::io::AsyncSeekExt;
+
+const FRAME: u64 = (256 << 10) + 28;
+const SEGMENT: u64 = FRAME * 8;
+static REPAIR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+impl Node {
+    async fn fetch_segment(
+        &self,
+        office: &str,
+        object: &Object,
+        offset: u64,
+        len: u64,
+    ) -> Result<Vec<u8>, NodeError> {
+        let req = Request::Range(opaque(object, office)?, offset, len);
+        let mut channel = self.drive_request("office", office, req).await?;
+        if channel.recv().await.map_err(|_| failed())? != len.to_le_bytes() {
+            return Err(failed());
+        }
+        let mut segment = Vec::with_capacity(len as usize);
+        while segment.len() < len as usize {
+            let frame = channel.recv().await.map_err(|_| failed())?;
+            if frame.len() != (len as usize - segment.len()).min(32768) {
+                return Err(failed());
+            }
+            segment.extend_from_slice(&frame);
+        }
+        let mut verify = Verifier::new(object);
+        verify.remaining -= offset / FRAME * (256 << 10);
+        verify.push(&segment)?;
+        if !verify.frame.is_empty() {
+            return Err(failed());
+        }
+        Ok(segment)
+    }
+
+    pub async fn drive_resume(
+        &self,
+        id: &str,
+        revision: i64,
+        mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        let _permit = REPAIR.try_lock().map_err(|_| NodeError::RequestConflict)?;
+        let object = self.drive_object(id, revision)?;
+        let len = object.size + object.size.div_ceil(256 << 10) * 28;
+        let mut sources=self.drive_read(|c,owner|{
+            let mut stmt=c.prepare("SELECT office FROM drive_replica_v1 WHERE owner=? AND id=? ORDER BY office LIMIT 16")?;
+            Ok(stmt.query_map(params![owner,id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?)
+        })?;
+        if sources.is_empty() {
+            return Err(failed());
+        }
+        let root = self.drive_root();
+        tokio::fs::create_dir_all(&root).await.map_err(io)?;
+        let part = root.join(format!("{}.partial", object.id));
+        let path = root.join(object.id.to_string());
+        let mut output = None;
+        guard(&mut || {
+            self.drive_object(id, revision)?;
+            if part.symlink_metadata().is_ok_and(|m| !m.is_file()) {
+                return Err(failed());
+            }
+            output = Some(
+                std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(&part)
+                    .map_err(io)?,
+            );
+            Ok(())
+        })?;
+        let mut file = tokio::fs::File::from_std(output.ok_or_else(failed)?);
+        let available = file.metadata().await.map_err(io)?.len().min(len);
+        let mut verify = Verifier::new(&object);
+        let mut offset = 0;
+        let mut frame = vec![0; FRAME as usize];
+        while offset < available {
+            guard(&mut || Ok(()))?;
+            let n = FRAME.min(len - offset);
+            if available - offset < n {
+                break;
+            }
+            file.read_exact(&mut frame[..n as usize])
+                .await
+                .map_err(io)?;
+            if verify.push(&frame[..n as usize]).is_err() {
+                verify.frame.clear();
+                break;
+            }
+            offset += n;
+        }
+        file.set_len(offset).await.map_err(io)?;
+        file.seek(std::io::SeekFrom::Start(offset))
+            .await
+            .map_err(io)?;
+        if crate::storage::space::available_bytes(&root).map_err(io)? < len - offset + (64 << 20) {
+            return Err(failed());
+        }
+        while offset < len {
+            guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
+            let n = SEGMENT.min(len - offset);
+            let Some(office) = sources.first() else {
+                return Err(failed());
+            };
+            let request = self.fetch_segment(office, &object, offset, n);
+            match tokio::time::timeout(Duration::from_secs(30), request).await {
+                Ok(Ok(segment)) => {
+                    guard(&mut || Ok(()))?;
+                    verify.push(&segment)?;
+                    file.write_all(&segment).await.map_err(io)?;
+                    file.flush().await.map_err(io)?;
+                    offset += n;
+                    sources.rotate_left(1);
+                }
+                _ => {
+                    sources.remove(0);
+                }
+            }
+        }
+        if let Err(err) = verify.finish(&object) {
+            file.set_len(0).await.map_err(io)?;
+            return Err(err);
+        }
+        file.sync_all().await.map_err(io)?;
+        drop(file);
+        guard(&mut || {
+            self.drive_object(id, revision)?;
+            std::fs::rename(&part, &path).map_err(io)?;
+            super::super::super::media_store::sync_parent(&path).map_err(io)
+        })
+    }
+}

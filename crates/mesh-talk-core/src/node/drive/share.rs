@@ -20,6 +20,7 @@ pub(crate) enum Request {
     Get(String, i64),
     Retain(Uuid, u64),
     Retrieve(Uuid),
+    Range(Uuid, u64, u64),
     Release(Uuid),
 }
 fn unavailable() -> NodeError {
@@ -182,7 +183,10 @@ impl Node {
             let who = reader.clone();
             let public = ch.peer_identity().clone();
             match req {
-                Request::Retain(..) | Request::Retrieve(..) | Request::Release(..) => return None,
+                Request::Range(..)
+                | Request::Retain(..)
+                | Request::Retrieve(..)
+                | Request::Release(..) => return None,
                 Request::List(offset) | Request::Group(_, offset) => {
                     let group = if let Request::Group(group, _) = req {
                         Some(group)
