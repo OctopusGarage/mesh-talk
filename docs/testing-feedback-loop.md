@@ -1488,8 +1488,7 @@ its own weekly/manual entry points. Only proven inert documentation PRs use the
 candidates retain every platform diagnostic and product obligation. Direct source and platform checks are required
 individually; no new VM is allocated merely to copy their aggregate result. The
 replacement policy and source-release consumers share
-`scripts/ci/required-checks.mjs`, including current-source ASan and mutation-runner
-acceptance for release; migrate administrator branch protection only
+`scripts/ci/required-checks.mjs`, with separate premerge and release check selections; migrate administrator branch protection only
 after current-source replacement checks pass, as described in
 [quality gates](quality-gates.md). CI retains its weekly Rust run; UI runs full
 browser matrices daily. Dispatch CI and UI when complete hosted verification is

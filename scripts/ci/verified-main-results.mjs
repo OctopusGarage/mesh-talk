@@ -11,7 +11,6 @@ const calledWorkflows = {
   "ci.yml": ["dependency-acceptance.yml", "linux-workspace-consumer.yml", "windows-workspace.yml"],
   "e2e-backend.yml": ["ci-scope.yml", "hidden-contacts-native.yml", "verified-platform-results.yml"],
   "e2e-ui.yml": ["check-health.yml", "ui-shards.yml", "verified-platform-results.yml"],
-  "mutants.yml": [],
   "sanitizers.yml": ["ci-scope.yml"],
 };
 

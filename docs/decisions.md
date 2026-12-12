@@ -3,12 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
-## Reuse verified PR evidence at release time
+## Release preflight consumes main-push evidence
 
-Release verification checks the tested merge tree for workflows that run before merge.
-Each owner must attest its full candidate and successful required jobs. An exact-source
-main run takes precedence. Missing proof requires running that owner on the release
-source. Ordinary merges retain their existing workflow budget.
+Nightly and Stable verify the selected main commit through workspace CI, Gitleaks
+and CodeQL. Protected PR checks own health, E2E, sanitizer and mutation coverage.
+Release verification separately owns the signed artifacts, their provenance and
+the final source recheck. See [release policy](updates.md#publish-nightly-builds).
 
 ## Separate profile lock diagnostics from live ownership
 

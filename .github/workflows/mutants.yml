@@ -277,6 +277,3 @@ jobs:
           BASELINE: ${{ needs.baseline.result }}
           SHARDS: ${{ needs.mutants.result }}
         run: node scripts/release/run-mutants.mjs --gate
-      - name: Verified mutation contracts for PR ${{ github.event.pull_request.number }} at ${{ github.sha }}
-        if: github.event_name == 'pull_request' && github.base_ref == 'main'
-        run: echo "Mutation runner contracts passed."

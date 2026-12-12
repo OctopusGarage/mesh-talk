@@ -34,7 +34,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-      pull-requests: read
       checks: read
       security-events: read
     outputs:
@@ -343,7 +342,6 @@ jobs:
       contents: write
       actions: read
       attestations: read
-      pull-requests: read
       checks: read
       security-events: read
     env:
@@ -473,7 +471,6 @@ jobs:
       actions: write
       attestations: read
       contents: write
-      pull-requests: read
       checks: read
       security-events: read
       packages: write

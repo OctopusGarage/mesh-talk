@@ -23,7 +23,6 @@ jobs:
     permissions:
       contents: write
       actions: write
-      pull-requests: read
       checks: read
       security-events: read
     env:
