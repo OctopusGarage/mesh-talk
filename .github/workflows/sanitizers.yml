@@ -16,8 +16,6 @@ on:
     types: [checks_requested]
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
   schedule:
     - cron: "0 6 * * 1" # Mondays 06:00 UTC
   workflow_dispatch:

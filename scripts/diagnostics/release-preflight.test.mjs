@@ -335,3 +335,38 @@ test("release CLI reads paginated workflow provenance and never accepts only PR 
     assert.doesNotMatch(blocked.stdout, /checks passed/);
   }
 });
+
+test("release reuses only full same-tree first-attempt PR evidence for premerge owners", async () => {
+  const { verifiedCandidatePaths } = await import("../release/check-source-checks.mjs");
+  const path = ".github/workflows/mutants.yml";
+  const owner = provenance.runs.find(run => run.path === path);
+  const state = { ...provenance, runs: provenance.runs.filter(run => run !== owner) };
+  const before = "b".repeat(40), head = "c".repeat(40), candidate = "d".repeat(40), tree = "e".repeat(40);
+  const pr = { number: 42, merged_at: "merged", merge_commit_sha: state.sha,
+    base: { ref: "main", repo: owner.repository }, head: { sha: head, repo: owner.repository } };
+  const run = { ...owner, head_sha: head, event: "pull_request", created_at: new Date().toISOString() };
+  const job = { name: "mutants", conclusion: "success", run_attempt: 1,
+    steps: [{ name: `Verified mutation contracts for PR 42 at ${candidate}`, conclusion: "success" }] };
+  const tested = { sha: candidate, tree: { sha: tree }, parents: [{ sha: before }, { sha: head }] };
+  const responses = new Map([
+    [`git/commits/${state.sha}`, { sha: state.sha, parents: [{ sha: before }], tree: { sha: tree } }],
+    [`git/commits/${candidate}`, tested], [`compare/${before}...${state.sha}`, { files: [] }],
+    [`commits/${state.sha}/pulls?per_page=100`, [pr]],
+    [`actions/workflows/mutants.yml/runs?event=pull_request&head_sha=${head}&per_page=1`, { workflow_runs: [run] }],
+    [`actions/runs/${run.id}/jobs?filter=latest&per_page=100`, { jobs: [job], total_count: 1 }],
+  ]);
+  const verify = () => verifiedCandidatePaths(state, async key => responses.get(key));
+  const candidates = await verify();
+  assert.deepEqual([...candidates], [path]);
+  const otherChecks = checks.filter(check => check.name !== "mutants");
+  requireSourceChecks(otherChecks, [], { ...state, candidates });
+  const failed = { ...checks.find(check => check.name === "mutants"), conclusion: "failure" };
+  assert.throws(() => requireSourceChecks([...otherChecks, failed], [], { ...state, candidates }), /successful/);
+  run.run_attempt = 2;
+  assert.equal((await verify()).size, 0);
+  run.run_attempt = 1;
+  tested.tree.sha = head;
+  assert.equal((await verify()).size, 0);
+  assert.throws(() => requireSourceChecks(otherChecks, [], state), /successful/);
+  requireSourceChecks(checks, [], { ...state, runs: [...state.runs, { ...owner, event: "workflow_dispatch" }] });
+});

@@ -3,11 +3,12 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
-## Release source evidence
+## Reuse verified PR evidence at release time
 
-Each workflow that owns a required release check must run on every push to main.
-Its successful check suite binds the accepted evidence to the release commit.
-The workflow owns validated reuse and its fallback to fresh execution.
+Release verification checks the tested merge tree for workflows that run before merge.
+Each owner must attest its full candidate and successful required jobs. An exact-source
+main run takes precedence. Missing proof requires running that owner on the release
+source. Ordinary merges retain their existing workflow budget.
 
 ## Separate profile lock diagnostics from live ownership
 
