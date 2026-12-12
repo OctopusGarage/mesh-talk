@@ -451,6 +451,7 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
             f.b.pull_pending_files_direct().await;
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        assert_eq!(f.b.read_file(file).unwrap(), payload);
         let staged = f.directory.path().join("plain-channel-export.bin");
         f.b.save_file(file, &staged).unwrap();
         assert_eq!(std::fs::read(staged).unwrap(), payload);
@@ -562,7 +563,10 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
             );
             assert!(!accepted.entries[0].completed);
             let live = accepted.entries[0].progress.unwrap();
-            assert_eq!((live.done, live.total), (0, 70));
+            let manifest = f.b.active_attachment_manifest(file).unwrap().unwrap();
+            assert_eq!(manifest.original_size(), payload.len() as u64);
+            assert_eq!((live.done, live.total), (0, manifest.chunk_count()));
+            assert_eq!(manifest.size() > manifest.original_size(), plain);
             let unrelated = f.p.public();
             assert!(
                 f.b.direct_group_file_progress(file, offer, &unrelated)
