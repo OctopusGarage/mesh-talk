@@ -241,6 +241,21 @@ mod response_tests {
             EventKind::Message,
             vec![5],
         );
+        // The frame limit includes the magic and all bincode overhead.
+        let frame = |event: Event| Frame::Events {
+            conversation: scope,
+            events: vec![event],
+        };
+        let mut boundary = event.clone();
+        let overhead =
+            encode_frame(&frame(boundary.clone())).unwrap().len() - boundary.ciphertext.len();
+        boundary.ciphertext.resize(MAX_PLAINTEXT - overhead, 7);
+        let bytes = encode_frame(&frame(boundary.clone())).unwrap();
+        assert_eq!(bytes.len(), MAX_PLAINTEXT);
+        let expected = bincode::serialize(&frame(boundary.clone())).unwrap();
+        assert_eq!(&bytes[MAGIC.len()..], expected);
+        boundary.ciphertext.push(7);
+        assert!(encode_frame(&frame(boundary)).is_err());
         let mut oversized = event.clone();
         oversized.ciphertext.resize(MAX_PLAINTEXT, 0);
         assert!(

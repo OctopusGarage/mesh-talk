@@ -403,6 +403,8 @@ pub(crate) fn custody_manifest(bytes: &[u8]) -> Option<std::borrow::Cow<'_, [u8]
     if !body.starts_with(MAGIC) {
         return Some(bytes.into());
     }
+    // Only project a card whose public fields passed the endpoint privacy checks.
+    decode_card(body)?;
     let (public, _) = split_card(body)?;
     Some(crate::expiry::wrap(public, expiry).into())
 }
@@ -460,6 +462,21 @@ mod tests {
             .unwrap();
         assert_eq!(recovered, data);
         assert_eq!(custody_manifest(&bytes).unwrap(), bytes);
+        let (public_bytes, private_bytes) = split_card(&encoded).unwrap();
+        let mut bad_public = public_bytes.to_vec();
+        let start = bad_public
+            .windows(b"application/octet-stream".len())
+            .position(|s| s == b"application/octet-stream")
+            .unwrap();
+        bad_public[start] = b'X';
+        let mut malformed = encoded.clone();
+        malformed[8..8 + bad_public.len()].copy_from_slice(&bad_public);
+        assert!(decode_card(&malformed).is_none());
+        assert!(custody_manifest(&crate::expiry::wrap(&malformed, Some(123456))).is_none());
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(custody_manifest(&trailing).is_none());
+        assert!(custody_manifest(&encoded[..encoded.len() - private_bytes.len()]).is_none());
         for end in [4, 7, 9, encoded.len() - 1] {
             assert!(crate::file::decode_manifest(&encoded[..end]).is_none());
         }
@@ -489,6 +506,67 @@ mod tests {
                 .is_err()
         );
         assert!(output.is_empty());
+    }
+
+    #[test]
+    fn rejects_oversized_inputs_before_writing_and_caps_the_part_table() {
+        let mut output = Cursor::new(Vec::new());
+        assert!(
+            SnapshotLayout::stage(&mut &[][..], MAX_TRANSFER_BYTES + 1, &mut output, || Ok(()))
+                .is_err()
+        );
+        assert!(output.get_ref().is_empty());
+        let mut existing = Cursor::new(vec![42]);
+        assert!(SnapshotLayout::stage(&mut &[][..], 0, &mut existing, || Ok(())).is_err());
+        assert_eq!(existing.into_inner(), [42]);
+
+        let mut layout = SnapshotLayout::stage(&mut &b"x"[..], 1, &mut output, || Ok(())).unwrap();
+        layout.parts.resize(MAX_PARTS, layout.parts[0].clone());
+        let encoded = bincode::serialize(&layout).unwrap();
+        assert_eq!(
+            bincode::deserialize::<SnapshotLayout>(&encoded).unwrap(),
+            layout
+        );
+        layout.parts.push(layout.parts[0].clone());
+        assert!(
+            bincode::deserialize::<SnapshotLayout>(&bincode::serialize(&layout).unwrap()).is_err()
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_geometry_and_modified_unsealed_content() {
+        let data = vec![0x4d; 8192];
+        let mut wire = Cursor::new(Vec::new());
+        let layout = SnapshotLayout::stage(
+            &mut data.as_slice(),
+            data.len() as u64,
+            &mut wire,
+            || Ok(()),
+        )
+        .unwrap();
+        let wire_size = wire.get_ref().len() as u64;
+        assert!(layout.validate(wire_size + 1).is_err());
+        for change in [
+            |part: &mut Part| part.offset = 0,
+            |part: &mut Part| part.sealed_prefix = 0,
+            |part: &mut Part| part.sealed_prefix = MAX_PREFIX as u16 + 1,
+            |part: &mut Part| part.inner_padding = MAX_INNER_PADDING as u8 + 1,
+            |part: &mut Part| part.length = 0,
+        ] {
+            let mut invalid = layout.clone();
+            change(&mut invalid.parts[0]);
+            assert!(invalid.validate(wire_size).is_err());
+        }
+        let first = &layout.parts[0];
+        let last_byte = first.offset + stored_length(first).unwrap() - 1;
+        wire.get_mut()[last_byte as usize] ^= 1;
+        assert_eq!(
+            layout
+                .restore(&mut wire, &mut Vec::new(), || Ok(()))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     #[test]

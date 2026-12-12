@@ -143,9 +143,10 @@ pub(crate) fn validated_manifest(bytes: &[u8]) -> Option<AnyManifest> {
         .with_limit(crate::transport::MAX_PLAINTEXT as u64)
         .reject_trailing_bytes();
     let (dimensions, bytes) = crate::file::manifest::split_image_frame(bytes)?;
-    let mut manifest = if bytes.starts_with(b"MFP") {
-        crate::file::decode_manifest(bytes)?
-    } else if bytes.starts_with(b"MFM6") || bytes.starts_with(b"MFM7") || bytes.starts_with(b"MFM8")
+    let mut manifest = if bytes.starts_with(b"MFP")
+        || bytes.starts_with(b"MFM6")
+        || bytes.starts_with(b"MFM7")
+        || bytes.starts_with(b"MFM8")
     {
         // Versioned mode wrappers preserve the inner manifest geometry.
         crate::file::decode_manifest(bytes)?
@@ -1767,11 +1768,15 @@ impl Node {
         } else {
             None
         };
-        let size = reader
-            .get_ref()
-            .metadata()
-            .map_err(|e| NodeError::File(format!("inspect snapshot: {e}")))?
-            .len();
+        let size = if mixed {
+            snapshot
+                .as_file()
+                .metadata()
+                .map_err(|e| NodeError::File(format!("inspect snapshot: {e}")))?
+                .len()
+        } else {
+            size
+        };
         let chunk_size = if mode == crate::file::TransferMode::PlainTcp {
             crate::file::verified_ranges::chunk_bytes(size)
         } else {

@@ -420,7 +420,16 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
         f.federate().await;
         f.b.drain_from_post_office().await;
         settle_group_files(&f.b, f.group).await;
-        assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
+        let received = f.offers.try_recv().unwrap();
+        assert_eq!(received.file_conv, file);
+        assert_eq!(received.size, payload.len() as u64);
+        assert_eq!(received.name, "plain-channel.bin");
+        let manifest = f.b.active_attachment_manifest(file).unwrap().unwrap();
+        assert!(manifest.size() > received.size);
+        assert_eq!(
+            manifest.original_checksum(),
+            crate::file::file_checksum(&payload)
+        );
         assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
         f.b.decide_attachment(file, true).unwrap();
         f.return_controls().await;
