@@ -1,0 +1,236 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeEach, afterEach, expect, it, vi } from "vitest";
+import i18n from "@/lib/i18n";
+import { useChat } from "@/store/chat";
+import { DriveDialog } from "./DriveDialog";
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => bridge);
+it("opens on demand and never shows stale personal entries over a remote listing", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const page = (name: string) => ({
+    entries: [
+      { id: name, name, revision: 1, size: 1, modified: 100, folder: false },
+    ],
+    more: false,
+    bytes: 1,
+  });
+  let resolve!: (result: ReturnType<typeof page>) => void;
+  const local = new Promise<ReturnType<typeof page>>((done) => {
+    resolve = done;
+  });
+  bridge.invoke.mockImplementation((command) =>
+    command === "owner_drive" ? local : Promise.resolve(page("shared.pdf")),
+  );
+  useChat.setState({
+    ready: true,
+    peers: [
+      {
+        user_id: "device",
+        account_id: "account",
+        name: "Bob",
+        post_office: false,
+        addr: "127.0.0.1",
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveDialog, {
+          owner: "me",
+          accounts: [
+            { account_id: "account", names: ["Bob"], device_count: 1 },
+          ],
+          channels: [
+            {
+              channel_id: "a".repeat(64),
+              name: "Design",
+              member_count: 2,
+              owner: "device",
+            },
+          ],
+        }),
+      ),
+    );
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(i18n.exists("meshDrive.title")).toBe(true);
+    expect(host.textContent).toContain(i18n.t("meshDrive.title"));
+    await act(async () => {
+      host.querySelector("button")!.click();
+      await import("./DriveContents");
+    });
+    expect(bridge.invoke).toHaveBeenCalledWith(
+      "owner_drive",
+      expect.objectContaining({ owner: "me" }),
+    );
+    const select = document.querySelector("select")!;
+    await act(async () => {
+      select.value = "account/device";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+      owner: "me",
+      source: "account",
+      device: "device",
+      action: { op: "list", offset: 0 },
+    });
+    const groups = document.querySelectorAll("select")[1]!;
+    await act(async () => {
+      groups.value = "a".repeat(64);
+      groups.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive_remote", {
+      owner: "me",
+      source: "account",
+      device: "device",
+      action: { op: "list", offset: 0, group: "a".repeat(64) },
+    });
+    await act(async () => resolve(page("secret.txt")));
+    expect(document.body.textContent).toContain("shared.pdf");
+    expect(document.body.textContent).not.toContain("secret.txt");
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[aria-pressed]")!
+        .click(),
+    );
+    await act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .find((el) => el.textContent === i18n.t("meshDrive.saveIn"))!
+        .click(),
+    );
+    expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_remote", {
+      owner: "me",
+      source: "account",
+      device: "device",
+      action: { op: "save", id: "shared.pdf", revision: 1, name: "shared.pdf" },
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("grants only the selected account the requested duration and revision", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  bridge.invoke.mockReset().mockResolvedValue({
+    entries: [
+      { id: "item", name: "proposal", revision: 6, size: 1, folder: false },
+    ],
+    more: false,
+    bytes: 1,
+  });
+  useChat.setState({ ready: true, peers: [] });
+  const grant = () =>
+    Array.from(document.querySelectorAll("button"))
+      .find((el) => el.textContent === i18n.t("meshDrive.grant"))!
+      .click();
+  try {
+    await act(async () => {
+      root.render(
+        createElement(DriveDialog, {
+          owner: "me",
+          accounts: [{ account_id: "bob", names: ["Bob"], device_count: 1 }],
+          channels: [],
+        }),
+      );
+    });
+    await act(async () => {
+      host.querySelector("button")!.click();
+      await import("./DriveContents");
+    });
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[aria-pressed]")!
+        .click(),
+    );
+    await act(async () => grant());
+    const [recipient, duration] =
+      document.querySelectorAll<HTMLSelectElement>("form select");
+    expect(duration.value).toBe("7");
+    const start = Date.now();
+    await act(async () => {
+      recipient.value = "account/bob";
+      recipient.dispatchEvent(new Event("change", { bubbles: true }));
+      duration.value = "30";
+      duration.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => grant());
+    const call = bridge.invoke.mock.calls.find(
+      ([, payload]) => payload.action.op === "grant",
+    );
+    expect(call?.[1].action).toMatchObject({
+      id: "item",
+      revision: 6,
+      account: "bob",
+    });
+    expect(call?.[1].action.expires).toBeGreaterThanOrEqual(
+      start + 30 * 86400000,
+    );
+    expect(call?.[1].action.expires).toBeLessThanOrEqual(
+      Date.now() + 30 * 86400000,
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("requires a second click to forget a trashed file's receipt without sending an office request", async () => {
+  const { DriveAccess } = await import("./DriveAccess");
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const changed = vi.fn();
+  bridge.invoke
+    .mockReset()
+    .mockResolvedValue({ access: [["office-id", null]], more: false });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveAccess, {
+          owner: "me",
+          entry: { id: "doc", revision: 4 },
+          trash: true,
+          targets: [],
+          working: vi.fn(),
+          onChange: changed,
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    const forget = () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((el) => el.textContent === i18n.t("meshDrive.forget"))!
+        .click();
+    await act(async () => forget());
+    expect(host.textContent).toContain(i18n.t("meshDrive.forgetWarning"));
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => forget());
+    expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
+      owner: "me",
+      action: {
+        op: "forgetReplica",
+        id: "doc",
+        revision: 4,
+        office: "office-id",
+      },
+    });
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

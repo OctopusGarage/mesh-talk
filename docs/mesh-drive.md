@@ -1,0 +1,111 @@
+# Mesh Drive
+
+## Personal files
+
+Open **My drive** from the chat sidebar. Import copies a regular file or a folder of up to 256 entries and 32 levels into the
+current device's account profile. Keep an independent backup. Linked devices
+and recovery archives do not carry these files. Removing a chat or clearing
+WebView storage does not change the collection. **Save a copy** needs a new
+destination. Existing files are never overwritten. Empty folders before
+trashing them, including items pending permanent removal. Restore can fail if
+the original name is taken.
+
+The Rust node owns the SQLCipher catalog, grants and revisions. Immutable
+objects use independent random keys, encrypted 256 KiB blocks and a digest
+in the catalog. A save verifies length, every block and the entire digest
+before publishing. Use **Save to My drive** on an available ordinary chat file to import a
+separate copy. Protected, expiring, recalled and incomplete files are excluded.
+Folder import rejects symlinks and special files and publishes all entries in
+one transaction. Each device catalog holds up to 16,384 entries per account.
+The local file limit is 64 GiB. Keep at least 64 MiB of
+free space in addition to file storage. The drive initializes on demand,
+uses at most two desktop workers and reads pages of 100 entries. There is
+no periodic indexing task. Searches cover names across folders.
+
+## Sharing
+
+**Send a copy** queues an ordinary independent encrypted chat attachment.
+It follows [attachment delivery](attachment-transfer.md) and cannot be
+withdrawn by changing drive permissions. **Share** gives a
+contact account or current account group access to a file on this device for 1, 7, 30, 90 or 365 days. The default is 7 days.
+Choose a source device in **Shared with me**. Its owner must be online.
+On a contact device, select a group to restrict the list to that group's grants.
+**Save to My drive** imports an independent copy into your root folder.
+A conflicting name leaves the existing item intact. A save from a share,
+a chat import and sending a copy can stage plaintext in a private temporary
+directory. A crash can leave temporary files behind.
+Open **Access and replicas** to inspect readers, expiry dates and storage
+receipts. Revoke one grant or revoke all access to end future reads. A reader
+who also belongs to an authorized group retains that separate grant. Moving a file to trash removes grants.
+A downloaded copy remains under the recipient's control.
+
+The MTDR1 request prefix selects a direct authenticated session. Listing
+returns up to 20 files and continuation evidence. Each read uses the exact
+file ID and revision. Group access follows the serving device's accepted
+membership state. A partition can delay removal. An in-flight block can
+finish before the next authorization check. An active source has two serving
+slots. Lists time out after ten seconds and downloads after five minutes.
+Interrupted direct downloads must be restarted.
+
+## Post office library
+
+The headless node accepts an optional `--drive-config /absolute/library.json`
+in post-office mode. Only enrolled **device IDs** may read the listed files.
+The operator controls the original plaintext. Publish only material intended
+for those readers. Replace the configuration and restart to change access.
+A reader selects the office in the same source menu as personal shares.
+
+```json
+{
+  "readers": ["0123456789abcdef0123456789abcdef"],
+  "files": [
+    {
+      "path": "/srv/public/example.txt",
+      "size": 3,
+      "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    }
+  ]
+}
+```
+
+The example file contains exactly the three bytes `abc`. Use an absolute
+regular file path and the SHA-256 of its original contents. The server stages
+and verifies a snapshot before releasing bytes. The office checks for twice the selected size plus 64 MiB of free temporary disk space before staging. Configuration is limited to 256 KiB, 1024
+readers and 512 distinct contents. No mailbox expiration, federation or
+automatic directory traversal applies. A personal share to a group still
+belongs to its publisher. It does not provide a group-owned archive.
+
+## Encrypted office copies
+
+To allow enrolled devices to retain ciphertext, add a `vault` to the same
+configuration. Use an existing dedicated directory writable only by the
+office process. The example allows 10 GiB per device with a 1 GiB free-space
+reserve. Account for the number of readers when provisioning the volume.
+
+```json
+{
+  "readers": ["0123456789abcdef0123456789abcdef"],
+  "files": [],
+  "vault": {
+    "root": "/srv/mesh-drive",
+    "bytes_per_device": 10737418240,
+    "reserve_bytes": 1073741824
+  }
+}
+```
+
+Select a file and choose **Store encrypted copy** for each desired office.
+A confirmed count records past acceptance after ciphertext verification and
+sync. Use **Repair local file** to replace a missing or damaged body after
+verifying the original digest. Only the original device has its keys and
+catalog. The office observes the device, opaque ID, size and access times.
+It does not serve these copies to other members. Removing an office share
+from the configuration prevents reads but leaves its data on disk. Use
+**Delete office copy** before retiring an office or purging the local item.
+If the office is permanently unreachable, open **Access and replicas** on
+the trashed file and confirm **Forget receipt** twice to allow local deletion.
+This leaves the remote ciphertext on disk and cannot recover a lost key.
+The operator is responsible for any inaccessible or abandoned storage.
+Vault operations are serialized. Transfers have an absolute five-minute
+deadline. Timed-out uploads can require retry or explicit removal if the
+confirmation was lost. Reserve enough space for a second copy on retry.

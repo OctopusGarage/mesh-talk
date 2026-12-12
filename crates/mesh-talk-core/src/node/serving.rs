@@ -1028,6 +1028,10 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
+        if let Some(request) = first.strip_prefix(super::drive::PREFIX) {
+            self.serve_drive(&mut channel, request).await;
+            return;
+        }
         if first == super::files::IMAGE_FRAME_PROBE {
             let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
             return;

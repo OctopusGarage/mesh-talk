@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+## Separate drive access from attachment delivery
+
+A personal grant allows an authorized reader to request a file from its
+publisher. Sending an independent copy uses ordinary attachment admission.
+An office publication has its own explicit reader list and no mailbox
+lifetime. See [Mesh Drive](mesh-drive.md).
+
 ## Ring the account and select one answering device
 
 Fan out one call invitation to the account’s known live device routes. The

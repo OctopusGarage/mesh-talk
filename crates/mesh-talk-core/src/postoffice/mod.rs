@@ -33,6 +33,7 @@ pub use indexed::{
     RelayStorageObservation,
 };
 pub(crate) mod conference;
+pub(crate) mod drive;
 pub mod election;
 pub mod federation;
 pub mod gateway;

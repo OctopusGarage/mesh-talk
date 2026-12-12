@@ -9,6 +9,7 @@ the wire, `channel` also names a group conversation. Preserve that existing mean
 
 | Feature intent | Entry point or owner | What the caller can rely on |
 | --- | --- | --- |
+| Read a personal or group share, an office publication or an encrypted replica | [Mesh Drive](mesh-drive.md), `drive_browse_scope`, `drive_download` and `drive_replica` | Direct authenticated requests check the publisher's access policy. A verified download commits a new local file. A replica receipt only records acceptance by one office. Sending an independent copy uses attachment admission. |
 | Send a durable message to another account | [DM admission](../crates/mesh-talk-core/src/node/dm.rs), `enqueue_to_account` or the applicable authorized/protected variant | One logical message ID after durable acceptance. Delivery tracks eligible devices separately. Use this for ordinary person-to-person chat even when several devices are online. |
 | React to or recall an account message | [Account reactions](../crates/mesh-talk-core/src/node/reactions.rs) and [recalls](../crates/mesh-talk-core/src/node/recall.rs) | The feature validates the target and commits its local effect. Network attempts follow successful authorization. See the compatibility behavior below. |
 | Publish a message to a group | [Group admission](../crates/mesh-talk-core/src/node/channels.rs), `enqueue_channel_message_reply_expiring_if` | Admission uses current group authority. The group delivery owner handles distribution and recovery. |

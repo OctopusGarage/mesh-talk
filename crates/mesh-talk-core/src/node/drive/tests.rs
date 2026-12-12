@@ -1,0 +1,505 @@
+use super::{DriveAction::*, *};
+use crate::{discovery::Roster, identity::device::DeviceIdentity};
+use std::sync::{Arc, Mutex};
+use tokio::sync::mpsc::unbounded_channel;
+fn open(root: &Path) -> Arc<Node> {
+    Node::open(
+        DeviceIdentity::from_secret_bytes([13; 32], [42; 32]),
+        Arc::new(Mutex::new(Roster::default())),
+        unbounded_channel().0,
+        unbounded_channel().0,
+        unbounded_channel().0,
+        &root.join("events.log"),
+        &root.join("sent.log"),
+        "pw",
+    )
+    .unwrap()
+}
+fn run(node: &Node, action: DriveAction) -> Result<DrivePage, NodeError> {
+    node.drive(action, |commit| commit())
+}
+fn list(node: &Node, trash: bool) -> Vec<DriveEntry> {
+    run(
+        node,
+        List {
+            parent: String::new(),
+            offset: 0,
+            trash,
+            query: String::new(),
+        },
+    )
+    .unwrap()
+    .entries
+}
+#[test]
+fn encrypted_import_reopen_verify_and_purge() {
+    let root = tempfile::tempdir().unwrap();
+    let p = root.path().join("sample.txt");
+    let bytes = vec![77; 300_001];
+    std::fs::write(&p, &bytes).unwrap();
+    let n = open(root.path());
+    let import = || Import {
+        parent: String::new(),
+        path: p.clone(),
+    };
+    run(&n, import()).unwrap();
+    assert!(run(&n, import()).is_err());
+    let id = list(&n, false).remove(0).id;
+    let object = n.drive_root().join(&id);
+    assert!(
+        !std::fs::read(&object)
+            .unwrap()
+            .windows(32)
+            .any(|w| w == [77; 32])
+    );
+    drop(n);
+    let n = open(root.path());
+    let export = || Export {
+        id: id.clone(),
+        revision: 1,
+        path: p.clone(),
+    };
+    assert!(run(&n, export()).is_err());
+    std::fs::remove_file(&p).unwrap();
+    run(&n, export()).unwrap();
+    assert_eq!(std::fs::read(&p).unwrap(), bytes);
+    std::fs::remove_file(&p).unwrap();
+    std::fs::write(&object, [0; 20]).unwrap();
+    assert!(run(&n, export()).is_err());
+    assert!(!p.exists());
+    run(
+        &n,
+        Trash {
+            id: id.clone(),
+            revision: 1,
+        },
+    )
+    .unwrap();
+    assert!(list(&n, false).is_empty());
+    assert_eq!(list(&n, true).len(), 1);
+    run(
+        &n,
+        Restore {
+            id: id.clone(),
+            revision: 2,
+        },
+    )
+    .unwrap();
+    assert!(
+        run(
+            &n,
+            Trash {
+                id: id.clone(),
+                revision: 1
+            }
+        )
+        .is_err()
+    );
+    run(
+        &n,
+        Trash {
+            id: id.clone(),
+            revision: 3,
+        },
+    )
+    .unwrap();
+    run(&n, Purge { id, revision: 4 }).unwrap();
+    assert!(!object.exists());
+}
+#[test]
+fn denies_stale_publication_and_directory_cycles() {
+    let root = tempfile::tempdir().unwrap();
+    let n = open(root.path());
+    let path = root.path().join("empty");
+    std::fs::write(&path, []).unwrap();
+    assert!(
+        n.drive(
+            Import {
+                parent: String::new(),
+                path
+            },
+            |_| Err(NodeError::RequestConflict)
+        )
+        .is_err()
+    );
+    assert!(list(&n, false).is_empty());
+    let folder = |parent: String, name: &str| Folder {
+        parent,
+        name: name.into(),
+    };
+    assert!(run(&n, folder(String::new(), "../escape")).is_err());
+    run(&n, folder(String::new(), "Parent")).unwrap();
+    let id = list(&n, false).remove(0).id;
+    run(&n, folder(id.clone(), "Child")).unwrap();
+    let child = run(
+        &n,
+        List {
+            parent: id.clone(),
+            query: String::new(),
+            offset: 0,
+            trash: false,
+        },
+    )
+    .unwrap()
+    .entries
+    .remove(0)
+    .id;
+    assert!(
+        run(
+            &n,
+            Move {
+                id: id.clone(),
+                revision: 1,
+                parent: child
+            }
+        )
+        .is_err()
+    );
+    assert!(run(&n, Trash { id, revision: 1 }).is_err());
+}
+
+#[tokio::test]
+async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let alice = open(a.path());
+    let bob = Node::open(
+        DeviceIdentity::generate(),
+        Arc::new(Mutex::new(Roster::default())),
+        unbounded_channel().0,
+        unbounded_channel().0,
+        unbounded_channel().0,
+        &b.path().join("events.log"),
+        &b.path().join("sent.log"),
+        "pw",
+    )
+    .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    for (receiver, sender, port) in [
+        (&bob, &alice, listener.local_addr().unwrap().port()),
+        (&alice, &bob, other.local_addr().unwrap().port()),
+    ] {
+        receiver.roster.lock().unwrap().update(
+            &sender.signed_announce("peer", port),
+            "127.0.0.1".parse().unwrap(),
+            &receiver.user_id(),
+        );
+    }
+    let servers = [(listener, alice.clone()), (other, bob.clone())].map(|(listener, service)| {
+        tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                let service = service.clone();
+                connections.spawn(async move {
+                    if let Ok(channel) = service.privacy_accept(stream).await {
+                        service.serve_connection(channel).await;
+                    }
+                });
+                while connections.try_join_next().is_some() {}
+            }
+        })
+    });
+    let source = alice.account_id();
+    let device = alice.user_id();
+    let bytes = vec![51; 320_001];
+    for name in ["visible", "private"] {
+        let path = a.path().join(name);
+        std::fs::write(&path, &bytes).unwrap();
+        run(
+            &alice,
+            Import {
+                parent: String::new(),
+                path,
+            },
+        )
+        .unwrap();
+    }
+    let id = list(&alice, false)
+        .into_iter()
+        .find(|e| e.name == "visible")
+        .unwrap()
+        .id;
+    assert!(
+        bob.drive_browse(&source, &device, 0)
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    run(
+        &alice,
+        Grant {
+            id: id.clone(),
+            revision: 1,
+            account: bob.account_id(),
+            expires: super::super::node::now_millis() as i64 + 60_000,
+        },
+    )
+    .unwrap();
+    let entries = bob.drive_browse(&source, &device, 0).await.unwrap().entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].id, id);
+    let target = b.path().join("received");
+    bob.drive_download(&source, &device, id.clone(), 1, &target, |commit| commit())
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    std::fs::remove_file(&target).unwrap();
+    run(
+        &alice,
+        Revoke {
+            id: id.clone(),
+            revision: 1,
+        },
+    )
+    .unwrap();
+    assert!(
+        bob.drive_download(&source, &device, id, 1, &target, |commit| commit())
+            .await
+            .is_err()
+    );
+    assert!(!target.exists());
+    let group = alice
+        .create_channel("Drive group", vec![bob.identity.public()])
+        .await
+        .unwrap();
+    crate::node::test_support::complete_group_fanout(&alice, group, &[&bob]).await;
+    let mut work = crate::node::channel_account_maintenance::ChannelAccountMaintenance::default();
+    for _ in 0..12 {
+        alice.maintain_account_channels(&mut work).await;
+        crate::node::test_support::settle_group_metadata(&alice, group);
+        if alice.channel_owner_account_id(group).is_some() {
+            break;
+        }
+    }
+    assert_eq!(
+        alice.channel_owner_account_id(group),
+        Some(alice.account_id())
+    );
+    run(
+        &alice,
+        Grant {
+            id: entries[0].id.clone(),
+            revision: 2,
+            account: hex::encode(group.as_bytes()),
+            expires: super::super::node::now_millis() as i64 + 60_000,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        bob.drive_browse(&source, &device, 0)
+            .await
+            .unwrap()
+            .entries
+            .len(),
+        1
+    );
+    for (filter, count) in [(hex::encode(group.as_bytes()), 1), ("a".repeat(64), 0)] {
+        assert_eq!(
+            bob.drive_browse_scope(&source, &device, 0, Some(filter))
+                .await
+                .unwrap()
+                .entries
+                .len(),
+            count
+        );
+    }
+    alice
+        .remove_channel_account_members_if(group, &bob.account_id(), |commit| commit())
+        .await
+        .unwrap();
+    assert!(
+        bob.drive_browse(&source, &device, 0)
+            .await
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    assert!(
+        bob.drive_download(
+            &source,
+            &device,
+            entries[0].id.clone(),
+            2,
+            &target,
+            |commit| commit()
+        )
+        .await
+        .is_err()
+    );
+    assert!(!target.exists());
+    for server in servers {
+        server.abort();
+        let _ = server.await;
+    }
+}
+
+#[test]
+fn cleanup_reclaims_interrupted_import_without_touching_published_objects() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let src = root.path().join("original");
+    std::fs::write(&src, b"protected by catalog").unwrap();
+    run(
+        &node,
+        Import {
+            parent: String::new(),
+            path: src,
+        },
+    )
+    .unwrap();
+    let live = list(&node, false).remove(0).id;
+    let orphan = Uuid::new_v4().to_string();
+    let path = node.drive_root().join(&orphan);
+    std::fs::write(&path, b"abandoned").unwrap();
+    node.storage
+        .database()
+        .transaction(|c| {
+            c.execute(
+                "INSERT INTO drive_pending_v1 VALUES(?,?,'previous-process')",
+                params![node.account_id(), orphan],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(list(&node, false).len(), 1);
+    assert!(!path.exists());
+    assert!(node.drive_root().join(live).is_file());
+}
+
+#[test]
+fn stale_authority_after_staging_never_publishes() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let src = root.path().join("new");
+    std::fs::write(&src, b"staged").unwrap();
+    let mut calls = 0;
+    let result = node.drive(
+        Import {
+            parent: String::new(),
+            path: src,
+        },
+        |commit| {
+            calls += 1;
+            if calls == 3 {
+                return Err(NodeError::RequestConflict);
+            }
+            commit()
+        },
+    );
+    assert!(result.is_err());
+    assert!(list(&node, false).is_empty());
+    assert_eq!(std::fs::read_dir(node.drive_root()).unwrap().count(), 0);
+}
+
+#[test]
+fn folder_import_is_atomic_and_never_follows_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let node = open(dir.path());
+    let folder = dir.path().join("documents");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("sample"), b"one").unwrap();
+    let import = || Import {
+        path: folder.clone(),
+        parent: String::new(),
+    };
+    #[cfg(unix)]
+    {
+        let alias = folder.join("alias");
+        std::os::unix::fs::symlink(dir.path(), &alias).unwrap();
+        assert!(run(&node, import()).is_err());
+        assert!(list(&node, false).is_empty());
+        std::fs::remove_file(alias).unwrap();
+    }
+    run(&node, import()).unwrap();
+    assert!(run(&node, import()).is_err());
+    let entries = list(&node, false);
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].folder);
+    let result = run(
+        &node,
+        List {
+            parent: entries[0].id.clone(),
+            query: String::new(),
+            trash: false,
+            offset: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].name, "sample");
+    assert_eq!(result.bytes, 3);
+    assert_eq!(std::fs::read_dir(node.drive_root()).unwrap().count(), 1);
+}
+
+#[test]
+fn incoming_names_must_be_portable_single_components() {
+    for name in [
+        "../outside",
+        "CON",
+        "nul.txt",
+        "lpt1.txt",
+        "a:b",
+        "aux .zip",
+        "bad.",
+        "folder/file",
+    ] {
+        assert!(DriveEntry::validate_name(name).is_err(), "{name}");
+    }
+    assert!(DriveEntry::validate_name("草稿.txt").is_ok());
+}
+
+#[test]
+fn individual_revocation_requires_current_expiry_and_preserves_other_grants() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let path = root.path().join("doc");
+    std::fs::write(&path, b"text").unwrap();
+    run(
+        &node,
+        Import {
+            path,
+            parent: String::new(),
+        },
+    )
+    .unwrap();
+    let id = list(&node, false).remove(0).id;
+    let expires = super::super::node::now_millis() as i64 + 60_000;
+    for account in ["a".repeat(32), "b".repeat(32)] {
+        run(
+            &node,
+            Grant {
+                id: id.clone(),
+                revision: 1,
+                account,
+                expires,
+            },
+        )
+        .unwrap();
+    }
+    let remove = |expires| RemoveGrant {
+        id: id.clone(),
+        revision: 1,
+        account: "a".repeat(32),
+        expires,
+    };
+    let read = |revision| {
+        run(
+            &node,
+            Access {
+                id: id.clone(),
+                revision,
+                offset: 0,
+            },
+        )
+    };
+    assert!(run(&node, remove(expires - 1)).is_err());
+    assert_eq!(read(1).unwrap().access.len(), 2);
+    run(&node, remove(expires)).unwrap();
+    assert!(read(1).is_err());
+    assert_eq!(
+        read(2).unwrap().access,
+        vec![("b".repeat(32), Some(expires))]
+    );
+}

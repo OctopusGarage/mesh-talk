@@ -2,6 +2,33 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "core-drive",
+      "paths": [
+        "crates/mesh-talk-core/src/node/drive/",
+        "crates/mesh-talk-core/src/postoffice/drive.rs",
+        "crates/mesh-talk-core/src/postoffice/drive/"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-core",
+          "filters": [
+            "node::drive::",
+            "postoffice::drive::"
+          ]
+        }
+      ],
+      "capability": {
+        "summary": "Store private files and serve selected direct shares and office publications.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "Revision checks, session authority and digest verification precede publication. Revocation prevents fresh downloads.",
+            "reference": "docs/mesh-drive.md#sharing"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-live-relay-calls",
       "paths": [
         "crates/mesh-talk-core/src/voice_fanout/mod.rs",

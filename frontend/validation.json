@@ -2,6 +2,26 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "frontend-drive",
+      "paths": [
+        "frontend/src/features/chat/drive/"
+      ],
+      "frontend": [
+        "src/features/chat/drive/DriveDialog.test.ts",
+        "src/features/chat/Sidebar.test.ts"
+      ],
+      "capability": {
+        "summary": "Browse personal files and shared files from the desktop.",
+        "guide": "docs/mesh-drive.md",
+        "invariants": [
+          {
+            "name": "Late personal results cannot replace a remote listing.",
+            "reference": "docs/mesh-drive.md#sharing"
+          }
+        ]
+      }
+    },
+    {
       "id": "frontend-chat-layout",
       "paths": [
         "frontend/src/lib/chatLayout.ts",

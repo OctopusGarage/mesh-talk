@@ -198,6 +198,17 @@ older archives still need their original keys. Restore retains account identity
 but creates a new device identity. See [backup and recovery](docs/backup-recovery.md).
 _Avoid_: device clone, device revocation, live synchronization.
 
+## Mesh Drive
+
+**Personal space** holds an account's files and folders on one device.
+A **drive grant** lets a contact account or the current members of an account
+group read a selected file through that publisher until expiry or revocation.
+
+**Office publication** is an operator-selected file available to enrolled
+reader devices. An **office replica** is ciphertext stored for the original
+device. Its receipt records storage at a point in time. The publisher
+retains the catalog and keys. See [Mesh Drive](docs/mesh-drive.md).
+
 ## Networking and availability
 
 **Customization library catalog**:

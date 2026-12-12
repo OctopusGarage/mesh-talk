@@ -1,3 +1,4 @@
+import { DriveDialog } from "./drive/DriveDialog";
 import { useAppDisplayName } from "@/lib/appIconTheme";
 import { DeleteChatDialog } from "./DeleteChatDialog";
 import { GroupControlStatus } from "./GroupControlStatus";
@@ -277,6 +278,14 @@ export function Sidebar() {
           <SidebarBrandText />
         </div>
         <SearchDialog />
+        {owner && (
+          <DriveDialog
+            key={`drive-${owner}:${generation}:${favoritesScope}`}
+            owner={owner}
+            accounts={accounts}
+            channels={channels}
+          />
+        )}
         <FavoritesDialog key={`${owner}:${generation}:${favoritesScope}`} />
         <ProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
       </div>
